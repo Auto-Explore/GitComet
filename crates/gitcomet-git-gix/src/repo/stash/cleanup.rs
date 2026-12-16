@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 pub(super) struct Cleanup {
     dir: tempfile::TempDir,
     after: BTreeMap<PathBuf, Option<StashBlob>>,
+    write_index: bool,
+}
+
+struct Touched<'a> {
+    path: &'a Path,
+    installed: bool,
 }
 
 impl GixRepo {
@@ -19,13 +25,17 @@ impl GixRepo {
         edits: &Edits,
         lock: &mut gix::lock::File,
     ) -> Result<Cleanup> {
-        index.copy_current()?;
-        index.update(
-            edits
-                .iter()
-                .map(|(path, edit)| (path.as_path(), edit.remaining_index.as_ref())),
-        )?;
-        index.prepare_lock(lock)?;
+        let write_index = edits.values().any(|edit| edit.update_index);
+        if write_index {
+            index.copy_current()?;
+            index.update(
+                edits
+                    .iter()
+                    .filter(|(_, edit)| edit.update_index)
+                    .map(|(path, edit)| (path.as_path(), edit.remaining_index.as_ref())),
+            )?;
+            index.prepare_lock(lock)?;
+        }
 
         let dir = tempfile::Builder::new()
             .prefix(OPERATION_AREA_PREFIX)
@@ -56,7 +66,11 @@ impl GixRepo {
             }
             after.insert(path.clone(), actual);
         }
-        Ok(Cleanup { dir, after })
+        Ok(Cleanup {
+            dir,
+            after,
+            write_index,
+        })
     }
 
     pub(super) fn finish_stash_cleanup(
@@ -91,7 +105,12 @@ impl GixRepo {
                     return Err(stale(path));
                 }
             }
-            lock.commit().map_err(failure)?;
+            if self.head_commit_id_impl()?.as_ref() != Some(head) {
+                return Err(failure("HEAD changed during cleanup."));
+            }
+            if cleanup.write_index {
+                lock.commit().map_err(failure)?;
+            }
             Ok(())
         };
         if let Err(error) = apply() {
@@ -121,7 +140,7 @@ impl Cleanup {
         root: &Path,
         path: &'a Path,
         edit: &Edit,
-        touched: &mut Vec<&'a Path>,
+        touched: &mut Vec<Touched<'a>>,
         hash: gix::hash::Kind,
     ) -> Result<()> {
         let dest = root.join(path);
@@ -131,7 +150,10 @@ impl Cleanup {
             fs::create_dir_all(backup.parent().ok_or_else(|| stale(path))?)?;
             fs::rename(&dest, backup)?;
         }
-        touched.push(path);
+        touched.push(Touched {
+            path,
+            installed: false,
+        });
         if worktree_blob(&old, path, hash)? != edit.original {
             return Err(stale(path));
         }
@@ -142,24 +164,41 @@ impl Cleanup {
             prepared
                 .persist_noclobber(dest)
                 .map_err(|error| failure(error.error))?;
+            touched.last_mut().expect("recorded replacement").installed = true;
         }
         Ok(())
     }
 
-    fn restore(&self, root: &Path, touched: &[&Path], hash: gix::hash::Kind) -> Result<()> {
+    fn restore(&self, root: &Path, touched: &[Touched<'_>], hash: gix::hash::Kind) -> Result<()> {
         let old = self.dir.path().join("old");
-        for &path in touched.iter().rev() {
+        let mut errors = Vec::new();
+        let restore = |change: &Touched<'_>| -> Result<()> {
+            let path = change.path;
             let dest = root.join(path);
-            if let Some(current) = worktree_blob(root, path, hash)? {
-                if Some(&current) != self.after[path].as_ref() {
+            if change.installed {
+                if worktree_blob(root, path, hash)? != self.after[path] {
                     return Err(stale(path));
                 }
-                fs::remove_file(&dest)?;
+                let new = self.dir.path().join("new");
+                fs::rename(&dest, new.join(path))?;
+                if worktree_blob(&new, path, hash)? != self.after[path] {
+                    return Err(stale(path));
+                }
             }
             if worktree_blob(&old, path, hash)?.is_some() {
                 fs::hard_link(old.join(path), dest)?;
             }
+            Ok(())
+        };
+        for change in touched.iter().rev() {
+            if let Err(error) = restore(change) {
+                errors.push(format!("{}: {error}", change.path.display()));
+            }
         }
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(failure(errors.join(", ")))
+        }
     }
 }

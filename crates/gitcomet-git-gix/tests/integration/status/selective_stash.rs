@@ -82,6 +82,148 @@ fn all_files_clean_up_and_apply_with_the_original_index_and_binary_bytes() {
 }
 
 #[test]
+fn selecting_only_unstaged_edits_preserves_the_index_byte_for_byte() {
+    let dir = fixture();
+    let repo = dir.path();
+    write(repo, "file", "index\n");
+    write(repo, "other", "unrelated staged change\n");
+    run_git(repo, &["add", "file", "other"]);
+    write(repo, "file", "index\nfirst\nsecond\n");
+    write(repo, "name with spaces", "untracked\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let mut selection = request(opened.as_ref(), &["name with spaces"]);
+    let mut lines = StashLines::default();
+    lines.unstaged.new.insert(3);
+    partial(opened.as_ref(), &mut selection, "file", lines);
+    let index = fs::read(repo.join(".git/index")).unwrap();
+    assert_eq!(
+        opened.stash_create_selected(&selection).unwrap(),
+        StashOutcome::Created
+    );
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"index\nfirst\n");
+    assert!(!repo.join("name with spaces").exists());
+    assert_eq!(
+        run_git_output(repo, &["show", "stash:file"]),
+        "a\nb\nc\nd\nsecond"
+    );
+    assert_eq!(
+        run_git_output(repo, &["show", "stash^2:file"]),
+        "a\nb\nc\nd"
+    );
+    assert_eq!(
+        run_git_output(repo, &["show", "stash^3:name with spaces"]),
+        "untracked"
+    );
+    assert_eq!(run_git_output(repo, &["show", "stash:other"]), "x");
+}
+
+#[test]
+fn only_untracked_files_are_restorable_through_the_existing_stash_action() {
+    let dir = fixture();
+    let repo = dir.path();
+    write(repo, "file", "staged\n");
+    run_git(repo, &["add", "file"]);
+    write(repo, "file", "unstaged\n");
+    write(repo, "new", "contents\n");
+    write(repo, "keep", "keep\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let selection = request(opened.as_ref(), &["new"]);
+    assert_eq!(
+        opened.stash_create_selected(&selection).unwrap(),
+        StashOutcome::Created
+    );
+    assert_eq!(
+        run_git_output(repo, &["diff", "--name-only", "HEAD", "stash"]),
+        ""
+    );
+    assert_eq!(
+        run_git_output(repo, &["diff", "--name-only", "HEAD", "stash^2"]),
+        ""
+    );
+    assert!(!repo.join("new").exists());
+    opened.stash_apply(0).unwrap();
+    assert_eq!(run_git_output(repo, &["show", ":file"]), "staged");
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"unstaged\n");
+    assert_eq!(fs::read(repo.join("new")).unwrap(), b"contents\n");
+    assert_eq!(fs::read(repo.join("keep")).unwrap(), b"keep\n");
+}
+
+#[test]
+fn partial_stash_keeps_exact_crlf_bytes_and_no_final_newline() {
+    let dir = fixture();
+    let repo = dir.path();
+    write(repo, "file", b"a\r\nb\r\ntail");
+    run_git(repo, &["commit", "-am", "line endings"]);
+    write(repo, "file", b"A\r\nB\r\ntail");
+    let opened = GixBackend.open(repo).unwrap();
+    let mut selection = request(opened.as_ref(), &[]);
+    let mut lines = StashLines::default();
+    lines.unstaged.old.insert(2);
+    lines.unstaged.new.insert(2);
+    partial(opened.as_ref(), &mut selection, "file", lines);
+    assert_eq!(
+        opened.stash_create_selected(&selection).unwrap(),
+        StashOutcome::Created
+    );
+    assert_eq!(fs::read(repo.join("file")).unwrap(), b"A\r\nb\r\ntail");
+    let output = super::git_command()
+        .current_dir(repo)
+        .args(["show", "stash:file"])
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"a\r\nB\r\ntail");
+}
+
+#[test]
+fn ignored_replacement_of_staged_deletion_is_never_overwritten() {
+    let dir = fixture();
+    let repo = dir.path();
+    run_git(repo, &["rm", "file"]);
+    write(repo, ".gitignore", "ignored\nfile\n");
+    write(repo, "file", "private replacement\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let selection = request(opened.as_ref(), &["file"]);
+    assert!(opened.stash_create_selected(&selection).is_err());
+    assert_eq!(run_git_output(repo, &["stash", "list"]), "");
+    assert_eq!(run_git_output(repo, &["ls-files", "file"]), "");
+    assert_eq!(
+        fs::read(repo.join("file")).unwrap(),
+        b"private replacement\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn whole_symlinks_stash_the_target_path_and_leave_the_target_contents_alone() {
+    use std::os::unix::fs::symlink;
+    let dir = fixture();
+    let repo = dir.path();
+    symlink("file", repo.join("link")).unwrap();
+    run_git(repo, &["add", "link"]);
+    run_git(repo, &["commit", "-m", "link"]);
+    fs::remove_file(repo.join("link")).unwrap();
+    symlink("other", repo.join("link")).unwrap();
+    symlink("missing", repo.join("dangling")).unwrap();
+    write(repo, "other", "keep this edit\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let selection = request(opened.as_ref(), &["link", "dangling"]);
+    assert!(!selection.snapshot.files[Path::new("link")].supports_lines());
+    assert_eq!(
+        opened.stash_create_selected(&selection).unwrap(),
+        StashOutcome::Created
+    );
+    assert_eq!(fs::read_link(repo.join("link")).unwrap(), Path::new("file"));
+    assert!(fs::symlink_metadata(repo.join("dangling")).is_err());
+    assert_eq!(run_git_output(repo, &["show", "stash:link"]), "other");
+    assert_eq!(
+        run_git_output(repo, &["show", "stash^3:dangling"]),
+        "missing"
+    );
+    assert_eq!(fs::read(repo.join("other")).unwrap(), b"keep this edit\n");
+}
+
+#[test]
 fn splits_a_staged_addition_and_unstaged_deletion() {
     let dir = fixture();
     let repo = dir.path();

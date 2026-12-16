@@ -34,6 +34,7 @@ struct Edit {
     original: Option<StashBlob>,
     saved_index: Option<StashBlob>,
     saved_worktree: SavedWorktree,
+    update_index: bool,
     remaining_index: Option<StashBlob>,
     remaining_worktree: Option<StashBlob>,
 }
@@ -66,6 +67,7 @@ fn whole(file: &StashFile, base: Option<StashBlob>) -> Edit {
         } else {
             SavedWorktree::Tracked
         },
+        update_index: file.index != base,
         remaining_index: base.clone(),
         remaining_worktree: base,
     }
@@ -125,11 +127,13 @@ impl GixRepo {
                         })
                         .transpose()
                     };
+                    let remaining_index = write(split.remaining.index)?;
                     Edit {
                         original: file.worktree.clone(),
                         saved_index: write(split.saved.index)?,
                         saved_worktree: SavedWorktree::Partial(write(split.saved.worktree)?),
-                        remaining_index: write(split.remaining.index)?,
+                        update_index: file.index != remaining_index,
+                        remaining_index,
                         remaining_worktree: write(split.remaining.worktree)?,
                     }
                 }

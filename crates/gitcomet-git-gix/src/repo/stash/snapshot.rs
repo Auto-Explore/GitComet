@@ -152,6 +152,28 @@ impl GixRepo {
                 id: oid_to_arc_str(&entry.id),
             });
             file.worktree = worktree_blob(&self.spec.workdir, path, repo.object_hash())?;
+            if restrict.is_some() {
+                use gix::index::entry::Flags;
+                if entry.is_some_and(|entry| {
+                    entry.flags.intersects(
+                        Flags::ASSUME_VALID | Flags::SKIP_WORKTREE | Flags::INTENT_TO_ADD,
+                    )
+                }) {
+                    return Err(failure(format!(
+                        "Cannot safely stash {} with its current index flags.",
+                        path.display()
+                    )));
+                }
+                if file.staged == Some(FileStatusKind::Deleted)
+                    && file.unstaged.is_none()
+                    && file.worktree.is_some()
+                {
+                    return Err(failure(format!(
+                        "Move the ignored file at {} before stashing its staged deletion.",
+                        path.display()
+                    )));
+                }
+            }
         }
         for path in nested {
             files.remove(&path);
