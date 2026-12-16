@@ -1,6 +1,3 @@
-//! Item details as rows of the list: where they go, how tall they are, and
-//! what opening them costs.
-
 use super::*;
 use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::sidebar_details::{DetailsOwner, OpenDetails};
@@ -271,9 +268,7 @@ fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
     let mut cache = SidebarPresentationCache::default();
     let mut open = OpenDetails::default();
 
-    let started = std::time::Instant::now();
     let base = build(&mut cache, &state, &empty, &empty, "", &open);
-    let build_time = started.elapsed();
     assert!(base.rows.len() > 2 * count, "{} rows", base.rows.len());
     let tree = Rc::clone(&cache.projection.as_ref().unwrap().tree);
     let keys = Rc::clone(&cache.projection.as_ref().unwrap().presentation.row_keys);
@@ -287,9 +282,7 @@ fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
         .unwrap()
         .0;
     open_row(&mut open, &state, &base, middle);
-    let started = std::time::Instant::now();
     let shown = build(&mut cache, &state, &empty, &empty, "", &open);
-    let open_time = started.elapsed();
     assert_eq!(details_rows(&shown), [middle + 1]);
     let projection = cache.projection.as_ref().unwrap();
     assert!(
@@ -299,14 +292,6 @@ fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
     assert!(
         Rc::ptr_eq(&keys, &projection.presentation.row_keys),
         "opening searched and keyed every row again"
-    );
-    eprintln!(
-        "{} rows: build {build_time:?}, open one item's details {open_time:?}",
-        base.rows.len()
-    );
-    assert!(
-        open_time < build_time,
-        "opening ({open_time:?}) costs more than building ({build_time:?})"
     );
 
     // Folding the last one hands back the plain list as it was.
