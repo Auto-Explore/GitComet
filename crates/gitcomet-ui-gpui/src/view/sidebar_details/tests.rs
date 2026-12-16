@@ -114,11 +114,7 @@ fn a_worktree_says_where_it_is_how_its_branch_tracks_and_what_changed() {
                 ahead: 1,
                 behind: 0,
             }),
-            DetailLine::Changes {
-                modified: 2,
-                added: 1,
-                deleted: 0,
-            },
+            DetailLine::Changes,
             DetailLine::Actions(vec![DetailAction::OpenInNewTab(PathBuf::from(
                 "/tmp/wt-feat"
             ))]),

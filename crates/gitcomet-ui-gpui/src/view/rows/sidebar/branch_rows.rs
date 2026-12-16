@@ -1550,7 +1550,7 @@ impl SidebarPaneView {
                 created,
             } => Self::sidebar_tag_item_row(this, ctx, slot, name, target, created, cx),
             BranchSidebarRow::ItemDetails { lines } => {
-                Self::sidebar_item_details_row(ctx, slot, lines, cx)
+                Self::sidebar_item_details_row(this, ctx, slot, lines, cx)
             }
             BranchSidebarRow::Placeholder {
                 section: _,

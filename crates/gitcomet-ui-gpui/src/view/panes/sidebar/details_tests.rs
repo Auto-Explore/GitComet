@@ -512,6 +512,69 @@ fn opening_a_row_cut_by_the_top_edge_keeps_that_row_in_place(cx: &mut gpui::Test
     assert_eq!(drawn_y(cx), -2.0, "the opened row did not move");
 }
 
+#[gpui::test]
+fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, Worktree};
+
+    let updated = |count: usize| {
+        let mut state = details_fixture();
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+            bare: false,
+            path: repo.spec.workdir.clone(),
+            head: None,
+            branch: Some("main".to_owned()),
+            detached: false,
+            last_activity: None,
+            missing: false,
+        }]));
+        repo.worktree_status = Loadable::Ready(Arc::new(
+            (0..count)
+                .map(|i| FileStatus {
+                    path: format!("{i}.txt").into(),
+                    kind: FileStatusKind::Modified,
+                    conflict: None,
+                })
+                .collect(),
+        ));
+        repo.worktree_status_rev = count as u64;
+        state
+    };
+    let (store, view, pane, cx) = open_with_state(cx, updated(2));
+    let ix = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+        .unwrap();
+    let row = bounds(cx, format!("worktree_row_81_{ix}")).unwrap();
+    click(cx, row.center(), 1);
+    let opened = rows(&pane, cx);
+    let check = |cx: &mut gpui::VisualTestContext, expected: &str| {
+        let counts = bounds(cx, format!("sidebar_details_{}_changes", ix + 1)).unwrap();
+        cx.simulate_mouse_move(counts.center(), None, gpui::Modifiers::default());
+        test_support::wait_for_native_tooltip(cx);
+        assert_eq!(
+            test_support::tooltip_text(cx, &view).as_deref(),
+            Some(expected)
+        );
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        test_support::redraw(cx);
+    };
+    check(cx, "2 modified");
+    let state = updated(5);
+    store.replace_snapshot_for_test(state.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        });
+    });
+    test_support::redraw(cx);
+    check(cx, "5 modified");
+    assert!(std::rc::Rc::ptr_eq(&opened.rows, &rows(&pane, cx).rows));
+}
+
 /// In a 220px sidebar a submodule's buttons sit side by side whole: no
 /// label is cut, and none runs past its line.
 #[gpui::test]

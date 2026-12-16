@@ -4,6 +4,7 @@ use super::caches::{
     branch_sidebar_cache_lookup_by_cached_source, branch_sidebar_cache_lookup_by_source,
     branch_sidebar_cache_store,
 };
+use super::sidebar_details::{DetailLine, DetailsInput, item_details, worktree_has_changes};
 use super::sidebar_search::SidebarSearch;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
@@ -65,7 +66,8 @@ pub(in crate::view) struct SidebarPresentation {
     pub(in crate::view) search: Rc<SidebarSearch>,
     pub(in crate::view) match_count: usize,
     pub(in crate::view) row_keys: Rc<[SharedString]>,
-    /// Each row's height, with extension changes that add a line.
+    /// Each row's height, known before layout: an item's open details and an
+    /// empty section's card are the only rows taller than one line.
     pub(in crate::view) heights: Rc<[branch_sidebar::RowHeight]>,
 }
 
@@ -91,7 +93,10 @@ pub(in crate::view) struct SidebarPresentationCache {
 /// A presentation with item details inserted, and what it was built from.
 struct DetailedRows {
     base_rows: Rc<[BranchSidebarRow]>,
-    stamp: (u64, u64),
+    /// The open set's revision.
+    revision: u64,
+    status_revs: (u64, u64),
+    worktree_changes: Vec<(PathBuf, bool)>,
     presentation: SidebarPresentation,
 }
 
@@ -394,7 +399,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     options: TextSearchOptions,
     scope: Option<&str>,
     contributed: Option<ContributedSections<'_>>,
-    details: Option<super::sidebar_details::DetailsInput<'_>>,
+    details: Option<DetailsInput<'_>>,
 ) -> Option<SidebarPresentation> {
     // Every cached list below was built without the sections hidden then.
     if cache.hidden_sections != *hidden_sections {
@@ -504,70 +509,65 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
         worktree_badges: badges,
         ..base
     };
-    // Only the expanded sidebar opens details; the rail's flyout does not.
-    let open = details.filter(|_| scope.is_none()).and_then(|details| {
-        let rows = details.rows.filter(|rows| !rows.is_empty())?;
-        Some((details.stamp(repo), rows))
-    });
-    let Some((stamp, open)) = open else {
+    let Some(open) = details.filter(|_| scope.is_none()) else {
         return Some(base);
     };
-    Some(with_open_details(
-        &mut cache.detailed,
-        base,
-        repo,
-        stamp,
-        open,
-    ))
+    Some(with_open_details(&mut cache.detailed, base, repo, open))
 }
 
-/// `base` with each open item's details inserted after it. Reused while the
-/// rows and the open set stay; rebuilt from `base`, so opening details never
-/// searches or keys the rows again.
 fn with_open_details(
     cache: &mut Option<DetailedRows>,
     base: SidebarPresentation,
     repo: &RepoState,
-    stamp: (u64, u64),
-    open: &FxHashMap<SharedString, super::sidebar_details::DetailsOwner>,
+    open: DetailsInput<'_>,
 ) -> SidebarPresentation {
+    let status_revs = (repo.status_cache_rev(), repo.worktree_dirty_rev);
     if let Some(cached) = cache
+        && cached.revision == open.revision
         && Rc::ptr_eq(&cached.base_rows, &base.rows)
-        && cached.stamp == stamp
+        && (cached.status_revs == status_revs
+            || cached
+                .worktree_changes
+                .iter()
+                .all(|(path, dirty)| worktree_has_changes(repo, path) == *dirty))
     {
+        cached.status_revs = status_revs;
         return SidebarPresentation {
             worktree_badges: base.worktree_badges,
             ..cached.presentation.clone()
         };
     }
-    let presentation = insert_details(&base, repo, open);
+
+    let mut worktree_changes = Vec::new();
+    let opened = base
+        .row_keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| open.rows.contains_key(*key))
+        .filter_map(|(ix, _)| {
+            let item = &base.rows[ix];
+            let lines = item_details(repo, item)?;
+            if let BranchSidebarRow::WorktreeItem { path, .. } = item {
+                worktree_changes.push((path.clone(), lines.contains(&DetailLine::Changes)));
+            }
+            Some((ix, lines))
+        })
+        .collect();
+    let presentation = insert_details(&base, opened);
     *cache = Some(DetailedRows {
         base_rows: Rc::clone(&base.rows),
-        stamp,
+        revision: open.revision,
+        status_revs,
+        worktree_changes,
         presentation: presentation.clone(),
     });
     presentation
 }
 
-/// Inserts a details row after each open item of `base` that has details.
-/// One key lookup per row; only open rows build their details.
 fn insert_details(
     base: &SidebarPresentation,
-    repo: &RepoState,
-    open: &FxHashMap<SharedString, super::sidebar_details::DetailsOwner>,
+    opened: Vec<(usize, Rc<[DetailLine]>)>,
 ) -> SidebarPresentation {
-    let opened: Vec<(usize, Rc<[super::sidebar_details::DetailLine]>)> = base
-        .row_keys
-        .iter()
-        .enumerate()
-        .filter(|(_, key)| open.contains_key(*key))
-        .filter_map(|(ix, _)| {
-            Some((
-                ix,
-                super::sidebar_details::item_details(repo, &base.rows[ix])?,
-            ))
-        })
-        .collect();
     if opened.is_empty() {
         return base.clone();
     }

@@ -7,8 +7,7 @@ use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::ContextMenuAction;
 use super::*;
 use gitcomet_core::domain::SubmoduleStatus;
-use rustc_hash::{FxHashMap, FxHasher};
-use std::hash::{Hash, Hasher};
+use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -59,11 +58,12 @@ pub(in crate::view) struct OpenDetails {
 }
 
 impl OpenDetails {
-    pub(in crate::view) fn input<'a>(&'a self, repo: &'a RepoState) -> DetailsInput<'a> {
-        DetailsInput {
+    pub(in crate::view) fn input(&self, repo: &RepoState) -> Option<DetailsInput<'_>> {
+        let rows = self.by_repo.get(&repo.spec.workdir)?;
+        (!rows.is_empty()).then_some(DetailsInput {
             revision: self.revision,
-            rows: self.by_repo.get(&repo.spec.workdir),
-        }
+            rows,
+        })
     }
 
     pub(in crate::view) fn is_open(&self, workdir: &Path, key: &str) -> bool {
@@ -135,31 +135,7 @@ impl OpenDetails {
 #[derive(Clone, Copy)]
 pub(in crate::view) struct DetailsInput<'a> {
     pub(in crate::view) revision: u64,
-    pub(in crate::view) rows: Option<&'a FxHashMap<SharedString, DetailsOwner>>,
-}
-
-impl DetailsInput<'_> {
-    /// What a built list with details depends on besides its rows: the open
-    /// set, and a worktree's uncommitted changes while one is open.
-    pub(in crate::view) fn stamp(&self, repo: &RepoState) -> (u64, u64) {
-        let worktree_open = self.rows.is_some_and(|rows| {
-            rows.values()
-                .any(|owner| matches!(owner, DetailsOwner::Worktree(_)))
-        });
-        let changes = if worktree_open {
-            let mut hasher = FxHasher::default();
-            (
-                repo.worktree_dirty_rev,
-                repo.worktree_status_cache_rev(),
-                repo.staged_status_cache_rev(),
-            )
-                .hash(&mut hasher);
-            hasher.finish()
-        } else {
-            0
-        };
-        (self.revision, changes)
-    }
+    pub(in crate::view) rows: &'a FxHashMap<SharedString, DetailsOwner>,
 }
 
 /// A branch's upstream as one detail says it.
@@ -185,12 +161,10 @@ pub(in crate::view) enum DetailLine {
     /// A worktree folder that is gone: what that means and how to clear it.
     MissingFolder,
     Upstream(UpstreamFact),
-    /// Uncommitted changes, by kind.
-    Changes {
-        modified: usize,
-        added: usize,
-        deleted: usize,
-    },
+    /// A worktree's uncommitted changes, by kind. The counts are read when
+    /// the line is drawn, so a status refresh that leaves the worktree dirty
+    /// changes no row.
+    Changes,
     /// The other worktree a local branch is checked out in.
     CheckedOutIn(PathBuf),
     Remote(SharedString),
@@ -351,6 +325,13 @@ pub(in crate::view) fn worktree_change_counts(
         .map(|summary| (summary.added, summary.modified, summary.deleted))
 }
 
+pub(in crate::view) fn worktree_has_changes(repo: &RepoState, path: &Path) -> bool {
+    if path == repo.spec.workdir {
+        return repo.shows_uncommitted_changes_row();
+    }
+    worktree_change_counts(repo, path).is_some_and(|counts| counts != (0, 0, 0))
+}
+
 fn upstream_fact(branch: &gitcomet_core::domain::Branch) -> UpstreamFact {
     let name = |ahead, behind| match &branch.upstream {
         Some(upstream) => UpstreamFact::Tracks {
@@ -404,14 +385,8 @@ pub(in crate::view) fn item_details(
             {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
-            if let Some((added, modified, deleted)) = worktree_change_counts(repo, path)
-                && added + modified + deleted > 0
-            {
-                lines.push(DetailLine::Changes {
-                    modified,
-                    added,
-                    deleted,
-                });
+            if worktree_has_changes(repo, path) {
+                lines.push(DetailLine::Changes);
             }
             if missing {
                 lines.push(DetailLine::Actions(vec![DetailAction::RemoveWorktree {

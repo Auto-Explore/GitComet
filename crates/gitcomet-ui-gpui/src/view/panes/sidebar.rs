@@ -1550,7 +1550,7 @@ impl SidebarPaneView {
             self.contributions
                 .as_ref()
                 .map(contributions::SidebarContributions::sections),
-            repo.map(|repo| self.open_details.input(repo)),
+            repo.and_then(|repo| self.open_details.input(repo)),
         )?;
         self.update_sticky_context(&presentation);
         Some(presentation)

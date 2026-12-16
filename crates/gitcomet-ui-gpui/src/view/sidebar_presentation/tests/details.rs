@@ -27,7 +27,7 @@ fn build(
         TextSearchOptions::default(),
         None,
         None,
-        Some(open.input(&state.repos[0])),
+        open.input(&state.repos[0]),
     )
     .unwrap()
 }
@@ -355,7 +355,7 @@ fn the_rails_flyout_shows_no_details() {
         TextSearchOptions::default(),
         Some(branch_sidebar::tags_section_storage_key()),
         None,
-        Some(open.input(&state.repos[0])),
+        open.input(&state.repos[0]),
     )
     .unwrap();
     position(&flyout, is_tag("v2"));
@@ -382,6 +382,11 @@ fn with_worktree(path: &str) -> AppState {
 
 fn is_worktree(row: &BranchSidebarRow) -> bool {
     matches!(row, BranchSidebarRow::WorktreeItem { .. })
+}
+
+fn changes_shown(p: &SidebarPresentation) -> bool {
+    let ix = position(p, is_worktree);
+    matches!(&p.rows[ix + 1], BranchSidebarRow::ItemDetails { lines } if lines.contains(&DetailLine::Changes))
 }
 
 #[test]
@@ -417,4 +422,81 @@ fn open_worktree_details_follow_a_missing_and_restored_folder() {
         };
         assert_eq!(lines.last(), Some(&DetailLine::Actions(vec![action])));
     }
+}
+
+#[test]
+fn a_status_refresh_that_keeps_an_open_worktree_dirty_reuses_the_rows() {
+    let mut state = with_worktree("/tmp/feature");
+    let dirty = |modified: usize| {
+        Loadable::Ready(Arc::new(vec![
+            gitcomet_core::domain::WorktreeDirtySummary {
+                path: "/tmp/feature".into(),
+                modified,
+                ..Default::default()
+            },
+        ]))
+    };
+    state.repos[0].worktree_dirty = dirty(2);
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    let ix = position(&base, is_worktree);
+    open_row(&mut open, &state, &base, ix);
+    let shown = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert!(changes_shown(&shown));
+
+    state.repos[0].worktree_dirty = dirty(5);
+    state.repos[0].worktree_dirty_rev += 1;
+    let refreshed = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert!(Rc::ptr_eq(&refreshed.rows, &shown.rows));
+    assert!(Rc::ptr_eq(&refreshed.heights, &shown.heights));
+    assert!(Rc::ptr_eq(&refreshed.structure, &shown.structure));
+
+    state.repos[0].worktree_dirty = dirty(0);
+    state.repos[0].worktree_dirty_rev += 1;
+    let clean = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert!(!changes_shown(&clean));
+    let branch_sidebar::RowHeight::Details { lines } = shown.heights[ix + 1] else {
+        panic!("no worktree details");
+    };
+    assert_eq!(
+        clean.heights[ix + 1],
+        branch_sidebar::RowHeight::Details { lines: lines - 1 }
+    );
+}
+
+#[test]
+fn only_a_listed_worktrees_changes_can_resize_its_details() {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
+    let mut state = with_worktree("/tmp/repo");
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    open_row(&mut open, &state, &base, position(&base, is_worktree));
+    open_row(&mut open, &state, &base, position(&base, is_tag("v2")));
+    let shown = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert!(!changes_shown(&shown));
+    let matching = build(&mut cache, &state, &empty, &empty, "v2", &open);
+    assert_eq!(details_rows(&matching).len(), 1);
+    assert!(!matching.rows.iter().any(is_worktree));
+
+    let staged = Arc::new(vec![FileStatus {
+        path: "added".into(),
+        kind: FileStatusKind::Added,
+        conflict: None,
+    }]);
+    state.repos[0].staged_status = Loadable::Ready(staged);
+    state.repos[0].staged_status_rev += 1;
+    let refreshed = build(&mut cache, &state, &empty, &empty, "v2", &open);
+    assert!(Rc::ptr_eq(&matching.rows, &refreshed.rows));
+
+    let dirty = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert!(changes_shown(&dirty));
+    state.repos[0].staged_status = Loadable::Ready(Arc::default());
+    state.repos[0].staged_status_rev += 1;
+    let clean = build(&mut cache, &state, &empty, &empty, "", &open);
+    assert_eq!(clean.heights, shown.heights);
+    assert!(!changes_shown(&clean));
 }

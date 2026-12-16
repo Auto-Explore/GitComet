@@ -164,11 +164,14 @@ impl SidebarRowContext {
             .gitcomet_tooltip(self.theme, sentence.into())
     }
 
+    /// Line `n` of the details row `ix`. `changes` are a worktree's counts,
+    /// read as the row draws, as (added, modified, deleted).
     fn detail_line_element(
         &self,
         ix: usize,
         n: usize,
         line: &DetailLine,
+        changes: Option<(usize, usize, usize)>,
         cx: &mut gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
         let theme = self.theme;
@@ -270,23 +273,20 @@ impl SidebarRowContext {
                     })
                 }
             },
-            DetailLine::Changes {
-                modified,
-                added,
-                deleted,
-            } => {
+            DetailLine::Changes => {
+                let (added, modified, deleted) = changes.unwrap_or_default();
                 let kinds = [
-                    ("icons/pencil.svg", warning, *modified, "modified"),
+                    ("icons/pencil.svg", warning, modified, "modified"),
                     (
                         "icons/plus.svg",
                         theme.colors.status.success.foreground,
-                        *added,
+                        added,
                         "added",
                     ),
                     (
                         "icons/minus.svg",
                         theme.colors.status.danger.foreground,
-                        *deleted,
+                        deleted,
                         "deleted",
                     ),
                 ];
@@ -301,6 +301,7 @@ impl SidebarRowContext {
                     .child(
                         div()
                             .id(("sidebar_details_changes", ix))
+                            .debug_selector(|| format!("sidebar_details_{ix}_changes"))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -440,6 +441,7 @@ impl SidebarPaneView {
     /// The details under item row `slot.ix - 1`. A click in them, off their
     /// buttons, does what a single click on the row does, and folds nothing.
     pub(super) fn sidebar_item_details_row(
+        this: &Self,
         ctx: &SidebarRowContext,
         slot: SidebarRowSlot,
         lines: std::rc::Rc<[DetailLine]>,
@@ -450,10 +452,14 @@ impl SidebarPaneView {
         let owner = ctx.rows.get(owner_ix).cloned();
         let pin_key = (owner_ix < ctx.pin_count).then(|| ctx.row_keys[owner_ix].clone());
         let theme = ctx.theme;
+        let changes = match &owner {
+            Some(BranchSidebarRow::WorktreeItem { path, .. }) => this.worktree_change_counts(path),
+            _ => None,
+        };
         let elements: Vec<_> = lines
             .iter()
             .enumerate()
-            .map(|(n, line)| ctx.detail_line_element(ix, n, line, cx))
+            .map(|(n, line)| ctx.detail_line_element(ix, n, line, changes, cx))
             .collect();
         div()
             .id(("sidebar_item_details", ix))
