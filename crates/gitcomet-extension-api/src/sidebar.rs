@@ -317,9 +317,8 @@ pub struct SidebarSectionRows {
     pub rows: Vec<SidebarRow>,
     pub files: Option<SidebarFileSet>,
     pub placement: SidebarPlacement,
-    /// Drawn in the header's icon column, like the built-in sections' icons,
-    /// and as the section's icon in the collapsed rail. A section without
-    /// one shows `icons/box.svg`.
+    /// The section's icon in the collapsed rail. A section without one
+    /// shows `icons/box.svg`.
     pub icon: Option<SharedString>,
     /// What a click on an open section's header does at the start of its
     /// rows. Its label is the header's tooltip. The chevron still folds it.

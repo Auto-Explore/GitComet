@@ -27,6 +27,7 @@ impl StickySlot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowMetrics {
     pub(super) line: f32,
+    pub(super) section_gap: f32,
     /// One line of an item's details, and the gap under the last one.
     pub(super) details_line: f32,
     pub(super) details_gap: f32,
@@ -38,6 +39,7 @@ impl RowMetrics {
     fn height(&self, height: RowHeight) -> f32 {
         match height {
             RowHeight::Line => self.line,
+            RowHeight::SectionGap => self.section_gap,
             RowHeight::Card => self.line * Self::CARD_LINES,
             RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
             RowHeight::Details { lines } => self.details_line * f32::from(lines) + self.details_gap,
@@ -611,6 +613,7 @@ mod tests {
             &heights,
             RowMetrics {
                 line: 24.0,
+                section_gap: 10.0,
                 details_line: 20.0,
                 details_gap: 6.0,
             },

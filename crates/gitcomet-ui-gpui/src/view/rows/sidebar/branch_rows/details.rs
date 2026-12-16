@@ -18,17 +18,10 @@ const DETAILS_BUTTON_PAD_X_PX: f32 = 6.0;
 impl SidebarRowContext {
     /// Where an item's details start: under the item's icon, so their icons
     /// line up with it and their text with its name.
-    fn details_indent(&self, owner: Option<&BranchSidebarRow>, owner_ix: usize) -> Pixels {
+    fn details_indent(&self, owner: Option<&BranchSidebarRow>) -> Pixels {
         match owner {
-            Some(BranchSidebarRow::Branch { depth, .. }) => {
-                let depth = if owner_ix < self.pin_count && *depth == 0 {
-                    0
-                } else {
-                    usize::from(*depth)
-                };
-                self.indent_px(depth) + self.px(BRANCH_TREE_TOGGLE_SLOT_PX + BRANCH_TREE_GAP_PX)
-            }
-            _ => self.leaf_indent_px(),
+            Some(BranchSidebarRow::Branch { depth, .. }) => self.indent_px(usize::from(*depth)),
+            _ => self.leading_pad(),
         }
     }
 
@@ -40,7 +33,7 @@ impl SidebarRowContext {
             .min_w(px(0.0))
             .flex()
             .items_center()
-            .gap(self.gap())
+            .gap(self.part_gap())
             .overflow_hidden()
             .whitespace_nowrap()
     }
@@ -468,7 +461,7 @@ impl SidebarRowContext {
                 .children(copy(cx, "Copy commit SHA")),
             DetailLine::Actions(actions) => row
                 // Past the icon column, under the facts' text.
-                .pl(self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX))
+                .pl(self.px(BRANCH_TREE_ICON_SLOT_PX) + self.part_gap())
                 .gap(self.px(6.0))
                 .children(self.action_buttons(ix, actions, cx)),
         }
@@ -513,7 +506,7 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .flex_col()
-            .pl(ctx.details_indent(owner.as_ref(), owner_ix))
+            .pl(ctx.details_indent(owner.as_ref()))
             .pr(ctx.trailing_pad())
             .bg(ctx.entry_background(slot.row_surface, selected))
             .when(selected, |details| {

@@ -193,13 +193,12 @@ activate and Escape to close and return focus.
 Each section of the Branches tab folds: Worktrees, Local Branches, Remote
 Branches, Submodules, git-annex, Stashes, Tags and the sections extensions
 add. Click a section's header to fold it down to that one row, and again to
-unfold it. The chevron before the title points right when the section is
-folded and down when it is open.
+unfold it. The chevron after the title and item count points right when
+the section is folded and down when it is open.
 
-After the title the header shows how many items the section holds, such as
-**Worktrees 5** or **Tags 212**, once its list is loaded. Branch folders are
-not counted, only branches. A section in which an extension hides rows shows
-no count.
+The count appears once the list loads. For example, **Local Branches 5**
+counts the five branches, excluding their folders. A section in which an
+extension hides rows shows no count.
 
 Clicking a folded header opens the section and scrolls to its rows in one
 step, even when the header is stuck to the top or bottom of the list. If the
@@ -300,8 +299,8 @@ commit. It leaves unloaded submodules alone. See
 Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
 Right-clicking that line keeps it highlighted while the menu is open.
-On hover, an arrow at the left points right for a closed row and down for
-an open row.
+When you hover over a row or reach it with the keyboard, a chevron
+replaces its icon. It points right for a closed row and down for an open row.
 
 Each detail fits on one line. Long paths and branch names shorten with an
 ellipsis. Dates have their own line so the commit ID stays readable.

@@ -112,8 +112,8 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
             .when(selected, |row| {
@@ -131,8 +131,11 @@ impl SidebarPaneView {
                     )
                 }
             })
-            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
-            .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
+            .child(ctx.item_icon(
+                ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX),
+                toggle.as_ref(),
+                row_group.clone(),
+            ))
             .child(line)
             .child(ctx.time_or_actions(
                 format!("stash_age_{index}"),

@@ -61,9 +61,8 @@ fn sidebar_menu_click(
 const STASH_ICON_PATH: &str = crate::view::icons::STASH_ICON_PATH;
 
 const BRANCH_TREE_BASE_PAD_PX: f32 = 4.0;
-const BRANCH_TREE_HEADER_PAD_PX: f32 = 4.0;
+const SECTION_INSET_PX: f32 = 17.0;
 const BRANCH_TREE_DEPTH_STEP_PX: f32 = 12.0;
-const BRANCH_TREE_TOGGLE_SLOT_PX: f32 = 12.0;
 const BRANCH_TREE_ICON_SLOT_PX: f32 = 16.0;
 const BRANCH_TREE_ICON_PX: f32 = 14.0;
 const BRANCH_TREE_GAP_PX: f32 = 4.0;
@@ -112,6 +111,7 @@ pub(in crate::view) struct SidebarRowContext {
     pub(in crate::view) ui_scale_percent: u32,
     scale: ui_scale::UiScale,
     is_collapsed_popover: bool,
+    keyboard_focus: Option<usize>,
     filter_query: std::rc::Rc<crate::view::sidebar_search::SidebarSearch>,
     pin_count: usize,
     row_keys: std::rc::Rc<[SharedString]>,
@@ -193,6 +193,7 @@ impl SidebarRowContext {
         repo_id: RepoId,
         surface: SidebarRowSurface,
         presentation: SidebarPresentation,
+        keyboard_focus: Option<usize>,
         cx: &mut App,
     ) -> Self {
         let is_collapsed_popover = surface == SidebarRowSurface::Rail;
@@ -225,6 +226,7 @@ impl SidebarRowContext {
             ui_scale_percent,
             scale: ui_scale_percent.into(),
             is_collapsed_popover,
+            keyboard_focus,
             filter_query: presentation.search,
             pin_count: presentation.pins.len(),
             row_keys: presentation.row_keys,
@@ -271,37 +273,25 @@ impl SidebarRowContext {
     }
 
     fn indent_px(&self, depth: usize) -> Pixels {
-        let focus_gutter = if self.focus_eyes {
+        let inset = if self.is_collapsed_popover {
+            BRANCH_TREE_BASE_PAD_PX
+        } else {
+            SECTION_INSET_PX
+        };
+        let gutter = if self.focus_eyes {
             BRANCH_TREE_FOCUS_GUTTER_PX
         } else {
             0.0
         };
-        self.px(self.content_inset
-            + focus_gutter
-            + BRANCH_TREE_BASE_PAD_PX
-            + depth as f32 * BRANCH_TREE_DEPTH_STEP_PX)
+        self.px(inset + gutter + depth as f32 * BRANCH_TREE_DEPTH_STEP_PX)
     }
 
-    /// Rows of flat sections (worktrees, stashes, tags, submodules, annex)
-    /// nest nothing, so their icon sits in their header's icon column.
-    pub(in crate::view) fn leaf_indent_px(&self) -> Pixels {
-        // The sidebar's headers lead with a fold chevron; the flyout draws none.
-        if self.is_collapsed_popover {
-            self.header_indent_px()
-        } else {
-            self.header_indent_px() + self.px(BRANCH_TREE_TOGGLE_SLOT_PX + BRANCH_TREE_GAP_PX)
-        }
+    pub(in crate::view) fn leading_pad(&self) -> Pixels {
+        self.indent_px(0)
     }
 
-    /// Where a flat row's label starts: past its icon.
     pub(in crate::view) fn label_indent_px(&self) -> Pixels {
-        self.leaf_indent_px() + self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)
-    }
-
-    /// Section headers sit close to the left edge; only the folder rows below
-    /// them need the toggle slot's room.
-    pub(in crate::view) fn header_indent_px(&self) -> Pixels {
-        self.px(self.content_inset + BRANCH_TREE_HEADER_PAD_PX)
+        self.leading_pad() + self.px(BRANCH_TREE_ICON_SLOT_PX) + self.part_gap()
     }
 
     /// The eye toggle for one row, pinned to the left of the focus gutter so
@@ -391,30 +381,17 @@ impl SidebarRowContext {
     fn svg_collapse(&self, collapsed: bool) -> gpui::Svg {
         self.svg_icon(
             if collapsed {
-                "icons/arrow_right.svg"
+                "icons/chevron_right.svg"
             } else {
                 "icons/chevron_down.svg"
             },
             self.icon_muted,
-            12.0,
+            15.0,
         )
     }
 
-    fn tree_toggle_slot(&self, collapsed: Option<bool>) -> gpui::Div {
-        div()
-            .w(self.px(BRANCH_TREE_TOGGLE_SLOT_PX))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when_some(collapsed, |this, collapsed| {
-                this.child(self.svg_collapse(collapsed))
-            })
-    }
-
-    /// A section header's fold chevron: right when folded, down when open.
     fn section_toggle_slot(&self, ix: usize, collapsed: bool) -> gpui::Div {
-        self.tree_toggle_slot(Some(collapsed))
+        self.header_chevron_slot(collapsed)
             .debug_selector(move || format!("sidebar_header_toggle_{ix}"))
     }
 
@@ -451,8 +428,17 @@ impl SidebarRowContext {
         )
     }
 
-    /// A section header's title, then its item count once the list is loaded.
     fn section_title(
+        &self,
+        ix: usize,
+        title: impl Into<SharedString>,
+        fold: &SectionFold,
+    ) -> gpui::Div {
+        self.section_label(ix, title, fold.count)
+            .child(self.section_toggle_slot(ix, fold.collapsed))
+    }
+
+    fn section_label(
         &self,
         ix: usize,
         title: impl Into<SharedString>,
@@ -462,18 +448,19 @@ impl SidebarRowContext {
         div()
             .flex_1()
             .min_w(px(0.0))
+            .h_full()
             .flex()
             .items_center()
-            .gap(self.gap())
+            .gap(self.px(7.0))
             .child(
                 div()
                     .min_w(px(0.0))
                     .debug_selector(move || format!("sidebar_section_title_{ix}"))
-                    .text_size(theme.ui_text(14.0))
+                    .text_size(theme.ui_text(13.35))
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.colors.foreground.primary)
                     .child(title.into()),
             )
@@ -482,7 +469,16 @@ impl SidebarRowContext {
                     div()
                         .flex_none()
                         .debug_selector(move || format!("sidebar_section_count_{ix}"))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .min_w(self.px(18.0))
+                        .h(self.px(18.0))
+                        .px(self.px(5.0))
+                        .rounded(self.px(4.0))
+                        .bg(with_alpha(theme.colors.foreground.secondary, 0.12))
                         .text_size(theme.ui_text(12.0))
+                        .line_height(self.px(16.0))
                         .text_color(theme.colors.foreground.secondary)
                         .child(count.to_string()),
                 )
@@ -672,15 +668,8 @@ impl SidebarRowContext {
         self.px(BRANCH_TREE_GAP_PX)
     }
 
-    /// A header's chevron in the icon's slot, so the title lines up with the
-    /// built-in headers' titles.
     pub(in crate::view) fn header_chevron_slot(&self, collapsed: bool) -> gpui::Div {
         self.icon_slot(self.svg_collapse(collapsed))
-    }
-
-    /// The icon slot for an icon path an extension names at runtime.
-    pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
-        self.tinted_icon_slot(path, self.icon_primary)
     }
 
     /// The invoker of the context menu open now, if any.
@@ -928,45 +917,52 @@ impl SidebarRowContext {
         )
     }
 
-    /// The arrow that shows an item row folds its details, while the pointer
-    /// is on the row: right while they are closed, down while open. It fills
-    /// the slot a folder's chevron takes.
-    fn fold_hint(&self, ix: usize, open: bool, row_group: SharedString) -> gpui::Div {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .invisible()
-            .group_hover_style(row_group, |hint| hint.visible())
-            .child(
-                div()
-                    .debug_selector(move || {
-                        let state = if open { "open" } else { "closed" };
-                        format!("sidebar_fold_{state}_{ix}")
-                    })
-                    .flex()
-                    .child(self.svg_collapse(!open)),
-            )
-    }
-
-    /// [`Self::fold_hint`] for a flat section's row, in the chevron column
-    /// left of its icon. `None` for a row that opens no details.
-    fn leaf_fold_hint(
+    fn item_icon(
         &self,
+        icon: gpui::Div,
         toggle: Option<&crate::view::panes::DetailsToggle>,
         row_group: SharedString,
-    ) -> Option<gpui::Div> {
-        let toggle = toggle?;
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(self.header_indent_px())
-                .w(self.px(BRANCH_TREE_TOGGLE_SLOT_PX))
-                .child(self.fold_hint(toggle.ix, self.details_open(toggle.ix), row_group)),
-        )
+    ) -> gpui::Div {
+        let Some(toggle) = toggle else {
+            return icon;
+        };
+        let ix = toggle.ix;
+        let open = self.details_open(ix);
+        let focused = self.keyboard_focus == Some(ix);
+        div()
+            .relative()
+            .flex_none()
+            .size(self.px(BRANCH_TREE_ICON_SLOT_PX))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .when(focused, |item| item.invisible())
+                    .group_hover_style(row_group.clone(), |item| item.invisible())
+                    .child(icon.debug_selector(move || format!("sidebar_item_glyph_{ix}"))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!focused, |item| {
+                        item.invisible()
+                            .group_hover_style(row_group, |item| item.visible())
+                    })
+                    .child(
+                        div()
+                            .debug_selector(move || {
+                                let state = if open { "open" } else { "closed" };
+                                format!("sidebar_fold_{state}_{ix}")
+                            })
+                            .flex()
+                            .child(self.svg_collapse(!open)),
+                    ),
+            )
     }
 
     fn row_slot(&self, ix: usize, stuck: bool) -> SidebarRowSlot {
@@ -1428,7 +1424,7 @@ impl SidebarPaneView {
         };
         let rows = presentation.rows.clone();
         let focus = this.branch_row_focus(&rows, window);
-        let ctx = SidebarRowContext::new(this, repo_id, surface, presentation, cx);
+        let ctx = SidebarRowContext::new(this, repo_id, surface, presentation, focus, cx);
         let decorated: std::rc::Rc<[usize]> = if surface == SidebarRowSurface::Tree {
             this.decorated_sidebar_rows()
         } else {
@@ -1592,8 +1588,7 @@ impl SidebarPaneView {
             }
             BranchSidebarRow::SectionSpacer => div()
                 .id(("branch_section_spacer", slot.ix))
-                .h(ctx.row_height())
-                .w_full()
+                .size_full()
                 .into_any_element(),
             BranchSidebarRow::StashHeader {
                 top_border: _,

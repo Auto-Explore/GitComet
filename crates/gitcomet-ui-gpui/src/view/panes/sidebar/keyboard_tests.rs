@@ -67,8 +67,14 @@ fn arrows_reach_the_six_sections_and_space_toggles_each_item_without_revealing_i
             continue;
         }
         items += 1;
+        let closed = bounds(cx, format!("sidebar_fold_closed_{ix}"))
+            .expect("focused item shows its chevron");
+        assert!(bounds(cx, format!("sidebar_item_glyph_{ix}")).is_none());
         press(cx, "space");
         assert!(has_details(&pane, cx, ix), "{row:?} did not open");
+        let open = bounds(cx, format!("sidebar_fold_open_{ix}"))
+            .expect("expanded item shows a down chevron");
+        assert_eq!(open.center().x, closed.center().x);
         focus_rect(cx, ix);
         press(cx, "space");
         assert!(!has_details(&pane, cx, ix), "{row:?} stayed open");

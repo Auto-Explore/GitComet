@@ -30,25 +30,31 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "git-annex", fold.count))
-            .when_some(summary, |row, summary| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(summary),
-                )
-            })
+            .child(
+                ctx.fitted_line(ctx.gap())
+                    .h_full()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(ctx.section_title(ix, "git-annex", &fold).flex_auto())
+                    .when_some(summary, |line, summary| {
+                        line.child(
+                            div()
+                                .flex_none()
+                                .debug_selector(move || format!("sidebar_annex_summary_{ix}"))
+                                .text_size(theme.ui_text(12.0))
+                                .text_color(theme.colors.foreground.secondary)
+                                .whitespace_nowrap()
+                                .child(summary),
+                        )
+                    }),
+            )
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(
                 theme,
@@ -202,8 +208,8 @@ impl SidebarPaneView {
             .w_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
             .child(ctx.tree_icon_slot(icon, icon_color, BRANCH_TREE_ICON_PX))

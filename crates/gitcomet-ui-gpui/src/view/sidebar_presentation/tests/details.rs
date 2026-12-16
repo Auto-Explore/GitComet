@@ -5,6 +5,7 @@ use crate::view::sidebar_sticky::{RowMetrics, RowTops};
 
 const METRICS: RowMetrics = RowMetrics {
     line: 24.0,
+    section_gap: 10.0,
     details_line: 20.0,
     details_gap: 6.0,
 };

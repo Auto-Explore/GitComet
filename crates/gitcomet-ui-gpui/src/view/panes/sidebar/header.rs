@@ -299,6 +299,7 @@ impl SidebarPaneView {
                     cx.notify();
                 },
             )
+            .border_b(px(0.0))
             .id("sidebar_header")
             .debug_selector(|| "sidebar_header".to_string())
     }

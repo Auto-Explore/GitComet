@@ -198,6 +198,53 @@ impl Fit<'_> {
 }
 
 #[gpui::test]
+fn an_adjusted_branch_summary_gives_way_to_the_annex_title_count_and_chevron(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let mut state = fit_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+    let mut support = gitcomet_core::large_files::LargeFileSupport::default();
+    support.annex.has_annex_dir = true;
+    support.annex.uuid = Some("here".into());
+    repo.large_file_support = Loadable::Ready(Arc::new(support));
+    repo.history_state.history_focus =
+        HistoryFocusSet::from_iter([HistoryFocus::local_branch(LONG_BRANCH)]);
+    let mut fit = Fit::open_state(cx, state);
+    fit.at(WIDE);
+    let ix = fit.row(|row| {
+        matches!(
+            row,
+            BranchSidebarRow::AnnexHeader {
+                summary: Some(_),
+                ..
+            }
+        )
+    });
+    let title_width = fit.whole(format!("sidebar_section_title_{ix}")).size.width;
+    let summary = format!("sidebar_annex_summary_{ix}");
+    assert!(fit.whole(summary.clone()).size.width > px(0.0));
+    for width in WIDTHS {
+        fit.at(width);
+        let row = fit.whole(format!("annex_section_{ix}"));
+        let title = fit.whole(format!("sidebar_section_title_{ix}"));
+        assert_eq!(title.size.width, title_width, "at {width}px");
+        let mut parts = vec![
+            title,
+            fit.whole(format!("sidebar_section_count_{ix}")),
+            fit.whole(format!("sidebar_header_toggle_{ix}")),
+        ];
+        if let Some(summary) = fit.on_line(summary.clone(), row) {
+            parts.push(summary);
+        }
+        parts.push(fit.whole(format!("sidebar_section_{ix}_actions")));
+        fit.assert_one_line(width, row, &parts);
+    }
+}
+
+#[gpui::test]
 fn a_clipped_state_note_cannot_intercept_the_next_worktrees_menu(cx: &mut gpui::TestAppContext) {
     let mut fit = Fit::open(cx);
     fit.at(220.0);

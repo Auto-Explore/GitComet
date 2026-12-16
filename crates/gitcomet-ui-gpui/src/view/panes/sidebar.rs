@@ -2307,6 +2307,9 @@ impl SidebarPaneView {
         // Snapped like the list's own layout, so every row top is a device pixel.
         let metrics = sidebar_sticky::RowMetrics {
             line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
+            section_gap: f32::from(
+                window.pixel_snap(ui_scale::design_px_from_percent(10.0, ui_scale_percent)),
+            ),
             details_line: f32::from(
                 window.pixel_snap(sidebar_details_line_height(ui_scale_percent)),
             ),

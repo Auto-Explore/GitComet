@@ -64,7 +64,7 @@ fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_b
     sync_view_for_tests(cx, &view);
 
     assert_eq!(cx.debug_bounds(actions_selector), Some(actions));
-    assert_eq!(actions.left() - badge_bounds.right(), px(4.0));
+    assert_eq!(actions.left() - badge_bounds.right(), px(8.0));
     assert!(
         (row_bounds.right()
             - actions.right()

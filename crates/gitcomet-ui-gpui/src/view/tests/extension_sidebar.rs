@@ -140,8 +140,8 @@ fn contributed_rows_draw_one_line_and_run_their_click_actions(cx: &mut gpui::Tes
         })
     });
     let local = cx
-        .debug_bounds(format!("sidebar_header_icon_{local_ix}").leak())
-        .expect("the local header's icon");
+        .debug_bounds(format!("sidebar_section_title_{local_ix}").leak())
+        .expect("the local header's title");
     assert!(header.bottom() <= detailed.top());
     assert_eq!(one_line.top(), detailed.bottom());
     assert_eq!(detailed.size.height, one_line.size.height);

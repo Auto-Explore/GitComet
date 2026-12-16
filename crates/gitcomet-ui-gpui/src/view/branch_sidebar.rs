@@ -57,12 +57,15 @@ impl EmptySection {
 pub(super) enum RowHeight {
     /// One line. Only these rows may stick: the sticky layout stacks lines.
     Line,
+    SectionGap,
     /// An empty section's card: a title, a pitch and an action.
     Card,
     /// An empty section's card without an action: a title and a pitch.
     ShortCard,
     /// An item's details: this many detail lines and the gap under them.
-    Details { lines: u8 },
+    Details {
+        lines: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,6 +476,7 @@ pub(super) enum BranchSidebarRow {
 impl BranchSidebarRow {
     pub(super) fn height(&self) -> RowHeight {
         match self {
+            Self::SectionSpacer => RowHeight::SectionGap,
             Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
             Self::EmptyCard { .. } => RowHeight::ShortCard,
             Self::ItemDetails { lines } => RowHeight::Details {

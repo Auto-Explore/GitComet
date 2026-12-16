@@ -117,33 +117,14 @@ impl SidebarPaneView {
         let gap = ctx.part_gap();
         let toggle = ctx.details_toggle(slot);
         let pin_marker = surface == SidebarRowSurface::Pins && depth == 0;
-        // The fold arrow takes the slot while the pointer is on the row; a
-        // pin's marker gives it the room.
-        let toggle_slot = ctx
-            .tree_toggle_slot(None)
-            .relative()
-            .h_full()
-            .when(pin_marker, |toggle_slot| {
-                toggle_slot
-                    .debug_selector(move || format!("sidebar_pin_marker_{ix}"))
-                    .child(
-                        div()
-                            .flex()
-                            .when(toggle.is_some(), |marker| {
-                                marker.group_hover_style(row_group.clone(), |marker| {
-                                    marker.invisible()
-                                })
-                            })
-                            .child(ctx.svg_icon("icons/pin.svg", ctx.icon_primary, 12.0)),
-                    )
-            })
-            .when_some(toggle.as_ref(), |toggle_slot, toggle| {
-                toggle_slot.child(div().absolute().inset_0().child(ctx.fold_hint(
-                    toggle.ix,
-                    ctx.details_open(toggle.ix),
-                    row_group.clone(),
-                )))
-            });
+        let lead = if pin_marker {
+            ctx.tree_icon_slot("icons/pin.svg", branch_icon_color, 13.0)
+        } else {
+            ctx.icon_slot(
+                ctx.svg_icon(branch_icon, branch_icon_color, BRANCH_TREE_ICON_PX)
+                    .debug_selector(|| format!("sidebar_branch_glyph_{branch_icon}_{ix}")),
+            )
+        };
         let (row_style, row_state) = ctx.item_row_look(slot, branch_selected, context_menu_active);
         let actions = ctx.end_or_actions(
             format!("branch_end_{ix}_actions"),
@@ -165,7 +146,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.gap())
+            .gap(ctx.part_gap())
             .pl(ctx.indent_px(if full_label { 0 } else { usize::from(depth) }))
             .pr(ctx.trailing_pad())
             .bg(row_surface)
@@ -175,13 +156,15 @@ impl SidebarPaneView {
             })
             .text_color(branch_text_color)
             .children(focus_eye)
-            .child(toggle_slot)
             .child(
-                ctx.icon_slot(
-                    ctx.svg_icon(branch_icon, branch_icon_color, BRANCH_TREE_ICON_PX)
-                        .debug_selector(|| format!("sidebar_branch_glyph_{branch_icon}_{ix}")),
-                )
-                .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
+                ctx.item_icon(lead, toggle.as_ref(), row_group.clone())
+                    .debug_selector(move || {
+                        if pin_marker {
+                            format!("sidebar_pin_marker_{ix}")
+                        } else {
+                            format!("sidebar_branch_icon_{surface:?}_{ix}")
+                        }
+                    }),
             );
 
         // The name is what the row is for. Short of room it shortens to its

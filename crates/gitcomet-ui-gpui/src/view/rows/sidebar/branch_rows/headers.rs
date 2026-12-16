@@ -44,9 +44,9 @@ impl SidebarPaneView {
         } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let (icon_path, label): (&'static str, SharedString) = match section {
-            BranchSection::Local => ("icons/computer.svg", "Local Branches".into()),
-            BranchSection::Remote => ("icons/cloud.svg", "Remote Branches".into()),
+        let label: SharedString = match section {
+            BranchSection::Local => "Local Branches".into(),
+            BranchSection::Remote => "Remote Branches".into(),
         };
         let tooltip = label.clone();
         let section_key = match section {
@@ -65,19 +65,14 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(
-                ctx.tree_icon_slot(icon_path, ctx.icon_primary, BRANCH_TREE_ICON_PX)
-                    .debug_selector(move || format!("sidebar_header_icon_{ix}")),
-            )
-            .child(ctx.section_title(ix, label, fold.count))
+            .child(ctx.section_title(ix, label, &fold))
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, tooltip.clone())
             .on_activate(
@@ -139,16 +134,14 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Stashes", fold.count))
+            .child(ctx.section_title(ix, "Stashes", &fold))
             .when(show_stash_spinner, |d| {
                 d.child(
                     div()
@@ -216,16 +209,14 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Tags", fold.count))
+            .child(ctx.section_title(ix, "Tags", &fold))
             .when(show_tags_spinner, |d| {
                 d.child(
                     div()
@@ -262,7 +253,7 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
-    /// An extension section's header: a chevron, an icon and a title. A click
+    /// An extension section's header has the same layout as built-in sections. A click
     /// folds the section, as on the built-in headers, unless the extension
     /// gave the header an action of its own; the chevron folds it either way.
     /// Stuck to an edge the header always scrolls, as a stuck folder does. The
@@ -302,7 +293,7 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
@@ -310,27 +301,24 @@ impl SidebarPaneView {
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(
-                ctx.section_toggle_slot(ix, fold.collapsed)
-                    .id(("sidebar_section_toggle", ix))
-                    .h_full()
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Nested,
-                        cx.listener(move |this, _, _, cx| {
-                            this.activate_section_header(
-                                &toggle.collapse_key,
-                                toggle.collapsed,
-                                stuck,
-                                cx,
-                            );
-                        }),
-                    ),
+                ctx.section_label(ix, title, fold.count).child(
+                    ctx.section_toggle_slot(ix, fold.collapsed)
+                        .id(("sidebar_section_toggle", ix))
+                        .h_full()
+                        .on_activate(
+                            false,
+                            controls::ControlActivation::Nested,
+                            cx.listener(move |this, _, _, cx| {
+                                this.activate_section_header(
+                                    &toggle.collapse_key,
+                                    toggle.collapsed,
+                                    stuck,
+                                    cx,
+                                );
+                            }),
+                        ),
+                ),
             )
-            .child(
-                ctx.named_icon_slot(this.contributed_section_icon(section))
-                    .debug_selector(move || format!("sidebar_contribution_header_icon_{section}")),
-            )
-            .child(ctx.section_title(ix, title, fold.count))
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .when_some(menu, |row, (invoker, kind)| {
                 row.on_pointer_click(
@@ -403,16 +391,14 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Worktrees", fold.count))
+            .child(ctx.section_title(ix, "Worktrees", &fold))
             .when(show_worktrees_spinner, |d| {
                 d.child(
                     div()
@@ -485,16 +471,14 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.header_indent_px())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, fold.collapsed))
-            .child(ctx.tree_icon_slot("icons/box.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Submodules", fold.count))
+            .child(ctx.section_title(ix, "Submodules", &fold))
             .when(show_submodules_spinner, |d| {
                 d.child(
                     div()
@@ -625,17 +609,17 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.gap())
+            .gap(ctx.part_gap())
             .interactive_row(row_style, row_state)
             .text_size(theme.ui_text(14.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(remote_color)
             .children(focus_eye)
             .child(if is_collapsed_popover {
-                ctx.tree_toggle_slot(Some(collapsed)).into_any_element()
+                ctx.header_chevron_slot(collapsed).into_any_element()
             } else {
                 let key = collapse_key.clone();
-                ctx.tree_toggle_slot(Some(collapsed))
+                ctx.header_chevron_slot(collapsed)
                     .id(("sidebar_group_toggle", ix))
                     .debug_selector(move || format!("sidebar_group_toggle_{ix}"))
                     .h_full()
@@ -652,11 +636,6 @@ impl SidebarPaneView {
                     )
                     .into_any_element()
             })
-            .child(ctx.tree_icon_slot(
-                crate::view::file_icons::folder_icon(!collapsed),
-                remote_color,
-                BRANCH_TREE_ICON_PX,
-            ))
             .child(
                 components::FadingText::new(
                     div()
@@ -852,6 +831,7 @@ impl SidebarPaneView {
                     )
             });
 
+        let lead = ctx.header_chevron_slot(collapsed);
         div()
             .id(("branch_group", ix))
             .debug_selector(move || format!("{prefix}branch_group_{ix}"))
@@ -863,7 +843,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.gap())
+            .gap(ctx.part_gap())
             .interactive_row(row_style, row_state)
             .text_size(theme.ui_text(12.0))
             .font_weight(FontWeight::NORMAL)
@@ -874,11 +854,10 @@ impl SidebarPaneView {
             })
             .children(focus_eye)
             .child(if is_collapsed_popover {
-                ctx.tree_toggle_slot(Some(collapsed)).into_any_element()
+                lead.into_any_element()
             } else {
                 let key = collapse_key.clone();
-                ctx.tree_toggle_slot(Some(collapsed))
-                    .id(("sidebar_group_toggle", ix))
+                lead.id(("sidebar_group_toggle", ix))
                     .debug_selector(move || format!("{prefix}sidebar_group_toggle_{ix}"))
                     .h_full()
                     .on_activate(
@@ -894,20 +873,6 @@ impl SidebarPaneView {
                     )
                     .into_any_element()
             })
-            .child(
-                ctx.tree_icon_slot(
-                    if pinned_root {
-                        "icons/pin.svg"
-                    } else {
-                        crate::view::file_icons::folder_icon(!collapsed)
-                    },
-                    ctx.icon_primary,
-                    14.0,
-                )
-                .when(pinned_root, |icon| {
-                    icon.debug_selector(move || format!("sidebar_group_pin_marker_{ix}"))
-                }),
-            )
             .child(
                 components::FadingText::new(
                     filtered_label_element(
@@ -936,6 +901,12 @@ impl SidebarPaneView {
                 .render(ctx.ui_scale_percent)
                 .flex_1(),
             )
+            .when(pinned_root, |row| {
+                row.child(
+                    ctx.tree_icon_slot("icons/pin.svg", ctx.icon_primary, 13.0)
+                        .debug_selector(move || format!("sidebar_group_pin_marker_{ix}")),
+                )
+            })
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,

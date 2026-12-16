@@ -2127,11 +2127,10 @@ fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppC
     assert_eq!(lower.size.height, line);
 }
 
-/// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
-/// icons start where a depth-0 branch's does: in the header's icon column,
-/// past its chevron.
 #[gpui::test]
-fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppContext) {
+fn section_titles_and_item_icons_share_one_edge_with_the_chevron_after_the_count(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2181,22 +2180,45 @@ fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppCon
         cx.debug_bounds(selector.clone().leak())
             .unwrap_or_else(|| panic!("missing {selector}"))
     };
-    let header_icon = bounds(format!("sidebar_header_icon_{header_ix}"));
-    let branch_icon = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
-    let worktree_icon = bounds(format!("worktree_icon_{worktree_ix}"));
-    let worktree_label = bounds(format!("worktree_path_label_{worktree_ix}"));
+    let panel = bounds("branch_sidebar_scroll_container".into());
+    let title = bounds(format!("sidebar_section_title_{header_ix}"));
+    let count = bounds(format!("sidebar_section_count_{header_ix}"));
+    let toggle = bounds(format!("sidebar_header_toggle_{header_ix}"));
+    let branch = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
+    let worktree = bounds(format!("worktree_icon_{worktree_ix}"));
+    let name = bounds(format!("worktree_path_label_{worktree_ix}"));
+    assert_eq!(title.left(), panel.left() + px(17.0));
+    assert_eq!(count.left(), title.right() + px(7.0));
+    assert_eq!(toggle.left(), count.right() + px(7.0));
+    assert!(count.size.width >= px(18.0));
+    assert_eq!(title.left(), branch.left());
+    assert_eq!(title.left(), worktree.left());
+    assert_eq!(worktree.size.width, px(16.0));
+    assert_eq!(name.left(), worktree.right() + px(8.0));
 
-    // A header leads with its fold chevron, one toggle slot and its gap
-    // before its icon, where a tree row keeps its own toggle.
-    let header_toggle = bounds(format!("sidebar_header_toggle_{header_ix}"));
-    assert_eq!(header_icon.left() - header_toggle.left(), px(12.0 + 4.0));
-    assert_eq!(branch_icon.left(), header_icon.left());
-    // A flat section nests nothing: its row's icon sits in the header's
-    // icon column, and the label follows one icon slot and one gap later.
-    assert_eq!(worktree_icon.left(), header_icon.left());
+    cx.simulate_mouse_move(name.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let hint = cx
+        .debug_bounds(format!("sidebar_fold_closed_{worktree_ix}").leak())
+        .expect("hover should show the fold hint");
+    assert!((hint.center().x - worktree.center().x).abs() <= px(1.0));
+    assert!(
+        cx.debug_bounds(format!("sidebar_item_glyph_{worktree_ix}").leak())
+            .is_none()
+    );
     assert_eq!(
-        worktree_label.left() - worktree_icon.left(),
-        worktree_icon.size.width + px(4.0)
+        cx.debug_bounds(format!("worktree_path_label_{worktree_ix}").leak()),
+        Some(name)
+    );
+    cx.simulate_mouse_move(title.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(format!("sidebar_item_glyph_{worktree_ix}").leak())
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds(format!("sidebar_fold_closed_{worktree_ix}").leak())
+            .is_none()
     );
 }
 
@@ -2610,7 +2632,7 @@ fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
             first_right,
             "worktree badges must share one right edge regardless of label width"
         );
-        assert_eq!(actions.left() - badge.right(), px(4.0));
+        assert_eq!(actions.left() - badge.right(), px(8.0));
         assert_eq!(actions.right(), badges[0].1.right());
         assert_eq!(
             sidebar.right() - actions.right(),

@@ -232,8 +232,8 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .group(row_group.clone())
             .interactive_row(row_style, row_state)
@@ -260,11 +260,16 @@ impl SidebarPaneView {
                     with_extension_tooltip_line(tooltip, extension.as_ref())
                 }
             })
-            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
             .child(
-                ctx.icon_slot(
-                    ctx.svg_icon(appearance.glyph, appearance.icon_color, BRANCH_TREE_ICON_PX)
-                        .debug_selector(|| format!("submodule_glyph_{}_{ix}", appearance.glyph)),
+                ctx.item_icon(
+                    ctx.icon_slot(
+                        ctx.svg_icon(appearance.glyph, appearance.icon_color, BRANCH_TREE_ICON_PX)
+                            .debug_selector(|| {
+                                format!("submodule_glyph_{}_{ix}", appearance.glyph)
+                            }),
+                    ),
+                    toggle.as_ref(),
+                    row_group.clone(),
                 ),
             )
             .child(line)

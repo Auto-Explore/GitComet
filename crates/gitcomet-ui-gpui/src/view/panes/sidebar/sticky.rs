@@ -141,7 +141,7 @@ impl StickyContext {
             .enumerate()
             .take_while(|(rank, slot)| tops.top(slot.row()) - scroll <= *rank as f32 * row_height)
             .count();
-        let start = tops.first_at(scroll) + stacked;
+        let start = tops.first_at(scroll + stacked as f32 * row_height);
         self.rows
             .iter()
             .enumerate()
@@ -1028,7 +1028,7 @@ impl StickyRows {
             .enumerate()
             .map(|(rank, slot)| {
                 let ix = slot.row();
-                let (y, stuck) = position(rank, ix);
+                let y = position(rank, ix).0;
                 if let sidebar_sticky::StickySlot::Overflow { bottom, roots, .. } = slot {
                     let bottom = *bottom;
                     let count = roots.len()
@@ -1170,20 +1170,6 @@ impl StickyRows {
                                     });
                                 }),
                             ),
-                    );
-                }
-                if is_header && stuck && !AppTheme::current(cx).is_dark {
-                    let natural_y = tops.top(ix) + f32::from(scroll_offset.y);
-                    row = row.child(
-                        div()
-                            .debug_selector(move || format!("sidebar_sticky_divider_{ix}"))
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.0))
-                            .when(y > natural_y, |line| line.bottom_0())
-                            .when(y < natural_y, |line| line.top_0())
-                            .bg(AppTheme::current(cx).colors.stroke.subtle),
                     );
                 }
                 row.into_any_element()

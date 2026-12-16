@@ -113,15 +113,18 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .h(ctx.row_height())
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
-            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
-            .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
+            .child(ctx.item_icon(
+                ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX),
+                toggle.as_ref(),
+                row_group.clone(),
+            ))
             .child(line)
             .child(ctx.time_or_actions(
                 format!("tag_age_{ix}"),
@@ -480,8 +483,8 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
             .when(selected, |row| {
@@ -526,8 +529,10 @@ impl SidebarPaneView {
                     )
                 }
             })
-            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group_for_hint))
-            .child(lead.debug_selector(move || format!("worktree_icon_{ix}")))
+            .child(
+                ctx.item_icon(lead, toggle.as_ref(), row_group_for_hint)
+                    .debug_selector(move || format!("worktree_icon_{ix}")),
+            )
             .child(line)
             .child(time)
             .on_activate(

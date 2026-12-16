@@ -685,23 +685,21 @@ fn project_rows(
             .unwrap_or_default();
     }
     let pins: Rc<[BranchSidebarRow]> = pins.into();
+    let is_section = |row: &BranchSidebarRow| {
+        super::sidebar_sticky::header_key(row)
+            .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+    };
     let mut combined = pins.to_vec();
     for row in rows {
-        // One blank slot before each section. Stuck headers stack over it.
         if scope.is_none()
-            && !combined.is_empty()
-            && super::sidebar_sticky::header_key(&row)
-                .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+            && is_section(&row)
+            && combined.last().is_some_and(|last| !is_section(last))
         {
             combined.push(BranchSidebarRow::SectionSpacer);
         }
         combined.push(row);
     }
     // With every section hidden the list says so and offers the way back.
-    let is_section = |row: &BranchSidebarRow| {
-        super::sidebar_sticky::header_key(row)
-            .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
-    };
     if scope.is_none() && !hidden_sections.is_empty() && !tree.iter().any(is_section) {
         combined.push(BranchSidebarRow::EmptyCard {
             section: branch_sidebar::EmptySection::AllHidden,

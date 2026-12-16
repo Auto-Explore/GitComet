@@ -1269,7 +1269,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     let actions_before = cx.debug_bounds(actions).expect("branch actions");
     assert_eq!(
         actions_before.left() - feature_badge_before.right(),
-        px(4.0)
+        px(8.0)
     );
     assert_eq!(
         feature_push_badge_before.left() - feature_pull_badge_before.right(),
