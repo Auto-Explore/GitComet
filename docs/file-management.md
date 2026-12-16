@@ -25,7 +25,8 @@ index.
 | Duplicate | Cmd-D | Ctrl-D |
 | Select all visible rows | Cmd-A | Ctrl-A |
 | Rename | F2 | F2 |
-| Open focused item | Enter | Enter |
+| Toggle the focused folder | Enter or Space | Enter or Space |
+| Preview the focused file | Enter | Enter |
 | Move focus and selection | Up / Down / Home / End | Up / Down / Home / End |
 | Extend selection | Shift + navigation | Shift + navigation |
 | Move focus without changing selection | Cmd + navigation | Ctrl + navigation |

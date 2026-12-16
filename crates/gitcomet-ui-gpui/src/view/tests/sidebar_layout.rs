@@ -3046,9 +3046,13 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
     }
 }
 
-#[gpui::test]
-fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_folder(
+fn explorer_with_folder(
     cx: &mut gpui::TestAppContext,
+) -> (
+    AppStore,
+    gpui::Entity<GitCometView>,
+    tempfile::TempDir,
+    &mut gpui::VisualTestContext,
 ) {
     let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
@@ -3079,6 +3083,58 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
     store.replace_snapshot_for_test(Arc::new(state));
     test_support::install_working_tree_repositories(&store);
     sync_view_snapshot(cx, &view);
+    (store, view, directory, cx)
+}
+
+#[gpui::test]
+fn explorer_space_toggles_folders_and_only_enter_opens_a_file(cx: &mut gpui::TestAppContext) {
+    let (store, view, _dir, cx) = explorer_with_folder(cx);
+    click_debug_selector(cx, "file_browser_row_0");
+    let expanded = || {
+        store.snapshot().repos[0]
+            .file_browser
+            .expanded_dirs
+            .contains(&PathBuf::from("destination"))
+    };
+    pump_until(cx, "the folder opens", |_| expanded());
+    for (key, open) in [("space", false), ("space", true), ("enter", false)] {
+        sync_view_snapshot(cx, &view);
+        cx.simulate_keystrokes(key);
+        pump_until(cx, key, |_| expanded() == open);
+    }
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("down");
+    pump_until(cx, "file focus", |_| {
+        store.snapshot().repos[0]
+            .file_browser
+            .selection
+            .focused
+            .as_deref()
+            == Some(Path::new("source.txt"))
+    });
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("space up");
+    pump_until(cx, "return to folder", |_| {
+        store.snapshot().repos[0]
+            .file_browser
+            .selection
+            .focused
+            .as_deref()
+            == Some(Path::new("destination"))
+    });
+    assert!(!store.snapshot().repos[0].diff_state.content_preview);
+    sync_view_snapshot(cx, &view);
+    cx.simulate_keystrokes("down enter");
+    pump_until(cx, "file preview", |_| {
+        store.snapshot().repos[0].diff_state.content_preview
+    });
+}
+
+#[gpui::test]
+fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_folder(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, view, directory, cx) = explorer_with_folder(cx);
     let primary = gpui::Modifiers {
         control: !cfg!(target_os = "macos"),
         platform: cfg!(target_os = "macos"),
@@ -3224,35 +3280,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
 
 #[gpui::test]
 fn explorer_folder_row_click_selects_focuses_and_toggles(cx: &mut gpui::TestAppContext) {
-    let (store, events) = store_for_seeded_file_browser();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("source.txt"), "clipboard content").unwrap();
-    std::fs::create_dir(directory.path().join("destination")).unwrap();
-    let mut state = view_state_with_active_ready_repo(RepoId(1));
-    state.repos[0].spec.workdir = directory.path().to_path_buf();
-    state.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
-    state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![
-        FileEntry {
-            name: "destination".into(),
-            path: Arc::new("destination".into()),
-            kind: FileEntryKind::Directory,
-            depth: 0,
-            ignored: false,
-        },
-        FileEntry {
-            name: "source.txt".into(),
-            path: Arc::new("source.txt".into()),
-            kind: FileEntryKind::File,
-            depth: 0,
-            ignored: false,
-        },
-    ]));
-    state.repos[0].file_browser.bump_rev();
-    store.replace_snapshot_for_test(Arc::new(state));
-    test_support::install_working_tree_repositories(&store);
-    sync_view_snapshot(cx, &view);
+    let (store, view, directory, cx) = explorer_with_folder(cx);
     let primary = gpui::Modifiers {
         control: !cfg!(target_os = "macos"),
         platform: cfg!(target_os = "macos"),

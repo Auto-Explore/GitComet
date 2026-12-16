@@ -533,13 +533,13 @@ impl SidebarPaneView {
                     cx.notify();
                     None
                 }
-                "enter" | "right" | "left" => {
+                "enter" | "space" | "right" | "left" => {
                     if let (Some(repo), Some(path)) = (self.active_repo(), path.clone()) {
                         let directory = matches!(&repo.file_browser.entries, Loadable::Ready(entries) if entries.iter().any(|e| e.path.as_path() == path && e.kind == FileEntryKind::Directory));
                         let expanded = repo.file_browser.expanded_dirs.contains(&path);
                         let key = event.keystroke.key.as_str();
                         if directory
-                            && (key == "enter"
+                            && (matches!(key, "enter" | "space")
                                 || (key == "right" && !expanded)
                                 || (key == "left" && expanded))
                         {
