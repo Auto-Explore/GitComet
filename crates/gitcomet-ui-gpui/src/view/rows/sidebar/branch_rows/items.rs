@@ -14,7 +14,7 @@ impl SidebarPaneView {
         created: Option<std::time::SystemTime>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let age = created.map(|at| {
@@ -27,7 +27,7 @@ impl SidebarPaneView {
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_group: SharedString = format!("tag_row_{}_{}", repo_id.0, name).into();
-        let row_state = components::InteractiveRowState::default().open(context_menu_active);
+        let (row_style, row_state) = ctx.item_row_look(slot, false, context_menu_active);
         let target_for_click = target.clone();
         let name_for_click = name.clone();
         let tooltip_name = name.clone();
@@ -105,7 +105,7 @@ impl SidebarPaneView {
                 row_group.clone(),
                 age.map(SharedString::from),
                 context_menu_active,
-                ctx.details_open(ix),
+                ctx.entry_open(slot),
                 tag_menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,
@@ -252,7 +252,7 @@ impl SidebarPaneView {
         })
     }
 
-    fn worktree_row_selected(
+    pub(super) fn worktree_row_selected(
         &self,
         ctx: &SidebarRowContext,
         path: &std::path::Path,
@@ -282,7 +282,7 @@ impl SidebarPaneView {
         is_active: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let path_for_open = path.clone();
@@ -323,9 +323,7 @@ impl SidebarPaneView {
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
         let toggle = ctx.details_toggle(slot, || DetailsOwner::Worktree(path.clone()));
-        let row_state = components::InteractiveRowState::default()
-            .selected(selected, selected_branch_row_bg(theme))
-            .open(context_menu_active);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         // The checked-out branch's push and pull state, as on its branch row.
         let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
         // Uncommitted changes, counted as the log's worktree changes row counts them.
@@ -466,7 +464,7 @@ impl SidebarPaneView {
             row_group.clone(),
             Some(activity.clone()),
             context_menu_active,
-            ctx.details_open(ix),
+            ctx.entry_open(slot),
             worktree_menu
                 .clone()
                 .invoked_by(context_menu_invoker.clone()),

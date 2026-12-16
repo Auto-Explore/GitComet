@@ -440,6 +440,7 @@ impl SidebarRowContext {
 impl SidebarPaneView {
     /// The details under item row `slot.ix - 1`. A click in them, off their
     /// buttons, does what a single click on the row does, and folds nothing.
+    /// They and their row are one entry, on one fill.
     pub(super) fn sidebar_item_details_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -452,6 +453,9 @@ impl SidebarPaneView {
         let owner = ctx.rows.get(owner_ix).cloned();
         let pin_key = (owner_ix < ctx.pin_count).then(|| ctx.row_keys[owner_ix].clone());
         let theme = ctx.theme;
+        let selected = owner
+            .as_ref()
+            .is_some_and(|owner| this.item_selected(ctx, owner_ix, owner));
         let changes = match &owner {
             Some(BranchSidebarRow::WorktreeItem { path, .. }) => this.worktree_change_counts(path),
             _ => None,
@@ -469,6 +473,10 @@ impl SidebarPaneView {
             .flex_col()
             .pl(ctx.details_indent(owner.as_ref(), owner_ix))
             .pr(ctx.trailing_pad())
+            .bg(ctx.entry_background(slot.row_surface, selected))
+            .when(selected, |details| {
+                details.row_accent(theme.colors.accent.foreground)
+            })
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary)
             .children(elements)

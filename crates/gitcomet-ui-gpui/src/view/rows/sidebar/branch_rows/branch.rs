@@ -23,10 +23,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let SidebarRowSlot {
-            ix,
-            row_style,
-            row_surface,
-            ..
+            ix, row_surface, ..
         } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
@@ -37,7 +34,6 @@ impl SidebarPaneView {
             ctx.surface
         };
         let pin_key = (ix < ctx.pin_count).then(|| ctx.row_keys[ix].clone());
-        let selected_branch = this.selected_branch_for_row(pin_key.as_ref()).cloned();
         let full_name_for_menu: SharedString = name.clone();
         let full_name_for_tooltip: SharedString = name.clone();
         let target_for_reveal = target.clone();
@@ -84,14 +80,7 @@ impl SidebarPaneView {
             active_worktree_path.as_deref(),
         );
         let patch = ctx.branch_patch(&target).cloned();
-        let branch_selected = branch_row_is_selected(
-            selected_branch.as_ref(),
-            repo_id,
-            &target,
-            ctx.selected_commit.as_ref(),
-            ctx.selected_branch_commit_id.as_ref(),
-        ) || (section == BranchSection::Local
-            && ctx.selected_worktree_branch.as_deref() == Some(name.as_ref()));
+        let branch_selected = this.branch_selected(ctx, ix, &name, &target, section);
         let row_group: SharedString = if surface == SidebarRowSurface::Pins {
             format!("pinned_branch_row_{}_{}", repo_id.0, ix).into()
         } else {
@@ -166,9 +155,7 @@ impl SidebarPaneView {
                     row_group.clone(),
                 )))
             });
-        let row_state = components::InteractiveRowState::default()
-            .selected(branch_selected, selected_branch_row_bg(theme))
-            .open(context_menu_active);
+        let (row_style, row_state) = ctx.item_row_look(slot, branch_selected, context_menu_active);
 
         let mut row = div()
             .id(("branch_item", ix))

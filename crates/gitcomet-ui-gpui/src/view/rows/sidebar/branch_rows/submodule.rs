@@ -93,7 +93,7 @@ impl SidebarPaneView {
         submodule: SubmoduleRowData,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let SubmoduleRowData {
             path,
             status,
@@ -136,7 +136,7 @@ impl SidebarPaneView {
             format!("submodule_menu_{}_{}", repo_id.0, path.display()).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-        let row_state = components::InteractiveRowState::default().open(context_menu_active);
+        let (row_style, row_state) = ctx.item_row_look(slot, false, context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
         let row_group: SharedString = format!("submodule_row_{}_{ix}", repo_id.0).into();
         let patch = ctx.patch_for(menu_key.clone()).cloned();
@@ -327,7 +327,7 @@ impl SidebarPaneView {
                 row_group.clone(),
                 sha,
                 context_menu_active,
-                ctx.details_open(ix),
+                ctx.entry_open(slot),
                 menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,

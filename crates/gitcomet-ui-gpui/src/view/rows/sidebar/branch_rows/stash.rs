@@ -21,7 +21,6 @@ impl SidebarPaneView {
         stash: StashRowData,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
         let StashRowData {
             id,
             index,
@@ -40,9 +39,7 @@ impl SidebarPaneView {
         // Selected while its commit is the history's selection, as a branch
         // row is for its tip.
         let selected = ctx.selected_commit.as_ref() == Some(&id);
-        let row_state = components::InteractiveRowState::default()
-            .selected(selected, selected_branch_row_bg(theme))
-            .open(context_menu_active);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let title_color = if selected {
             selected_branch_label_color(theme)
         } else {
@@ -152,7 +149,7 @@ impl SidebarPaneView {
                 row_group,
                 Some(age.clone()),
                 context_menu_active,
-                ctx.details_open(ix),
+                ctx.entry_open(slot),
                 stash_menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,

@@ -321,6 +321,55 @@ fn an_open_rows_actions_button_stays_shown_without_the_pointer(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn open_items_share_their_fill_and_selection_with_their_details(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+    use gitcomet_ui_kit::theme::composite_over;
+
+    let (store, view, pane, cx) = open_sidebar(cx);
+    for index in [1, 0] {
+        let row = stash_row(cx, index);
+        click(cx, row.center(), 1);
+    }
+    let mut state = details_fixture();
+    Arc::make_mut(&mut state).repos[0]
+        .history_state
+        .selected_commit = Some(stash_id(0));
+    store.replace_snapshot_for_test(state.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        });
+    });
+    test_support::redraw(cx);
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let surface = theme.colors.surface.chrome;
+    let selected: gpui::Background = composite_over(surface, selected_branch_row_bg(theme)).into();
+    for (index, row) in ["stash_sidebar_row_0", "stash_sidebar_row_1"]
+        .into_iter()
+        .enumerate()
+    {
+        let ix = stash_ix(&pane, cx, index);
+        let details: &'static str = format!("sidebar_item_details_{}", ix + 1).leak();
+        let top = cx.debug_bounds(row).unwrap();
+        let body = cx.debug_bounds(details).unwrap();
+        assert_eq!(top.bottom(), body.top());
+        assert_eq!(top.size.width, body.size.width);
+        let fill = paint(cx, details)
+            .last()
+            .expect("the details have a background")
+            .0;
+        assert_ne!(fill, surface.into());
+        assert_eq!(fill == selected, index == 0);
+        for at in [body.center(), top.center()] {
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+            test_support::redraw(cx);
+            assert_eq!(paint(cx, row).last().unwrap().0, fill);
+            assert_eq!(paint(cx, details).last().unwrap().0, fill);
+        }
+    }
+}
+
+#[gpui::test]
 fn a_branch_in_the_rail_selects_its_tip_without_opening_details(cx: &mut gpui::TestAppContext) {
     let (store, view, pane, cx) = open_sidebar(cx);
     let target = BranchMenuTarget::local("shared/topic-000000");

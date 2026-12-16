@@ -100,6 +100,7 @@ const ROW_NOTE_GAP_PX: f32 = 5.0;
 /// at each end and the ellipsis between them.
 const ROW_NAME_FLOOR_PX: f32 = 60.0;
 const MORE_ACTIONS_GLYPH_PX: f32 = 15.0;
+const OPEN_ENTRY_HOVER_OPACITY: f32 = 0.78;
 pub(in crate::view) const MORE_ACTIONS_TOOLTIP: &str = "More actions";
 
 /// What every row of one `render_sidebar_rows` call shares, built once per
@@ -826,6 +827,41 @@ impl SidebarRowContext {
         )
     }
 
+    fn entry_open(&self, slot: SidebarRowSlot) -> bool {
+        !slot.stuck && self.details_open(slot.ix)
+    }
+
+    fn entry_background(&self, surface: gpui::Rgba, selected: bool) -> gpui::Rgba {
+        let fill = if selected {
+            selected_branch_row_bg(self.theme)
+        } else {
+            let hover = self.theme.hover_overlay();
+            with_alpha(hover, hover.alpha * OPEN_ENTRY_HOVER_OPACITY)
+        };
+        composite_over(surface, fill)
+    }
+
+    fn item_row_look(
+        &self,
+        slot: SidebarRowSlot,
+        selected: bool,
+        menu_open: bool,
+    ) -> (
+        components::InteractiveRowStyle,
+        components::InteractiveRowState,
+    ) {
+        let state = components::InteractiveRowState::default().open(menu_open);
+        if self.entry_open(slot) {
+            let fill = self.entry_background(slot.row_surface, selected);
+            (slot.row_style.tinted(Some(fill)).without_hover(), state)
+        } else {
+            (
+                slot.row_style,
+                state.selected(selected, selected_branch_row_bg(self.theme)),
+            )
+        }
+    }
+
     /// What a click on an item row does to its details. `None` in the
     /// rail's flyout and for a copy held at the list's edge: neither opens
     /// details, since they would open out of sight.
@@ -1368,6 +1404,50 @@ impl SidebarPaneView {
                 Self::render_sidebar_row(this, &ctx, row, slot, cx)
             })
             .collect()
+    }
+
+    fn branch_selected(
+        &self,
+        ctx: &SidebarRowContext,
+        ix: usize,
+        name: &str,
+        target: &BranchMenuTarget,
+        section: BranchSection,
+    ) -> bool {
+        let pin_key = (ix < ctx.pin_count).then(|| &ctx.row_keys[ix]);
+        branch_row_is_selected(
+            self.selected_branch_for_row(pin_key),
+            ctx.repo_id,
+            target,
+            ctx.selected_commit.as_ref(),
+            ctx.selected_branch_commit_id.as_ref(),
+        ) || (section == BranchSection::Local
+            && ctx.selected_worktree_branch.as_deref() == Some(name))
+    }
+
+    fn item_selected(&self, ctx: &SidebarRowContext, ix: usize, row: &BranchSidebarRow) -> bool {
+        match row {
+            BranchSidebarRow::Branch {
+                name,
+                target,
+                section,
+                ..
+            } => self.branch_selected(ctx, ix, name, target, *section),
+            BranchSidebarRow::WorktreeItem {
+                path,
+                branch,
+                detached,
+                ..
+            } => self.worktree_row_selected(
+                ctx,
+                path,
+                self.listed_worktree(path)
+                    .and_then(|tree| tree.head.as_ref()),
+                branch.as_deref().filter(|_| !detached),
+            ),
+            BranchSidebarRow::StashItem { id, .. } => ctx.selected_commit.as_ref() == Some(id),
+            _ => false,
+        }
     }
 
     // One method per row kind keeps each kind's builder temporaries in
