@@ -3,7 +3,7 @@ use gitcomet_core::domain::{Commit, CommitId};
 use gitcomet_core::history_perf::{self, Work};
 use std::rc::Rc;
 
-mod selection;
+mod selection_tests;
 
 fn commit(id: &str, parent_ids: &[&str]) -> Commit {
     Commit {
