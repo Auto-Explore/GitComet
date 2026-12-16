@@ -36,7 +36,7 @@ fn leave_controls(cx: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
-fn toolbar_menu_highlights_end_on_escape_and_outside_click(cx: &mut gpui::TestAppContext) {
+fn toolbar_highlights_last_until_the_menu_or_dialog_is_dismissed(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -58,6 +58,13 @@ fn toolbar_menu_highlights_end_on_escape_and_outside_click(cx: &mut gpui::TestAp
                 cx.simulate_keystrokes("escape");
             } else {
                 cx.simulate_click(point(px(2.0), px(2.0)), Modifiers::default());
+                if selector == "stash" {
+                    leave_controls(cx);
+                    cx.update(|_, app| assert!(view.read(app).popover_host.read(app).is_open()));
+                    assert_eq!(paint(cx, selector), open);
+                    let close = cx.debug_bounds("stash_close").expect("stash close button");
+                    cx.simulate_click(close.center(), Modifiers::default());
+                }
             }
             leave_controls(cx);
             cx.update(|_, app| assert!(!view.read(app).popover_host.read(app).is_open()));
