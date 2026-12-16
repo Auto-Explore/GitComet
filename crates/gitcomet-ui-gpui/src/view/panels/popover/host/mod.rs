@@ -1514,6 +1514,12 @@ impl PopoverHost {
         cx.notify();
     }
 
+    pub(in crate::view) fn dismiss_context_menu(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.popover.as_ref().is_some_and(popover_is_context_menu) {
+            self.close_popover(cx);
+        }
+    }
+
     pub(in crate::view) fn dismiss_stale_terminal_menu(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(PopoverKind::TerminalMenu {
             repo_id,

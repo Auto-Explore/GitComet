@@ -91,6 +91,22 @@ fn a_detached_hunk_menu_cannot_follow_the_selection_to_another_file(cx: &mut gpu
 }
 
 #[gpui::test]
+fn deactivating_a_detached_diff_dismisses_its_context_menu(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let handle = fixture.open_external(cx, 0);
+    fixture.navigate(cx, ReviewNavigation::Diff);
+    let mut external = drawn(handle, cx);
+    let position = external.debug_bounds("diff_placement").unwrap().center();
+    external.simulate_click(position, gpui::Modifiers::default());
+    external.run_until_parked();
+    assert!(external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
+    external.deactivate_window();
+    external.run_until_parked();
+    assert!(!external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
+    assert_eq!(fixture.external_window(cx), Some(handle));
+}
+
+#[gpui::test]
 fn file_keys_only_move_the_diff_in_their_window(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_files(&fixture, cx);

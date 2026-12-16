@@ -118,6 +118,26 @@ impl ExternalDiffView {
         diff.update(cx, |pane, cx| {
             pane.use_tooltip_host(tooltip.downgrade(), cx)
         });
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                if window.focused(cx).is_none() && !view.menu_open(cx) {
+                    let focus = view.diff.read(cx).diff_panel_focus_handle.clone();
+                    window.focus(&focus, cx);
+                }
+                return;
+            }
+            crate::press_gesture::clear_pointer_press(window, cx);
+            if let Some(host) = &view.popover {
+                host.update(cx, |host, cx| host.dismiss_context_menu(cx));
+            }
+            view.diff.update(cx, |pane, cx| {
+                if pane.effective_placement() == DiffPlacement::ExternalWindow {
+                    pane.flush_file_editor_buffer(cx);
+                }
+            });
+            crate::window_focus::reset_on_deactivation(window, cx);
+        })
+        .detach();
         cx.observe_window_bounds(window, move |_, window, cx| {
             let _ = owner.update(cx, |pane, cx| pane.save_external_diff_bounds(window, cx));
         })
