@@ -54,8 +54,8 @@ impl EmptySection {
 /// How tall the sidebar list draws a row; the list turns it into pixels.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RowHeight {
-    /// One line. Only these rows may stick: the sticky layout stacks lines.
     Line,
+    Section,
     SectionGap,
     /// An empty section's card: a title, a pitch and an action.
     Card,
@@ -417,12 +417,14 @@ pub(super) enum BranchSidebarRow {
     },
     RemoteHeader {
         name: SharedString,
+        count: usize,
         collapsed: bool,
         collapse_key: SharedString,
         hidden_in_history: bool,
     },
     GroupHeader {
         label: SharedString,
+        count: usize,
         /// The group's full slash path with no trailing separator (`feat`,
         /// `feat/sub`), which `label` alone cannot give: it is only the last
         /// segment. Everything acting on the group's members needs the whole
@@ -449,6 +451,7 @@ pub(super) enum BranchSidebarRow {
         upstream: SidebarUpstream,
         is_head: bool,
         is_upstream: bool,
+        committed_at: Option<i64>,
     },
     WorktreesHeader {
         collapsed: bool,
@@ -573,6 +576,13 @@ impl BranchSidebarRow {
 
     pub(super) fn height(&self) -> RowHeight {
         match self {
+            Self::SectionHeader { .. }
+            | Self::WorktreesHeader { .. }
+            | Self::SubmodulesHeader { .. }
+            | Self::AnnexHeader { .. }
+            | Self::StashHeader { .. }
+            | Self::TagsHeader { .. }
+            | Self::ContributionHeader { .. } => RowHeight::Section,
             Self::SectionSpacer => RowHeight::SectionGap,
             Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
             Self::EmptyCard { .. } => RowHeight::ShortCard,
@@ -602,11 +612,13 @@ impl BranchSidebarRow {
 #[derive(Clone, Copy, Default)]
 struct SlashTreeLeafMeta {
     marks: SidebarSyncMarks,
+    committed_at: Option<i64>,
     is_head: bool,
 }
 
 #[derive(Default)]
 struct SlashTree<'a> {
+    count: usize,
     is_leaf: bool,
     leaf_meta_index: Option<NonZeroU32>,
     children: BTreeMap<&'a str, SlashTree<'a>>,
@@ -642,6 +654,7 @@ impl<'a> SlashTree<'a> {
                 .children
                 .entry(&name[segment_start..segment_end])
                 .or_default();
+            node.count += 1;
             segment_start = segment_end;
         }
         node.is_leaf = true;
@@ -791,19 +804,19 @@ pub(in crate::view) fn worktree_change_kinds(
     [
         (
             "icons/pencil.svg",
-            theme.colors.status.warning.foreground,
+            theme.colors.sidebar.warning,
             modified,
             "modified",
         ),
         (
             "icons/plus.svg",
-            theme.colors.status.success.foreground,
+            theme.colors.sidebar.success,
             added,
             "added",
         ),
         (
             "icons/minus.svg",
-            theme.colors.status.danger.foreground,
+            theme.colors.sidebar.danger,
             deleted,
             "deleted",
         ),
@@ -1208,6 +1221,7 @@ fn hash_branch_sidebar_local_source<H: Hasher>(repo: &RepoState, hasher: &mut H)
     if let Loadable::Ready(branches) = &repo.branches {
         for branch in branches.iter() {
             branch.name.hash(hasher);
+            branch.committed_at.hash(hasher);
             match branch.divergence {
                 Some(divergence) => {
                     true.hash(hasher);
@@ -1941,6 +1955,7 @@ fn sidebar_rows(
                     }
                     local_leaf_meta.push(SlashTreeLeafMeta {
                         marks: branch_sidebar_sync_marks(branch),
+                        committed_at: branch.committed_at,
                         is_head: head.is_some_and(|current| current == branch.name.as_str()),
                     });
                     let leaf_meta_index = NonZeroU32::new(
@@ -2602,6 +2617,7 @@ fn push_remote_branch_sidebar_rows(
     let remote_is_collapsed = is_collapsed(collapsed_items, &remote_collapse_key);
     out.push(BranchSidebarRow::RemoteHeader {
         name: SharedString::new(remote),
+        count: branches.len(),
         collapsed: remote_is_collapsed,
         collapse_key: remote_collapse_key.into(),
         hidden_in_history,
@@ -2679,6 +2695,7 @@ fn push_remote_linear_chain_rows(
         group_label.push('/');
         out.push(BranchSidebarRow::GroupHeader {
             label: group_label.into(),
+            count: leaf_labels.len(),
             path: group_path_prefix.as_str().into(),
             remote: Some(remote.into()),
             section: BranchSection::Remote,
@@ -2770,6 +2787,7 @@ fn push_slash_tree_child_rows(
     group_label.push('/');
     out.push(BranchSidebarRow::GroupHeader {
         label: group_label.into(),
+        count: node.count,
         path: group_path_prefix.as_str().into(),
         remote: remote_name.map(SharedString::from),
         section,
@@ -2974,6 +2992,7 @@ fn build_pinned_branch_rows(
             }
             local_meta.push(SlashTreeLeafMeta {
                 marks: branch_sidebar_sync_marks(branch),
+                committed_at: branch.committed_at,
                 is_head: head == Some(branch.name.as_str()),
             });
             local_tree.insert_local(
@@ -3029,6 +3048,7 @@ fn build_pinned_branch_rows(
             let Some(collapsed_items) = collapsed_items else {
                 out.push(BranchSidebarRow::GroupHeader {
                     label,
+                    count: node.count,
                     path: path.into(),
                     remote: remote.map(SharedString::from),
                     section,
@@ -3090,6 +3110,7 @@ fn build_pinned_branch_rows(
                     upstream,
                     is_head: head == Some(name),
                     is_upstream: false,
+                    committed_at: branch.committed_at,
                 });
             }
             BranchSection::Remote => {
@@ -3110,6 +3131,7 @@ fn build_pinned_branch_rows(
                     upstream: SidebarUpstream::Untracked,
                     is_head: false,
                     is_upstream: head_upstream_full.as_deref() == Some(name),
+                    committed_at: None,
                 });
             }
         }
@@ -3165,6 +3187,7 @@ fn push_branch_sidebar_branch_row(
         upstream,
         is_head: leaf_meta.is_head,
         is_upstream,
+        committed_at: leaf_meta.committed_at,
     });
 }
 

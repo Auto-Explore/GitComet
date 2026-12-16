@@ -1,13 +1,13 @@
 use super::{
     AMBER_DARK_THEME_KEY, AppTheme, DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY,
     EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor, Rgba,
-    THEME_SCHEMA_VERSION, ThemeColor, UNFILLED_COLOR_TOKENS, available_themes, bundled_theme_keys,
-    composite_over, content_header_bg, contrast_ratio, derived_syntax_color,
-    fill_missing_color_tokens, has_theme_key, hsla_from_hue_fraction, layer_over,
-    load_theme_specs_from_json, merged_theme_options, relative_luminance,
-    resolved_runtime_themes_dir, runtime_theme_issues_with_dir, runtime_theme_lookups_for_test,
-    runtime_themes_with_dir, test_theme_bundle_value, test_theme_json_with_syntax, theme_label,
-    theme_preview_colors, with_alpha,
+    THEME_SCHEMA_VERSION, ThemeColor, available_themes, bundled_theme_keys, composite_over,
+    content_header_bg, contrast_ratio, derived_syntax_color, fill_missing_color_tokens,
+    has_theme_key, hsla_from_hue_fraction, layer_over, load_theme_specs_from_json,
+    merged_theme_options, relative_luminance, resolved_runtime_themes_dir,
+    runtime_theme_issues_with_dir, runtime_theme_lookups_for_test, runtime_themes_with_dir,
+    test_theme_bundle_value, test_theme_json_with_syntax, theme_label, theme_preview_colors,
+    with_alpha,
 };
 use palette::IntoColor;
 use std::{fs, path::PathBuf};
@@ -400,7 +400,7 @@ fn omitting_both_lane_tokens_generates_a_palette_instead_of_inheriting_one() {
     let colors = fixture["themes"][0]["colors"]
         .as_object_mut()
         .expect("colors should be an object");
-    for token in UNFILLED_COLOR_TOKENS {
+    for token in &["graph_lane_palette", "graph_lane_hues"] {
         assert!(
             colors.contains_key(*token),
             "fixture should start with {token} so removing it means something"
@@ -1916,6 +1916,33 @@ fn collect_filled_token_paths(
             }
         }
         path.truncate(len);
+    }
+}
+
+#[test]
+fn sidebar_defaults_follow_the_custom_theme_even_with_a_partial_sidebar_palette() {
+    for key in [DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY] {
+        let mut fixture = test_theme_bundle_value(key);
+        let colors = &mut fixture["themes"][0]["colors"];
+        colors["surface"]["chrome"] = serde_json::json!("#323538ff");
+        colors["foreground"]["secondary"] = serde_json::json!("#989a9cff");
+        colors.as_object_mut().unwrap().remove("sidebar");
+        let base = AppTheme::from_json_str(&fixture.to_string()).unwrap();
+        assert_eq!(base.colors.sidebar.background, gpui::rgb(0x323538));
+        assert_eq!(base.colors.sidebar.muted, gpui::rgb(0x989a9c));
+        assert_ne!(
+            base.colors.sidebar.tab_track,
+            base.colors.sidebar.background
+        );
+        fixture["themes"][0]["colors"]["sidebar"] = serde_json::json!({ "heading": "#f0d7baff" });
+        let custom = AppTheme::from_json_str(&fixture.to_string()).unwrap();
+        assert_eq!(
+            *custom.colors.sidebar,
+            super::SidebarColors {
+                heading: gpui::rgb(0xf0d7ba),
+                ..*base.colors.sidebar
+            }
+        );
     }
 }
 

@@ -6,6 +6,40 @@ use super::*;
 use crate::view::panels::ContextMenuAction;
 use crate::view::sidebar_details::DetailsOwner;
 
+pub(super) enum ItemSelection {
+    Tag {
+        name: SharedString,
+        target: CommitId,
+    },
+    Submodule(PathBuf),
+}
+
+impl ItemSelection {
+    pub(super) fn retains_selection(&self, before: &RepoState, after: &RepoState) -> bool {
+        let graph_changed = before.history_state.selected_commit
+            != after.history_state.selected_commit
+            || before.history_state.worktree_selection_rev
+                != after.history_state.worktree_selection_rev;
+        match self {
+            Self::Tag { name, target } => {
+                (!graph_changed || after.history_state.selected_commit.as_ref() == Some(target))
+                    && (before.tags_rev == after.tags_rev
+                        || after.tags.ready().is_none_or(|tags| {
+                            tags.iter()
+                                .any(|tag| tag.name == name.as_ref() && tag.target == *target)
+                        }))
+            }
+            Self::Submodule(path) => {
+                !graph_changed
+                    && (before.submodules_rev == after.submodules_rev
+                        || after.submodules.ready().is_none_or(|modules| {
+                            modules.iter().any(|module| module.path == *path)
+                        }))
+            }
+        }
+    }
+}
+
 /// What a click on one item row does to its details.
 #[derive(Clone)]
 pub(in crate::view) struct DetailsToggle {
@@ -37,6 +71,33 @@ impl DetailsToggle {
 }
 
 impl SidebarPaneView {
+    pub(in crate::view) fn explicit_item_selection(&self, row: &BranchSidebarRow) -> Option<bool> {
+        Some(match (self.item_selection.as_ref()?, row) {
+            (
+                ItemSelection::Tag { name, target },
+                BranchSidebarRow::TagItem {
+                    name: tag,
+                    target: tip,
+                    ..
+                },
+            ) => name == tag && target == tip,
+            (
+                ItemSelection::Submodule(path),
+                BranchSidebarRow::SubmoduleItem { path: other, .. },
+            ) => path == other,
+            _ => false,
+        })
+    }
+
+    pub(in crate::view) fn select_submodule(
+        &mut self,
+        path: &std::path::Path,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.item_selection = Some(ItemSelection::Submodule(path.to_path_buf()));
+        cx.notify();
+    }
+
     /// A single click on an item row: folds its open details and returns
     /// true, so the click does nothing else; or opens them and returns false.
     /// Either way the row stays where it is drawn.
@@ -88,6 +149,10 @@ impl SidebarPaneView {
             BranchSidebarRow::TagItem { name, target, .. } => {
                 self.reveal_tag_commit(repo_id, name.clone(), target.clone(), cx);
                 false
+            }
+            BranchSidebarRow::SubmoduleItem { path, .. } => {
+                self.select_submodule(path, cx);
+                true
             }
             _ => true,
         };

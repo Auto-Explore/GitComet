@@ -41,7 +41,7 @@ use file_browser_status::FileBrowserStatusCache;
 // File rows borrow the branch tree's row height: one rhythm for both lists.
 use crate::view::rows::sidebar::{
     sidebar_details_gap, sidebar_details_line_height, sidebar_list_row_height,
-    sidebar_list_row_height_px,
+    sidebar_list_row_height_px, sidebar_section_height,
 };
 
 type FileBrowserRowsCache = std::cell::RefCell<
@@ -509,6 +509,7 @@ pub(in super::super) struct SidebarPaneView {
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
     clicked_worktree: Option<ClickedWorktree>,
+    item_selection: Option<details::ItemSelection>,
     /// The day a tag's age falls on is read in this timezone.
     pub(in super::super) timezone: date_time::Timezone,
     /// How an item's details write a full date.
@@ -567,6 +568,8 @@ struct SidebarNotifyFingerprint {
     worktree_selection_rev: u64,
     /// Worktree rows show their uncommitted change counts.
     worktree_dirty_rev: u64,
+    worktrees_in_flight: u32,
+    worktree_removals: Vec<PathBuf>,
 }
 
 impl SidebarNotifyFingerprint {
@@ -619,6 +622,12 @@ impl SidebarNotifyFingerprint {
             worktree_selection_rev: repo
                 .map_or(0, |repo| repo.history_state.worktree_selection_rev),
             worktree_dirty_rev: repo.map_or(0, |repo| repo.worktree_dirty_rev),
+            worktrees_in_flight: repo.map_or(0, |repo| repo.worktrees_in_flight),
+            worktree_removals: state
+                .repos
+                .iter()
+                .flat_map(|repo| repo.worktree_removals_in_flight.iter().cloned())
+                .collect(),
         }
     }
 }
@@ -666,6 +675,15 @@ impl SidebarPaneView {
             let repo_changed =
                 this.notify_fingerprint.active_repo_id != next_fingerprint.active_repo_id;
 
+            if repo_changed
+                || this.item_selection.as_ref().is_some_and(|item| {
+                    this.active_repo()
+                        .zip(this.active_repo_index.get(&next))
+                        .is_none_or(|(before, after)| !item.retains_selection(before, after))
+                })
+            {
+                this.item_selection = None;
+            }
             this.notify_fingerprint = next_fingerprint;
             if this.state.sidebar_mode != next.sidebar_mode {
                 this.sidebar_scroll_animation = None;
@@ -728,6 +746,8 @@ impl SidebarPaneView {
             }
         });
 
+        let search_colors =
+            |theme: AppTheme| (theme.colors.sidebar.foreground, theme.colors.sidebar.muted);
         let file_search_scroll = ScrollHandle::new();
         let file_browser_search_input = cx.new(|cx| {
             let mut input = TextInput::new_inert(
@@ -738,7 +758,8 @@ impl SidebarPaneView {
                     ..Default::default()
                 },
                 cx,
-            );
+            )
+            .with_text_colors(search_colors);
             input.set_vertical_scroll_handle(Some(file_search_scroll.clone()));
             input.set_line_height(
                 Some(ui_scale::design_px_from_percent(
@@ -780,6 +801,7 @@ impl SidebarPaneView {
                 },
                 cx,
             )
+            .with_text_colors(search_colors)
         });
         let branch_filter_subscription = cx.subscribe(
             &branch_filter_input,
@@ -872,6 +894,7 @@ impl SidebarPaneView {
             active_context_menu_invoker: None,
             selected_branch: None,
             clicked_worktree: None,
+            item_selection: None,
             timezone,
             date_time_format,
             show_timezone,
@@ -972,9 +995,11 @@ impl SidebarPaneView {
     ) {
         let next = Some(SelectedBranch { repo_id, target });
         let released_click = self.clear_sidebar_click_target();
+        let released_item = self.item_selection.take().is_some();
         if self.selected_branch.as_ref() == next.as_ref()
             && self.selected_branch_pin_key == pin_key
             && !released_click
+            && !released_item
         {
             return;
         }
@@ -1114,6 +1139,13 @@ impl SidebarPaneView {
         }
         let summary = sidebar_details::linked_worktree_summary(repo, path)?;
         Some((summary.added, summary.modified, summary.deleted))
+    }
+
+    pub(in crate::view) fn removing_worktree(&self, path: &std::path::Path) -> bool {
+        self.notify_fingerprint
+            .worktree_removals
+            .iter()
+            .any(|pending| pending == path)
     }
 
     pub(in super::super) fn open_repo_for_workdir(
@@ -1853,7 +1885,11 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.primary)
                     .child(self.collapsed_section_title(&section)),
             )
-            .child(self.render_search_toggle("collapsed_popover_search_toggle", cx))
+            .child(self.render_search_toggle(
+                "collapsed_popover_search_toggle",
+                components::control_height(ui_scale::UiScale::current(cx)),
+                cx,
+            ))
             .child(self.render_section_locator(section.clone(), cx))
             .when_some(section_menu.clone(), |header, (invoker, kind)| {
                 header.child(
@@ -2292,9 +2328,7 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        const SIDEBAR_TOP_INSET_PX: f32 = 2.0;
         let ui_scale_percent = ui_scale::current(cx).percent;
-        let scaled_px = ui_scale::scaler(ui_scale_percent);
 
         let filter_bar = self
             .branch_search_open
@@ -2318,6 +2352,7 @@ impl SidebarPaneView {
         // Snapped like the list's own layout, so every row top is a device pixel.
         let metrics = sidebar_sticky::RowMetrics {
             line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
+            section: f32::from(window.pixel_snap(sidebar_section_height(theme, ui_scale_percent))),
             section_gap: f32::from(
                 window.pixel_snap(ui_scale::design_px_from_percent(10.0, ui_scale_percent)),
             ),
@@ -2360,11 +2395,7 @@ impl SidebarPaneView {
             .child(list);
         // Rows use the full pane width; the scrollbar overlays them (its track
         // is transparent, only the thumb paints while scrolling/hovering).
-        let list = div()
-            .flex_1()
-            .min_h(px(0.0))
-            .pt(scaled_px(SIDEBAR_TOP_INSET_PX))
-            .child(list);
+        let list = div().flex_1().min_h(px(0.0)).child(list);
         let panel_body: AnyElement = div()
             .id("branch_sidebar_scroll_container")
             .debug_selector(|| "branch_sidebar_scroll_container".to_string())
@@ -2495,6 +2526,7 @@ impl SidebarPaneView {
         let head = self.worktree_head(&path);
         self.selected_branch = None;
         self.selected_branch_pin_key = None;
+        self.item_selection = None;
         self.clicked_worktree = Some(ClickedWorktree {
             repo_id,
             path: path.clone(),
@@ -2523,6 +2555,14 @@ impl SidebarPaneView {
         target: CommitId,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.item_selection = Some(details::ItemSelection::Tag {
+            name: name.clone(),
+            target: target.clone(),
+        });
+        self.selected_branch = None;
+        self.selected_branch_pin_key = None;
+        self.clicked_worktree = None;
+        cx.notify();
         let root_view = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root_view.update(cx, |root, cx| {
@@ -2540,6 +2580,9 @@ impl SidebarPaneView {
         target: CommitId,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.item_selection.take().is_some() {
+            cx.notify();
+        }
         let root_view = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root_view.update(cx, |root, cx| {

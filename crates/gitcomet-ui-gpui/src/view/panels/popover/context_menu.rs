@@ -784,15 +784,7 @@ impl PopoverHost {
             PopoverKind::Repo {
                 repo_id,
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::Menu { path, branch }),
-            } => Some(worktree::model(
-                *repo_id,
-                path,
-                branch.as_deref(),
-                self.external_editor_available(),
-                self.worktree_menu_location
-                    .as_ref()
-                    .is_some_and(|(cached_path, available)| cached_path == path && *available),
-            )),
+            } => Some(worktree::row_model(self, *repo_id, path, branch.as_deref())),
             PopoverKind::Repo {
                 repo_id,
                 kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::SectionMenu),

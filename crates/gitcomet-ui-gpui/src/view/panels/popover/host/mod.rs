@@ -1254,6 +1254,14 @@ impl PopoverHost {
         self.popover.clone()
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn popover_point_for_tests(&self) -> Option<Point<Pixels>> {
+        match self.popover_anchor {
+            Some(PopoverAnchor::Point(at)) => Some(at),
+            _ => None,
+        }
+    }
+
     /// The open menu's entry labels, extension entries included.
     #[cfg(test)]
     pub(in crate::view) fn open_menu_labels_for_test(

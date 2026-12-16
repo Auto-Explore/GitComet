@@ -1,5 +1,3 @@
-//! Geometry and identity for the expanded sidebar. Rows sit at the tops a
-//! [`RowTops`] gives them; stuck rows are one line each and stack in lines.
 use super::branch_sidebar::{self, BranchMenuTarget, BranchSection, BranchSidebarRow, RowHeight};
 use gpui::{Pixels, SharedString, px};
 use rustc_hash::FxHashMap;
@@ -27,6 +25,7 @@ impl StickySlot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowMetrics {
     pub(super) line: f32,
+    pub(super) section: f32,
     pub(super) section_gap: f32,
     /// One line of an item's details, and the gap under the last one.
     pub(super) details_line: f32,
@@ -39,6 +38,7 @@ impl RowMetrics {
     fn height(&self, height: RowHeight) -> f32 {
         match height {
             RowHeight::Line => self.line,
+            RowHeight::Section => self.section,
             RowHeight::SectionGap => self.section_gap,
             RowHeight::Card => self.line * Self::CARD_LINES,
             RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
@@ -79,9 +79,42 @@ impl RowTops {
         }
     }
 
-    /// The height of one line, which every stuck row has.
     pub(super) fn line(&self) -> f32 {
         self.line
+    }
+
+    pub(super) fn height(&self, row: usize) -> f32 {
+        self.bottom(row) - self.top(row)
+    }
+
+    pub(super) fn stack_height(&self, rows: impl Iterator<Item = usize>) -> f32 {
+        rows.map(|row| self.height(row)).sum()
+    }
+
+    pub(super) fn stacked_above(&self, rows: impl Iterator<Item = usize>, scroll: f32) -> f32 {
+        let mut height = 0.0;
+        for row in rows {
+            if self.top(row) - scroll > height {
+                break;
+            }
+            height += self.height(row);
+        }
+        height
+    }
+
+    pub(super) fn sticky_positions<'a>(
+        &'a self,
+        rows: impl Iterator<Item = usize> + Clone + 'a,
+        scroll: f32,
+        height: f32,
+    ) -> impl Iterator<Item = f32> + 'a {
+        let slack = (height - self.stack_height(rows.clone())).max(0.0);
+        let mut before = 0.0;
+        rows.map(move |row| {
+            let y = (self.top(row) - scroll).clamp(before, before + slack);
+            before += self.height(row);
+            y
+        })
     }
 
     pub(super) fn top(&self, row: usize) -> f32 {
@@ -110,6 +143,7 @@ impl RowTops {
 pub(super) struct StickyLayout {
     pub(super) rows: Rc<[usize]>,
     pub(super) slots: Vec<StickySlot>,
+    pub(super) positions: Rc<[f32]>,
 }
 
 /// Only inspect the viewport's neighboring pin roots and the small sticky
@@ -126,28 +160,22 @@ pub(super) fn fit_pins(
     if row_height <= 0.0 {
         return StickyLayout::default();
     }
-    let base_top = base
-        .iter()
-        .enumerate()
-        .take_while(|(rank, row)| tops.top(**row) - scroll <= *rank as f32 * row_height)
-        .count();
-    let base_bottom = base
-        .iter()
-        .enumerate()
-        .rev()
-        .take_while(|(rank, row)| {
-            tops.top(**row) - scroll >= height - (base.len() - *rank) as f32 * row_height
-        })
-        .count();
-    let top = pins.partition_point(|row| tops.top(*row) < scroll + base_top as f32 * row_height);
+    let base_top = tops.stacked_above(base.iter().copied(), scroll);
+    let mut base_bottom = 0.0;
+    for &row in base.iter().rev() {
+        if tops.bottom(row) - scroll < height - base_bottom {
+            break;
+        }
+        base_bottom += tops.height(row);
+    }
+    let top = pins.partition_point(|row| tops.top(*row) < scroll + base_top);
     let bottom = pins
-        .partition_point(|row| {
-            tops.bottom(*row) <= scroll + height - base_bottom as f32 * row_height
-        })
+        .partition_point(|row| tops.bottom(*row) <= scroll + height - base_bottom)
         .max(top);
+    let remaining = (height - tops.stack_height(base.iter().copied())).max(0.0);
     let budget = ((height / row_height / 3.0).floor() as usize)
         .saturating_sub(usize::from(selected.is_some_and(|row| base.contains(&row))))
-        .min(((height / row_height).floor() as usize).saturating_sub(base.len() + 1));
+        .min(((remaining / row_height).floor() as usize).saturating_sub(1));
     let count = top + pins.len() - bottom;
     let controls = usize::from(top > 0) + usize::from(bottom < pins.len());
     let overflowing = count > budget;
@@ -233,7 +261,14 @@ pub(super) fn fit_pins(
         })
         .collect::<Vec<_>>()
         .into();
-    StickyLayout { rows, slots }
+    let positions = tops
+        .sticky_positions(slots.iter().map(StickySlot::row), scroll, height)
+        .collect();
+    StickyLayout {
+        rows,
+        slots,
+        positions,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -435,30 +470,18 @@ pub(super) fn fitted_rows<'a>(
     priority: &'a [usize],
     sections: &'a [usize],
     height: f32,
-    row_height: f32,
+    tops: &RowTops,
 ) -> &'a [usize] {
-    if row_height <= 0.0 || height < (sections.len() + 1) as f32 * row_height {
+    let fits = |rows: &[usize]| tops.stack_height(rows.iter().copied()) + tops.line() <= height;
+    if tops.line() <= 0.0 || !fits(sections) {
         &[]
-    } else if height >= (all.len() + 1) as f32 * row_height {
+    } else if fits(all) {
         all
-    } else if height >= (priority.len() + 1) as f32 * row_height {
+    } else if fits(priority) {
         priority
     } else {
         sections
     }
-}
-
-/// Where stuck row `row`, `rank` of `count` stacked lines, is drawn.
-pub(super) fn row_y(
-    tops: &RowTops,
-    row: usize,
-    rank: usize,
-    count: usize,
-    scroll: f32,
-    height: f32,
-) -> f32 {
-    let line = tops.line();
-    (tops.top(row) - scroll).clamp(rank as f32 * line, height - (count - rank) as f32 * line)
 }
 
 pub(super) fn navigation_offset(
@@ -468,12 +491,11 @@ pub(super) fn navigation_offset(
     tops: &RowTops,
     center: bool,
 ) -> f32 {
-    let line = tops.line();
     let before = headers.partition_point(|ix| *ix < row);
-    let top = before as f32 * line;
+    let top = tops.stack_height(headers[..before].iter().copied());
     let target_y = if center {
-        let after = headers.iter().filter(|ix| **ix > row).count() as f32 * line;
-        let own = tops.bottom(row) - tops.top(row);
+        let after = tops.stack_height(headers.iter().copied().filter(|ix| *ix > row));
+        let own = tops.height(row);
         top + (height - top - after - own).max(0.0) / 2.0
     } else {
         top
@@ -527,6 +549,7 @@ mod tests {
         let rows: Vec<_> = (0..20)
             .map(|ix| BranchSidebarRow::GroupHeader {
                 label: format!("feat-{ix}").into(),
+                count: 1,
                 path: format!("feat-{ix}").into(),
                 remote: None,
                 section: BranchSection::Local,
@@ -553,13 +576,12 @@ mod tests {
         for height in [24.0, 72.0, 180.0, 480.0, 1200.0] {
             for scroll in [0.0, 240.0, 5000.0, 2_400_000.0] {
                 let sections = [100_000, 100_100];
-                let base = fitted_rows(&sections, &sections, &sections, height, 24.0);
+                let base = fitted_rows(&sections, &sections, &sections, height, &tops);
                 let layout = fit_pins(base, &pins, Some(0), scroll, height, &tops);
                 assert!(layout.slots.len() < (height / 24.0) as usize);
                 assert!(layout.slots.len() - base.len() <= (height / 72.0) as usize);
                 let mut previous = -24.0;
-                for (rank, slot) in layout.slots.iter().enumerate() {
-                    let y = row_y(&tops, slot.row(), rank, layout.slots.len(), scroll, height);
+                for &y in layout.positions.iter() {
                     assert!(y >= previous + 24.0);
                     previous = y;
                 }
@@ -582,8 +604,7 @@ mod tests {
                 for step in 0..1200 {
                     let scroll = step as f32 * 0.25 * row_height;
                     let mut previous = -row_height;
-                    for (rank, row) in headers.into_iter().enumerate() {
-                        let y = row_y(&tops, row, rank, headers.len(), scroll, height);
+                    for y in tops.sticky_positions(headers.into_iter(), scroll, height) {
                         assert!(y >= previous + row_height - 0.001);
                         assert!(y >= 0.0 && y + row_height <= height + 0.001);
                         previous = y;
@@ -599,8 +620,6 @@ mod tests {
 
     #[test]
     fn rows_taller_than_a_line_move_everything_below_them() {
-        // An item's details and an empty section's card are the rows taller
-        // than a line.
         use branch_sidebar::RowHeight;
         let rows = [
             RowHeight::Line,
@@ -614,6 +633,7 @@ mod tests {
             &heights,
             RowMetrics {
                 line: 24.0,
+                section: 36.0,
                 section_gap: 10.0,
                 details_line: 20.0,
                 details_gap: 6.0,
@@ -629,26 +649,65 @@ mod tests {
         assert_eq!(tops.first_at(500.0), rows.len());
         // Below the viewport the row sticks to its bottom line; in view it
         // sits at its own top.
-        assert_eq!(row_y(&tops, 4, 0, 1, 50.0, 100.0), 76.0);
-        assert_eq!(row_y(&tops, 4, 0, 1, 120.0, 100.0), 48.0);
+        assert_eq!(
+            tops.sticky_positions([4].into_iter(), 50.0, 100.0).next(),
+            Some(76.0)
+        );
+        assert_eq!(
+            tops.sticky_positions([4].into_iter(), 120.0, 100.0).next(),
+            Some(48.0)
+        );
         // Navigating to the card puts its top under one stuck header.
         assert_eq!(navigation_offset(3, &[0], 100.0, &tops, false), 72.0);
     }
 
     #[test]
+    fn section_and_branch_stacks_reserve_their_actual_heights() {
+        use RowHeight::{Line, Section};
+        let tops = RowTops::new(
+            &[Section, Line, Line, Line, Line, Line, Section, Line],
+            RowMetrics {
+                line: 30.0,
+                section: 36.0,
+                section_gap: 10.0,
+                details_line: 22.0,
+                details_gap: 6.0,
+            },
+        );
+        let stack = [0, 1, 6];
+        let sections = [0, 6];
+        assert_eq!(
+            fitted_rows(&stack, &sections, &sections, 132.0, &tops),
+            stack
+        );
+        assert_eq!(
+            fitted_rows(&stack, &sections, &sections, 131.0, &tops),
+            sections
+        );
+        assert!(fitted_rows(&stack, &sections, &sections, 101.0, &tops).is_empty());
+        assert_eq!(
+            tops.sticky_positions(stack.into_iter(), 25.0, 132.0)
+                .collect::<Vec<_>>(),
+            [0.0, 36.0, 96.0]
+        );
+        assert_eq!(navigation_offset(4, &stack, 132.0, &tops, true), 60.0);
+    }
+
+    #[test]
     fn short_viewports_compact_paths_then_use_ordinary_scrolling() {
+        let tops = RowTops::uniform(31, 24.0);
         let all = [0, 2, 3, 8, 10, 20, 30];
         let priority = [0, 3, 8, 10, 20, 30];
         let sections = [0, 8, 10, 20, 30];
-        assert_eq!(fitted_rows(&all, &priority, &sections, 192.0, 24.0), all);
+        assert_eq!(fitted_rows(&all, &priority, &sections, 192.0, &tops), all);
         assert_eq!(
-            fitted_rows(&all, &priority, &sections, 168.0, 24.0),
+            fitted_rows(&all, &priority, &sections, 168.0, &tops),
             priority
         );
         assert_eq!(
-            fitted_rows(&all, &priority, &sections, 144.0, 24.0),
+            fitted_rows(&all, &priority, &sections, 144.0, &tops),
             sections
         );
-        assert!(fitted_rows(&all, &priority, &sections, 143.0, 24.0).is_empty());
+        assert!(fitted_rows(&all, &priority, &sections, 143.0, &tops).is_empty());
     }
 }

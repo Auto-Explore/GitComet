@@ -824,6 +824,11 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         &unchanged.worktree_badges.listed_paths_by_branch,
     ));
 
+    assert!(Arc::ptr_eq(
+        &initial.worktree_badges.sync_by_branch,
+        &unchanged.worktree_badges.sync_by_branch,
+    ));
+
     state.repos[1].head_branch = Loadable::Ready("feature/new".into());
     let changed_head =
         build_sidebar_presentation(&mut cache, &state, &empty, &empty, "feature").unwrap();
@@ -839,11 +844,38 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         Some(&PathBuf::from("/tmp/feature"))
     );
 
+    state.repos[0].branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+        name: "feature/new".into(),
+        target: CommitId("b".into()),
+        upstream: Some(gitcomet_core::domain::Upstream {
+            remote: "origin".into(),
+            branch: "feature/new".into(),
+        }),
+        divergence: Some(gitcomet_core::domain::UpstreamDivergence {
+            ahead: 4,
+            behind: 13,
+        }),
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    state.repos[0].branches_rev += 1;
+    let with_sync =
+        build_sidebar_presentation(&mut cache, &state, &empty, &empty, "feature").unwrap();
+    let marks = with_sync.worktree_badges.sync_marks("feature/new").unwrap();
+    assert_eq!(marks.0, std::num::NonZeroU32::new(4));
+    assert_eq!(marks.1, std::num::NonZeroU32::new(13));
+
     state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
     state.repos[0].worktrees_rev += 1;
     let refreshed =
         build_sidebar_presentation(&mut cache, &state, &empty, &empty, "feature").unwrap();
-    assert!(!Rc::ptr_eq(&initial.rows, &refreshed.rows));
+    assert!(!Rc::ptr_eq(&with_sync.rows, &refreshed.rows));
+    assert!(
+        refreshed
+            .worktree_badges
+            .sync_marks("feature/new")
+            .is_none()
+    );
     assert!(
         refreshed
             .worktree_badges

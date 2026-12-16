@@ -250,7 +250,8 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     let actions = cx
         .debug_bounds("sidebar_contribution_0_0_time_actions")
         .expect("the menu's slot ends the row");
-    assert_eq!(row.size.height, header.size.height);
+    assert_eq!(row.size.height, px(30.0));
+    assert_eq!(header.size.height, px(36.0));
     assert!(label.right() <= note.left() && note.right() <= copy.left());
     // The "⋮" fits its slot, so it never reaches over the copy button.
     assert!(copy.right() <= actions.left(), "{copy:?} under {actions:?}");

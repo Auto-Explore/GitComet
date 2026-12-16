@@ -182,6 +182,10 @@ impl Fit<'_> {
     /// Fails unless `parts` sit left to right inside the one-line `row`.
     fn assert_one_line(&self, width: f32, row: Bounds<Pixels>, parts: &[Bounds<Pixels>]) {
         assert_eq!(row.size.height, self.line, "one line at {width}px");
+        Self::assert_parts_fit(width, row, parts);
+    }
+
+    fn assert_parts_fit(width: f32, row: Bounds<Pixels>, parts: &[Bounds<Pixels>]) {
         let mut left = row.left();
         for part in parts {
             assert!(
@@ -193,6 +197,66 @@ impl Fit<'_> {
                 "at {width}px {part:?} is off the line of {row:?}"
             );
             left = part.right();
+        }
+    }
+}
+
+#[gpui::test]
+fn sidebar_titles_counts_and_nested_labels_follow_the_same_columns(cx: &mut gpui::TestAppContext) {
+    let mut fit = Fit::open(cx);
+    let header = fit.row(|row| matches!(row, BranchSidebarRow::WorktreesHeader { .. }));
+    let worktree = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
+    let local = fit.row(|row| {
+        matches!(
+            row,
+            BranchSidebarRow::GroupHeader {
+                section: BranchSection::Local,
+                ..
+            }
+        )
+    });
+    let origin = fit.row(|row| matches!(row, BranchSidebarRow::RemoteHeader { .. }));
+    let remote = fit.row(|row| {
+        matches!(
+            row,
+            BranchSidebarRow::GroupHeader {
+                section: BranchSection::Remote,
+                ..
+            }
+        )
+    });
+    for width in [501.0, 280.0] {
+        fit.at(width);
+        let panel = fit.whole("sidebar_pane".into());
+        let title = fit.whole(format!("sidebar_section_title_{header}"));
+        let badge = fit.whole(format!("sidebar_section_count_{header}"));
+        let section = fit.whole(format!("worktrees_section_{header}"));
+        let item = fit.whole(format!("worktree_row_81_{worktree}"));
+        let add = fit.whole("sidebar_add_worktree".into());
+        let actions = fit.whole(format!("sidebar_section_{header}_actions"));
+        assert_eq!(section.right() - add.right(), px(6.0));
+        assert_eq!(add.left() - actions.right(), px(4.0));
+        assert_eq!(add.size, gpui::size(px(26.0), px(26.0)));
+        assert_eq!(actions.size, add.size);
+        assert_eq!(section.size.height, px(36.0));
+        assert_eq!(item.size.height, px(30.0));
+        assert_eq!(item.top(), section.bottom());
+        assert_eq!(title.left() - panel.left(), px(17.0));
+        assert_eq!(badge.left() - title.right(), px(7.0));
+        assert_eq!(badge.size.height, px(18.0));
+        assert_eq!(
+            fit.whole(format!("worktree_path_label_{worktree}")).left() - panel.left(),
+            px(41.0)
+        );
+        for (ix, indent) in [(local, 41.), (origin, 41.), (remote, 53.)] {
+            let folder = fit.whole(format!("sidebar_folder_label_{ix}"));
+            let count = fit.whole(format!("sidebar_folder_count_{ix}"));
+            assert_eq!(folder.left() - panel.left(), px(indent));
+            assert_eq!(count.left() - folder.right(), px(7.0));
+        }
+        for (ix, indent) in [(local + 1, 53.), (remote + 1, 65.)] {
+            let label = fit.whole(format!("sidebar_branch_label_{ix}"));
+            assert_eq!(label.left() - panel.left(), px(indent));
         }
     }
 }
@@ -240,7 +304,14 @@ fn an_adjusted_branch_summary_gives_way_to_the_annex_title_count_and_chevron(
             parts.push(summary);
         }
         parts.push(fit.whole(format!("sidebar_section_{ix}_actions")));
-        fit.assert_one_line(width, row, &parts);
+        let section = fit.cx.update(|_, app| {
+            crate::view::rows::sidebar::sidebar_section_height(
+                AppTheme::current(app),
+                crate::ui_scale::current(app).percent,
+            )
+        });
+        assert_eq!(row.size.height, section);
+        Fit::assert_parts_fit(width, row, &parts);
     }
 }
 
@@ -262,6 +333,37 @@ fn a_clipped_state_note_cannot_intercept_the_next_worktrees_menu(cx: &mut gpui::
             },
         )),
     );
+}
+
+#[gpui::test]
+fn wide_worktrees_align_changes_across_rows_with_and_without_sync_counts(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let mut state = fit_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let Loadable::Ready(dirty) = &mut repo.worktree_dirty else {
+        unreachable!()
+    };
+    Arc::make_mut(dirty).push(WorktreeDirtySummary {
+        path: "/tmp/elsewhere".into(),
+        modified: 13,
+        ..Default::default()
+    });
+    let mut fit = Fit::open_state(cx, state);
+    fit.at(501.0);
+    let first = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
+    let second = first + 1;
+    let changes = |fit: &mut Fit<'_>, ix| fit.whole(format!("worktree_dirty_counts_{ix}")).right();
+    assert_eq!(changes(&mut fit, first), changes(&mut fit, second));
+    let pull = fit.whole(format!("worktree_pull_badge_{first}"));
+    assert!(pull.left() >= changes(&mut fit, first) + px(12.0));
+
+    fit.at(220.0);
+    let time = fit.whole(format!("worktree_activity_{second}"));
+    assert!(time.left() - changes(&mut fit, second) < px(24.0));
+    fit.at(501.0);
+    assert_eq!(changes(&mut fit, first), changes(&mut fit, second));
 }
 
 #[gpui::test]

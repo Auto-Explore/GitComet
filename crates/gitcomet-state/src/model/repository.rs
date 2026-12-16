@@ -96,6 +96,7 @@ pub struct RepoState {
     pub worktree_pull_in_flight: u32,
     pub push_in_flight: u32,
     pub worktrees_in_flight: u32,
+    pub worktree_removals_in_flight: Vec<PathBuf>,
     pub local_actions_in_flight: u32,
     /// Commands that write sequencer state or move HEAD. Continue and Abort
     /// wait for these alone, so a merge tool cannot lock them out.
@@ -399,6 +400,7 @@ impl RepoState {
             worktree_pull_in_flight: 0,
             push_in_flight: 0,
             worktrees_in_flight: 0,
+            worktree_removals_in_flight: Vec::new(),
             local_actions_in_flight: 0,
             sequencer_actions_in_flight: 0,
             commit_in_flight: 0,

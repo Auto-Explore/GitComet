@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod sidebar;
 mod window;
+pub use sidebar::SidebarColors;
 pub use window::{ThemeGeneration, follow_window_theme, forget_window_theme, set_window_theme};
 
 pub const DEFAULT_DARK_THEME_KEY: &str = "gitcomet_dark";
@@ -69,6 +71,7 @@ pub struct AppTheme {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub surface: SurfaceColors,
+    pub sidebar: &'static SidebarColors,
     pub foreground: ForegroundColors,
     pub stroke: StrokeColors,
     pub interaction: InteractionColors,
@@ -809,6 +812,8 @@ impl ThemeFile {
 #[serde(deny_unknown_fields)]
 struct ThemeFileColors {
     surface: ThemeFileSurfaceColors,
+    #[serde(default)]
+    sidebar: sidebar::ThemeFileSidebarColors,
     foreground: ThemeFileForegroundColors,
     stroke: ThemeFileStrokeColors,
     interaction: ThemeFileInteractionColors,
@@ -1157,8 +1162,10 @@ impl From<ThemeFile> for AppTheme {
             radii,
             ..
         } = theme;
+        let sidebar = colors.sidebar.resolve(&colors, is_dark);
         let ThemeFileColors {
             surface,
+            sidebar: _,
             foreground,
             stroke,
             interaction,
@@ -1188,6 +1195,7 @@ impl From<ThemeFile> for AppTheme {
             focused_background: set.focused_background.into_rgba(),
         };
         let colors = Colors {
+            sidebar,
             surface: SurfaceColors {
                 canvas: surface.canvas.into_rgba(),
                 chrome: surface.chrome.into_rgba(),
@@ -1901,13 +1909,7 @@ fn collect_theme_specs(
     Ok(themes)
 }
 
-/// Tokens deliberately left out of [`fill_missing_color_tokens`]. Both are
-/// optional by design and already have a fallback of their own: omitting them
-/// generates a lane palette for the theme's appearance
-/// ([`GraphLanePalette::from_theme_colors`]). Filling them from the bundled theme
-/// instead would hand every such theme gitcomet's hand-picked lane colours and
-/// silently repaint its graph.
-const UNFILLED_COLOR_TOKENS: &[&str] = &["graph_lane_palette", "graph_lane_hues"];
+const UNFILLED_COLOR_TOKENS: &[&str] = &["graph_lane_palette", "graph_lane_hues", "sidebar"];
 
 static BUNDLED_COLOR_TOKENS: OnceLock<FxHashMap<&'static str, serde_json::Value>> = OnceLock::new();
 

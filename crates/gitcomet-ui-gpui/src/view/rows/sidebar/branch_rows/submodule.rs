@@ -19,8 +19,8 @@ struct SubmoduleAppearance {
 
 impl SubmoduleAppearance {
     fn new(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> Self {
-        let warning = theme.colors.status.warning.foreground;
-        let danger = theme.colors.status.danger.foreground;
+        let warning = theme.colors.sidebar.warning;
+        let danger = theme.colors.sidebar.danger;
         let flagged = |word, color| Self {
             glyph: "icons/warning.svg",
             icon_color: color,
@@ -35,10 +35,10 @@ impl SubmoduleAppearance {
             SubmoduleStatus::NotInitialized => Self {
                 glyph: "icons/box.svg",
                 icon_color: with_alpha(
-                    theme.colors.foreground.secondary,
+                    theme.colors.sidebar.secondary,
                     if theme.is_dark { 0.78 } else { 0.92 },
                 ),
-                note: Some(("not loaded", theme.colors.foreground.primary)),
+                note: Some(("not loaded", theme.colors.sidebar.foreground)),
             },
             SubmoduleStatus::HeadMismatch => flagged("head mismatch", warning),
             SubmoduleStatus::MergeConflict => flagged("conflict", danger),
@@ -112,7 +112,7 @@ impl SidebarPaneView {
         } = submodule;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let secondary = theme.colors.foreground.secondary;
+        let secondary = theme.colors.sidebar.secondary;
         let appearance = SubmoduleAppearance::new(theme, status, ctx.icon_primary);
         let can_open = crate::view::repo_open::submodule_can_open(status);
         let name: SharedString = path
@@ -131,7 +131,7 @@ impl SidebarPaneView {
         let sha: Option<SharedString> =
             short_sha(shown_head, ROW_SHA_LEN).map(|sha| sha.to_owned().into());
         let sha_color = if status == SubmoduleStatus::HeadMismatch {
-            theme.colors.status.warning.foreground
+            theme.colors.sidebar.warning
         } else {
             secondary
         };
@@ -139,21 +139,21 @@ impl SidebarPaneView {
             format!("submodule_menu_{}_{}", repo_id.0, path.display()).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-        let (row_style, row_state) = ctx.item_row_look(slot, false, context_menu_active);
+        let selected = this.item_selected(ctx, ix);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
         let row_group: SharedString = format!("submodule_row_{}_{ix}", repo_id.0).into();
         let patch = ctx.patch_for(menu_key.clone()).cloned();
-        let menu =
-            PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
+        let menu = this.item_menu(ctx, ix);
         let toggle = ctx.details_toggle(slot);
 
         let parent = parent.map(|parent| {
-            let text = components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
+            let text = components::TruncatedText::path(parent.clone(), theme.ui_text(12.5))
                 .id(("submodule_parent_text", ix))
                 .highlights(search_label_highlights(
                     &ctx.filter_query,
                     &parent,
-                    theme.colors.accent.foreground,
+                    theme.colors.sidebar.accent,
                 ));
             ctx.text_note(format!("submodule_parent_{ix}"), text, cx)
         });
@@ -180,10 +180,12 @@ impl SidebarPaneView {
         let state = appearance
             .note
             .map(|(word, color)| ctx.state_note(format!("submodule_state_note_{ix}"), word, color));
-        let name_color = if status == SubmoduleStatus::NotInitialized {
+        let name_color = if selected {
+            selected_branch_label_color(theme)
+        } else if status == SubmoduleStatus::NotInitialized {
             secondary
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
         let name_and_notes = ctx.name_state_notes(
             div()
@@ -191,12 +193,12 @@ impl SidebarPaneView {
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .child(
-                    components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
+                    components::TruncatedText::new(name.clone(), theme.ui_text(13.5))
                         .id(("submodule_name_text", ix))
                         .highlights(search_label_highlights(
                             &ctx.filter_query,
                             &name,
-                            theme.colors.accent.foreground,
+                            theme.colors.sidebar.accent,
                         ))
                         // Explicit: TruncatedText's deferred measure misses ancestor colours.
                         .text_color(name_color)
@@ -218,7 +220,7 @@ impl SidebarPaneView {
                 .debug_selector(move || format!("submodule_sha_{ix}"))
                 .whitespace_nowrap()
                 .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
-                .text_size(theme.ui_text(12.0))
+                .text_size(theme.ui_text(12.5))
                 .text_color(sha_color)
                 .child(sha)
         });
@@ -288,10 +290,11 @@ impl SidebarPaneView {
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, window, cx| {
                     let click = controls::RowClick::from_event(e);
-                    if click == Some(controls::RowClick::Single)
-                        && let Some(toggle) = &toggle
-                    {
-                        this.click_row_details(toggle, cx);
+                    if click == Some(controls::RowClick::Single) {
+                        this.select_submodule(&path_for_open, cx);
+                        if let Some(toggle) = &toggle {
+                            this.click_row_details(toggle, cx);
+                        }
                     }
                     if click != Some(controls::RowClick::Double) || !can_open {
                         return;
@@ -325,9 +328,9 @@ pub(super) fn submodule_row_tooltip(
 ) -> gitcomet_ui_kit::tooltip::RichTooltip {
     use crate::view::branch_sidebar::TOOLTIP_SHORT_SHA_LEN;
     use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
-    let muted = theme.colors.foreground.secondary;
-    let warning = theme.colors.status.warning.foreground;
-    let danger = theme.colors.status.danger.foreground;
+    let muted = theme.colors.sidebar.secondary;
+    let warning = theme.colors.sidebar.warning;
+    let danger = theme.colors.sidebar.danger;
     let path = &submodule.path;
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
@@ -344,7 +347,7 @@ pub(super) fn submodule_row_tooltip(
     let (icon, color, text) = match submodule.status {
         SubmoduleStatus::UpToDate => (
             "icons/circle_check.svg",
-            theme.colors.status.success.foreground,
+            theme.colors.sidebar.success,
             "Checked out at the recorded commit".to_owned(),
         ),
         SubmoduleStatus::NotInitialized => (
@@ -433,7 +436,7 @@ mod tests {
     #[test]
     fn the_tooltip_explains_the_status_heads_branch_and_url() {
         let theme = AppTheme::gitcomet_dark();
-        let primary = theme.colors.foreground.primary;
+        let primary = theme.colors.sidebar.foreground;
         let mismatch = submodule(SubmoduleStatus::HeadMismatch, Some("2222222bbbb"));
         assert_eq!(
             submodule_row_tooltip(theme, primary, &mismatch)

@@ -144,6 +144,7 @@ impl SidebarPaneView {
     pub(super) fn render_search_toggle(
         &self,
         id: &'static str,
+        tool_size: Pixels,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
@@ -156,14 +157,25 @@ impl SidebarPaneView {
             "Search branches"
         };
         let (tooltip, keys) = components::quick_search_toggle_tooltip(label, open);
-        components::quick_search_toggle(id, open, scale.px(13.0), theme)
+        components::Button::new(id, "")
+            .open(open)
+            .selection_outline(false)
+            .selected_bg(with_alpha(theme.colors.sidebar.foreground, 0.08))
+            .start_slot(crate::view::icons::svg_icon(
+                components::QUICK_SEARCH_ICON,
+                if open {
+                    theme.colors.sidebar.foreground
+                } else {
+                    theme.colors.foreground.secondary
+                },
+                scale.px(14.0),
+            ))
             .borderless()
+            .square(tool_size)
             .style(components::ButtonStyle::Subtle)
             .on_click(theme, cx, |this, _, window, cx| {
                 this.toggle_search(window, cx)
             })
-            .w(components::control_height(scale))
-            .h(components::control_height(scale))
             .gitcomet_tooltip_keyed(theme, tooltip, keys)
             .debug_selector(move || id.to_owned())
             .into_any_element()
@@ -254,7 +266,24 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if event.keystroke.key == "/"
+            && self.sidebar_focus.is_focused(window)
+            && (self.collapsed_popover_section.is_some()
+                || (!self.file_history_shown(cx)
+                    && self
+                        .extension_tabs
+                        .as_ref()
+                        .and_then(SidebarExtensionTabs::showing)
+                        .is_none()))
+        {
+            self.open_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key != "escape" {
             return;
         }
         let files = self.search_targets_files();
@@ -563,7 +592,12 @@ impl SidebarPaneView {
                 )
             })
         };
-        let status = if invalid {
+        let status = if files
+            && empty
+            && file_browser_search_is_active(self.file_browser_search_input.read(cx).text())
+        {
+            QuickSearchStatus::Searching
+        } else if invalid {
             QuickSearchStatus::InvalidRegex
         } else if empty {
             QuickSearchStatus::Empty
@@ -600,6 +634,7 @@ impl SidebarPaneView {
         let file_lines = input.read(cx).text().matches('\n').count() + 1;
         let file_input_height =
             file_line * (file_lines as f32).min(FILE_SEARCH_MAX_LINES) + file_pad * 2.0;
+        let input_focus = input.read(cx).focus_handle();
         let input: AnyElement = if files {
             // The multi-line file query grows to three lines, then scrolls.
             div()
@@ -630,6 +665,7 @@ impl SidebarPaneView {
             &bar,
             status,
         )
+        .sidebar(input_focus)
         .input(input)
         .options(
             components::search_toggles(options),
@@ -673,8 +709,9 @@ impl SidebarPaneView {
             .flex_none()
             .w_full()
             .min_w(px(0.0))
-            .px(scale.px(8.0))
-            .py(scale.px(6.0))
+            .px(scale.px(components::SIDEBAR_INPUT_INSET_PX))
+            .pt(scale.px(6.0))
+            .pb(scale.px(4.0))
             .on_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
@@ -981,7 +1018,9 @@ mod tests {
         cx.simulate_keystrokes("secondary-f");
         test_support::redraw(cx);
         test_support::redraw(cx);
+        assert!(cx.debug_bounds("file_search_match_case").is_none());
         cx.simulate_keystrokes("f i l e _ 0 0 0 0 0 3");
+        test_support::redraw(cx);
         for id in [
             "file_search_match_case",
             "file_search_whole_word",
@@ -1226,6 +1265,7 @@ mod tests {
                 view.sidebar_pane.update(cx, |pane, cx| {
                     pane.branch_search_open = true;
                     pane.file_search_open = true;
+                    pane.branch_search_options.match_case = true;
                     cx.notify();
                 });
             })
@@ -1273,6 +1313,9 @@ mod tests {
                 assert!(input.size.width > px(80.0));
                 // At this width the toggles live in the "⋮" menu.
                 assert!(cx.debug_bounds("branch_filter_match_case").is_none());
+                let slot = cx.debug_bounds("branch_filter_more_slot").unwrap();
+                assert_eq!(cx.debug_bounds("branch_filter_more"), Some(slot));
+                assert!(slot.bottom() <= bar.bottom());
                 for id in ["branch_filter_more", "branch_filter_close"] {
                     let bounds = cx.debug_bounds(id).unwrap();
                     assert!(
@@ -1414,6 +1457,80 @@ mod tests {
                 input.text().to_owned(),
             )
         })
+    }
+
+    #[gpui::test]
+    fn slash_opens_sidebar_search_and_can_be_typed_in_a_branch_name(cx: &mut gpui::TestAppContext) {
+        let (pane, _view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        cx.update(|window, app| {
+            let focus = pane.read(app).sidebar_focus.clone();
+            window.focus(&focus, app);
+        });
+        cx.simulate_keystrokes("/");
+        test_support::redraw(cx);
+        cx.update(|window, app| {
+            let input = pane.read(app).branch_filter_input.read(app);
+            assert!(input.focus_handle().is_focused(window));
+            assert_eq!(input.text(), "");
+        });
+        cx.simulate_keystrokes("f e a t / t e s t");
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            assert_eq!(
+                pane.read(app).branch_filter_input.read(app).text(),
+                "feat/test"
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn sidebar_search_keeps_the_input_surface_and_lines_up_with_the_tree(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::kit::test_support::painted_control_quads as paint;
+
+        let (_, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.set_theme(AppTheme::gitcomet_dark(), cx);
+                test_support::set_sidebar_width_for_test(view, px(501.0), cx);
+            })
+        });
+        test_support::redraw(cx);
+        click(cx, "sidebar_search_toggle");
+        test_support::redraw(cx);
+        let panel = cx.debug_bounds("sidebar_pane").unwrap();
+        let header = cx.debug_bounds("sidebar_header").unwrap();
+        let field = cx.debug_bounds("branch_filter_slot").unwrap();
+        assert_eq!(field.left() - panel.left(), px(12.0));
+        assert_eq!(panel.right() - field.right(), px(12.0));
+        assert_eq!(field.top() - header.top(), px(43.0));
+        assert_eq!(field.size.height, px(32.0));
+        assert_eq!(
+            cx.debug_bounds("branch_filter_input_slot").unwrap().left() - field.left(),
+            px(30.0)
+        );
+        assert!(
+            paint(cx, "branch_filter_slot")
+                .iter()
+                .any(|(fill, _)| *fill == gpui::rgb(0x2a2d37).into())
+        );
+        assert!(
+            paint(cx, "sidebar_search_toggle")
+                .iter()
+                .any(|(fill, _)| { *fill == with_alpha(gpui::rgb(0xeff1f5), 0.08).into() })
+        );
+        assert!(cx.debug_bounds("branch_filter_key_hint").is_some());
+        assert!(cx.debug_bounds("branch_filter_match_case").is_none());
+        assert!(cx.debug_bounds("branch_filter_match_label").is_none());
+
+        cx.simulate_keystrokes("t o p i c");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("branch_filter_key_hint").is_none());
+        let count = cx.debug_bounds("branch_filter_match_label").unwrap();
+        let options = cx.debug_bounds("branch_filter_match_case").unwrap();
+        assert!(count.right() <= options.left());
+        assert_eq!(cx.debug_bounds("branch_filter_slot"), Some(field));
     }
 
     #[gpui::test]

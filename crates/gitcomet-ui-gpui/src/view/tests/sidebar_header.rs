@@ -81,24 +81,62 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn sidebar_tabs_and_panel_share_one_background(cx: &mut gpui::TestAppContext) {
+fn sidebar_tabs_sit_on_a_recessed_track_above_the_panel(cx: &mut gpui::TestAppContext) {
     use crate::kit::test_support::painted_control_quads as paint;
 
     let (view, cx) = open_view(cx);
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+    for (theme, panel, track, selected) in [
+        (AppTheme::gitcomet_dark(), 0x1b1e25, 0x15181e, 0x232731),
+        (AppTheme::gitcomet_light(), 0xf2f2f3, 0xe5e6e9, 0xffffff),
+    ] {
         cx.update(|_, app| view.update(app, |view, cx| view.set_theme(theme, cx)));
         test_support::redraw(cx);
-        let body: gpui::Background = theme.colors.surface.chrome.into();
-        for selector in ["sidebar_pane", "sidebar_header"] {
+        for (selector, color) in [
+            ("sidebar_pane", panel),
+            ("sidebar_header", panel),
+            ("sidebar_view_toggle", track),
+            ("sidebar_tab_branches", selected),
+        ] {
             assert!(
-                paint(cx, selector).iter().any(|(fill, _)| *fill == body),
-                "{selector}"
+                paint(cx, selector)
+                    .iter()
+                    .any(|(fill, _)| *fill == gpui::rgb(color).into()),
+                "{selector} should use #{color:06x}"
             );
         }
-        assert!(
-            paint(cx, "sidebar_view_toggle").is_empty(),
-            "the track shows the panel behind it"
-        );
+        let header = cx.debug_bounds("sidebar_header").unwrap();
+        let track = cx.debug_bounds("sidebar_view_toggle").unwrap();
+        let tab = cx.debug_bounds("sidebar_tab_branches").unwrap();
+        assert_eq!(header.size.height, px(37.0));
+        assert_eq!(track.top() - header.top(), px(3.0));
+        assert_eq!(track.left() - header.left(), px(4.0));
+        assert_eq!(tab.left() - track.left(), px(2.0));
+        assert_eq!(tab.top() - track.top(), px(2.0));
+        assert_eq!(tab.size.height, px(28.0));
+    }
+}
+
+#[gpui::test]
+fn narrow_sidebar_keeps_the_active_label_and_shrinks_the_tools_last(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_view(cx);
+    for (width, labels, tool_size) in [
+        (301., true, 32.),
+        (300., false, 32.),
+        (241., false, 32.),
+        (240., false, 26.),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                test_support::set_sidebar_width_for_test(view, px(width), cx);
+            })
+        });
+        test_support::redraw(cx);
+        assert!(shows(cx, "sidebar_tab_branches_label"));
+        assert!(shows(cx, "sidebar_tab_files_icon"));
+        assert_eq!(shows(cx, "sidebar_tab_files_label"), labels, "{width}px");
+        let toggle = cx.debug_bounds("sidebar_search_toggle").unwrap();
+        assert_eq!(toggle.size.width, px(tool_size), "{width}px");
+        assert!(toggle.left() >= cx.debug_bounds("sidebar_view_toggle").unwrap().right());
     }
 }
 

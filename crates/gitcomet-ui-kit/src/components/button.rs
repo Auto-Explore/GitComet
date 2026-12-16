@@ -140,6 +140,8 @@ pub struct Button {
     selected: bool,
     open: bool,
     busy: bool,
+    selection_outline: bool,
+    square_size: Option<Pixels>,
     selected_bg: Option<gpui::Rgba>,
     bg: Option<gpui::Rgba>,
     hover_bg: Option<gpui::Rgba>,
@@ -168,6 +170,8 @@ impl Button {
             selected: false,
             open: false,
             busy: false,
+            selection_outline: true,
+            square_size: None,
             selected_bg: None,
             bg: None,
             hover_bg: None,
@@ -199,6 +203,16 @@ impl Button {
     /// Shares the operation's lifetime with its spinner; does not change eligibility.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
+        self
+    }
+
+    pub fn selection_outline(mut self, show: bool) -> Self {
+        self.selection_outline = show;
+        self
+    }
+
+    pub fn square(mut self, size: Pixels) -> Self {
+        self.square_size = Some(size);
         self
     }
 
@@ -368,6 +382,8 @@ impl Button {
             selected,
             open,
             busy,
+            selection_outline,
+            square_size,
             selected_bg,
             bg: bg_override,
             hover_bg: hover_bg_override,
@@ -527,6 +543,7 @@ impl Button {
             focus = focus.border_color(transparent);
         }
         let interaction = InteractionStyle::accent(theme)
+            .selection_outline(selection_outline)
             .persistent_background(selected_bg.unwrap_or(super::control_open_background(theme)))
             .hover(hover)
             .pressed(pressed)
@@ -608,6 +625,9 @@ impl Button {
             .when(icon_only, |d| d.min_w(control_height))
             .px(if icon_only { icon_pad_x } else { control_pad_x })
             .py(control_pad_y)
+            .when_some(square_size, |button, size| {
+                button.min_w(px(0.0)).size(size).p_0()
+            })
             .flex()
             .items_center()
             .justify_center()

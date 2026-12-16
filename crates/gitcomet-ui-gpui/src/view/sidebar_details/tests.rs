@@ -93,6 +93,7 @@ fn branch_row(target: BranchMenuTarget, is_head: bool, is_upstream: bool) -> Bra
         upstream: Default::default(),
         is_head,
         is_upstream,
+        committed_at: None,
     }
 }
 

@@ -18,9 +18,9 @@ const DETAILS_BUTTON_PAD_X_PX: f32 = 6.0;
 impl SidebarRowContext {
     /// Where an item's details start: under the item's icon, so their icons
     /// line up with it and their text with its name.
-    fn details_indent(&self, owner: Option<&BranchSidebarRow>) -> Pixels {
+    fn details_indent(&self, owner: &BranchSidebarRow) -> Pixels {
         match owner {
-            Some(BranchSidebarRow::Branch { depth, .. }) => self.indent_px(usize::from(*depth)),
+            BranchSidebarRow::Branch { depth, .. } => self.indent_px(usize::from(*depth)),
             _ => self.leading_pad(),
         }
     }
@@ -71,7 +71,7 @@ impl SidebarRowContext {
     fn short_sha(&self, id: &CommitId) -> gpui::Div {
         self.kept(
             crate::view::caches::short_commit_sha(id.as_ref()).to_owned(),
-            self.theme.colors.foreground.primary,
+            self.theme.colors.sidebar.foreground,
         )
         .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
     }
@@ -100,7 +100,7 @@ impl SidebarRowContext {
                 controls::InteractionState::default(),
             )
             .gitcomet_tooltip(theme, tooltip.into())
-            .child(self.svg_icon("icons/copy.svg", theme.colors.foreground.secondary, 11.0))
+            .child(self.svg_icon("icons/copy.svg", theme.colors.sidebar.secondary, 11.0))
             // Its own click: the details' click does not follow.
             .on_activate(
                 false,
@@ -141,7 +141,7 @@ impl SidebarRowContext {
                     .flex_none()
                     .h(self.px(DETAILS_BUTTON_H_PX))
                     .px(self.px(DETAILS_BUTTON_PAD_X_PX))
-                    .text_size(theme.ui_text(12.0))
+                    .text_size(theme.ui_text(12.5))
                     .gitcomet_tooltip(theme, action.menu_label().into())
                     .into_any_element()
             })
@@ -217,9 +217,9 @@ impl SidebarRowContext {
         cx: &mut gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
         let theme = self.theme;
-        let primary = theme.colors.foreground.primary;
-        let secondary = theme.colors.foreground.secondary;
-        let warning = theme.colors.status.warning.foreground;
+        let primary = theme.colors.sidebar.foreground;
+        let secondary = theme.colors.sidebar.secondary;
+        let warning = theme.colors.sidebar.warning;
         let row = self.details_line(ix, n);
         let copy = |cx: &mut gpui::Context<SidebarPaneView>, tooltip| {
             line.copy_action()
@@ -232,7 +232,7 @@ impl SidebarRowContext {
                     .child(
                         div().min_w(px(0.0)).overflow_hidden().child(
                             // Its start and its own name stay; the middle goes.
-                            components::TruncatedText::new(shown, theme.ui_text(12.0))
+                            components::TruncatedText::new(shown, theme.ui_text(12.5))
                                 .profile(components::TextTruncationProfile::Middle)
                                 .id(("sidebar_details_path", ix))
                                 // Explicit: its deferred measure misses ancestor colours.
@@ -331,13 +331,18 @@ impl SidebarRowContext {
             DetailLine::LastActivity => row.when_some(last_activity, |row, at| {
                 row.child(self.details_icon("icons/clock.svg", secondary))
                     .child(
-                        self.kept(
-                            format!("Last activity · {}", self.short_time(at)),
-                            secondary,
-                        )
-                        .id(("sidebar_details_activity", ix))
-                        .debug_selector(|| format!("sidebar_details_{ix}_activity"))
-                        .gitcomet_tooltip(theme, self.full_date(at).into()),
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .child(self.kept("Last activity · ", secondary))
+                            .child(self.kept(
+                                self.short_time(at),
+                                if theme.is_dark { primary } else { secondary },
+                            ))
+                            .id(("sidebar_details_activity", ix))
+                            .debug_selector(|| format!("sidebar_details_{ix}_activity"))
+                            .gitcomet_tooltip(theme, self.full_date(at).into()),
                     )
             }),
             DetailLine::CheckedOutIn(path) => row
@@ -379,11 +384,11 @@ impl SidebarRowContext {
                     None => self.kept("Detached HEAD", secondary),
                 }),
             DetailLine::SubmoduleStatus(status) => {
-                let danger = theme.colors.status.danger.foreground;
+                let danger = theme.colors.sidebar.danger;
                 let (icon, color, text, sentence) = match status {
                     SubmoduleStatus::UpToDate => (
                         "icons/circle_check.svg",
-                        theme.colors.status.success.foreground,
+                        theme.colors.sidebar.success,
                         "At the recorded commit",
                         "Checked out at the recorded commit".to_owned(),
                     ),
@@ -480,15 +485,23 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let ix = slot.ix;
-        let owner_ix = ix.saturating_sub(1);
-        let owner = ctx.rows.get(owner_ix).cloned();
+        let owner_ix = ix - 1;
+        let owner = ctx.rows[owner_ix].clone();
         let pin_key = (owner_ix < ctx.pin_count).then(|| ctx.row_keys[owner_ix].clone());
         let theme = ctx.theme;
-        let selected = owner
-            .as_ref()
-            .is_some_and(|owner| this.item_selected(ctx, owner_ix, owner));
+        let invoker = SharedString::from(format!(
+            "sidebar_details_menu_{}_{}",
+            ctx.repo_id.0, ctx.row_keys[owner_ix]
+        ));
+        let background = if ctx.active_menu() == Some(&invoker) {
+            theme.active_overlay()
+        } else {
+            ctx.entry_background(slot.row_surface, this.item_selected(ctx, owner_ix))
+        };
+        let menu = this.item_menu(ctx, owner_ix).invoked_by(invoker);
+        let menu_key = crate::view::sidebar_presentation::builtin_row_key(&owner);
         let (changes, last_activity) = match &owner {
-            Some(BranchSidebarRow::WorktreeItem { path, .. }) => (
+            BranchSidebarRow::WorktreeItem { path, .. } => (
                 this.worktree_change_counts(path),
                 this.listed_worktree(path)
                     .and_then(|tree| tree.last_activity),
@@ -506,15 +519,13 @@ impl SidebarPaneView {
             .size_full()
             .flex()
             .flex_col()
-            .pl(ctx.details_indent(owner.as_ref()))
+            .pl(ctx.details_indent(&owner))
             .pr(ctx.trailing_pad())
-            .bg(ctx.entry_background(slot.row_surface, selected))
-            .when(selected, |details| {
-                details.row_accent(theme.colors.accent.foreground)
-            })
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
+            .bg(background)
+            .text_size(theme.ui_text(12.5))
+            .text_color(theme.colors.sidebar.secondary)
             .children(elements)
+            .on_pointer_click(MouseButton::Right, sidebar_menu_click(menu, menu_key, cx))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
@@ -522,9 +533,7 @@ impl SidebarPaneView {
                     if controls::RowClick::from_event(e) != Some(controls::RowClick::Single) {
                         return;
                     }
-                    if let Some(owner) = &owner {
-                        this.reveal_sidebar_item(owner, pin_key.clone(), cx);
-                    }
+                    this.reveal_sidebar_item(&owner, pin_key.clone(), cx);
                 }),
             )
             .into_any_element()

@@ -13,6 +13,24 @@
           "raised": "#f8fafcff",
           "input": "#ffffffff"
         },
+        "sidebar": {
+          "background": "#f2f2f3ff",
+          "tab_track": "#e5e6e9ff",
+          "foreground": "#191e26ff",
+          "secondary": "#525c6aff",
+          "muted": "#606774ff",
+          "heading": "#555e6dff",
+          "icon": "#687383ff",
+          "count_background": "#e3e5e9ff",
+          "count_foreground": "#515a68ff",
+          "selected_background": "#dce8f9ff",
+          "selected_foreground": "#191e26ff",
+          "option_background": "#e1e6efff",
+          "option_foreground": "#174f9dff",
+          "accent": "#2165c3ff",
+          "warning": "#8a5209ff",
+          "success": "#17663dff"
+        },
         "foreground": {
           "primary": "#111827ff",
           "secondary": "#465166ff",
@@ -291,6 +309,22 @@
           "panel": "#1b1e25ff",
           "raised": "#232731ff",
           "input": "#2a2d37ff"
+        },
+        "sidebar": {
+          "background": "#1b1e25ff",
+          "tab_track": "#15181eff",
+          "muted": "#a0a9baff",
+          "heading": "#b0b9c9ff",
+          "icon": "#99a5b7ff",
+          "count_background": "#2a303bff",
+          "count_foreground": "#b9c3d4ff",
+          "selected_background": "#23334bff",
+          "option_background": "#2b3546ff",
+          "option_foreground": "#89baffff",
+          "accent": "#70a6faff",
+          "warning": "#f3bf72ff",
+          "success": "#78d8aeff",
+          "danger": "#fb9791ff"
         },
         "foreground": {
           "primary": "#eff1f5ff",

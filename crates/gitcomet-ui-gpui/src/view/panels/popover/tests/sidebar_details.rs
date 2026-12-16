@@ -99,6 +99,7 @@ fn branch_row(target: BranchMenuTarget, is_head: bool) -> BranchSidebarRow {
         upstream: Default::default(),
         is_head,
         is_upstream: false,
+        committed_at: None,
     }
 }
 
@@ -114,6 +115,53 @@ fn submodule_row(
         checked_out_head: checked_out.map(|id| CommitId(id.into())),
         branch: None,
     }
+}
+
+#[gpui::test]
+fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let repo_id = RepoId(1);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            crate::view::test_support::push_test_state(view, state(), cx);
+            view.popover_host.update(cx, |host, cx| {
+                for branch in [Some("feat"), Some("main"), None] {
+                    let kind = PopoverKind::worktree(
+                        repo_id,
+                        WorktreePopoverKind::Menu {
+                            path: "/tmp/wt-feat".into(),
+                            branch: branch.map(str::to_owned),
+                        },
+                    );
+                    let combined = host.context_menu_model(&kind, cx).unwrap();
+                    let labels = combined.entry_labels();
+                    assert!(labels.contains(&"Open in new tab"));
+                    assert!(labels.contains(&"Remove worktree"));
+                    let Some(name) = branch else {
+                        assert!(!labels.contains(&"Checkout"));
+                        assert!(!labels.contains(&"Copy branch name"));
+                        continue;
+                    };
+                    let local = host
+                        .context_menu_model(
+                            &PopoverKind::BranchMenu {
+                                repo_id,
+                                target: BranchMenuTarget::local(name),
+                            },
+                            cx,
+                        )
+                        .unwrap();
+                    for entry in &local.items {
+                        if let ContextMenuItem::Entry { label, .. } = entry {
+                            assert!(combined.items.contains(entry), "{name}: {label}");
+                        }
+                    }
+                }
+            });
+        })
+    });
 }
 
 #[gpui::test]

@@ -325,7 +325,7 @@ impl SidebarPaneView {
             Some(group) => format!("sidebar_contribution_{section}_g{group}_{row}"),
             None => format!("sidebar_contribution_{section}_{row}"),
         };
-        Self::extension_row(ctx, id, data, cx)
+        Self::extension_row(ctx, id, data, usize::from(group.is_some()), cx)
     }
 
     /// A contributed group's line: its chevron and label, quieter than a
@@ -350,8 +350,8 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.part_gap())
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
+            .text_size(theme.ui_text(13.5))
+            .text_color(theme.colors.sidebar.secondary)
             .child(ctx.header_chevron_slot(collapsed))
             .child(
                 div()
@@ -396,8 +396,8 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
+            .text_size(theme.ui_text(12.5))
+            .text_color(theme.colors.sidebar.muted)
             .child(
                 div()
                     .min_w(px(0.0))
@@ -419,6 +419,7 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         id: String,
         data: &gitcomet_extension_api::SidebarRow,
+        depth: usize,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = ctx.theme;
@@ -439,8 +440,8 @@ impl SidebarPaneView {
                 div()
                     .debug_selector(move || time_selector.clone())
                     .whitespace_nowrap()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
+                    .text_size(theme.ui_text(12.5))
+                    .text_color(theme.colors.sidebar.muted)
                     .child(ctx.short_time(at)),
             )
         });
@@ -480,7 +481,7 @@ impl SidebarPaneView {
             .group(row_group)
             .relative()
             .size_full()
-            .pl(ctx.leading_pad())
+            .pl(ctx.indent_px(depth))
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()

@@ -20,6 +20,7 @@ impl SidebarPaneView {
         upstream: crate::view::branch_sidebar::SidebarUpstream,
         is_head: bool,
         is_upstream: bool,
+        committed_at: Option<i64>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let SidebarRowSlot {
@@ -37,10 +38,7 @@ impl SidebarPaneView {
         let full_name_for_tooltip: SharedString = name.clone();
         let target_for_reveal = target.clone();
         let target_for_checkout = target.clone();
-        let branch_menu = PopoverKind::BranchMenu {
-            repo_id,
-            target: target.clone(),
-        };
+        let branch_menu = this.item_menu(ctx, ix);
         let context_menu_invoker: SharedString =
             format!("branch_menu_{}_{}", repo_id.0, ctx.row_keys[ix]).into();
         let context_menu_active =
@@ -65,7 +63,7 @@ impl SidebarPaneView {
             active_worktree_path.as_deref(),
         );
         let patch = ctx.branch_patch(&target).cloned();
-        let branch_selected = this.branch_selected(ctx, ix, &name, &target, section);
+        let branch_selected = this.item_selected(ctx, ix);
         let row_group: SharedString = if surface == SidebarRowSurface::Pins {
             format!("pinned_branch_row_{}_{}", repo_id.0, ix).into()
         } else {
@@ -73,13 +71,13 @@ impl SidebarPaneView {
         };
         let row_debug_selector = row_group.as_ref().to_owned();
         let in_history_focus = branch_in_history_focus(&ctx.history_focus, &target);
-        let history_focus_color = theme.colors.accent.foreground;
+        let history_focus_color = theme.colors.sidebar.accent;
         let branch_text_color = if in_history_focus {
             history_focus_color
         } else if surface == SidebarRowSurface::Pins {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         } else if muted {
-            theme.colors.foreground.secondary
+            theme.colors.sidebar.secondary
         } else {
             ctx.branch_tree_color(section)
         };
@@ -99,15 +97,15 @@ impl SidebarPaneView {
             branch_text_color
         };
         let branch_icon = match section {
+            BranchSection::Local if is_head => "icons/check.svg",
             BranchSection::Local => "icons/git_branch.svg",
             BranchSection::Remote => "icons/cloud.svg",
         };
-        let branch_icon_color =
-            selected_icon.unwrap_or(if muted || section == BranchSection::Remote {
-                ctx.icon_muted
-            } else {
-                ctx.icon_primary
-            });
+        let branch_icon_color = if is_head {
+            theme.colors.sidebar.accent
+        } else {
+            selected_icon.unwrap_or(ctx.icon_muted)
+        };
         let focus_eye = ctx.ref_focus_eye(
             ix,
             in_history_focus,
@@ -121,15 +119,26 @@ impl SidebarPaneView {
             ctx.tree_icon_slot("icons/pin.svg", branch_icon_color, 13.0)
         } else {
             ctx.icon_slot(
-                ctx.svg_icon(branch_icon, branch_icon_color, BRANCH_TREE_ICON_PX)
-                    .debug_selector(|| format!("sidebar_branch_glyph_{branch_icon}_{ix}")),
+                ctx.svg_icon(
+                    branch_icon,
+                    branch_icon_color,
+                    if is_head { 15.0 } else { BRANCH_TREE_ICON_PX },
+                )
+                .debug_selector(|| format!("sidebar_branch_glyph_{branch_icon}_{ix}")),
             )
         };
         let (row_style, row_state) = ctx.item_row_look(slot, branch_selected, context_menu_active);
-        let actions = ctx.end_or_actions(
-            format!("branch_end_{ix}_actions"),
+        let committed_at = committed_at.or_else(|| {
+            this.active_repo()?
+                .ref_metadata
+                .ready()?
+                .get(name.as_ref())
+                .map(|metadata| metadata.committed_at)
+        });
+        let actions = ctx.time_or_actions(
+            format!("branch_end_{ix}"),
             row_group.clone(),
-            None,
+            committed_at.map(|at| date_time::format_relative_time_short(at, ctx.now).into()),
             context_menu_active,
             ctx.entry_open(slot),
             branch_menu.clone().invoked_by(context_menu_invoker.clone()),
@@ -151,9 +160,6 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .bg(row_surface)
             .interactive_row(row_style, row_state)
-            .when(branch_selected, |row| {
-                row.row_accent(theme.colors.accent.foreground)
-            })
             .text_color(branch_text_color)
             .children(focus_eye)
             .child(
@@ -189,8 +195,8 @@ impl SidebarPaneView {
                                 Some(&name),
                                 &ctx.filter_query,
                                 branch_selected_label_color,
-                                theme.colors.accent.foreground,
-                                gpui::rems(0.875),
+                                theme,
+                                is_head,
                             )
                             .render(cx),
                         ),

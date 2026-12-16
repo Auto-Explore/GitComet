@@ -56,7 +56,7 @@ fn pinned_group_trees_preserve_identity_metadata_and_nested_collapse() {
     let rows = expanded_pinned_rows(&repo, &pins, &BTreeSet::new());
     assert!(
         rows.iter().any(|row| matches!(row,
-            BranchSidebarRow::GroupHeader { label, depth: 0, .. } if label == "team/origin/feat/"))
+            BranchSidebarRow::GroupHeader { label, depth: 0, count: 2, .. } if label == "team/origin/feat/"))
     );
     assert!(rows.iter().any(|row| matches!(row,
             BranchSidebarRow::Branch { name, depth: 1, is_head: true,
@@ -99,6 +99,11 @@ fn pinned_group_trees_preserve_identity_metadata_and_nested_collapse() {
     }
     let filtered = pinned_root_rows(&repo, &pins, "nested/B");
     assert_eq!(filtered.len(), 2);
+    assert!(
+        filtered
+            .iter()
+            .all(|row| matches!(row, BranchSidebarRow::GroupHeader { count: 1, .. }))
+    );
     assert!(pinned_root_rows(&repo, &pins, "absent").is_empty());
     assert_eq!(
         expanded_pinned_rows(&repo, &pins, &BTreeSet::new()).len(),
@@ -649,6 +654,32 @@ fn branch_filter_matches_case_insensitively_and_force_expands_collapsed_sections
         !has_local_main(&rows),
         "a non-matching filter should hide the local branch"
     );
+}
+
+#[test]
+fn local_commit_dates_update_the_cached_rows_and_pins() {
+    let before_repo = populated_repo();
+    let (before, parts) = branch_sidebar_source_fingerprint(&before_repo, None);
+    let mut repo = before_repo.clone();
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches)[0].committed_at = Some(1_700_000_000);
+    repo.branches_rev += 1;
+    let (after, _) = branch_sidebar_source_fingerprint(&repo, Some(&parts));
+    assert_ne!(before, after);
+    let pins = BTreeSet::from([branch_pin_storage_key(BranchSection::Local, "main")]);
+    for rows in [
+        branch_sidebar_rows(&repo, &BTreeSet::new(), &BTreeSet::new(), ""),
+        pinned_root_rows(&repo, &pins, ""),
+    ] {
+        assert!(
+            rows.iter()
+                .any(|row| matches!(row, BranchSidebarRow::Branch {
+            name, committed_at: Some(1_700_000_000), ..
+        } if name.as_ref() == "main"))
+        );
+    }
 }
 
 #[test]

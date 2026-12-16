@@ -3,7 +3,7 @@
 //! tabs with it, so both sides of a window read alike.
 
 use super::segmented_control::SegmentedMeasure;
-use super::{Segment, SegmentedControl, content_header_height, control_height};
+use super::{Segment, SegmentedControl, control_height};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
@@ -78,8 +78,8 @@ impl PanelHeader {
         self
     }
 
-    pub fn transparent_track(mut self) -> Self {
-        self.control = self.control.transparent_track();
+    pub fn fold_inactive_labels(mut self) -> Self {
+        self.control = self.control.fold_inactive_labels();
         self
     }
 
@@ -108,20 +108,26 @@ impl PanelHeader {
             "the tools drawn are the ones `minimum_width` made room for"
         );
         let has_tools = !tools.is_empty();
+        let padding = scale.px(5.0);
+        let top = (padding / 2.0).round();
         div()
             .flex()
             .flex_row()
             .items_center()
+            .justify_between()
             .gap(scale.px(GAP_PX))
             .w_full()
             .min_w(px(0.0))
             .flex_none()
-            .h(content_header_height(scale))
+            .pt(top)
+            .pb(padding - top)
             .px(scale.px(PAD_X_PX))
             .bg(background)
-            .border_b_1()
-            .border_color(theme.colors.stroke.default)
-            .child(self.control.render(theme, scale, cx, on_select))
+            .child(
+                self.control
+                    .track_background(theme.colors.sidebar.tab_track)
+                    .render(theme, scale, cx, on_select),
+            )
             .when(has_tools, |header| {
                 header.child(
                     div()

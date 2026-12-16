@@ -65,12 +65,9 @@ fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_b
 
     assert_eq!(cx.debug_bounds(actions_selector), Some(actions));
     assert_eq!(actions.left() - badge_bounds.right(), px(8.0));
-    assert!(
-        (row_bounds.right()
-            - actions.right()
-            - px(crate::view::components::ROW_HIGHLIGHT_INSET_PX + 4.0))
-        .abs()
-            <= px(1.0),
+    assert_eq!(
+        row_bounds.right() - actions.right(),
+        px(12.0),
         "the actions button must leave room for the scrollbar"
     );
 

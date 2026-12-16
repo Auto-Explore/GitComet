@@ -24,18 +24,8 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("annex_section_{ix}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(
                 ctx.fitted_line(ctx.gap())
@@ -48,8 +38,8 @@ impl SidebarPaneView {
                             div()
                                 .flex_none()
                                 .debug_selector(move || format!("sidebar_annex_summary_{ix}"))
-                                .text_size(theme.ui_text(12.0))
-                                .text_color(theme.colors.foreground.secondary)
+                                .text_size(theme.ui_text(12.5))
+                                .text_color(theme.colors.sidebar.secondary)
                                 .whitespace_nowrap()
                                 .child(summary),
                         )
@@ -169,7 +159,7 @@ impl SidebarPaneView {
             "icons/cloud.svg"
         };
         let icon_color = if untrusted {
-            theme.colors.status.warning.foreground
+            theme.colors.sidebar.warning
         } else {
             ctx.icon_primary
         };
@@ -187,16 +177,16 @@ impl SidebarPaneView {
             });
         let name = div()
             .min_w(px(0.0))
-            .text_size(theme.ui_text(14.0))
+            .text_size(theme.ui_text(13.5))
             .line_clamp(1)
             .whitespace_nowrap()
             .child(filtered_label_element(
                 name,
                 None,
                 &ctx.filter_query,
-                theme.colors.foreground.primary,
-                theme.colors.accent.foreground,
-                theme.ui_text(14.0).into(),
+                theme.colors.sidebar.foreground,
+                theme.colors.sidebar.accent,
+                theme.ui_text(13.5).into(),
                 FontWeight::NORMAL,
                 cx,
             ));
@@ -217,8 +207,8 @@ impl SidebarPaneView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
+                    .text_size(theme.ui_text(12.5))
+                    .text_color(theme.colors.sidebar.secondary)
                     .child(detail),
             )
             .children(patch.and_then(|patch| {

@@ -160,6 +160,7 @@ mod tests {
             upstream: crate::view::branch_sidebar::SidebarUpstream::Untracked,
             is_head: false,
             is_upstream: false,
+            committed_at: None,
         }
     }
 

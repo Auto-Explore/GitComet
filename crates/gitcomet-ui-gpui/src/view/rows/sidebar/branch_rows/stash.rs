@@ -29,6 +29,7 @@ impl SidebarPaneView {
             branch,
             created_at,
         } = stash;
+        let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let context_menu_invoker: SharedString =
@@ -38,20 +39,16 @@ impl SidebarPaneView {
         let row_group: SharedString = format!("stash_row_{}_{}", repo_id.0, index).into();
         // Selected while its commit is the history's selection, as a branch
         // row is for its tip.
-        let selected = ctx.selected_commit.as_ref() == Some(&id);
+        let selected = this.item_selected(ctx, ix);
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let title_color = if selected {
             selected_branch_label_color(theme)
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
         let age = created_at.map(|at| ctx.short_time(at)).unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
-        let stash_menu = PopoverKind::StashMenu {
-            repo_id,
-            index,
-            message: message.to_string(),
-        };
+        let stash_menu = this.item_menu(ctx, ix);
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
             .cloned();
@@ -82,12 +79,12 @@ impl SidebarPaneView {
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .child(
-                    components::TruncatedText::new(title.clone(), theme.ui_text(14.0))
+                    components::TruncatedText::new(title.clone(), theme.ui_text(13.5))
                         .id(("stash_title_text", index))
                         .highlights(search_label_highlights(
                             &ctx.filter_query,
                             &title,
-                            theme.colors.accent.foreground,
+                            theme.colors.sidebar.accent,
                         ))
                         // Explicit: TruncatedText's deferred measure misses ancestor colours.
                         .text_color(title_color)
@@ -116,9 +113,6 @@ impl SidebarPaneView {
             .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
-            .when(selected, |row| {
-                row.row_accent(theme.colors.accent.foreground)
-            })
             .gitcomet_rich_tooltip(theme, {
                 let message = message.clone();
                 let id = id.clone();
@@ -172,18 +166,11 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        stash_menu
-                            .clone()
-                            .invoked_by(context_menu_invoker.clone())
-                            .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(
+                    stash_menu.invoked_by(context_menu_invoker),
+                    Some(menu_key),
+                    cx,
+                ),
             )
             .into_any_element()
     }
@@ -201,7 +188,7 @@ pub(super) fn stash_row_tooltip(
 ) -> gitcomet_ui_kit::tooltip::RichTooltip {
     use crate::view::branch_sidebar::commit_age_tooltip_line;
     use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
-    let muted = theme.colors.foreground.secondary;
+    let muted = theme.colors.sidebar.secondary;
     let parsed = gitcomet_core::domain::StashMessage::parse(message);
     let mut tooltip = RichTooltip::default()
         .icon(STASH_ICON_PATH, muted)

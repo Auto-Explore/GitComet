@@ -1465,17 +1465,10 @@ fn reduce_inner(
             path,
             delete_branch,
         } => {
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
                 repo_id,
-                path: normalized_path,
+                path,
                 delete_branch,
             })]
         }
@@ -1492,18 +1485,11 @@ fn reduce_inner(
             {
                 state.force_remove_worktree_prompt = None;
             }
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(
                 RepoCommandEffect::ForceRemoveWorktree {
                     repo_id,
-                    path: normalized_path,
+                    path,
                     delete_branch,
                 },
             )]

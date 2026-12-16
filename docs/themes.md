@@ -265,13 +265,16 @@ workspace theme overrides. This token is independent of `colors.shadow`.
 
 ## Colors Schema
 
-Theme schema v2 uses semantic groups. Define every group and field below: a token
-your file leaves out falls back to the bundled theme matching your `appearance`
-(`gitcomet_dark` or `gitcomet_light`), which keeps older theme files loading when
-new tokens are added but means the omitted token is not yours to control. A token
-you misspell is still an error — the file is rejected rather than half-applied.
+Theme schema v2 uses semantic groups. Missing colors generally fall back to
+the bundled theme matching your `appearance` (`gitcomet_dark` or
+`gitcomet_light`). The sidebar and graph have their own defaults.
+GitComet rejects files with misspelled tokens.
 
 - `surface`: `canvas`, `chrome`, `panel`, `raised`, `input`
+- `sidebar` (optional) supports `background`, `tab_track`, `foreground`,
+  `secondary`, `muted`, `heading`, `icon`, `count_background`, `count_foreground`,
+  `selected_background`, `selected_foreground`, `option_background`,
+  `option_foreground`, `accent`, `warning`, `success`, and `danger`
 - `foreground`: `primary`, `secondary`, `disabled`, `placeholder`, `emphasis`
 - `stroke`: `subtle`, `default`, `control`
 - `interaction`: `hover_overlay`, `pressed_overlay`, `hover_background`,
@@ -299,11 +302,17 @@ you misspell is still an error — the file is rejected rather than half-applied
 - `shadow`
 - `graph_lane_palette` and `graph_lane_hues` are optional
 
-`surface.canvas` is the central content area. `surface.chrome` is the surrounding
-title/action/sidebar-body/status band. The sidebar heading shares the diff toolbar's
-content-header color: `surface.canvas` in dark themes and `surface.raised` in light
-themes, with the historical tint while browsing Files at a commit. Necessary input and button outlines should use
-`stroke.control`; `stroke.subtle` is for decorative separators.
+`surface.canvas` fills the central content area. `surface.chrome` fills
+the title, action and status bars. The expanded sidebar uses
+`sidebar.background` for both its heading and its body. The Files heading
+keeps its historical tint while browsing a commit. `sidebar.tab_track`
+fills the strip behind the tabs in both side panels.
+
+You can override individual sidebar colors. GitComet derives any omitted
+values from your theme, starting with `surface.chrome` for the background
+and the theme’s foreground, accent and status colors for text and icons.
+Use `stroke.control` for necessary input and button outlines and
+`stroke.subtle` for decorative separators.
 
 ### Color value format
 

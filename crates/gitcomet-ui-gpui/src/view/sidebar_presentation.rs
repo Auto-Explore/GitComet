@@ -24,6 +24,7 @@ use std::sync::Arc;
 pub(in crate::view) struct WorktreeBadgeIndex {
     listed_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
     active_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
+    sync_by_branch: Arc<FxHashMap<String, branch_sidebar::SidebarSyncMarks>>,
     active_fingerprint: (usize, u64),
 }
 
@@ -39,13 +40,35 @@ impl WorktreeBadgeIndex {
             path.hash(&mut hasher);
         }
         let active_fingerprint = (badges.len(), hasher.finish());
+        let listed_paths = crate::view::rows::listed_worktree_paths_by_branch(repo);
+        let mut sync_by_branch = FxHashMap::default();
+        if (!listed_paths.is_empty() || !active_paths.is_empty())
+            && let Some(branches) = repo.branches.ready()
+        {
+            for branch in branches.iter() {
+                if listed_paths.contains_key(&branch.name)
+                    || active_paths.contains_key(&branch.name)
+                {
+                    sync_by_branch.insert(
+                        branch.name.clone(),
+                        branch_sidebar::branch_sidebar_sync_marks(branch),
+                    );
+                }
+            }
+        }
         Self {
-            listed_paths_by_branch: Arc::new(crate::view::rows::listed_worktree_paths_by_branch(
-                repo,
-            )),
+            listed_paths_by_branch: Arc::new(listed_paths),
             active_paths_by_branch: Arc::new(active_paths),
+            sync_by_branch: Arc::new(sync_by_branch),
             active_fingerprint,
         }
+    }
+
+    pub(in crate::view) fn sync_marks(
+        &self,
+        branch: &str,
+    ) -> Option<branch_sidebar::SidebarSyncMarks> {
+        self.sync_by_branch.get(branch).copied()
     }
 
     pub(in crate::view) fn listed_path(&self, branch: &str) -> Option<&PathBuf> {
@@ -61,13 +84,12 @@ impl WorktreeBadgeIndex {
 pub(in crate::view) struct SidebarPresentation {
     pub(in crate::view) rows: Rc<[BranchSidebarRow]>,
     pub(in crate::view) worktree_badges: WorktreeBadgeIndex,
+    pub(in crate::view) sync_column: SyncColumn,
     pub(in crate::view) pins: Rc<[BranchSidebarRow]>,
     pub(in crate::view) structure: Rc<super::sidebar_sticky::SidebarStructure>,
     pub(in crate::view) search: Rc<SidebarSearch>,
     pub(in crate::view) match_count: usize,
     pub(in crate::view) row_keys: Rc<[SharedString]>,
-    /// Each row's height, known before layout: an item's open details and an
-    /// empty section's card are the only rows taller than one line.
     pub(in crate::view) heights: Rc<[branch_sidebar::RowHeight]>,
 }
 
@@ -236,6 +258,7 @@ struct OpenWorktreeSource {
 
 struct WorktreeBadgeCache {
     repo_id: RepoId,
+    branches_rev: u64,
     worktrees: Option<Arc<Vec<gitcomet_core::domain::Worktree>>>,
     open_repos: Vec<OpenWorktreeSource>,
     index: WorktreeBadgeIndex,
@@ -249,6 +272,7 @@ impl WorktreeBadgeCache {
             _ => false,
         };
         self.repo_id == repo.id
+            && self.branches_rev == repo.branches_rev
             && same_worktrees
             && self.open_repos.len() == open_repos.len()
             && self
@@ -278,6 +302,7 @@ fn worktree_badges_cached(
     let index = WorktreeBadgeIndex::for_state(repo, open_repos);
     *cache = Some(WorktreeBadgeCache {
         repo_id: repo.id,
+        branches_rev: repo.branches_rev,
         worktrees: match &repo.worktrees {
             Loadable::Ready(worktrees) => Some(Arc::clone(worktrees)),
             _ => None,
@@ -668,6 +693,30 @@ fn insert_details(
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::view) struct SyncColumn {
+    pub(in crate::view) single_digits: u32,
+    pub(in crate::view) paired_digits: u32,
+    pub(in crate::view) has_icon: bool,
+}
+
+impl SyncColumn {
+    fn include(&mut self, marks: branch_sidebar::SidebarSyncMarks) {
+        use branch_sidebar::SidebarUpstream;
+        match marks {
+            (Some(ahead), Some(behind), _) => {
+                let digits = ahead.ilog10() + behind.ilog10() + 2;
+                self.paired_digits = self.paired_digits.max(digits);
+            }
+            (Some(count), None, _) | (None, Some(count), _) => {
+                self.single_digits = self.single_digits.max(count.ilog10() + 1);
+            }
+            (None, None, SidebarUpstream::Gone | SidebarUpstream::Unlinked) => self.has_icon = true,
+            _ => {}
+        }
+    }
+}
+
 /// The searched tree and pins as the list's rows: pins first, a gap before
 /// each section, a key and a height for every row.
 fn project_rows(
@@ -746,7 +795,28 @@ fn project_rows(
     ));
     let mut pin_root = String::new();
     let mut row_keys = Vec::<SharedString>::with_capacity(rows.len());
+    let mut sync_column = SyncColumn::default();
     for (ix, row) in rows.iter().enumerate() {
+        match row {
+            BranchSidebarRow::Branch {
+                divergence_ahead,
+                divergence_behind,
+                upstream,
+                ..
+            } => {
+                sync_column.include((*divergence_ahead, *divergence_behind, *upstream));
+            }
+            BranchSidebarRow::WorktreeItem {
+                branch: Some(name),
+                detached: false,
+                ..
+            } => {
+                if let Some(marks) = badges.sync_marks(name) {
+                    sync_column.include(marks);
+                }
+            }
+            _ => {}
+        }
         let key = match row {
             BranchSidebarRow::SectionSpacer => {
                 let next = rows.get(ix + 1).map(super::sidebar_sticky::row_key);
@@ -782,6 +852,7 @@ fn project_rows(
         search,
         match_count,
         worktree_badges: badges,
+        sync_column,
         heights,
     }
 }

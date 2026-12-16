@@ -3,13 +3,30 @@
 use super::*;
 use crate::view::branch_sidebar::worktree_change_kinds;
 
+impl crate::view::sidebar_presentation::SyncColumn {
+    pub(super) fn width_for(self, available: Pixels, scale: u32) -> Option<Pixels> {
+        let px = ui_scale::scaler(scale);
+        let mut width: f32 = if self.has_icon { 11.0 } else { 0.0 };
+        if self.single_digits > 0 {
+            width = width.max(14.0 + 7.5 * self.single_digits as f32);
+        }
+        if self.paired_digits > 0 {
+            width = width.max(2.0 * 14.0 + 9.0 + 7.5 * self.paired_digits as f32);
+        }
+        (width > 0.0 && available >= px(340.0 + width)).then(|| px(width))
+    }
+}
+
 impl SidebarRowContext {
     fn change_mark(&self, icon: &'static str, color: gpui::Rgba, count: usize) -> gpui::Div {
         div()
             .flex()
             .items_center()
-            .gap(self.px(2.0))
-            .child(self.svg_icon(icon, color, 11.0))
+            .gap(self.px(3.0))
+            .text_size(self.theme.ui_text(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(self.svg_icon(icon, color, 12.0))
             .child(count.to_string())
     }
 
@@ -50,15 +67,18 @@ impl SidebarPaneView {
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_group: SharedString = format!("tag_row_{}_{}", repo_id.0, name).into();
-        let (row_style, row_state) = ctx.item_row_look(slot, false, context_menu_active);
+        let selected = this.item_selected(ctx, ix);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let target_for_click = target.clone();
         let name_for_click = name.clone();
         let tooltip_name = name.clone();
         let in_history_focus = ctx.history_focus.covers_tag(&name);
         let label_color = if in_history_focus {
-            theme.colors.accent.foreground
+            theme.colors.sidebar.accent
+        } else if selected {
+            selected_branch_label_color(theme)
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
         let focus_eye = ctx.ref_focus_eye(
             ix,
@@ -68,11 +88,7 @@ impl SidebarPaneView {
         );
 
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string());
-        let tag_menu = PopoverKind::TagMenu {
-            repo_id,
-            commit_id: target.clone(),
-            name: Some(name.to_string()),
-        };
+        let tag_menu = this.item_menu(ctx, ix);
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
         let toggle = ctx.details_toggle(slot);
         let label = div()
@@ -85,8 +101,8 @@ impl SidebarPaneView {
                     None,
                     &ctx.filter_query,
                     label_color,
-                    theme.colors.accent.foreground,
-                    theme.ui_text(14.0),
+                    theme,
+                    false,
                 )
                 .render(cx),
             );
@@ -159,18 +175,11 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        tag_menu
-                            .clone()
-                            .invoked_by(context_menu_invoker.clone())
-                            .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(
+                    tag_menu.invoked_by(context_menu_invoker),
+                    Some(menu_key),
+                    cx,
+                ),
             )
             .when_some(
                 ctx.with_extension_tooltip(
@@ -180,27 +189,6 @@ impl SidebarPaneView {
                 |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
             )
             .into_any_element()
-    }
-
-    /// The ↓/↑ counts and deleted-upstream mark of a worktree's branch.
-    fn worktree_sync_marks(
-        &self,
-        ctx: &SidebarRowContext,
-        ix: usize,
-        branch: Option<&str>,
-    ) -> smallvec::SmallVec<[AnyElement; 3]> {
-        let Some(branch) = branch.and_then(|name| {
-            self.active_repo()?
-                .branches
-                .ready()?
-                .iter()
-                .find(|branch| branch.name == name)
-        }) else {
-            return smallvec::SmallVec::new();
-        };
-        let (ahead, behind, upstream) =
-            crate::view::branch_sidebar::branch_sidebar_sync_marks(branch);
-        ctx.sync_marks("worktree", ix, ahead, behind, upstream)
     }
 
     fn worktree_dirty_counts(
@@ -231,12 +219,8 @@ impl SidebarPaneView {
         let place_width = ctx.px(WORKTREE_CHANGE_TOTAL_MARK_PX + 7.0 * digits as f32);
         let fold = components::FoldPlace::default();
         let short = div().size_full().flex().items_center().child(
-            ctx.change_mark(
-                "icons/pencil.svg",
-                ctx.theme.colors.status.warning.foreground,
-                total,
-            )
-            .debug_selector(move || format!("worktree_dirty_total_{ix}")),
+            ctx.change_mark("icons/pencil.svg", ctx.theme.colors.sidebar.warning, total)
+                .debug_selector(move || format!("worktree_dirty_total_{ix}")),
         );
         Some(WorktreeChanges {
             counts: fold
@@ -283,24 +267,13 @@ impl SidebarPaneView {
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let path_for_open = path.clone();
-        let worktree_menu = PopoverKind::worktree(
-            repo_id,
-            WorktreePopoverKind::Menu {
-                path: path.clone(),
-                branch: branch.as_ref().map(|name| name.to_string()),
-            },
-        );
+        let worktree_menu = this.item_menu(ctx, ix);
         let name = worktree_folder_name(&path);
         let listed = this.listed_worktree(&path);
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
         let patch = ctx.patch_for(menu_key.clone()).cloned();
-        let selected = this.worktree_row_selected(
-            ctx,
-            &path,
-            listed.and_then(|tree| tree.head.as_ref()),
-            branch.as_deref().filter(|_| !detached),
-        );
+        let selected = this.item_selected(ctx, ix);
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
             .map(|at| ctx.short_time(at))
@@ -316,21 +289,43 @@ impl SidebarPaneView {
         let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        let toggle = ctx.details_toggle(slot);
+        let removing = this.removing_worktree(&path);
+        let toggle = if removing {
+            None
+        } else {
+            ctx.details_toggle(slot)
+        };
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let details_open = ctx.entry_open(slot);
-        let (dirty_counts, worktree_sync_marks) = if details_open {
-            (None, smallvec::SmallVec::new())
-        } else {
-            (
-                this.worktree_dirty_counts(ctx, ix, &path),
-                this.worktree_sync_marks(ctx, ix, attached.map(AsRef::as_ref)),
-            )
-        };
+        let dirty_counts = (!details_open)
+            .then(|| this.worktree_dirty_counts(ctx, ix, &path))
+            .flatten();
+        let mut worktree_sync_marks = attached
+            .filter(|_| !details_open)
+            .and_then(|branch| ctx.worktree_badges.sync_marks(branch))
+            .map(|(ahead, behind, upstream)| {
+                ctx.sync_marks("worktree", ix, ahead, behind, upstream)
+            })
+            .unwrap_or_default();
+        if dirty_counts.is_some()
+            && let Some(width) = ctx.sync_column_width
+            && patch.as_ref().is_none_or(|patch| patch.trailing.is_empty())
+        {
+            let column = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_end()
+                .min_w(width)
+                .ml(ctx.px(12.0) - ctx.part_gap())
+                .gap(ctx.px(9.0))
+                .children(worktree_sync_marks);
+            worktree_sync_marks = smallvec::smallvec![column.into_any_element()];
+        }
         let name_color = if selected {
             selected_branch_label_color(theme)
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
 
         let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
@@ -342,21 +337,21 @@ impl SidebarPaneView {
             Some(ctx.state_note(
                 state_selector,
                 "folder missing",
-                theme.colors.status.warning.foreground,
+                theme.colors.sidebar.warning,
             ))
         } else if detached {
-            Some(ctx.state_note(state_selector, "detached", theme.colors.foreground.primary))
+            Some(ctx.state_note(state_selector, "detached", theme.colors.sidebar.foreground))
         } else {
             None
         };
         let gap = ctx.part_gap();
         let floor = || ctx.label_floor(&label);
         let folder_note = folder_note.map(|folder| {
-            let text = components::TruncatedText::new(folder.clone(), theme.ui_text(12.0))
+            let text = components::TruncatedText::new(folder.clone(), theme.ui_text(12.5))
                 .highlights(search_label_highlights(
                     &ctx.filter_query,
                     &folder,
-                    theme.colors.accent.foreground,
+                    theme.colors.sidebar.accent,
                 ));
             ctx.text_note(format!("worktree_folder_note_{ix}"), text, cx)
         });
@@ -377,8 +372,8 @@ impl SidebarPaneView {
                         None,
                         &ctx.filter_query,
                         name_color,
-                        theme.colors.accent.foreground,
-                        theme.ui_text(14.0),
+                        theme,
+                        is_active,
                     )
                     .id(("worktree_path_text", ix))
                     .render(cx),
@@ -417,8 +412,8 @@ impl SidebarPaneView {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
+            .text_size(theme.ui_text(12.5))
+            .text_color(theme.colors.sidebar.secondary)
             .child(ctx.lead_box(outer_floor, middle))
             .children(lone_count)
             .children(worktree_sync_marks)
@@ -449,14 +444,25 @@ impl SidebarPaneView {
             ctx.worktree_badge_tone(&path, selected)
                 .unwrap_or(LaneTone::Full),
         );
-        let lead = if missing {
+        let lead = if removing {
+            ctx.icon_slot(
+                div()
+                    .debug_selector(move || format!("worktree_removal_spinner_{ix}"))
+                    .flex()
+                    .child(ctx.svg_spinner(
+                        ("worktree_removal", ix as u64),
+                        ctx.icon_primary,
+                        BRANCH_TREE_ICON_PX,
+                    )),
+            )
+        } else if missing {
             ctx.tree_icon_slot(
                 "icons/warning.svg",
-                theme.colors.status.warning.foreground,
+                theme.colors.sidebar.warning,
                 BRANCH_TREE_ICON_PX,
             )
         } else if is_active {
-            ctx.tree_icon_slot("icons/check.svg", lane_color, BRANCH_TREE_ICON_PX)
+            ctx.tree_icon_slot("icons/check.svg", theme.colors.sidebar.accent, 15.0)
         } else if detached {
             ctx.tree_icon_slot(
                 "icons/git_commit.svg",
@@ -487,9 +493,6 @@ impl SidebarPaneView {
             .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
-            .when(selected, |row| {
-                row.row_accent(theme.colors.accent.foreground)
-            })
             .gitcomet_rich_tooltip(theme, {
                 // Built when the tooltip opens, so the list pays only for the
                 // hovered row, from the state at that moment.
@@ -594,7 +597,7 @@ struct WorktreeChanges {
 }
 
 /// A change total's icon and the gap before its digits.
-const WORKTREE_CHANGE_TOTAL_MARK_PX: f32 = 14.0;
+const WORKTREE_CHANGE_TOTAL_MARK_PX: f32 = 15.0;
 
 /// The dot that stands for a worktree's branch, in that branch's lane colour.
 const WORKTREE_LANE_DOT_PX: f32 = 7.0;
@@ -623,7 +626,7 @@ fn worktree_row_tooltip(
         missing_worktree_tooltip_lines,
     };
     use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
-    let muted = theme.colors.foreground.secondary;
+    let muted = theme.colors.sidebar.secondary;
     let mut tooltip = RichTooltip::default()
         .icon(
             if missing {
@@ -634,9 +637,9 @@ fn worktree_row_tooltip(
                 WORKTREE_ICON_PATH
             },
             if missing {
-                theme.colors.status.warning.foreground
+                theme.colors.sidebar.warning
             } else if is_current {
-                theme.colors.accent.foreground
+                theme.colors.sidebar.accent
             } else {
                 muted
             },

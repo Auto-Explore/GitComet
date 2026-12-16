@@ -2,8 +2,7 @@ use super::*;
 use crate::view::rows::sidebar::branch_commit_id;
 use crate::view::sidebar_sticky::{self, RowMetrics, RowTops, SidebarRowSurface};
 
-type StickyLayoutCache =
-    std::cell::RefCell<Option<((f32, f32, f32, f32), sidebar_sticky::StickyLayout)>>;
+type StickyLayoutCache = std::cell::RefCell<Option<((f32, f32), sidebar_sticky::StickyLayout)>>;
 
 pub(super) struct SelectionCache {
     repo_id: RepoId,
@@ -66,15 +65,16 @@ impl StickyContext {
             self.anchor = self.capture_anchor(scroll_handle);
         }
         self.metrics = Some(metrics);
+        *self.layout_cache.get_mut() = None;
     }
 
-    fn fitted_rows(&self, height: f32, row_height: f32) -> Option<&Rc<[usize]>> {
+    fn fitted_rows(&self, height: f32, tops: &RowTops) -> Option<&Rc<[usize]>> {
         let fitted = sidebar_sticky::fitted_rows(
             &self.eligible_rows,
             &self.priority_rows,
             &self.sections,
             height,
-            row_height,
+            tops,
         );
         if fitted.is_empty() {
             None
@@ -91,14 +91,14 @@ impl StickyContext {
         let Some(tops) = self.tops() else {
             return sidebar_sticky::StickyLayout::default();
         };
-        let key = (height, tops.line(), tops.total(), scroll);
+        let key = (height, scroll);
         if let Some((cached, layout)) = self.layout_cache.borrow().as_ref()
             && *cached == key
         {
             return layout.clone();
         }
         let base = self
-            .fitted_rows(height, tops.line())
+            .fitted_rows(height, &tops)
             .map_or(&[][..], |rows| rows.as_ref());
         let layout = sidebar_sticky::fit_pins(
             base,
@@ -135,13 +135,8 @@ impl StickyContext {
             return None;
         }
         let layout = self.layout(f32::from(size.item.height), scroll);
-        let stacked = layout
-            .slots
-            .iter()
-            .enumerate()
-            .take_while(|(rank, slot)| tops.top(slot.row()) - scroll <= *rank as f32 * row_height)
-            .count();
-        let start = tops.first_at(scroll + stacked as f32 * row_height);
+        let stacked = tops.stacked_above(layout.slots.iter().map(|slot| slot.row()), scroll);
+        let start = tops.first_at(scroll + stacked);
         self.rows
             .iter()
             .enumerate()
@@ -225,8 +220,12 @@ fn sticky_context_for(presentation: &SidebarPresentation, inputs: StickyInputs) 
     }
     eligible_rows.sort_unstable();
     eligible_rows.dedup();
-    // Stuck rows are drawn one line tall and stack line by line.
-    eligible_rows.retain(|ix| presentation.heights[*ix] == branch_sidebar::RowHeight::Line);
+    eligible_rows.retain(|ix| {
+        matches!(
+            presentation.heights[*ix],
+            branch_sidebar::RowHeight::Line | branch_sidebar::RowHeight::Section
+        )
+    });
     StickyContext {
         rows: Rc::clone(&presentation.rows),
         heights: Rc::clone(&presentation.heights),
@@ -257,9 +256,6 @@ fn guard_row_moves(next: &StickyContext, guard: StickyClickGuard) -> bool {
     {
         return false;
     }
-    let Some(tops) = next.tops() else {
-        return false;
-    };
     let layout = next.layout(
         f32::from(guard.viewport.size.height),
         -f32::from(guard.scroll_offset.y),
@@ -271,14 +267,7 @@ fn guard_row_moves(next: &StickyContext, guard: StickyClickGuard) -> bool {
     else {
         return false;
     };
-    let y = sidebar_sticky::row_y(
-        &tops,
-        guard.row,
-        rank,
-        layout.slots.len(),
-        -f32::from(guard.scroll_offset.y),
-        f32::from(guard.viewport.size.height),
-    );
+    let y = layout.positions[rank];
     (px(y) + guard.viewport.top() - guard.bounds.top()).abs() > px(0.5)
 }
 
@@ -365,10 +354,11 @@ fn keyboard_destination(
     let bottom = tops.bottom(ix + usize::from(details));
     for _ in 0..3 {
         let layout = context.layout(height, scroll);
-        let before = layout.slots.partition_point(|slot| slot.row() < ix);
-        let after = layout.slots.iter().filter(|slot| slot.row() > ix).count();
-        let latest = tops.top(ix) - before as f32 * tops.line();
-        let earliest = bottom + after as f32 * tops.line() - height;
+        let rows = layout.slots.iter().map(sidebar_sticky::StickySlot::row);
+        let before = tops.stack_height(rows.clone().take_while(|row| *row < ix));
+        let after = tops.stack_height(rows.filter(|row| *row > ix));
+        let latest = tops.top(ix) - before;
+        let earliest = bottom + after - height;
         scroll = scroll
             .clamp(earliest.min(latest), latest)
             .clamp(0.0, (tops.total() - height).max(0.0));
@@ -651,8 +641,7 @@ impl SidebarPaneView {
         let Some(rank) = layout.slots.iter().position(|slot| slot.row() == ix) else {
             return false;
         };
-        sidebar_sticky::row_y(&tops, ix, rank, layout.slots.len(), scroll, height)
-            != tops.top(ix) - scroll
+        layout.positions[rank] != tops.top(ix) - scroll
     }
 
     pub(in crate::view) fn decorated_sidebar_rows(&self) -> Rc<[usize]> {
@@ -963,7 +952,7 @@ impl VariableHeightListDecoration for StickyRows {
             };
             let layout = context.layout(f32::from(bounds.size.height), -f32::from(scroll_offset.y));
             let compact = context
-                .fitted_rows(f32::from(bounds.size.height), tops.line())
+                .fitted_rows(f32::from(bounds.size.height), &tops)
                 .is_some_and(|rows| rows.len() < context.eligible_rows.len());
             let elements = Self::render_rows(
                 this,
@@ -1002,19 +991,6 @@ impl StickyRows {
             components::ROW_HIGHLIGHT_INSET_PX,
             ui_scale::current(cx).percent,
         );
-        let row_height = px(tops.line());
-        let position = |rank, ix| {
-            let natural_y = tops.top(ix) + f32::from(scroll_offset.y);
-            let y = sidebar_sticky::row_y(
-                tops,
-                ix,
-                rank,
-                layout.slots.len(),
-                -f32::from(scroll_offset.y),
-                f32::from(bounds.size.height),
-            );
-            (y, y != natural_y)
-        };
         let rendered = SidebarPaneView::render_sidebar_rows(
             this,
             layout
@@ -1022,7 +998,10 @@ impl StickyRows {
                 .iter()
                 .enumerate()
                 .filter_map(|(rank, slot)| match slot {
-                    sidebar_sticky::StickySlot::Row(ix) => Some((*ix, position(rank, *ix).1)),
+                    sidebar_sticky::StickySlot::Row(ix) => Some((
+                        *ix,
+                        layout.positions[rank] != tops.top(*ix) + f32::from(scroll_offset.y),
+                    )),
                     _ => None,
                 }),
             SidebarRowSurface::Sticky { compact },
@@ -1031,7 +1010,7 @@ impl StickyRows {
             cx,
         );
         let mut rendered = rendered.into_iter();
-        let background = AppTheme::current(cx).colors.surface.chrome;
+        let background = AppTheme::current(cx).colors.sidebar.background;
         let sticky_surface = |row: gpui::Stateful<gpui::Div>| {
             GitCometView::with_mouse_navigation(
                 row.block_mouse_except_scroll(),
@@ -1044,7 +1023,8 @@ impl StickyRows {
             .enumerate()
             .map(|(rank, slot)| {
                 let ix = slot.row();
-                let y = position(rank, ix).0;
+                let y = layout.positions[rank];
+                let row_height = px(tops.height(ix));
                 if let sidebar_sticky::StickySlot::Overflow { bottom, roots, .. } = slot {
                     let bottom = *bottom;
                     let count = roots.len()

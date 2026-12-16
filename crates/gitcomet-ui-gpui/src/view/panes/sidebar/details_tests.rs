@@ -358,6 +358,41 @@ fn check_expanded_header(
     test_support::redraw(cx);
     assert_eq!(fill(cx, header), resting, "{header} after closing its menu");
     assert_eq!(fill(cx, details), resting);
+
+    let copy = bounds(cx, format!("sidebar_details_{}_copy", ix + 1));
+    let action = bounds(cx, format!("sidebar_details_{}_action_0", ix + 1));
+    let padding = gpui::point(body.left() + px(8.0), body.top() + px(6.0));
+    for at in std::iter::once(padding).chain(
+        [copy, action]
+            .into_iter()
+            .flatten()
+            .map(|button| button.center()),
+    ) {
+        let modifiers = gpui::Modifiers::default();
+        cx.simulate_mouse_move(at, None, modifiers);
+        cx.simulate_mouse_down(at, MouseButton::Right, modifiers);
+        cx.simulate_mouse_up(at, MouseButton::Right, modifiers);
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            assert_eq!(
+                host.popover_kind_for_tests().as_ref(),
+                Some(&menu),
+                "{details}"
+            );
+            assert_eq!(host.popover_point_for_tests(), Some(at));
+        });
+        assert_eq!(
+            fill(cx, details),
+            active,
+            "{details} with its own menu open"
+        );
+        assert_eq!(fill(cx, header), resting, "the body invoked the menu");
+        cx.simulate_keystrokes("escape");
+        test_support::redraw(cx);
+        assert_eq!(fill(cx, details), resting);
+    }
     (resting, menu)
 }
 
@@ -365,8 +400,6 @@ fn check_expanded_header(
 fn expanded_stash_headers_highlight_without_changing_their_details_or_selection(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gitcomet_ui_kit::theme::composite_over;
-
     let (store, view, pane, cx) = open_sidebar(cx);
     for index in [1, 0] {
         let row = stash_row(cx, index);
@@ -384,12 +417,8 @@ fn expanded_stash_headers_highlight_without_changing_their_details_or_selection(
     });
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let surface = theme.colors.surface.chrome;
-    let selected: gpui::Background = composite_over(
-        theme.colors.surface.canvas,
-        theme.colors.accent.subtle_background,
-    )
-    .into();
+    let surface = theme.colors.sidebar.background;
+    let selected: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
     for (index, row) in ["stash_sidebar_row_0", "stash_sidebar_row_1"]
         .into_iter()
         .enumerate()
@@ -753,6 +782,88 @@ fn current_worktree_state() -> Arc<AppState> {
 }
 
 #[gpui::test]
+fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = current_worktree_state();
+    let path = PathBuf::from("/tmp/feature");
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let Loadable::Ready(trees) = &mut repo.worktrees else {
+        unreachable!()
+    };
+    let mut linked = trees[0].clone();
+    linked.path = path.clone();
+    linked.branch = Some("feature".to_owned());
+    Arc::make_mut(trees).push(linked);
+    let (store, view, pane, cx) = open_with_state(cx, state.clone());
+    let list = rows(&pane, cx);
+    let index = |active| {
+        list.rows.iter().position(|row| matches!(row, BranchSidebarRow::WorktreeItem { is_active, .. } if *is_active == active)).unwrap()
+    };
+    let current = index(true);
+    let linked = index(false);
+    let icon = format!("worktree_icon_{linked}");
+    let spinner = format!("worktree_removal_spinner_{linked}");
+    let arrow = format!("sidebar_fold_closed_{linked}");
+    let glyph = format!("sidebar_item_glyph_{linked}");
+    let label = format!("worktree_path_label_{linked}");
+    let initial = bounds(cx, icon.clone()).unwrap();
+    let name = bounds(cx, label.clone()).unwrap();
+    assert!(bounds(cx, glyph.clone()).is_some());
+    let set_pending =
+        |cx: &mut gpui::VisualTestContext, state: &mut Arc<AppState>, pending: Vec<PathBuf>| {
+            let repo = &mut Arc::make_mut(state).repos[0];
+            repo.worktrees_in_flight = pending.len() as u32;
+            repo.worktree_removals_in_flight = pending;
+            store.replace_snapshot_for_test(state.clone());
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    test_support::push_test_state(view, state.clone(), cx)
+                })
+            });
+            test_support::redraw(cx);
+        };
+    set_pending(cx, &mut state, vec![path]);
+    let busy = bounds(cx, spinner.clone()).expect("the row shows progress");
+    assert_eq!(busy.center(), initial.center());
+    assert_eq!(bounds(cx, label).unwrap(), name);
+    assert!(bounds(cx, glyph).is_none());
+    assert!(bounds(cx, format!("sidebar_item_glyph_{current}")).is_some());
+    cx.simulate_mouse_move(initial.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert_eq!(bounds(cx, spinner.clone()), Some(busy));
+    assert!(bounds(cx, arrow.clone()).is_none());
+    set_pending(cx, &mut state, vec![]);
+    assert!(bounds(cx, spinner).is_none());
+    assert!(bounds(cx, arrow).is_some());
+    assert_eq!(bounds(cx, icon), Some(initial));
+    assert!(std::rc::Rc::ptr_eq(&list.rows, &rows(&pane, cx).rows));
+}
+
+#[gpui::test]
+fn add_worktree_opens_the_prompt_without_folding_the_section(cx: &mut gpui::TestAppContext) {
+    let (_store, view, pane, cx) = open_with_state(cx, current_worktree_state());
+    let add = cx.debug_bounds("sidebar_add_worktree").unwrap();
+    let panel = cx.debug_bounds("sidebar_pane").unwrap();
+    assert_eq!(panel.right() - add.right(), px(6.0));
+    assert_eq!(add.size.width, px(26.0));
+    click(cx, add.center(), 1);
+    assert_eq!(
+        cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::worktree(
+            RepoId(81),
+            WorktreePopoverKind::AddPrompt
+        ))
+    );
+    assert!(
+        rows(&pane, cx)
+            .rows
+            .iter()
+            .any(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+    );
+}
+
+#[gpui::test]
 fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_details(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -920,6 +1031,113 @@ pub(super) fn details_with_submodule() -> Arc<AppState> {
     }]));
     repo.submodules_rev += 1;
     state
+}
+
+#[gpui::test]
+fn sidebar_selection_tracks_tags_and_submodules_across_expansion(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+    let mut state = details_with_submodule();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let tags = repo.tags.ready().unwrap();
+    let mut other = tags[0].clone();
+    other.name = "same-commit".into();
+    repo.history_state.selected_commit = Some(other.target.clone());
+    repo.tags = Loadable::Ready(Arc::new(vec![tags[0].clone(), other]));
+    let (_store, _view, pane, cx) = open_with_state(cx, state);
+    let selected: gpui::Background =
+        cx.update(|_, app| crate::view::selected_branch_row_bg(AppTheme::current(app)).into());
+    let selected_at = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        paint(cx, selector)
+            .iter()
+            .any(|(fill, _)| *fill == selected)
+    };
+    let list = rows(&pane, cx);
+    let tag = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+        .unwrap();
+    let module = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }))
+        .unwrap();
+    let tag_header: &'static str = format!("tag_sidebar_row_{tag}").leak();
+    let module_header: &'static str = format!("submodule_row_{module}").leak();
+    for (ix, selector) in [(tag, tag_header), (module, module_header)] {
+        let header = cx.debug_bounds(selector).unwrap();
+        click(cx, header.center(), 1);
+        cx.simulate_mouse_move(
+            gpui::point(px(1.0), px(1.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        test_support::redraw(cx);
+        let body = format!("sidebar_item_details_{}", ix + 1).leak();
+        assert!(selected_at(cx, selector), "{selector} header");
+        assert!(selected_at(cx, body), "{selector} details");
+        if ix == tag {
+            assert!(!selected_at(
+                cx,
+                format!("tag_sidebar_row_{}", tag + 2).leak()
+            ));
+        } else {
+            assert!(!selected_at(
+                cx,
+                format!("tag_sidebar_row_{}", tag + 1).leak()
+            ));
+        }
+        click(cx, header.center(), 1);
+        assert!(cx.debug_bounds(body).is_none());
+        assert!(selected_at(cx, selector), "{selector} after folding");
+    }
+}
+
+#[gpui::test]
+fn sidebar_releases_the_highlight_when_a_tag_moves_or_submodule_disappears(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = details_with_submodule();
+    let (store, view, pane, cx) = open_with_state(cx, state.clone());
+    for tag in [true, false] {
+        let ix = rows(&pane, cx)
+            .rows
+            .iter()
+            .position(|row| match row {
+                BranchSidebarRow::TagItem { .. } => tag,
+                BranchSidebarRow::SubmoduleItem { .. } => !tag,
+                _ => false,
+            })
+            .unwrap();
+        let id = if tag {
+            format!("tag_sidebar_row_{ix}")
+        } else {
+            format!("submodule_row_{ix}")
+        };
+        let row = bounds(cx, id).unwrap();
+        click(cx, row.center(), 1);
+        assert!(cx.update(|_, app| pane.read(app).item_selection.is_some()));
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        if tag {
+            let Loadable::Ready(tags) = &mut repo.tags else {
+                unreachable!()
+            };
+            Arc::make_mut(tags)[0].target = CommitId("8bb".into());
+            repo.tags_rev += 1;
+        } else {
+            repo.submodules = Loadable::Ready(Arc::new(vec![]));
+            repo.submodules_rev += 1;
+        }
+        repo.branch_sidebar_rev += 1;
+        store.replace_snapshot_for_test(state.clone());
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                test_support::push_test_state(view, state.clone(), cx)
+            })
+        });
+        test_support::redraw(cx);
+        assert!(cx.update(|_, app| pane.read(app).item_selection.is_none()));
+    }
 }
 
 #[gpui::test]

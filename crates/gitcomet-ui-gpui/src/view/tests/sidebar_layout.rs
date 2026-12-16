@@ -3,24 +3,30 @@
 use super::*;
 
 #[test]
-fn selected_sidebar_rows_match_the_git_log_and_keep_the_selected_text_color() {
-    for mut theme in [
-        AppTheme::gitcomet_dark(),
-        AppTheme::gitcomet_light(),
-        AppTheme::from_key("amber_dark").expect("embedded Amber Dark theme"),
-    ] {
-        theme.colors.interaction.selected_foreground = gpui::rgba(0xabcdefee);
-        assert_eq!(
-            selected_branch_row_bg(theme),
+fn selected_sidebar_rows_use_the_panel_selection_and_the_selected_text_color() {
+    let amber = AppTheme::from_key("amber_dark").expect("embedded Amber Dark theme");
+    for (theme, fill, text) in [
+        (
+            AppTheme::gitcomet_dark(),
+            gpui::rgb(0x23334b),
+            gpui::rgb(0xeff1f5),
+        ),
+        (
+            AppTheme::gitcomet_light(),
+            gpui::rgb(0xdce8f9),
+            gpui::rgb(0x191e26),
+        ),
+        (
+            amber,
             composite_over(
-                theme.colors.surface.canvas,
-                theme.colors.accent.subtle_background
-            )
-        );
-        assert_eq!(
-            selected_branch_label_color(theme),
-            theme.colors.interaction.selected_foreground
-        );
+                amber.colors.surface.canvas,
+                amber.colors.accent.subtle_background,
+            ),
+            amber.colors.interaction.selected_foreground,
+        ),
+    ] {
+        assert_eq!(selected_branch_row_bg(theme), fill);
+        assert_eq!(selected_branch_label_color(theme), text);
     }
 }
 
@@ -2634,10 +2640,7 @@ fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
         );
         assert_eq!(actions.left() - badge.right(), px(8.0));
         assert_eq!(actions.right(), badges[0].1.right());
-        assert_eq!(
-            sidebar.right() - actions.right(),
-            px(components::ROW_HIGHLIGHT_INSET_PX + 4.0)
-        );
+        assert_eq!(sidebar.right() - actions.right(), px(12.0));
     }
 }
 
@@ -3630,7 +3633,7 @@ fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_sele
             "{row}"
         );
         for (fill, _) in crate::test_support::painted_control_quads(cx, row) {
-            assert_eq!(fill, theme.colors.surface.chrome.into(), "{row}");
+            assert_eq!(fill, theme.colors.sidebar.background.into(), "{row}");
         }
     }
 }
@@ -3671,15 +3674,16 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
         let tree = sidebar_row_index(cx, &view, |row| {
             matches!(row, BranchSidebarRow::WorktreeItem { branch, .. } if branch.as_deref() == Some(name))
         });
+        let branch_label: &'static str = format!("sidebar_branch_label_{branch}").leak();
         let branch: &'static str = format!("branch_row_1_{branch}").leak();
         let tree: &'static str = format!("worktree_row_1_{tree}").leak();
-        (branch, tree)
+        (branch, tree, branch_label)
     });
     for (selector, selected) in [
-        (rows[1].0, 1),
+        (rows[1].2, 1),
         (rows[0].1, 0),
         (rows[1].1, 1),
-        (rows[0].0, 0),
+        (rows[0].2, 0),
     ] {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, gpui::Modifiers::default());
@@ -3698,7 +3702,7 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
             gpui::Modifiers::default(),
         );
         test_support::redraw(cx);
-        for (index, (branch, tree)) in rows.into_iter().enumerate() {
+        for (index, (branch, tree, _)) in rows.into_iter().enumerate() {
             for row in [branch, tree] {
                 assert_eq!(
                     crate::test_support::painted_control_quads(cx, row)

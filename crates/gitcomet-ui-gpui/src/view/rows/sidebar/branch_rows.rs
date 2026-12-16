@@ -24,16 +24,16 @@ pub(in crate::view) fn more_actions_button(
     open: bool,
 ) -> components::Button {
     let glyph = if open {
-        theme.colors.foreground.primary
+        theme.colors.sidebar.foreground
     } else {
-        theme.colors.foreground.secondary
+        theme.colors.sidebar.secondary
     };
     components::Button::new(id, "")
         .borderless()
         .style(components::ButtonStyle::Subtle)
         .open(open)
         .selected_bg(with_alpha(
-            theme.colors.accent.foreground,
+            theme.colors.sidebar.accent,
             if theme.is_dark { 0.34 } else { 0.24 },
         ))
         .start_slot(crate::view::icons::svg_icon(
@@ -82,18 +82,17 @@ const BRANCH_WORKTREE_BADGE_MAX_W_PX: f32 = 140.0;
 const BRANCH_NAME_FLOOR_PX: f32 = 80.0;
 /// A worktree badge folded to its icon: the icon, its padding and its border.
 const BRANCH_WORKTREE_ICON_BADGE_W_PX: f32 = 23.0;
-/// Gap between a row's trailing badge and the row's right edge, shared
-/// by every row (headers included) so the badges land on one edge.
+/// Gap between an item's trailing badge and the row's right edge.
 /// The expanded sidebar adds its content inset here so full-width
 /// backgrounds still leave room for the overlay scrollbar.
-const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
+const BRANCH_ROW_TRAILING_PAD_PX: f32 = 6.0;
 /// Between the parts of a one-line row: its name group, its counts and its time.
 const ROW_PART_GAP_PX: f32 = 8.0;
 /// The least a note that gives way is drawn at: its mark, about four
 /// characters and an ellipsis. Narrower, it is left out whole.
 const ROW_NOTE_MIN_W_PX: f32 = 48.0;
 /// Between a name and a "·" note after it.
-const ROW_NOTE_GAP_PX: f32 = 5.0;
+const ROW_NOTE_GAP_PX: f32 = 6.0;
 /// The least a name keeps before the status after it gives way: three letters
 /// at each end and the ellipsis between them.
 const ROW_NAME_FLOOR_PX: f32 = 60.0;
@@ -116,6 +115,7 @@ pub(in crate::view) struct SidebarRowContext {
     pin_count: usize,
     row_keys: std::rc::Rc<[SharedString]>,
     worktree_badges: crate::view::sidebar_presentation::WorktreeBadgeIndex,
+    sync_column_width: Option<Pixels>,
     repo_workdir: Option<std::path::PathBuf>,
     worktree_badge_palette: WorktreeBadgePalette,
     lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
@@ -237,15 +237,19 @@ impl SidebarRowContext {
             pin_count: presentation.pins.len(),
             row_keys: presentation.row_keys,
             worktree_badges: presentation.worktree_badges,
+            sync_column_width: if is_collapsed_popover {
+                None
+            } else {
+                presentation
+                    .sync_column
+                    .width_for(this.sidebar_width(cx), ui_scale_percent)
+            },
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
             lane_colors: this.branch_lane_colors(),
             lane_selection: LaneSelection::current(repo_id, cx),
-            icon_primary: theme.colors.foreground.secondary,
-            icon_muted: with_alpha(
-                theme.colors.foreground.secondary,
-                if theme.is_dark { 0.70 } else { 0.78 },
-            ),
+            icon_primary: theme.colors.sidebar.secondary,
+            icon_muted: theme.colors.sidebar.icon,
             selected_branch_commit_id: this.sidebar_selected_tip(),
             selected_commit: this
                 .active_repo()
@@ -279,7 +283,7 @@ impl SidebarRowContext {
         self.px(self.content_inset + BRANCH_ROW_TRAILING_PAD_PX)
     }
 
-    fn indent_px(&self, depth: usize) -> Pixels {
+    pub(in crate::view) fn indent_px(&self, depth: usize) -> Pixels {
         let inset = if self.is_collapsed_popover {
             BRANCH_TREE_BASE_PAD_PX
         } else {
@@ -312,8 +316,8 @@ impl SidebarRowContext {
             return None;
         }
         let (path, color) = match state {
-            FocusEyeState::Focused => ("icons/eye.svg", self.theme.colors.accent.foreground),
-            FocusEyeState::Partly => ("icons/eye.svg", self.theme.colors.foreground.secondary),
+            FocusEyeState::Focused => ("icons/eye.svg", self.theme.colors.sidebar.accent),
+            FocusEyeState::Partly => ("icons/eye.svg", self.theme.colors.sidebar.secondary),
             FocusEyeState::Unfocused => ("icons/eye_off.svg", self.icon_muted),
         };
         Some(
@@ -389,13 +393,34 @@ impl SidebarRowContext {
         self.svg_icon(
             crate::view::file_icons::chevron_icon(!collapsed),
             self.icon_muted,
-            15.0,
+            BRANCH_TREE_ICON_PX,
         )
     }
 
     fn section_toggle_slot(&self, ix: usize, collapsed: bool) -> gpui::Div {
-        self.header_chevron_slot(collapsed)
+        div()
+            .flex_none()
+            .size(self.px(15.0))
+            .child(self.svg_icon(
+                crate::view::file_icons::chevron_icon(!collapsed),
+                self.icon_muted,
+                15.0,
+            ))
             .debug_selector(move || format!("sidebar_header_toggle_{ix}"))
+    }
+
+    fn section_row(&self, ix: usize, id: SharedString) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .relative()
+            .h(sidebar_section_height(self.theme, self.ui_scale_percent))
+            .w_full()
+            .pl(self.leading_pad())
+            .pr(self.px(6.0))
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .group(self.section_row_group(ix))
     }
 
     /// The hover group of one section header.
@@ -413,22 +438,37 @@ impl SidebarRowContext {
         ix: usize,
         section_key: &str,
         cx: &mut gpui::Context<SidebarPaneView>,
-    ) -> gpui::Div {
+    ) -> AnyElement {
         let section = CollapsedSidebarSection::for_key(section_key);
         let Some((invoker, kind)) = this.section_header_menu(&section, self.repo_id) else {
-            return div();
+            return div().into_any_element();
         };
-        let menu_open = self.active_menu.as_ref() == Some(&invoker);
-        self.time_or_actions(
-            format!("sidebar_section_{ix}"),
-            self.section_row_group(ix),
-            None,
-            menu_open,
-            false,
-            kind.invoked_by(invoker),
-            None,
-            cx,
+        let open = self.active_menu.as_ref() == Some(&invoker);
+        let menu = kind.invoked_by(invoker);
+        more_actions_button(
+            format!("sidebar_section_{ix}_actions"),
+            self.theme,
+            self.ui_scale_percent,
+            open,
         )
+        .square(components::in_row_control_height(
+            ui_scale::UiScale::current(cx),
+        ))
+        .on_click(
+            self.theme,
+            cx,
+            move |this: &mut SidebarPaneView, e, window, cx| {
+                cx.stop_propagation();
+                this.open_popover_at(menu.clone(), e.position(), window, cx);
+            },
+        )
+        .when(!open, |button| {
+            button
+                .invisible()
+                .group_hover_style(self.section_row_group(ix), |button| button.visible())
+        })
+        .gitcomet_tooltip(self.theme, MORE_ACTIONS_TOOLTIP.into())
+        .into_any_element()
     }
 
     fn section_title(
@@ -464,7 +504,10 @@ impl SidebarRowContext {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.foreground.primary)
+                    .text_color(theme.colors.sidebar.heading)
+                    .group_hover_style(self.section_row_group(ix), |title| {
+                        title.text_color(theme.colors.sidebar.foreground)
+                    })
                     .child(title.into()),
             )
             .when_some(count, |title, count| {
@@ -479,10 +522,11 @@ impl SidebarRowContext {
                         .h(self.px(18.0))
                         .px(self.px(5.0))
                         .rounded(self.px(4.0))
-                        .bg(with_alpha(theme.colors.foreground.secondary, 0.12))
+                        .bg(theme.colors.sidebar.count_background)
                         .text_size(theme.ui_text(12.0))
                         .line_height(self.px(16.0))
-                        .text_color(theme.colors.foreground.secondary)
+                        .text_color(theme.colors.sidebar.count_foreground)
+                        .font_weight(FontWeight::NORMAL)
                         .child(count.to_string()),
                 )
             })
@@ -570,7 +614,7 @@ impl SidebarRowContext {
             .max_w(self.px(floor))
             .overflow_hidden()
             .whitespace_nowrap()
-            .text_size(self.theme.ui_text(14.0))
+            .text_size(self.theme.ui_text(13.5))
             .child(components::painted_when(|| false, name.clone()))
     }
 
@@ -579,9 +623,9 @@ impl SidebarRowContext {
             .debug_selector(|| selector.clone())
             .flex()
             .items_center()
-            .gap(self.gap())
-            .text_size(self.theme.ui_text(12.0))
-            .text_color(self.theme.colors.foreground.secondary)
+            .gap(self.px(ROW_NOTE_GAP_PX))
+            .text_size(self.theme.ui_text(12.5))
+            .text_color(self.theme.colors.sidebar.muted)
             .child(
                 div()
                     .debug_selector(|| format!("{selector}_dot"))
@@ -597,9 +641,7 @@ impl SidebarRowContext {
         text: components::TruncatedText,
         cx: &gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
-        let text = text
-            .text_color(self.theme.colors.foreground.secondary)
-            .render(cx);
+        let text = text.text_color(self.theme.colors.sidebar.muted).render(cx);
         self.dot_note(
             selector,
             [div()
@@ -618,9 +660,9 @@ impl SidebarRowContext {
         cx: &gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
         let text = match branch {
-            Some(branch) => components::TruncatedText::new(branch, self.theme.ui_text(12.0))
+            Some(branch) => components::TruncatedText::new(branch, self.theme.ui_text(12.5))
                 .profile(REF_NAME_TRUNCATION),
-            None => components::TruncatedText::new("detached", self.theme.ui_text(12.0)),
+            None => components::TruncatedText::new("detached", self.theme.ui_text(12.5)),
         }
         .id(text_id);
         self.text_note(selector, text, cx)
@@ -718,8 +760,8 @@ impl SidebarRowContext {
                 .flex()
                 .items_center()
                 .gap(self.gap())
-                .text_size(self.theme.ui_text(12.0))
-                .text_color(self.theme.colors.foreground.secondary)
+                .text_size(self.theme.ui_text(12.5))
+                .text_color(self.theme.colors.sidebar.secondary)
                 .children(elements)
         })
     }
@@ -820,7 +862,7 @@ impl SidebarRowContext {
                         gpui::svg()
                             .path(icon.clone())
                             .size(ctx.px(12.0))
-                            .text_color(theme.colors.foreground.secondary),
+                            .text_color(theme.colors.sidebar.secondary),
                     )
                     // Its own click, never the row's.
                     .on_activate(
@@ -878,7 +920,7 @@ impl SidebarRowContext {
         if selected {
             return selected_branch_row_bg(self.theme);
         }
-        let hover = self.theme.hover_overlay();
+        let hover = self.theme.colors.interaction.hover_background;
         composite_over(
             surface,
             with_alpha(hover, hover.alpha * OPEN_ENTRY_HOVER_OPACITY),
@@ -972,20 +1014,20 @@ impl SidebarRowContext {
         let row_surface = if self.is_collapsed_popover {
             self.theme.colors.surface.raised
         } else {
-            self.theme.colors.surface.chrome
+            self.theme.colors.sidebar.background
         };
         SidebarRowSlot {
             ix,
             stuck,
-            row_style: components::InteractiveRowStyle::new(self.theme, row_surface).flat(),
+            row_style: components::InteractiveRowStyle::sidebar(self.theme, row_surface),
             row_surface,
         }
     }
 
     fn branch_tree_color(&self, section: BranchSection) -> gpui::Rgba {
         match section {
-            BranchSection::Local => self.theme.colors.foreground.primary,
-            BranchSection::Remote => self.theme.colors.foreground.secondary,
+            BranchSection::Local => self.theme.colors.sidebar.foreground,
+            BranchSection::Remote => self.theme.colors.sidebar.secondary,
         }
     }
 
@@ -1019,7 +1061,7 @@ impl SidebarRowContext {
                     .border_color(self.theme.colors.stroke.default)
                     .rounded(self.px(6.0))
                     .text_size(self.theme.ui_text(13.0))
-                    .text_color(self.theme.colors.foreground.secondary),
+                    .text_color(self.theme.colors.sidebar.secondary),
             )
             .into_any_element()
     }
@@ -1091,10 +1133,6 @@ impl SidebarRowContext {
             .border_color(colors.border)
     }
 
-    /// A branch's push and pull marks: ↓ and ↑ against a tracked upstream in
-    /// colour, a grey ↑ for commits on no remote when there is no upstream to
-    /// compare with, in its place a disconnected cloud when there are none,
-    /// and a crossed-out cloud once the upstream is deleted.
     /// `id` names the row kind and index for selectors.
     fn sync_marks(
         &self,
@@ -1111,7 +1149,7 @@ impl SidebarRowContext {
             marks.push(
                 self.divergence_badge(
                     "icons/arrow_down.svg",
-                    theme.colors.status.warning.foreground,
+                    theme.colors.sidebar.secondary,
                     behind,
                     Some(format!("{id}_pull_badge_{ix}")),
                 )
@@ -1121,9 +1159,9 @@ impl SidebarRowContext {
         }
         if let Some(ahead) = ahead {
             let color = match upstream {
-                SidebarUpstream::Tracked => theme.colors.status.success.foreground,
+                SidebarUpstream::Tracked => theme.colors.sidebar.secondary,
                 SidebarUpstream::Untracked | SidebarUpstream::Unlinked | SidebarUpstream::Gone => {
-                    theme.colors.foreground.secondary
+                    theme.colors.sidebar.muted
                 }
             };
             marks.push(
@@ -1146,7 +1184,7 @@ impl SidebarRowContext {
                     .flex_none()
                     .child(self.svg_icon(
                         gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH,
-                        theme.colors.foreground.secondary,
+                        theme.colors.sidebar.secondary,
                         11.0,
                     ))
                     .gitcomet_tooltip(theme, "No upstream; every commit is on a remote".into())
@@ -1162,7 +1200,7 @@ impl SidebarRowContext {
                     .flex_none()
                     .child(self.svg_icon(
                         "icons/cloud_off.svg",
-                        with_alpha(theme.colors.foreground.secondary, 0.7),
+                        with_alpha(theme.colors.sidebar.secondary, 0.7),
                         11.0,
                     ))
                     .gitcomet_tooltip(theme, "Its remote branch was deleted".into())
@@ -1197,12 +1235,14 @@ impl SidebarRowContext {
     ) -> gpui::Div {
         let theme = self.theme;
         let actions_selector = format!("{time_selector}_actions");
+        let time_gap = time.is_some().then(|| self.px(10.0) - self.part_gap());
         let time = time.map(|time| {
             div()
                 .debug_selector(move || time_selector.clone())
                 .whitespace_nowrap()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.foreground.secondary)
+                .text_size(theme.ui_text(12.5))
+                .text_color(theme.colors.sidebar.muted)
+                .font_weight(FontWeight::NORMAL)
                 .child(time)
         });
         self.end_or_actions(
@@ -1215,6 +1255,7 @@ impl SidebarRowContext {
             extension_key,
             cx,
         )
+        .when_some(time_gap, |slot, gap| slot.ml(gap))
     }
 
     /// [`Self::time_or_actions`] for any text that ends a row, such as a
@@ -1269,13 +1310,14 @@ impl SidebarRowContext {
         let theme = self.theme;
         // The button's own scale, density included, so the slot is as wide
         // as the button and it cannot reach over the status before it.
-        let slot = components::control_height(ui_scale::UiScale::current(cx));
+        let slot = self.px(24.0).min(self.row_height());
         let button = more_actions_button(
             actions_selector.clone(),
             theme,
             self.ui_scale_percent,
             menu_open,
         )
+        .square(slot)
         .on_click(
             theme,
             cx,
@@ -1284,8 +1326,6 @@ impl SidebarRowContext {
                 open(this, e, window, cx);
             },
         )
-        .w(slot)
-        .h(slot)
         .gitcomet_tooltip(theme, MORE_ACTIONS_TOOLTIP.into());
         let actions = div()
             .debug_selector(move || actions_selector.clone())
@@ -1329,11 +1369,11 @@ impl SidebarRowContext {
         let mut badge = div()
             .flex()
             .items_center()
-            .gap_1()
-            .text_size(self.theme.ui_text(12.0))
-            .font_weight(FontWeight::MEDIUM)
+            .gap(self.px(2.0))
+            .text_size(self.theme.ui_text(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(self.svg_icon(icon_path, color, 11.0))
+            .child(self.svg_icon(icon_path, color, 12.0))
             .child(crate::view::branch_sidebar::branch_sidebar_divergence_label(count));
         if let Some(debug_selector) = debug_selector {
             badge = badge.debug_selector(move || debug_selector.clone());
@@ -1493,7 +1533,54 @@ impl SidebarPaneView {
             && ctx.selected_worktree_branch.as_deref() == Some(name))
     }
 
-    fn item_selected(&self, ctx: &SidebarRowContext, ix: usize, row: &BranchSidebarRow) -> bool {
+    fn item_menu(&self, ctx: &SidebarRowContext, ix: usize) -> PopoverKind {
+        let repo_id = ctx.repo_id;
+        match &ctx.rows[ix] {
+            BranchSidebarRow::Branch { target, .. } => PopoverKind::BranchMenu {
+                repo_id,
+                target: target.clone(),
+            },
+            BranchSidebarRow::WorktreeItem {
+                path,
+                branch,
+                detached,
+                ..
+            } => {
+                let head = WorktreeHead::of(
+                    branch.as_ref().filter(|_| !*detached),
+                    *detached,
+                    self.open_repo_for_workdir(path),
+                );
+                PopoverKind::worktree(
+                    repo_id,
+                    WorktreePopoverKind::Menu {
+                        path: path.clone(),
+                        branch: head.branch().map(ToString::to_string),
+                    },
+                )
+            }
+            BranchSidebarRow::StashItem { key, index, .. } => PopoverKind::StashMenu {
+                repo_id,
+                index: *index,
+                message: key.message.to_string(),
+            },
+            BranchSidebarRow::TagItem { name, target, .. } => PopoverKind::TagMenu {
+                repo_id,
+                commit_id: target.clone(),
+                name: Some(name.to_string()),
+            },
+            BranchSidebarRow::SubmoduleItem { path, .. } => {
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() })
+            }
+            _ => unreachable!("only expandable items have a row menu"),
+        }
+    }
+
+    fn item_selected(&self, ctx: &SidebarRowContext, ix: usize) -> bool {
+        let row = &ctx.rows[ix];
+        if let Some(selected) = self.explicit_item_selection(row) {
+            return selected;
+        }
         match row {
             BranchSidebarRow::Branch {
                 name,
@@ -1515,6 +1602,11 @@ impl SidebarPaneView {
             ),
             BranchSidebarRow::StashItem { key, .. } => {
                 ctx.selected_commit.as_ref() == Some(&key.id)
+            }
+            BranchSidebarRow::TagItem { target, .. } => {
+                ctx.selected_commit.as_ref() == Some(target)
+                    && ctx.selected_branch_commit_id.as_ref() != Some(target)
+                    && ctx.selected_worktree.is_none()
             }
             _ => false,
         }
@@ -1538,6 +1630,10 @@ impl SidebarPaneView {
                 ctx,
                 format!("sidebar_replaced_{}", slot.ix),
                 &replacement,
+                match row {
+                    BranchSidebarRow::Branch { depth, .. } => usize::from(depth),
+                    _ => 0,
+                },
                 cx,
             );
         }
@@ -1763,6 +1859,7 @@ impl SidebarPaneView {
             ),
             BranchSidebarRow::RemoteHeader {
                 name,
+                count,
                 collapsed,
                 collapse_key,
                 hidden_in_history,
@@ -1771,6 +1868,7 @@ impl SidebarPaneView {
                 ctx,
                 slot,
                 name,
+                count,
                 collapsed,
                 collapse_key,
                 hidden_in_history,
@@ -1778,6 +1876,7 @@ impl SidebarPaneView {
             ),
             BranchSidebarRow::GroupHeader {
                 label,
+                count,
                 path,
                 remote,
                 section,
@@ -1789,6 +1888,7 @@ impl SidebarPaneView {
                 ctx,
                 slot,
                 label,
+                count,
                 path,
                 remote,
                 section,
@@ -1808,6 +1908,7 @@ impl SidebarPaneView {
                 upstream,
                 is_head,
                 is_upstream,
+                committed_at,
             } => Self::sidebar_branch_row(
                 this,
                 ctx,
@@ -1822,6 +1923,7 @@ impl SidebarPaneView {
                 upstream,
                 is_head,
                 is_upstream,
+                committed_at,
                 cx,
             ),
         }
@@ -1830,13 +1932,13 @@ impl SidebarPaneView {
 
 fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpui::Rgba {
     match tone {
-        gitcomet_extension_api::SidebarTone::Secondary => theme.colors.foreground.secondary,
-        gitcomet_extension_api::SidebarTone::Muted => theme.colors.foreground.disabled,
-        gitcomet_extension_api::SidebarTone::Accent => theme.colors.accent.foreground,
-        gitcomet_extension_api::SidebarTone::Success => theme.colors.status.success.foreground,
-        gitcomet_extension_api::SidebarTone::Warning => theme.colors.status.warning.foreground,
-        gitcomet_extension_api::SidebarTone::Danger => theme.colors.status.danger.foreground,
-        _ => theme.colors.foreground.primary,
+        gitcomet_extension_api::SidebarTone::Secondary => theme.colors.sidebar.secondary,
+        gitcomet_extension_api::SidebarTone::Muted => theme.colors.sidebar.muted,
+        gitcomet_extension_api::SidebarTone::Accent => theme.colors.sidebar.accent,
+        gitcomet_extension_api::SidebarTone::Success => theme.colors.sidebar.success,
+        gitcomet_extension_api::SidebarTone::Warning => theme.colors.sidebar.warning,
+        gitcomet_extension_api::SidebarTone::Danger => theme.colors.sidebar.danger,
+        _ => theme.colors.sidebar.foreground,
     }
 }
 

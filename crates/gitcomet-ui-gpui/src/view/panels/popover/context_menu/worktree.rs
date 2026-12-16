@@ -6,7 +6,35 @@ use super::*;
 
 use crate::kit::components::secondary_shortcut;
 
-pub(super) fn model(
+pub(super) fn row_model(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    path: &std::path::Path,
+    branch: Option<&str>,
+) -> ContextMenuModel {
+    let location_available = this
+        .worktree_menu_location
+        .as_ref()
+        .is_some_and(|(cached_path, available)| cached_path == path && *available);
+    let mut menu = model(
+        repo_id,
+        path,
+        branch,
+        this.external_editor_available(),
+        location_available,
+    );
+    if let Some(name) = branch {
+        menu.items.push(ContextMenuItem::Separator);
+        menu.items.extend(super::branch::items(
+            this,
+            repo_id,
+            &BranchMenuTarget::local(name),
+        ));
+    }
+    menu
+}
+
+fn model(
     repo_id: RepoId,
     path: &std::path::Path,
     branch: Option<&str>,

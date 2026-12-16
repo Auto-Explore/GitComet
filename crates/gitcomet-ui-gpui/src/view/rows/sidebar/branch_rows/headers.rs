@@ -7,6 +7,27 @@ use gitcomet_state::history_filter::HistoryFilterMsg;
 const REMOTE_HIDDEN_IN_HISTORY_TOOLTIP: &str =
     "Hidden from the history graph (right-click to show it again)";
 
+impl SidebarRowContext {
+    fn folder_label(&self, ix: usize, label: impl IntoElement, count: usize) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(self.px(7.0))
+            .child(
+                div()
+                    .debug_selector(move || format!("sidebar_folder_label_{ix}"))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("sidebar_folder_count_{ix}"))
+                    .text_size(self.theme.ui_text(12.5))
+                    .text_color(self.theme.colors.sidebar.muted)
+                    .child(count.to_string()),
+            )
+    }
+}
+
 impl SidebarPaneView {
     pub(in crate::view) fn activate_section_header(
         &mut self,
@@ -60,17 +81,7 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
+        ctx.section_row(ix, fold.collapse_key.clone())
             .interactive_row(row_style, row_state)
             .child(ctx.section_title(ix, label, &fold))
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
@@ -128,18 +139,8 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("stash_section_{ix}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_title(ix, "Stashes", &fold))
             .when(show_stash_spinner, |d| {
@@ -203,18 +204,8 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("tags_section_{ix}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_title(ix, "Tags", &fold))
             .when(show_tags_spinner, |d| {
@@ -287,18 +278,8 @@ impl SidebarPaneView {
             |(invoker, _)| this.active_context_menu_invoker.as_ref() == Some(invoker),
         ));
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("sidebar_contribution_header_{section}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(
                 ctx.section_label(ix, title, fold.count).child(
@@ -385,18 +366,8 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("worktrees_section_{ix}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_title(ix, "Worktrees", &fold))
             .when(show_worktrees_spinner, |d| {
@@ -411,6 +382,34 @@ impl SidebarPaneView {
                 )
             })
             .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
+            .child(
+                components::Button::new("sidebar_add_worktree", "")
+                    .square(components::in_row_control_height(
+                        ui_scale::UiScale::current(cx),
+                    ))
+                    .borderless()
+                    .style(components::ButtonStyle::Subtle)
+                    .start_slot(ctx.svg_icon(
+                        "icons/plus.svg",
+                        theme.colors.sidebar.secondary,
+                        15.0,
+                    ))
+                    .on_click(
+                        theme,
+                        cx,
+                        move |this: &mut SidebarPaneView, e, window, cx| {
+                            cx.stop_propagation();
+                            this.open_popover_at(
+                                PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
+                                e.position(),
+                                window,
+                                cx,
+                            );
+                        },
+                    )
+                    .debug_selector(|| "sidebar_add_worktree".to_string())
+                    .gitcomet_tooltip(theme, "Add worktree".into()),
+            )
             .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())
             .on_activate(
                 false,
@@ -465,18 +464,8 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
-            .id(fold.collapse_key.clone())
+        ctx.section_row(ix, fold.collapse_key.clone())
             .debug_selector(move || format!("submodules_section_{ix}"))
-            .relative()
-            .h(ctx.row_height())
-            .w_full()
-            .pl(ctx.leading_pad())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_title(ix, "Submodules", &fold))
             .when(show_submodules_spinner, |d| {
@@ -526,6 +515,7 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         slot: SidebarRowSlot,
         name: SharedString,
+        count: usize,
         collapsed: bool,
         collapse_key: SharedString,
         hidden_in_history: bool,
@@ -544,7 +534,7 @@ impl SidebarPaneView {
             .history_focus
             .contains(&gitcomet_core::domain::HistoryFocus::remote(name.as_ref()));
         let remote_color = if remote_in_history_focus {
-            theme.colors.accent.foreground
+            theme.colors.sidebar.accent
         } else {
             ctx.branch_tree_color(BranchSection::Remote)
         };
@@ -611,8 +601,8 @@ impl SidebarPaneView {
             .items_center()
             .gap(ctx.part_gap())
             .interactive_row(row_style, row_state)
-            .text_size(theme.ui_text(14.0))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(theme.ui_text(13.5))
+            .font_weight(FontWeight::NORMAL)
             .text_color(remote_color)
             .children(focus_eye)
             .child(if is_collapsed_popover {
@@ -638,9 +628,13 @@ impl SidebarPaneView {
             })
             .child(
                 components::FadingText::new(
-                    div()
-                        .when(hidden_in_history, |text| text.line_through())
-                        .child(name),
+                    ctx.folder_label(
+                        ix,
+                        div()
+                            .when(hidden_in_history, |text| text.line_through())
+                            .child(name),
+                        count,
+                    ),
                     row_style.resolved_background(row_state),
                 )
                 .hover_bg(
@@ -704,6 +698,7 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         slot: SidebarRowSlot,
         label: SharedString,
+        count: usize,
         path: SharedString,
         remote: Option<SharedString>,
         section: BranchSection,
@@ -846,12 +841,12 @@ impl SidebarPaneView {
             .items_center()
             .gap(ctx.part_gap())
             .interactive_row(row_style, row_state)
-            .text_size(theme.ui_text(12.0))
+            .text_size(theme.ui_text(13.5))
             .font_weight(FontWeight::NORMAL)
             .text_color(if from_pins {
-                theme.colors.foreground.primary
+                theme.colors.sidebar.foreground
             } else {
-                theme.colors.foreground.secondary
+                theme.colors.sidebar.secondary
             })
             .children(focus_eye)
             .child(if is_collapsed_popover {
@@ -876,22 +871,26 @@ impl SidebarPaneView {
             })
             .child(
                 components::FadingText::new(
-                    filtered_label_element(
-                        label,
-                        Some(&remote.as_ref().map_or_else(
-                            || format!("{path}/"),
-                            |remote| format!("{remote}/{path}/"),
-                        )),
-                        &ctx.filter_query,
-                        if from_pins {
-                            theme.colors.foreground.primary
-                        } else {
-                            theme.colors.foreground.secondary
-                        },
-                        theme.colors.accent.foreground,
-                        gpui::rems(0.75).into(),
-                        FontWeight::NORMAL,
-                        cx,
+                    ctx.folder_label(
+                        ix,
+                        filtered_label_element(
+                            label,
+                            Some(&remote.as_ref().map_or_else(
+                                || format!("{path}/"),
+                                |remote| format!("{remote}/{path}/"),
+                            )),
+                            &ctx.filter_query,
+                            if from_pins {
+                                theme.colors.sidebar.foreground
+                            } else {
+                                theme.colors.sidebar.secondary
+                            },
+                            theme.colors.sidebar.accent,
+                            theme.ui_text(13.5).into(),
+                            FontWeight::NORMAL,
+                            cx,
+                        ),
+                        count,
                     ),
                     row_style.resolved_background(row_state),
                 )

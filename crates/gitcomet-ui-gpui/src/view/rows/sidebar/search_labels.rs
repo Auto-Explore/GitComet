@@ -2,15 +2,6 @@
 
 use super::*;
 
-/// Render a sidebar label, bold-accent highlighting the first case-insensitive
-/// occurrence of the branch filter `query` (already trimmed and lowercased).
-/// With no query or no match the plain label is returned so the unfiltered
-/// sidebar renders exactly as before.
-///
-/// `text_size`/`font_weight` must repeat what the surrounding row already sets:
-/// TruncatedText resolves unset text styles inside a deferred measure closure
-/// that doesn't see ancestor styling, so an unset size would fall back to the
-/// 1rem window default and the label would grow as soon as it matched.
 pub(super) fn search_label_highlights(
     search: &crate::view::sidebar_search::SidebarSearch,
     label: &str,
@@ -20,16 +11,7 @@ pub(super) fn search_label_highlights(
     search.matcher.find_ranges_into(label, &mut ranges, 16);
     ranges
         .into_iter()
-        .map(|range| {
-            (
-                range,
-                gpui::HighlightStyle {
-                    color: Some(color.into_color()),
-                    font_weight: Some(FontWeight::BOLD),
-                    ..Default::default()
-                },
-            )
-        })
+        .map(|range| (range, match_highlight(color)))
         .collect()
 }
 
@@ -57,7 +39,7 @@ fn label_match_ranges(
 fn match_highlight(color: gpui::Rgba) -> gpui::HighlightStyle {
     gpui::HighlightStyle {
         color: Some(color.into_color()),
-        font_weight: Some(FontWeight::BOLD),
+        font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     }
 }
@@ -94,16 +76,27 @@ pub(super) fn ref_name_text(
     source: Option<&str>,
     search: &crate::view::sidebar_search::SidebarSearch,
     text_color: gpui::Rgba,
-    highlight_color: gpui::Rgba,
-    text_size: impl Into<gpui::AbsoluteLength>,
+    theme: AppTheme,
+    current: bool,
 ) -> components::TruncatedText {
-    let highlight = match_highlight(highlight_color);
+    let highlight = match_highlight(theme.colors.sidebar.accent);
     let ranges = label_match_ranges(&label, source, search);
-    components::TruncatedText::new(label, text_size)
+    let split = label.contains('/');
+    let text = components::TruncatedText::new(label, theme.ui_text(13.5))
         .profile(REF_NAME_TRUNCATION)
         // Explicit: TruncatedText's deferred measure misses ancestor colours.
-        .text_color(text_color)
-        .highlights(ranges.into_iter().map(|range| (range, highlight)))
+        .font_weight(if current {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
+        })
+        .highlights(ranges.into_iter().map(|range| (range, highlight)));
+    if split {
+        text.text_color(theme.colors.sidebar.secondary)
+            .path_leaf_color(text_color)
+    } else {
+        text.text_color(text_color)
+    }
 }
 
 /// How a ref name too long for its row is cut: in the middle while three

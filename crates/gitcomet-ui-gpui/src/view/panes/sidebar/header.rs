@@ -106,8 +106,7 @@ impl SidebarPaneView {
             ));
         }
         let mut targets = Vec::with_capacity(tabs.len());
-        let mut header =
-            components::PanelHeader::new("sidebar_view_toggle", cx).transparent_track();
+        let mut header = components::PanelHeader::new("sidebar_view_toggle", cx);
         for (target, id, title, icon, tooltip) in tabs {
             header = header.tab(id, title, icon, active == target, tooltip);
             targets.push(target);
@@ -126,6 +125,12 @@ impl SidebarPaneView {
         header.measure(theme, scale, window)
     }
 
+    pub(in crate::view) fn sidebar_width(&self, cx: &App) -> Pixels {
+        self.root_view
+            .read_with(cx, |root, _| root.sidebar_width)
+            .unwrap_or_default()
+    }
+
     pub(super) fn render_tab_bar(
         &mut self,
         theme: AppTheme,
@@ -135,7 +140,18 @@ impl SidebarPaneView {
         let ui_scale = ui_scale::UiScale::current(cx);
         let scaled_px = ui_scale::scaler(ui_scale_percent);
         let (header, targets, active) = self.header(cx);
-        let bg = theme.colors.surface.chrome;
+        let width = self.sidebar_width(cx);
+        let header = if width <= scaled_px(300.0) {
+            header.fold_inactive_labels()
+        } else {
+            header
+        };
+        let tool_size = if width <= scaled_px(components::SIDEBAR_COMPACT_WIDTH_PX) {
+            components::in_row_control_height(ui_scale)
+        } else {
+            components::control_height(ui_scale)
+        };
+        let bg = theme.colors.sidebar.background;
         let bg = if active == SidebarTabTarget::Files
             && self
                 .active_repo()
@@ -166,11 +182,14 @@ impl SidebarPaneView {
         let mut tools_row: Vec<AnyElement> = Vec::new();
         for tool in active.tools() {
             tools_row.push(match tool {
-                SidebarTool::Search => self.render_search_toggle("sidebar_search_toggle", cx),
+                SidebarTool::Search => {
+                    self.render_search_toggle("sidebar_search_toggle", tool_size, cx)
+                }
                 SidebarTool::ExplorerSettings => {
                     let explorer_settings = explorer_settings.clone();
                     components::Button::new("sidebar_explorer_settings", "")
                         .borderless()
+                        .square(tool_size)
                         .style(components::ButtonStyle::Subtle)
                         .open(explorer_settings_open)
                         .disabled(explorer_settings.is_none())
@@ -187,7 +206,7 @@ impl SidebarPaneView {
                             } else {
                                 with_alpha(theme.colors.foreground.secondary, 0.45)
                             },
-                            scaled_px(13.0),
+                            scaled_px(14.0),
                         ))
                         .on_click(theme, cx, move |this, e, window, cx| {
                             if let Some((invoker, kind)) = explorer_settings.clone() {
@@ -199,8 +218,6 @@ impl SidebarPaneView {
                                 );
                             }
                         })
-                        .w(components::control_height(ui_scale))
-                        .h(components::control_height(ui_scale))
                         .gitcomet_tooltip(theme, "Files settings".into())
                         .debug_selector(|| "sidebar_explorer_settings".to_string())
                         .into_any_element()
@@ -216,6 +233,7 @@ impl SidebarPaneView {
                     );
                     components::Button::new("sidebar_locate_active_branch", "")
                         .borderless()
+                        .square(tool_size)
                         .style(components::ButtonStyle::Subtle)
                         .disabled(!can_locate_active_branch)
                         .start_slot(crate::view::icons::svg_icon(
@@ -225,19 +243,18 @@ impl SidebarPaneView {
                             } else {
                                 with_alpha(theme.colors.foreground.secondary, 0.45)
                             },
-                            scaled_px(13.0),
+                            scaled_px(14.0),
                         ))
                         .on_click(theme, cx, |this, _e, _window, cx| {
                             this.locate_active_local_branch(cx);
                         })
-                        .w(components::control_height(ui_scale))
-                        .h(components::control_height(ui_scale))
                         .gitcomet_tooltip(theme, tooltip)
                         .debug_selector(|| "sidebar_locate_active_branch".to_string())
                         .into_any_element()
                 }
                 SidebarTool::LocateFile => components::Button::new("sidebar_locate_open_file", "")
                     .borderless()
+                    .square(tool_size)
                     .style(components::ButtonStyle::Subtle)
                     .disabled(!can_locate_open_file)
                     .start_slot(crate::view::icons::svg_icon(
@@ -247,13 +264,11 @@ impl SidebarPaneView {
                         } else {
                             with_alpha(theme.colors.foreground.secondary, 0.45)
                         },
-                        scaled_px(13.0),
+                        scaled_px(14.0),
                     ))
                     .on_click(theme, cx, |this, _e, _window, cx| {
                         this.locate_open_file(cx);
                     })
-                    .w(components::control_height(ui_scale))
-                    .h(components::control_height(ui_scale))
                     .gitcomet_tooltip(
                         theme,
                         if can_locate_open_file {
@@ -299,7 +314,6 @@ impl SidebarPaneView {
                     cx.notify();
                 },
             )
-            .border_b(px(0.0))
             .id("sidebar_header")
             .debug_selector(|| "sidebar_header".to_string())
     }

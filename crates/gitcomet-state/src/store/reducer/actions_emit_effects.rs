@@ -1130,10 +1130,16 @@ pub(super) fn repo_command_finished(
             repo_state.push_in_flight = repo_state.push_in_flight.saturating_sub(1);
             repo_state.bump_ops_rev();
         }
-        RepoCommandKind::AddWorktree { .. }
-        | RepoCommandKind::RemoveWorktree { .. }
-        | RepoCommandKind::ForceRemoveWorktree { .. } => {
+        RepoCommandKind::AddWorktree { .. } => {
             repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_sub(1);
+        }
+        RepoCommandKind::RemoveWorktree { path, .. }
+        | RepoCommandKind::ForceRemoveWorktree { path, .. } => {
+            repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_sub(1);
+            let pending = &mut repo_state.worktree_removals_in_flight;
+            if let Some(ix) = pending.iter().position(|candidate| candidate == path) {
+                pending.swap_remove(ix);
+            }
         }
         _ if tracks_local_actions_in_flight(&command) => {
             repo_state.local_actions_in_flight =

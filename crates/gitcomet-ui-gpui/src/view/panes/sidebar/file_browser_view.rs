@@ -264,11 +264,9 @@ impl SidebarPaneView {
             // A wash rather than a frame: browse mode should read as a change of
             // surface, not as a box drawn around the list.
             .when(browsing_commit, |d| {
-                // Over `surface.chrome`: that is what the pane behind this paints, so
-                // browse mode shifts the hue without also stepping the lightness.
                 d.bg(crate::theme::historical_surface_bg(
                     theme,
-                    theme.colors.surface.chrome,
+                    theme.colors.sidebar.background,
                 ))
             })
             .children(search_bar)
@@ -602,11 +600,11 @@ impl SidebarPaneView {
         ) {
             theme.colors.surface.raised
         } else {
-            theme.colors.surface.chrome
+            theme.colors.sidebar.background
         };
         // Match the Branches tree: both are continuous lists, and their
         // hover/selection fills should have the same square row silhouette.
-        let row_style = components::InteractiveRowStyle::new(theme, row_surface).flat();
+        let row_style = components::InteractiveRowStyle::sidebar(theme, row_surface);
         // GPUI hides ordinary hover styles during a drag, but their listeners
         // still invalidate the sidebar when crossing rows. Drop highlighting
         // below supplies the feedback and only changes when the target changes.

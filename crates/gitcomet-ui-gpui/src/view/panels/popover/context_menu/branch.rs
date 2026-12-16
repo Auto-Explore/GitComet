@@ -7,6 +7,14 @@ pub(super) fn model(
     repo_id: RepoId,
     target: &BranchMenuTarget,
 ) -> ContextMenuModel {
+    ContextMenuModel::new(items(this, repo_id, target))
+}
+
+pub(super) fn items(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    target: &BranchMenuTarget,
+) -> Vec<ContextMenuItem> {
     let section = target.section();
     let name = target.display_name();
     let header: SharedString = match section {
@@ -430,7 +438,7 @@ pub(super) fn model(
         });
     }
 
-    ContextMenuModel::new(items)
+    items
 }
 
 /// What a new worktree for the branch starts from.

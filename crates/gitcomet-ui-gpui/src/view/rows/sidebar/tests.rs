@@ -1276,11 +1276,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         px(8.0)
     );
     assert!(
-        (feature_row_bounds.right()
-            - actions_before.right()
-            - px(components::ROW_HIGHLIGHT_INSET_PX + 4.0))
-        .abs()
-            <= px(1.0),
+        (feature_row_bounds.right() - actions_before.right() - px(12.0)).abs() <= px(1.0),
         "branch actions leave room for the scrollbar"
     );
     cx.simulate_mouse_move(feature_row_center, None, gpui::Modifiers::default());

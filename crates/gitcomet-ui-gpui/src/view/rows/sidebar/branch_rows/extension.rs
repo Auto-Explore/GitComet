@@ -30,7 +30,7 @@ impl SidebarRowContext {
             return None;
         }
         let theme = self.theme;
-        let secondary = theme.colors.foreground.secondary;
+        let secondary = theme.colors.sidebar.secondary;
         let mut parts: Vec<AnyElement> = Vec::new();
         let mut run = NoteRun::default();
         for (ix, span) in spans.iter().enumerate().filter(|(ix, _)| Some(*ix) != skip) {
@@ -131,8 +131,8 @@ impl SidebarRowContext {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .text_size(theme.ui_text(14.0))
-            .text_color(theme.colors.foreground.primary)
+            .text_size(theme.ui_text(13.5))
+            .text_color(theme.colors.sidebar.foreground)
             .child(line.label.clone());
         let note = self.extension_note_but(detail, detail_skip, format!("{id}_detail"), cx);
         let mark_selector = format!("{id}_mark");
@@ -190,7 +190,7 @@ impl NoteRun {
         if self.text.is_empty() {
             return None;
         }
-        let secondary = ctx.theme.colors.foreground.secondary;
+        let secondary = ctx.theme.colors.sidebar.secondary;
         let highlights: Vec<_> = self
             .colors
             .drain(..)
@@ -213,7 +213,7 @@ impl NoteRun {
                 .min_w(px(0.0))
                 .overflow_hidden()
                 .child(
-                    components::TruncatedText::new(text, ctx.theme.ui_text(12.0))
+                    components::TruncatedText::new(text, ctx.theme.ui_text(12.5))
                         .highlights(highlights)
                         // Explicit: TruncatedText's deferred measure misses ancestor colours.
                         .text_color(secondary)

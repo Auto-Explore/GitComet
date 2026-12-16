@@ -259,7 +259,7 @@ fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext)
                 return false;
             };
             color.alpha = 1.0;
-            gpui::Background::from(color) == theme.colors.surface.chrome.into()
+            gpui::Background::from(color) == theme.colors.sidebar.background.into()
         }),
         "expanded-tree bands were painted in the rail: {fills:?}"
     );
@@ -598,8 +598,12 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
 
     // Leaving the stack, the gap grows from zero rather than jumping.
     let rank = painted.iter().position(|(ix, ..)| *ix == remote).unwrap();
-    for (natural_y, gap) in [(rank as f32 - 0.5, 0.0), (rank as f32 + 0.5, 0.5)] {
-        set_offset(cx, px(tops.top(remote)) - row_height * natural_y);
+    let stacked: Pixels = painted[..rank]
+        .iter()
+        .map(|(_, bounds, _)| bounds.size.height)
+        .sum();
+    for (natural_y, gap) in [(-0.5, 0.0), (0.5, 0.5)] {
+        set_offset(cx, px(tops.top(remote)) - stacked - row_height * natural_y);
         let painted = sticky(cx);
         assert_eq!(painted[rank].0, remote);
         assert!(
@@ -1021,12 +1025,13 @@ fn sticky_sidebar_double_click_keeps_the_scrolled_branch_under_the_pointer(
             let ix = p.rows.iter().position(|row| {
                 matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target)
             }).unwrap();
-            let before = pane.sticky_context.as_ref().unwrap().eligible_rows.partition_point(|row| *row < ix);
+            let eligible = &pane.sticky_context.as_ref().unwrap().eligible_rows;
             let tops = pane.sidebar_row_tops_for_test();
+            let before = tops.stack_height(eligible.iter().copied().take_while(|row| *row < ix));
             let handle = pane.branches_scroll.0.borrow();
             handle
                 .base_handle
-                .set_offset(point(px(0.0), -(px(tops.top(ix)) - px(tops.line()) * before)));
+                .set_offset(point(px(0.0), -px(tops.top(ix) - before)));
             cx.notify();
             ix
         })
@@ -1171,10 +1176,13 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             if offset == px(0.0) {
                 assert_eq!(
                     branch.top(),
-                    viewport.bottom() - row_height * (eligible.len() - rank)
+                    viewport.bottom() - px(tops.stack_height(eligible[rank..].iter().copied()))
                 );
             } else if offset == max_offset {
-                assert_eq!(branch.top(), viewport.top() + row_height * rank);
+                assert_eq!(
+                    branch.top(),
+                    viewport.top() + px(tops.stack_height(eligible[..rank].iter().copied()))
+                );
             } else {
                 assert!((branch.top() - viewport.center().y).abs() < px(1.0));
             }
@@ -1202,13 +1210,22 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             });
         }
         let chrome = cx.update(|window, _| window.viewport_size().height - viewport.size.height);
-        for (slots, count, selected_visible) in [
-            (8.25, 7, true),
-            (7.25, 6, false),
-            (6.5, 0, false),
-            (12.0, eligible.len(), true),
+        let sections = px(tops.stack_height(
+            eligible
+                .iter()
+                .copied()
+                .filter(|ix| rows[*ix].height() == branch_sidebar::RowHeight::Section),
+        ));
+        for (body_rows, count, selected_visible) in [
+            (2.25, 7, true),
+            (1.25, 6, false),
+            (0.5, 0, false),
+            (6.0, eligible.len(), true),
         ] {
-            cx.simulate_resize(gpui::size(px(1000.0), chrome + row_height * slots));
+            cx.simulate_resize(gpui::size(
+                px(1000.0),
+                chrome + sections + row_height * body_rows,
+            ));
             test_support::redraw(cx);
             cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), count));
             assert_eq!(
@@ -1398,7 +1415,8 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
             .item
             .height;
         window.viewport_size().height - viewport_height
-            + sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent) * 7.25
+            + sidebar_section_height(AppTheme::current(app), ui_scale::current(app).percent) * 6.0
+            + sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent) * 1.25
     });
     cx.simulate_resize(gpui::size(px(1000.0), compact_height));
     test_support::redraw(cx);
@@ -1737,8 +1755,11 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
     let h = cx.update(|_, app| {
         sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent)
     });
-    for (slots, expected) in [(7.25, 6), (6.5, 0), (12.0, 7)] {
-        cx.simulate_resize(gpui::size(px(1000.0), chrome + h * slots));
+    let sections = cx.update(|_, app| {
+        sidebar_section_height(AppTheme::current(app), ui_scale::current(app).percent) * 6.0
+    });
+    for (body_rows, expected) in [(1.25, 6), (0.5, 0), (6.0, 7)] {
+        cx.simulate_resize(gpui::size(px(1000.0), chrome + sections + h * body_rows));
         test_support::redraw(cx);
         cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), expected));
         if expected == 6 {
@@ -2054,7 +2075,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             assert!(
                 paint(cx, "pinned_branch_row_81_0")
                     .iter()
-                    .any(|(fill, _)| *fill == theme.colors.surface.chrome.into())
+                    .any(|(fill, _)| *fill == theme.colors.sidebar.background.into())
             );
             let mut saw_top_stuck = false;
             let mut saw_bottom_stuck = false;
@@ -2095,7 +2116,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                     assert!(
                         paint(cx, selector(ix))
                             .iter()
-                            .any(|(fill, _)| *fill == theme.colors.surface.chrome.into()),
+                            .any(|(fill, _)| *fill == theme.colors.sidebar.background.into()),
                         "header {ix} should match the panel even when stuck",
                     );
                     saw_top_stuck |= stuck && header.top() > natural_top;
@@ -2596,7 +2617,7 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
                     < 0.5;
                 (
                     viewport,
-                    tops.line(),
+                    tops.height(headers[0]),
                     headers,
                     natural,
                     at_end,

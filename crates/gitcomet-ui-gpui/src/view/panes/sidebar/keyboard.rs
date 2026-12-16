@@ -207,6 +207,7 @@ impl SidebarPaneView {
                 ..
             } = row
             {
+                self.select_submodule(path, cx);
                 if repo_open::submodule_can_open(*status)
                     && let (Some(repo), Some(commit)) = (self.active_repo(), checked_out_head)
                 {

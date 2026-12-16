@@ -195,12 +195,8 @@ impl SidebarStickyGeometry {
     /// Arithmetic only: no view update, row construction, or heap allocation.
     pub fn step(&self, scroll: f32) -> f32 {
         let headers = [0, 1, 25, 1_200, 1_201, 3_000, 9_000, 18_000];
-        headers
-            .into_iter()
-            .enumerate()
-            .map(|(rank, row)| {
-                crate::view::sidebar_sticky::row_y(&self.0, row, rank, headers.len(), scroll, 640.0)
-            })
+        self.0
+            .sticky_positions(headers.into_iter(), scroll, 640.0)
             .sum()
     }
 }

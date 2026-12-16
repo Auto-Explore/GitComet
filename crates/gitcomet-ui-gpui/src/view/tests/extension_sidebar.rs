@@ -154,10 +154,7 @@ fn contributed_rows_draw_one_line_and_run_their_click_actions(cx: &mut gpui::Tes
     }
     // "2m", in a test font where every glyph is one width, half of "live".
     assert_eq!(time.size.width * 2.0, live.size.width);
-    assert!(
-        detailed.right() - time.right() < px(12.0),
-        "{time:?} ends the row"
-    );
+    assert_eq!(detailed.right() - time.right(), px(12.0));
     assert!(
         one_line.bottom() <= local.top(),
         "placed before the local branches"
@@ -678,7 +675,9 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
         host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
     });
     assert!(
-        labels.len() > 2 && labels[labels.len() - 2..] == ["Review worktree", "Remove worktree"],
+        labels
+            .windows(2)
+            .any(|pair| pair == ["Review worktree", "Remove worktree"]),
         "the worktree's own menu, then the decorator's entry above Remove worktree: {labels:?}"
     );
 }
@@ -927,10 +926,7 @@ fn a_contributed_rows_time_gives_way_to_its_menu_button_on_hover(cx: &mut gpui::
         .debug_bounds("sidebar_contribution_0_0_spans_button_0")
         .expect("the copy button");
     assert!(note.right() <= button.left() && button.right() <= time.left());
-    assert!(
-        row.right() - time.right() < px(12.0),
-        "{time:?} ends {row:?}"
-    );
+    assert_eq!(row.right() - time.right(), px(12.0));
     // "1h", in a test font where every glyph is one width: two glyphs to the
     // other row's seven of "Running".
     let running_text = cx

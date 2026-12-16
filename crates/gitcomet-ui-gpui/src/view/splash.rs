@@ -819,7 +819,11 @@ impl GitCometView {
                                 .relative()
                                 .w(self.sidebar_render_width)
                                 .min_h(px(0.0))
-                                .bg(theme.colors.surface.chrome)
+                                .bg(if self.sidebar_collapsed {
+                                    theme.colors.surface.chrome
+                                } else {
+                                    theme.colors.sidebar.background
+                                })
                                 .flex_none()
                                 .overflow_hidden()
                                 .when(!self.sidebar_collapsed, |d| {
