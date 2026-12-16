@@ -3849,6 +3849,43 @@ fn repository_picker_fallback_opens_new_normal_window_when_none_exist(
 }
 
 #[gpui::test]
+fn a_detached_diff_opens_the_palette_in_its_own_workspace(cx: &mut gpui::TestAppContext) {
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let launch = normal_empty_launch_config(None);
+    let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let external = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|app| {
+        set_external_diff_window(external.window_id(), Some(first.window_id()), app);
+        mark_gitcomet_window_focused(app, second.window_id());
+    });
+    external
+        .update(cx, |_, window, _| window.activate())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|app| {
+        assert_eq!(
+            app.active_window().unwrap().window_id(),
+            external.window_id()
+        );
+        assert_eq!(last_focused_normal_window_id(app), Some(second.window_id()));
+        toggle_command_palette_in_active_existing_or_new_window(app, backend);
+    });
+    cx.run_until_parked();
+    first
+        .update(cx, |view, _, _| {
+            assert!(crate::view::test_support::command_palette_is_open(view))
+        })
+        .unwrap();
+    second
+        .update(cx, |view, _, _| {
+            assert!(!crate::view::test_support::command_palette_is_open(view))
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn command_palette_opens_new_normal_window_when_none_exist(cx: &mut gpui::TestAppContext) {
     let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
 

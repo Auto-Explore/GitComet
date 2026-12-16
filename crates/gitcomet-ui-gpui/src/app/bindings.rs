@@ -246,13 +246,8 @@ fn shortcut_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
 }
 
 fn shortcut_owner(origin: gpui::AnyWindowHandle, cx: &App) -> Option<&GitCometWindowEntry> {
-    let registry = cx.try_global::<GitCometWindowRegistry>()?;
-    let id = origin.window_id();
-    let owner = registry.external_diff_windows.get(&id).unwrap_or(&id);
-    registry
-        .windows
-        .get(owner)
-        .filter(|entry| entry.view_mode == GitCometViewMode::Normal)
+    cx.try_global::<GitCometWindowRegistry>()?
+        .normal_window_owner(origin.window_id())
 }
 
 pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {

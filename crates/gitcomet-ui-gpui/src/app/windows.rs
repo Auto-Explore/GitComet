@@ -18,12 +18,19 @@ pub(super) struct GitCometWindowEntry {
 pub(super) struct GitCometWindowRegistry {
     pub(super) windows: FxHashMap<gpui::WindowId, GitCometWindowEntry>,
     pub(super) last_focused_normal_window: Option<gpui::WindowId>,
-    /// Each window drawing a main window's diff on its own, by that main
-    /// window. Not a window of the registry: only diff keys look here.
-    pub(super) external_diff_windows: FxHashMap<gpui::WindowId, gpui::WindowId>,
+    external_diff_windows: FxHashMap<gpui::WindowId, gpui::WindowId>,
 }
 
 impl gpui::Global for GitCometWindowRegistry {}
+
+impl GitCometWindowRegistry {
+    pub(super) fn normal_window_owner(&self, id: gpui::WindowId) -> Option<&GitCometWindowEntry> {
+        let owner = self.external_diff_windows.get(&id).unwrap_or(&id);
+        self.windows
+            .get(owner)
+            .filter(|entry| entry.view_mode == GitCometViewMode::Normal)
+    }
+}
 
 pub(crate) fn route_document_to_existing_window(
     repository: &Path,
@@ -742,17 +749,13 @@ pub(crate) fn quit_app_or_warn(cx: &mut App) {
 
 pub(super) fn find_normal_gitcomet_window(cx: &mut App) -> Option<GitCometWindowEntry> {
     let entries = gitcomet_window_entries(cx);
-    let active_window_id = cx.active_window().map(|window| window.window_id());
-    if let Some(active_window_id) = active_window_id
-        && let Some(entry) = entries
-            .iter()
-            .find(|entry| {
-                entry.handle.window_id() == active_window_id
-                    && entry.view_mode == GitCometViewMode::Normal
-            })
-            .cloned()
-    {
-        return Some(entry);
+    if let Some(active) = cx.active_window() {
+        let registry = cx.global::<GitCometWindowRegistry>();
+        let id = active.window_id();
+        let owner = registry.normal_window_owner(id);
+        if owner.is_some() || registry.external_diff_windows.contains_key(&id) {
+            return owner.cloned();
+        }
     }
     if let Some(last_focused) = last_focused_normal_window_id(cx)
         && let Some(entry) = entries
