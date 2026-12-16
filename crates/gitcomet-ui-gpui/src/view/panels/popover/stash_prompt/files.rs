@@ -467,6 +467,16 @@ impl Draft {
         } else {
             CheckState::Mixed
         };
+        let hint = if self.checking && count > 0 && !self.selection.ready() {
+            Some("Checking changes…")
+        } else if !narrow
+            && self.active.is_none()
+            && self.snapshot.files.values().any(StashFile::supports_lines)
+        {
+            Some("Click a tracked file to select chunks or lines.")
+        } else {
+            None
+        };
         div()
             .flex()
             .items_center()
@@ -478,6 +488,7 @@ impl Draft {
                     .id("stash_select_all")
                     .debug_selector(|| "stash_select_all".to_owned())
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap_2()
                     .cursor_pointer()
@@ -500,24 +511,19 @@ impl Draft {
                         }),
                     ),
             )
-            .when(
-                !narrow
-                    && self.active.is_none()
-                    && self.snapshot.files.values().any(StashFile::supports_lines),
-                |row| {
-                    row.child(popover_detail(
-                        theme,
-                        "Click a tracked file to select chunks or lines.",
-                    ))
-                },
+            .when_some(hint, |row, hint| {
+                row.child(popover_detail(theme, hint).min_w(px(0.0)).truncate())
+            })
+            .child(
+                popover_detail(
+                    theme,
+                    format!(
+                        "{count} of {total} {} selected",
+                        if total == 1 { "file" } else { "files" }
+                    ),
+                )
+                .flex_none(),
             )
-            .child(popover_detail(
-                theme,
-                format!(
-                    "{count} of {total} {} selected",
-                    if total == 1 { "file" } else { "files" }
-                ),
-            ))
     }
 
     pub(super) fn body(
@@ -574,12 +580,6 @@ impl Draft {
                         row.child(self.preview_panel(theme, narrow, preview_width, cx))
                     }),
             )
-            .when(self.checking && !self.selection.ready(), |body| {
-                body.child(popover_detail(
-                    theme,
-                    "Checking staged and unstaged changes…",
-                ))
-            })
             .when_some(
                 self.selection.errors.first_key_value(),
                 |body, (path, error)| {
