@@ -7,6 +7,48 @@ use gitcomet_state::msg::Msg;
 use gpui::{App, AppContext, Empty, WindowId};
 
 #[gpui::test]
+fn a_panel_owns_its_view_until_it_or_the_window_closes(cx: &mut gpui::TestAppContext) {
+    let window = cx.add_window(|_, _| Empty);
+    let fake = FakeWindowHost::new(window.window_id());
+    let host = fake.host();
+    let repo = fake.open_repository("repo");
+    let open = |cx: &mut App| {
+        let view = cx.new(|cx| {
+            let host = host.clone();
+            cx.on_release(move |_, _| drop(host)).detach();
+            Empty
+        });
+        let weak = view.downgrade();
+        let request = SidePanelRequest::new(
+            ExtensionId::new("example.side")
+                .unwrap()
+                .contribution("notes")
+                .unwrap(),
+            SidePanelOwner::View(ViewTarget::History),
+            SidePanelPlacement::LeftEdge,
+            view.into(),
+        );
+        (host.open_side_panel(&repo, request, cx).unwrap(), weak)
+    };
+    let (panel, view) = cx.update(open);
+    cx.run_until_parked();
+    assert!(view.upgrade().is_some());
+    cx.update(|cx| panel.close(cx));
+    cx.run_until_parked();
+    assert!(view.upgrade().is_none());
+
+    let (panel, view) = cx.update(open);
+    cx.run_until_parked();
+    assert!(view.upgrade().is_some());
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(view.upgrade().is_none());
+    assert_eq!(cx.update(|cx| panel.placement(cx)), None);
+}
+
+#[gpui::test]
 fn panels_can_share_a_side_and_keep_independent_preferences_after_close(
     cx: &mut gpui::TestAppContext,
 ) {

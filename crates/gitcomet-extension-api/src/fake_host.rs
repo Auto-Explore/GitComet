@@ -433,8 +433,15 @@ impl WindowHostImpl for FakeWindowHost {
         &self,
         repository: &RepositoryHandle,
         request: crate::SidePanelRequest,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Result<crate::SidePanelHandle, HostError> {
+        if cx
+            .windows()
+            .iter()
+            .any(|handle| handle.window_id() == self.window)
+        {
+            self.watch_window_close(cx);
+        }
         self.add_panel(repository, request)
     }
 

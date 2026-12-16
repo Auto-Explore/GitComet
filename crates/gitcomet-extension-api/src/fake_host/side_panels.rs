@@ -3,7 +3,7 @@ use crate::{
     ContributionId, HostError, RepositoryHandle, SidePanelHandle, SidePanelOwner,
     SidePanelPlacement, SidePanelRequest, ViewTarget, side_panels::SidePanelImpl,
 };
-use gitcomet_ui_kit::gpui::{App, EntityId};
+use gitcomet_ui_kit::gpui::{AnyView, App};
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -12,7 +12,7 @@ pub(super) struct Panel {
     pub(super) repository: RepositoryHandle,
     pub(super) owner: SidePanelOwner,
     feature: ContributionId,
-    view: EntityId,
+    view: AnyView,
     placement: Cell<SidePanelPlacement>,
 }
 
@@ -37,7 +37,8 @@ impl FakeWindowHost {
         if open.iter().any(|panel| {
             &panel.repository == repository
                 && panel.owner == request.owner
-                && (panel.feature == request.feature || panel.view == request.view.entity_id())
+                && (panel.feature == request.feature
+                    || panel.view.entity_id() == request.view.entity_id())
         }) {
             return Err(HostError::InvalidRequest(
                 "the panel is already open".into(),
@@ -48,7 +49,7 @@ impl FakeWindowHost {
             repository: repository.clone(),
             feature: request.feature,
             owner: request.owner,
-            view: request.view.entity_id(),
+            view: request.view,
             placement: Cell::new(request.placement),
         });
         self.side_panel_layouts
