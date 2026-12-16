@@ -141,16 +141,6 @@ impl SidePanels {
         })
     }
 
-    pub(super) fn find_feature(
-        &self,
-        feature: &str,
-    ) -> Option<(PanelId, Owner, SidePanelPlacement)> {
-        self.open
-            .iter()
-            .find(|(_, panel)| panel.feature == feature)
-            .map(|(id, panel)| (*id, panel.owner, panel.placement))
-    }
-
     pub(super) fn visible(
         &self,
         owner: Owner,

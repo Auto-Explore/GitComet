@@ -8,30 +8,34 @@ const FEATURE: &str = "history_diff";
 
 impl GitCometView {
     pub(super) fn sync_diff_side_panel(&self, cx: &mut App) -> bool {
-        let wanted = match (
-            self.active_repo(),
-            self.diff_renderer.read(cx).effective_placement(),
-        ) {
-            (Some(repo), DiffPlacement::Side(placement)) => Some((
-                Owner {
-                    repo: repo_key(repo),
-                    slot: MainSlot::History,
-                },
-                placement,
-            )),
+        let Some(repo) = self.active_repo() else {
+            return false;
+        };
+        let owner = Owner {
+            repo: repo_key(repo),
+            slot: MainSlot::History,
+        };
+        let wanted = match self.diff_renderer.read(cx).effective_placement() {
+            DiffPlacement::Side(placement) => Some(placement),
             _ => None,
         };
-        let current = self.repositories.side_panels.read(cx).find_feature(FEATURE);
-        if current.map(|(_, owner, placement)| (owner, placement)) == wanted {
+        let current = self
+            .repositories
+            .side_panels
+            .read(cx)
+            .visible(owner)
+            .find(|(_, panel)| panel.feature == FEATURE)
+            .map(|(id, panel)| (id, panel.placement));
+        if current.map(|(_, placement)| placement) == wanted {
             return false;
         }
         let diff = self.diff_renderer.clone();
         let focus = diff.read(cx).diff_panel_focus_handle.clone();
         self.repositories.side_panels.update(cx, |panels, _| {
-            if let Some((id, _, _)) = current {
+            if let Some((id, _)) = current {
                 panels.close(id);
             }
-            if let Some((owner, placement)) = wanted {
+            if let Some(placement) = wanted {
                 panels.open(Panel {
                     feature: FEATURE.into(),
                     owner,

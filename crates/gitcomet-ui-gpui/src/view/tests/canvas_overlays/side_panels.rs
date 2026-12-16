@@ -50,6 +50,59 @@ fn drag(cx: &mut gpui::VisualTestContext, selector: &'static str, delta: f32) {
 }
 
 #[gpui::test]
+fn a_tab_switch_preserves_the_order_at_a_shared_edge(cx: &mut gpui::TestAppContext) {
+    let mut first = repo(RepoId(1), "/tmp/first-edge");
+    first.diff_state.diff_target =
+        Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
+    let repos = vec![first, repo(RepoId(2), "/tmp/next-edge")];
+    let mut opened = open(cx, state(repos.clone(), RepoId(1)));
+    opened.cx.simulate_resize(size(px(2300.), px(900.)));
+    opened.cx.update(|_, app| {
+        opened.view.update(app, |view, cx| {
+            view.set_diff_placement(DiffPlacement::Side(SidePanelPlacement::RightEdge), cx);
+        });
+    });
+    settle(opened.cx);
+    assert!(opened.drawn(DIFF));
+    panel(
+        &mut opened,
+        notes(),
+        SidePanelOwner::View(ViewTarget::History),
+    );
+    settle(opened.cx);
+    let bounds =
+        |cx: &mut gpui::VisualTestContext| [ONE, DIFF].map(|id| cx.debug_bounds(id).unwrap());
+    let original = bounds(opened.cx);
+    assert_eq!(original[0].right(), original[1].left());
+    opened.push(state(repos.clone(), RepoId(2)));
+    assert!(!opened.drawn(ONE) && !opened.drawn(DIFF));
+    opened.push(state(repos, RepoId(1)));
+    assert_eq!(bounds(opened.cx), original);
+}
+
+#[gpui::test]
+fn reopening_the_same_repository_id_drops_its_old_panels(cx: &mut gpui::TestAppContext) {
+    let initial = || state(vec![repo(RepoId(1), "/tmp/reopened-edge")], RepoId(1));
+    let mut opened = open(cx, initial());
+    let handle = panel(
+        &mut opened,
+        notes(),
+        SidePanelOwner::View(ViewTarget::History),
+    );
+    settle(opened.cx);
+    assert!(opened.drawn(ONE));
+    opened.push(initial());
+    assert!(!opened.drawn(ONE));
+    opened.cx.update(|_, app| {
+        assert_eq!(handle.placement(app), None);
+        assert_eq!(
+            handle.move_to(SidePanelPlacement::SplitLeft, app),
+            Err(HostError::PanelClosed)
+        );
+    });
+}
+
+#[gpui::test]
 fn separate_extensions_and_a_diff_can_share_one_edge_and_move_independently(
     cx: &mut gpui::TestAppContext,
 ) {
