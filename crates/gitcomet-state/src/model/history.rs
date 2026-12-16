@@ -132,6 +132,7 @@ pub struct HistoryState {
     file_history_request: FileHistoryRequestId,
     pub selected_commit: Option<CommitId>,
     pub selected_commit_rev: u64,
+    pub(crate) selected_commit_id_rev: u64,
     /// Last processed UI selection request, even when it did not change focus.
     /// Automatic store reconciliation leaves this acknowledgment unchanged.
     pub selection_ack: Option<u64>,
@@ -309,6 +310,7 @@ impl Default for HistoryState {
             file_history_request: FileHistoryRequestId::default(),
             selected_commit: None,
             selected_commit_rev: 0,
+            selected_commit_id_rev: 0,
             selection_ack: None,
             reveal_target: None,
             commit_details: Loadable::NotLoaded,
@@ -868,7 +870,11 @@ impl RepoState {
             self.history_state.selected_ids = Arc::new(FxHashSet::default());
             self.clear_range_comparison();
         }
-        self.history_state.selected_commit = v;
+        if self.history_state.selected_commit != v {
+            self.history_state.selected_commit_id_rev =
+                self.history_state.selected_commit_id_rev.wrapping_add(1);
+            self.history_state.selected_commit = v;
+        }
         self.history_state.selected_commit_rev =
             self.history_state.selected_commit_rev.wrapping_add(1);
     }
