@@ -1,8 +1,8 @@
 use super::extension_panels::repo_key;
 use super::repository_views::MainSlot;
 use super::side_panels::{Owner, Panel};
-use super::{DiffPlacement, GitCometView, stable_cached_fill_view};
-use gpui::{App, Context, IntoElement, Pixels};
+use super::{DiffPlacement, DiffRenderer, GitCometView};
+use gpui::{App, Context, Pixels};
 
 const FEATURE: &str = "history_diff";
 
@@ -39,16 +39,7 @@ impl GitCometView {
                     focus,
                     focus_target: None,
                     view_id: diff.entity_id(),
-                    mount: Box::new(move || {
-                        let diff = diff.clone();
-                        gpui::container_query(move |size, _, cx| {
-                            diff.update(cx, |pane, _| {
-                                pane.measured_content_width = Some(size.width)
-                            });
-                            stable_cached_fill_view(diff)
-                        })
-                        .into_any_element()
-                    }),
+                    mount: Box::new(move || DiffRenderer::measured_view(diff.clone())),
                 });
             }
         });
@@ -59,7 +50,10 @@ impl GitCometView {
         self.main_pane
             .update(cx, |pane, _| pane.canvas_width = width);
         self.diff_renderer.update(cx, |pane, _| {
-            if !matches!(pane.effective_placement(), DiffPlacement::Side(_)) {
+            if !matches!(
+                pane.effective_placement(),
+                DiffPlacement::Side(_) | DiffPlacement::ExternalWindow
+            ) {
                 pane.measured_content_width = width;
             }
         });

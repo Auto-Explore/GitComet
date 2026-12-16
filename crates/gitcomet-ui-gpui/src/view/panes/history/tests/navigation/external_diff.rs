@@ -457,10 +457,8 @@ fn a_window_gate_closes_the_window_until_it_lifts(cx: &mut gpui::TestAppContext)
     assert!(fixture.external_window(cx).is_some());
 }
 
-/// The diff is as wide as its window, whichever window draws last, and
-/// takes the main pane's width again when it returns.
 #[gpui::test]
-fn the_diff_takes_its_window_width(cx: &mut gpui::TestAppContext) {
+fn the_diff_takes_its_own_content_width(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let history_width = |cx: &mut gpui::VisualTestContext| {
         fixture.drawn(cx, "history_row_0").map(|row| row.size.width)
@@ -468,14 +466,31 @@ fn the_diff_takes_its_window_width(cx: &mut gpui::TestAppContext) {
     let in_main = history_width(cx);
     let window = fixture.open_external(cx, 0);
     let mut external = drawn(window, cx);
-    let viewport = external.update(|window, _| window.viewport_size().width);
-    assert_eq!(fixture.diff_width(cx), viewport);
+    let body = external.debug_bounds("diff_body_container").unwrap();
+    assert_eq!(fixture.diff_width(cx), body.size.width);
 
-    external.simulate_resize(gpui::size(px(700.0), px(500.0)));
+    external.simulate_resize(gpui::size(px(360.0), px(500.0)));
     let mut external = drawn(window, cx);
-    let resized = external.update(|window, _| window.viewport_size().width);
-    assert_eq!(resized, px(700.0));
+    let resized = external
+        .debug_bounds("diff_body_container")
+        .unwrap()
+        .size
+        .width;
+    assert!(resized < body.size.width);
     assert_eq!(fixture.diff_width(cx), resized);
+    for (button, mode) in [
+        ("diff_inline", crate::view::DiffViewMode::Inline),
+        ("diff_split", crate::view::DiffViewMode::Split),
+    ] {
+        let bounds = external.debug_bounds(button).unwrap();
+        let header = external.debug_bounds("diff_file_header").unwrap();
+        assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
+        external.simulate_click(bounds.center(), gpui::Modifiers::default());
+        assert_eq!(
+            external.update(|_, app| fixture.diff.read(app).diff_view),
+            mode
+        );
+    }
 
     // The main window draws after the diff's window and changes nothing.
     assert_eq!(history_width(cx), in_main, "History keeps its own width");

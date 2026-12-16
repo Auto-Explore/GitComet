@@ -4,8 +4,8 @@
 use super::MainPaneView;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests};
 use crate::view::{
-    DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, stable_cached_fill_view,
-    stable_overlay_view, tooltip,
+    DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, stable_overlay_view,
+    tooltip,
 };
 use gitcomet_state::model::RepoId;
 use gitcomet_state::session;
@@ -219,7 +219,7 @@ impl Render for ExternalDiffView {
                     this.tooltip
                         .update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
                 }))
-                .child(stable_cached_fill_view(self.diff.clone()));
+                .child(DiffRenderer::measured_view(self.diff.clone()));
         let overlays = div()
             .absolute()
             .inset_0()

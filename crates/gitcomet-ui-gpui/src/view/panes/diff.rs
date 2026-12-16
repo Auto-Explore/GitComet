@@ -100,6 +100,16 @@ pub(in crate::view) fn pane_content_width_for_layout(
     )
 }
 
+impl DiffRenderer {
+    pub(in crate::view) fn measured_view(diff: Entity<Self>) -> AnyElement {
+        gpui::container_query(move |size, _, cx| {
+            diff.update(cx, |pane, _| pane.measured_content_width = Some(size.width));
+            stable_cached_fill_view(diff)
+        })
+        .into_any_element()
+    }
+}
+
 impl Render for DiffRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         #[cfg(any(test, feature = "benchmarks"))]
