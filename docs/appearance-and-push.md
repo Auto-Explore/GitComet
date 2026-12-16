@@ -92,56 +92,42 @@ A detached worktree gets its badge and changes row colour from the checked-out
 commit ID. Colours can repeat when the palette fills up. Highlighting a
 commit still follows its lane even when another lane has the same colour.
 
-A worktree row in the sidebar is one line, named by the branch it has checked
-out. Its folder follows the name only when the folder is not named after that
-branch. The dot before the name is the branch's lane colour, the same colour
-as its lane in the log; the current worktree has a check in that colour
-instead, a detached one the commit icon and a missing one a warning. The check
-and the top bar's worktree and branch icons share that colour, and fade with
-the current worktree’s lane when you highlight another lane. The row ends with
-its status: **detached** or **folder missing** when that applies, the number
-of uncommitted changes, the branch's arrows and how long ago the worktree was
-last used.
+The sidebar names each worktree after its checked-out branch. A dot beside
+the name matches the branch's lane in the log. The current worktree has a
+check in that colour. The check and the top bar's worktree and branch icons
+fade with the current worktree’s lane when you highlight another lane.
+
+The folder name follows the branch name unless it repeats it. A detached
+worktree uses the folder as its name and shows **· detached**. A missing
+worktree shows **· folder missing**. The row ends with uncommitted changes,
+push and pull arrows and the time since the worktree was last used.
 
 ### Rows in a narrow sidebar
 
-Every row of the Branches tab stays one line at any sidebar width. When a row
-is short of room its parts give way in a fixed order, and what ends the row
-keeps its width and its place, so the ends of a section's rows line up.
+Items in the Branches tab stay on one line. As you narrow the sidebar,
+folder and branch notes shorten and then disappear. State labels disappear
+as a whole before the name shortens. The commit icon still marks a detached
+worktree and a warning triangle marks a missing folder or a submodule problem.
+The current worktree keeps its check even with a detached HEAD. Hover it to
+see the full state.
 
-| Row | Shortens first, in order | Gives way once the name is at its shortest | Always stays |
-| --- | --- | --- | --- |
-| Worktree | The folder, then the name | Detached or missing, the changes, the arrows | The time |
-| Branch | The name, down to about ten letters | The worktree badge, then the arrows | |
-| Stash | The branch it was made on, then the title | | The age |
-| Submodule | The branch, then the folder, then the name | The status | The SHA |
-| Tag | The name | | The age |
+| Row | What gives way first, in order | What happens in less space |
+| --- | --- | --- |
+| Worktree | Folder, state label, name | The change counts combine into a total. The arrows disappear next, then the total. |
+| Branch | Name | The worktree badge shrinks to its icon, which keeps its menu and folder tooltip. The icon disappears before the arrows. |
+| Stash | Branch, title | The age stays at the right. |
+| Submodule | Branch, parent folder, state label, name | The short SHA stays at the right. |
+| Tag | Name | The age or date stays at the right. |
 
-A part that gives way shortens with an ellipsis, and is left out once only a
-few letters of it would fit. Branch, tag and worktree names are cut in the
-middle, since branches often share their first words and differ at the end:
+Branch, tag and worktree names shorten in the middle when at least three
+letters fit on each side of the ellipsis. For example,
 `feat/keyboard-navigation-for-collapsed-sidebar-sections` becomes
-`feat/keyboard-na…ebar-sections`. A cut name keeps at least three letters at
-each end; with less room than that it is cut at the end instead, so its start
-stays readable. Hover a row to read all of it.
+`feat/keyboard-na…ebar-sections`. With less space, the ellipsis moves to the
+end. Hover the row to read the full name.
 
-A name is not cut below that while the row still shows status. In a sidebar
-too narrow for both, the status in the third column gives way instead, a step
-at a time:
-
-- A branch's worktree badge folds to its icon. The icon opens the same menu,
-  and its tooltip names the folder.
-- A worktree's **detached** or **folder missing** goes first, since the row's
-  icon says the same. Then its changes fold to one total, such as ✎ 5 for one
-  modified, three added and one deleted file. Then its arrows go, then the
-  total.
-- A submodule's status, such as **Head mismatch**, is left out; the colours of
-  its icon and its SHA still show it.
-
-The time or the SHA at the end of a row always stays.
-
-A selected branch icon uses its lane colour. The rows keep the theme’s usual
-selection colour. Other unselected branch rows keep their grey icons.
+A branch icon marks a local branch and a cloud marks a remote branch. The
+selected branch's icon takes its lane colour. The row keeps the theme's
+usual selection colour.
 
 The active repository tab’s initials match the current worktree icon.
 Inactive tabs show a faded version of their own worktree colour.
@@ -225,17 +211,21 @@ the sidebar says so and offers a button that opens that page.
 
 ## Stashes, submodules and tags in the sidebar
 
-Stash and submodule rows are one line, as worktree rows are. After its name a
-stash shows the branch it was made on, and its age ends the row. A submodule
-shows its folder and its branch after its name. Its status, when it has one to
-flag, and the short SHA of its checked-out commit end the row; the SHA is in
-the warning colour when it differs from the recorded one. Hover a row for the
-rest, such as a stash's base commit or a submodule's recorded commit and URL.
+A stash shows its title, the branch it came from (such as **· main**) and
+its age. Hover the row to see its base commit.
 
-While the pointer is on a worktree, stash, submodule or tag row, an actions
-button takes the place of the time, or of a submodule's SHA, at the row's end.
-It opens the menu that a right-click on the row opens, and it stays while that
-menu or the row's details are open. Nothing else in the row moves.
+A submodule shows any state label immediately after its name, followed by
+its parent folder and branch. An amber **· head mismatch** means the checked-out
+commit differs from the recorded commit. A red warning marks a conflict or a
+missing entry in `.gitmodules`. An unloaded submodule keeps its box icon and
+has a dimmed name. The short SHA at the right shows the checked-out commit
+when available, otherwise the recorded commit. Hover for the recorded commit
+and URL.
+
+Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
+The button opens the same menu as a right-click. It replaces the time or
+SHA and stays visible while the menu or details are open. Branch rows reserve
+this space beside the worktree badge so the badge stays put.
 
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
@@ -252,10 +242,10 @@ holds the stash's actions.
 
 ## Rows that extensions add
 
-Rows an extension adds to the sidebar are one line, like the built-in rows:
-an icon, a name, then the row's detail as a note after a "·", such as
-**Stopped · Claude Code · ~/git/app**. Short of room, the note is cut with an
-ellipsis, then left out, before the name loses a letter.
+Each row an extension adds fits on one line. The icon and name come first,
+followed by a note such as **· Stopped · Claude Code · ~/git/app**. As the
+sidebar narrows, the note shortens and then disappears before the name
+shortens.
 
 Marks and buttons the extension puts after the name, such as a pull request
 number, stay whole at the right, and go once the name is at its shortest. A
@@ -263,27 +253,27 @@ time in the row ends it in the short form other rows use, such as **5m**.
 While the pointer is on a row that has a menu, a **⋮** button takes the place
 of the time, or shows at the row's end if it has none.
 
-What an extension adds to a built-in row follows the same rules. Its note
-comes right after the row's name, such as **feature · merged · folder**: the
-row's own notes after it give way first, then the note, before the name is
-cut. Its marks come after the row's own status and go before it. On a branch
-row they sit after the push and pull counts and before the worktree badge.
+On a built-in row an extension's note follows the name and any state label.
+In **feature · merged · folder**, the folder disappears before **merged**.
+The extension note disappears before the state label. On a branch row,
+extension marks sit between the push and pull counts and the worktree badge.
+They disappear before the counts.
 
 ## Item details in the sidebar
 
-Click a worktree, branch, stash, submodule or tag row to open its details
-under it. The click still selects the row and shows its commit or worktree in
-the history, as before. Click the row again to fold the details. A click in
-the details selects the row again and folds nothing. A double-click still runs
-the row's action, such as checking out a branch or applying a stash.
+Click a worktree, branch, stash, submodule or tag to open its details. Click
+the row again to fold them. For items with a history entry, opening the row
+or clicking inside its details also reveals the item in the history. A
+double-click still runs the row's action, such as checking out a branch or
+applying a stash.
 
-Details open one by one and stay open until you fold them, so several can be
-open at once and opening one never moves another row you are pointing at.
-While the pointer is on a row that has details, an arrow shows at its left: it
-points right when the details are closed and down when they are open.
+Several rows can stay open at once. Each open row shares a background with
+its details, even under the pointer. The selection colour covers both.
+On hover, an arrow at the left points right for a closed row and down for
+an open row.
 
-Each detail is one line. A long path or branch name is cut with an ellipsis
-when the sidebar is narrow; dates, states and button labels always show whole.
+Each detail fits on one line. Long paths and branch names shorten with an
+ellipsis. Dates have their own line so the commit ID stays readable.
 
 | Row | Details |
 | --- | --- |
@@ -291,13 +281,13 @@ when the sidebar is narrow; dates, states and button labels always show whole.
 | Local branch | Its upstream with ↑ and ↓ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
 | Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
 | Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
-| Submodule | Its state, its recorded commit with a copy button, the commit and branch it has checked out, and whichever of **Open**, **Load** and **Use recorded** apply |
+| Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |
 | Tag | Its commit with a copy button, and the full date |
 
-The buttons run the same commands as the row's menu entries, which their
-tooltips name; **Use recorded** is **Check out recorded commit**. Hover a short
-state such as **Folder missing** or **Checked out ≠ recorded** to read what it
-means.
+Each button runs a command from the row's menu. Hover a button to see its
+full command name. For example, **Use recorded** runs **Check out recorded
+commit**. Hover **Folder missing** or **Checked out ≠ recorded** for an
+explanation.
 
 - The full date follows the date format and timezone in Settings.
 - Details hold no commit message or author: the commit details pane shows

@@ -144,9 +144,13 @@ The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.r
 
 ## Branch sidebar list
 
-The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, an item's open details, or an empty-section card, so every row's height is known before layout. Rows from extensions stay one line too:
+The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and empty-section cards can exceed one line. The list knows every height before layout and renders only the rows in view.
 
-- A detail is a "·" note right after the name. It gives way before the name is cut; on a built-in row, the row's own notes give way before it.
+Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts when it draws the row and its details. A status refresh changes the layout only when it adds or removes the uncommitted changes line in an open row.
+
+Extension rows also stay on one line.
+
+- A detail appears as a **·** note after the name and any state label. As space shrinks, the built-in folder and branch notes disappear first, then the extension note, then the state label.
 - Trailing spans are one status part, left out before the row's own status.
 - A contributed row's first time span ends the row in the built-in rows' short form, and the menu's "⋮" takes its place on hover.
 
