@@ -573,9 +573,7 @@ impl PopoverHost {
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 self.context_menu_view(PopoverKind::FileBrowserFileMenu { repo_id, path }, cx)
             }
-            PopoverKind::FileBrowserFolderMenu { repo_id, path } => {
-                self.context_menu_view(PopoverKind::FileBrowserFolderMenu { repo_id, path }, cx)
-            }
+            kind @ PopoverKind::FileBrowserFolderMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::ExplorerSettingsMenu { repo_id }, cx)
             }

@@ -203,8 +203,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::ResetBrowseToLive { repo_id });
             }
             ContextMenuAction::ToggleFileBrowserDir { repo_id, path } => {
-                self.store
-                    .dispatch(Msg::ToggleFileBrowserDir { repo_id, path });
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    if pane.active_repo_id() == Some(repo_id) {
+                        pane.toggle_explorer_dir(path, cx);
+                    }
+                });
             }
             ContextMenuAction::SetFileListFolderCollapsed {
                 repo_id,

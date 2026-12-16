@@ -831,9 +831,16 @@ impl PopoverHost {
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 Some(file_browser_file::model(self, *repo_id, path, cx))
             }
-            PopoverKind::FileBrowserFolderMenu { repo_id, path } => {
-                Some(file_browser_folder::model(self, *repo_id, path))
-            }
+            PopoverKind::FileBrowserFolderMenu {
+                repo_id,
+                path,
+                is_expanded,
+            } => Some(file_browser_folder::model(
+                self,
+                *repo_id,
+                path,
+                *is_expanded,
+            )),
             PopoverKind::FileListFolderMenu {
                 repo_id,
                 list,

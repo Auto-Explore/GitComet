@@ -522,6 +522,7 @@ pub(crate) enum PopoverKind {
     FileBrowserFolderMenu {
         repo_id: RepoId,
         path: std::path::PathBuf,
+        is_expanded: bool,
     },
     /// The Files tab's cog: which rows the explorer lists.
     ExplorerSettingsMenu {

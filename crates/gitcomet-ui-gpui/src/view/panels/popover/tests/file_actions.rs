@@ -1488,7 +1488,15 @@ fn file_browser_menu_model(
 
     let path = std::path::PathBuf::from(path);
     let kind = if is_dir {
-        PopoverKind::FileBrowserFolderMenu { repo_id, path }
+        let is_expanded = cx.update(|_, app| {
+            let browser = &view.read(app).state.repos[0].file_browser;
+            !browser.search_query.trim().is_empty() || browser.expanded_dirs.contains(&path)
+        });
+        PopoverKind::FileBrowserFolderMenu {
+            repo_id,
+            path,
+            is_expanded,
+        }
     } else {
         PopoverKind::FileBrowserFileMenu { repo_id, path }
     };
@@ -1806,16 +1814,15 @@ fn file_browser_folder_menu_toggle_label_follows_expanded_state(cx: &mut gpui::T
     );
 }
 
-/// With a search filtering the tree, every directory renders force-expanded and
-/// `expanded_dirs` is ignored — so a toggle would change state that nothing
-/// reads. The entries have to say they are unavailable rather than no-op.
 #[gpui::test]
-fn file_browser_folder_menu_disables_expand_entries_while_searching(cx: &mut gpui::TestAppContext) {
+fn file_browser_folder_menu_toggles_the_result_folder_without_recursive_changes(
+    cx: &mut gpui::TestAppContext,
+) {
     let model = file_browser_folder_menu_model(cx, |repo| {
         repo.file_browser.search_query = "a.rs".to_string();
     });
 
-    assert!(context_menu_entry_disabled(&model, "Expand"));
+    assert!(!context_menu_entry_disabled(&model, "Collapse"));
     assert!(context_menu_entry_disabled(&model, "Expand all under here"));
     assert!(context_menu_entry_disabled(
         &model,

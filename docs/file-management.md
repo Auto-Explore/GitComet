@@ -39,7 +39,12 @@ These bindings are scoped to explorer focus. Text editing and terminal bindings
 remain available in their respective controls. Hidden files are visible by
 default, ignored files are hidden, and `.git` stays hidden. The Hidden and Ignored
 buttons change visibility. Explicit search can load ignored subtrees in the
-background; opening a hidden or ignored file explicitly reveals it.
+background. Opening a hidden or ignored file explicitly reveals it.
+
+In search results, a folder opens or closes with Space, Enter or a click.
+Those changes only affect the current results. Stepping through matches
+or changing the search opens the folders again. Clearing the search brings
+back the folder layout you had before searching.
 
 Copy and Cut use the selected items, falling back to the focused item when nothing
 is selected. Paste uses the focused folder, the focused file's parent, or the

@@ -260,10 +260,10 @@ impl SidebarPaneView {
         }
     }
 
-    /// Indices of the visible file rows the search matches, cached per row
+    /// Indices of the file rows the search matches, cached per row
     /// list (the list is rebuilt whenever the query or options change).
     fn file_search_match_rows(&self, cx: &gpui::App) -> Rc<[usize]> {
-        let rows = self.file_browser_visible_rows(cx);
+        let rows = self.file_rows_before_search_folds(cx);
         if let Some((_, matches)) = self
             .file_match_count_cache
             .borrow()
@@ -322,7 +322,7 @@ impl SidebarPaneView {
     fn sidebar_search_current(&mut self, files: bool, cx: &gpui::App) -> Option<usize> {
         if files {
             let focused = self.explorer_focused_path()?.to_path_buf();
-            let rows = self.file_browser_visible_rows(cx);
+            let rows = self.file_rows_before_search_folds(cx);
             self.file_search_match_rows(cx).iter().position(|&ix| {
                 self.file_browser_row_path(&rows[ix]).as_deref() == Some(focused.as_path())
             })
@@ -343,7 +343,9 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !files {
+        if files {
+            self.file_search_folds = Default::default();
+        } else {
             self.sidebar_presentation_cache.clear_search_folds();
         }
         let current = self.sidebar_search_current(files, cx);
@@ -363,7 +365,7 @@ impl SidebarPaneView {
         };
         let row_ix = matches[next];
         let input = if files {
-            let rows = self.file_browser_visible_rows(cx);
+            let rows = self.file_rows_before_search_folds(cx);
             if let Some(path) = self.file_browser_row_path(&rows[row_ix]) {
                 self.explorer_select(path, gpui::Modifiers::default(), false, window, cx);
             }
@@ -571,6 +573,7 @@ impl SidebarPaneView {
                 let options = components::search_options(toggles);
                 if files {
                     this.file_search_options = options;
+                    this.file_search_folds = Default::default();
                     this.file_browser_scroll
                         .scroll_to_item(0, gpui::ScrollStrategy::Top);
                 } else {
@@ -1472,6 +1475,161 @@ mod tests {
             let pane = pane.read(app);
             assert!(pane.branch_filter_query.is_empty());
             assert!(pane.contains_focus(window, app));
+        });
+    }
+
+    fn nested_files() -> Arc<AppState> {
+        let mut state = super::super::long_list_tests::file_fixture(0);
+        let seed = Arc::make_mut(&mut state);
+        seed.sidebar_mode = SidebarMode::Files;
+        let browser = &mut seed.repos[0].file_browser;
+        browser.entries = Loadable::Ready(Arc::new(
+            [
+                ("src", 0, FileEntryKind::Directory),
+                ("src/core", 1, FileEntryKind::Directory),
+                ("src/core/lib.rs", 2, FileEntryKind::File),
+                ("src2", 0, FileEntryKind::Directory),
+                ("src2/main.rs", 1, FileEntryKind::File),
+            ]
+            .into_iter()
+            .map(|(path, depth, kind)| FileEntry {
+                name: path.rsplit('/').next().unwrap().into(),
+                path: Arc::new(path.into()),
+                depth,
+                kind,
+                ignored: false,
+            })
+            .collect(),
+        ));
+        browser.bump_rev();
+        state
+    }
+
+    #[gpui::test]
+    fn renaming_in_file_results_only_opens_the_ancestors_of_the_edited_item(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = nested_files();
+        let browser = &mut Arc::make_mut(&mut state).repos[0].file_browser;
+        browser.search_query = "rs".into();
+        browser.bump_rev();
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        click(cx, "explorer_chevron_0");
+        for (path, expected) in [
+            ("src2", &["src", "<edit>", "src2/main.rs"][..]),
+            ("src", &["<edit>", "src2", "src2/main.rs"][..]),
+            (
+                "src/core/lib.rs",
+                &["src", "src/core", "<edit>", "src2", "src2/main.rs"][..],
+            ),
+        ] {
+            cx.update(|window, app| {
+                pane.update(app, |pane, cx| {
+                    pane.explorer_action(ExplorerAction::Rename, Some(path.into()), window, cx);
+                })
+            });
+            test_support::redraw(cx);
+            let visible = cx.update(|_, app| {
+                let pane = pane.read(app);
+                pane.file_browser_visible_rows(app)
+                    .iter()
+                    .map(|row| match row {
+                        FileBrowserVisibleRow::NameEntry { .. } => "<edit>".to_owned(),
+                        row => pane
+                            .file_browser_row_path(row)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(visible, expected, "{path}");
+            assert!(cx.debug_bounds("explorer_inline_name").is_some());
+            cx.simulate_keystrokes("escape");
+            test_support::redraw(cx);
+        }
+    }
+
+    #[gpui::test]
+    fn folders_toggle_within_file_results_and_stepping_reaches_hidden_matches(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (pane, view, cx) = mount_sidebar(cx, nested_files());
+        click(cx, "sidebar_search_toggle");
+        let sync = |cx: &mut gpui::VisualTestContext| {
+            test_support::drain_store_worker(&view, cx);
+            cx.update(|_, app| {
+                view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
+            });
+            test_support::redraw(cx);
+        };
+        cx.simulate_keystrokes("r s");
+        sync(cx);
+        let paths = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let pane = pane.read(app);
+                assert!(
+                    pane.active_repo()
+                        .unwrap()
+                        .file_browser
+                        .expanded_dirs
+                        .is_empty()
+                );
+                assert_eq!(pane.file_search_match_rows(app).len(), 2);
+                let rows = pane.file_browser_visible_rows(app);
+                assert!(Rc::ptr_eq(&rows, &pane.file_browser_visible_rows(app)));
+                rows.iter()
+                    .filter_map(|row| pane.file_browser_row_path(row))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let visible = paths(cx);
+        assert_eq!(visible.len(), 5);
+        click(cx, "explorer_chevron_0");
+        assert_eq!(
+            paths(cx),
+            [
+                PathBuf::from("src"),
+                PathBuf::from("src2"),
+                PathBuf::from("src2/main.rs")
+            ]
+        );
+        for (key, n) in [("space", 5), ("enter", 3), ("right", 5), ("left", 3)] {
+            cx.simulate_keystrokes(key);
+            test_support::redraw(cx);
+            assert_eq!(paths(cx).len(), n, "{key}");
+        }
+        assert!(test_support::right_click_menu(cx, &view, "file_browser_row_0").is_some());
+        click(cx, "context_menu_expand");
+        assert_eq!(paths(cx), visible);
+        click(cx, "file_browser_row_1");
+        assert_eq!(paths(cx).len(), 4);
+        cx.update(|window, app| {
+            pane.update(app, |pane, cx| assert!(pane.step_search(true, window, cx)));
+        });
+        test_support::redraw(cx);
+        assert_eq!(paths(cx), visible);
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            assert_eq!(
+                pane.explorer_focused_path(),
+                Some(std::path::Path::new("src/core/lib.rs"))
+            );
+        });
+        click(cx, "file_browser_row_0");
+        assert_eq!(paths(cx).len(), 3);
+        click(cx, "sidebar_search_toggle");
+        sync(cx);
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            assert_eq!(pane.file_browser_visible_rows(app).len(), 2);
+            assert!(
+                pane.active_repo()
+                    .unwrap()
+                    .file_browser
+                    .expanded_dirs
+                    .is_empty()
+            );
         });
     }
 

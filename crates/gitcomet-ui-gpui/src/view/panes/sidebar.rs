@@ -522,6 +522,7 @@ pub(in super::super) struct SidebarPaneView {
     selected_branch_pin_key: Option<SharedString>,
     file_search_options: TextSearchOptions,
     file_browser_rows_cache: FileBrowserRowsCache,
+    file_search_folds: file_browser_view::FileSearchFolds,
     file_browser_status_cache: std::cell::RefCell<FileBrowserStatusCache>,
     /// When set (and the sidebar is collapsed), this pane renders only the given
     /// section as popover content instead of the full sidebar. The root view
@@ -669,6 +670,18 @@ impl SidebarPaneView {
             if this.state.sidebar_mode != next.sidebar_mode {
                 this.sidebar_scroll_animation = None;
                 this.pending_sidebar_navigation = None;
+            }
+            if !this.file_search_folds.is_empty()
+                && (repo_changed
+                    || this
+                        .active_repo()
+                        .zip(this.active_repo_index.get(&next))
+                        .is_none_or(|(before, after)| {
+                            before.file_browser.search_query != after.file_browser.search_query
+                                || before.file_browser.source != after.file_browser.source
+                        }))
+            {
+                this.file_search_folds = Default::default();
             }
             this.sync_shared_sidebar_preferences(&next, cx);
             this.state = next;
@@ -866,6 +879,7 @@ impl SidebarPaneView {
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
+            file_search_folds: Default::default(),
             file_browser_status_cache: Default::default(),
             collapsed_popover_section: None,
             pending_file_browser_reveal: None,
