@@ -12,6 +12,7 @@ struct Turn {
     selected: bool,
 }
 
+#[derive(PartialEq)]
 struct Vertical {
     x: Pixels,
     color: Rgba,
@@ -35,14 +36,20 @@ pub(super) struct HalfRow {
 }
 
 impl HalfRow {
-    pub(super) fn new(node: Point<Pixels>, boundary: Pixels, grid: GraphGrid) -> Self {
-        Self {
+    pub(super) fn pair(
+        node: Point<Pixels>,
+        top: Pixels,
+        bottom: Pixels,
+        grid: GraphGrid,
+    ) -> (Self, Self) {
+        let half = |boundary| Self {
             node,
             boundary,
             grid,
             verticals: SmallVec::new(),
             turns: SmallVec::new(),
-        }
+        };
+        (half(top), half(bottom))
     }
 
     pub(super) fn clear_node(
@@ -64,7 +71,13 @@ impl HalfRow {
     }
 
     pub(super) fn vertical(&mut self, x: Pixels, color: Rgba, dotted: bool) {
-        self.verticals.push(Vertical { x, color, dotted });
+        let line = Vertical { x, color, dotted };
+        if self.verticals.last().is_some_and(|last| last.x > x) {
+            let index = self.verticals.partition_point(|other| other.x < x);
+            self.verticals.insert(index, line);
+        } else {
+            self.verticals.push(line);
+        }
     }
 
     pub(super) fn turn(&mut self, x: Pixels, color: Rgba, dotted: bool, selected: bool) {
@@ -84,32 +97,45 @@ impl HalfRow {
         }
     }
 
-    pub(super) fn paint(halves: &[&Self], window: &mut Window) {
+    pub(super) fn paint(above: &Self, below: &Self, window: &mut Window) {
         let mut gaps = Gaps::new();
-        for half in halves {
+        for half in [above, below] {
             if !half.turns.is_empty() {
                 half.paint_turns(&mut gaps, window);
             }
         }
         gaps.sort_unstable_by(|a, b| f32::from(a.from).total_cmp(&f32::from(b.from)));
-        for half in halves {
-            let start = half.node.y.min(half.boundary);
-            let end = half.node.y.max(half.boundary);
-            for &Vertical { x, color, dotted } in &half.verticals {
-                let mut from = start;
-                for gap in &gaps {
-                    if x != gap.x || gap.to <= from || gap.from >= end {
-                        continue;
-                    }
-                    if from < gap.from {
-                        paint_lane_vertical(x, from, gap.from, half.grid, color, dotted, window);
-                    }
-                    from = gap.to;
+        let grid = above.grid;
+        let mut draw = |line: &Vertical, mut from: Pixels, end: Pixels| {
+            let Vertical { x, color, dotted } = *line;
+            for gap in &gaps {
+                if x != gap.x || gap.to <= from || gap.from >= end {
+                    continue;
                 }
-                if from < end {
-                    paint_lane_vertical(x, from, end, half.grid, color, dotted, window);
+                if from < gap.from {
+                    paint_lane_vertical(x, from, gap.from, grid, color, dotted, window);
                 }
+                from = gap.to;
             }
+            if from < end {
+                paint_lane_vertical(x, from, end, grid, color, dotted, window);
+            }
+        };
+        let center = above.node.y;
+        let mut lower = below.verticals.iter().peekable();
+        for upper in &above.verticals {
+            while let Some(line) = lower.next_if(|line| line.x < upper.x) {
+                draw(line, center, below.boundary);
+            }
+            let end = if lower.next_if_eq(&upper).is_some() {
+                below.boundary
+            } else {
+                center
+            };
+            draw(upper, above.boundary, end);
+        }
+        for line in lower {
+            draw(line, center, below.boundary);
         }
     }
 
@@ -424,7 +450,8 @@ mod tests {
         let other = gpui::rgb(0xabcdef);
         for selected_first in [true, false] {
             for dotted in [true, false] {
-                let mut half = HalfRow::new(point(px(16.0), px(20.0)), px(0.0), grid);
+                let (mut half, _) =
+                    HalfRow::pair(point(px(16.0), px(20.0)), px(0.0), px(40.0), grid);
                 for chosen in [selected_first, !selected_first] {
                     if chosen {
                         half.turn(px(86.0), selected, dotted, true);

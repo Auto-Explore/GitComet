@@ -234,19 +234,22 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
         }
 
         let (lanes, xs, curves) = paint_row(&view, cx, theme, &row, |_| px(200.0));
-        let on_col = |col: usize| straight_runs_at(&lanes, xs[col]);
+        let on_col = |col: usize| lane_intervals(&lanes, xs[col]);
         for &col in shape.handed_on {
-            assert_eq!(
-                on_col(col),
-                0,
+            assert!(
+                on_col(col).is_empty(),
                 "{name}: column {col} must not run straight down from the centre: {lanes:?}"
             );
         }
-        assert_eq!(on_col(0), 2, "{name}: the merge lane is uninterrupted");
+        assert_eq!(
+            on_col(0),
+            [(0., 28.)],
+            "{name}: the merge lane is uninterrupted"
+        );
         for &col in shape.passing {
             assert_eq!(
-                lane_intervals(&lanes, xs[col]),
-                [(0., 7.), (13., 14.), (14., 15.), (21., 28.)],
+                on_col(col),
+                [(0., 7.), (13., 15.), (21., 28.)],
                 "{name}: column {col} continues between and beyond both crossings"
             );
         }
@@ -297,13 +300,13 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
         "columns 1 and 2 share the edge line: {xs:?}"
     );
     assert_eq!(
-        straight_runs_at(&lanes, xs[0]),
-        2,
+        lane_intervals(&lanes, xs[0]),
+        [(0., 28.)],
         "the node's lane runs the full height: {lanes:?}"
     );
     assert_eq!(
-        straight_runs_at(&lanes, xs[1]),
-        2,
+        lane_intervals(&lanes, xs[1]),
+        [(0., 28.)],
         "the lane running past the merge keeps the edge line below the centre: {lanes:?}"
     );
     assert_eq!(
@@ -334,13 +337,67 @@ fn crossings_leave_a_six_pixel_opening_without_covering_the_row_background(
         quads
             .iter()
             .filter(|q| (q.bounds.center().x.0 - xs[1]).abs() < 0.5)
-            .all(|q| q.background == ink.into())
+            .all(|q| q.background == ink.into() && q.corner_radii.top_left.0 == 0.0)
     );
     let gap = runs
         .windows(2)
         .map(|pair| pair[1].0 - pair[0].1)
         .sum::<f32>();
     assert!((6.0..=7.0).contains(&gap), "crossing gap is {gap}px");
+}
+
+#[gpui::test]
+fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let ink = gpui::rgb(0x67acbe);
+    let other = gpui::rgb(0xabcdef);
+    let quads = cx.update(|window, app| {
+        window.set_scale_factor(1.);
+        view.update(app, |view, cx| {
+            view.0 = Rc::new(move |window, _| {
+                let grid = GraphGrid::new(window, ui_scale::UiScale::from_percent(100));
+                let center = point(px(16.), px(16.));
+                let (mut above, mut below) = HalfRow::pair(center, px(0.), px(32.), grid);
+                above.vertical(px(44.), ink, false);
+                below.vertical(px(72.), ink, false);
+                above.vertical(px(100.), ink, false);
+                below.vertical(px(100.), ink, false);
+                above.vertical(px(128.), ink, true);
+                below.vertical(px(128.), ink, true);
+                above.vertical(px(156.), ink, false);
+                below.vertical(px(156.), other, false);
+                above.vertical(px(184.), ink, false);
+                below.vertical(px(184.), ink, true);
+                above.vertical(px(212.), ink, false);
+                above.vertical(px(58.), ink, false);
+                below.vertical(px(58.), ink, false);
+                HalfRow::paint(&above, &below, window);
+            });
+            cx.notify();
+        });
+        let _ = window.draw(app);
+        window.painted_quads()
+    });
+    assert_eq!(lane_intervals(&quads, 44.), [(0., 16.)]);
+    assert_eq!(lane_intervals(&quads, 58.), [(0., 32.)]);
+    assert_eq!(lane_intervals(&quads, 212.), [(0., 16.)]);
+    assert_eq!(lane_intervals(&quads, 72.), [(16., 32.)]);
+    assert_eq!(lane_intervals(&quads, 100.), [(0., 32.)]);
+    assert_eq!(
+        lane_intervals(&quads, 128.),
+        [(0., 8.), (13., 21.), (26., 32.)]
+    );
+    assert_eq!(lane_intervals(&quads, 156.), [(0., 16.), (16., 32.)]);
+    assert_eq!(
+        lane_intervals(&quads, 184.),
+        [(0., 16.), (16., 21.), (26., 32.)]
+    );
+    for quad in quads {
+        let changed = quad.bounds.center().x.0 == 156. && quad.bounds.top().0 == 16.;
+        assert_eq!(quad.background, if changed { other } else { ink }.into());
+    }
 }
 
 #[gpui::test]
@@ -354,13 +411,12 @@ fn clipping_a_dash_across_the_row_center_preserves_its_phase(cx: &mut gpui::Test
                     let mut grid = GraphGrid::new(window, ui_scale::UiScale::from_percent(100));
                     grid.dash_origin = px(6.);
                     let center = point(px(16.), px(24.));
-                    let mut above = HalfRow::new(center, px(0.), grid);
-                    let mut below = HalfRow::new(center, px(48.), grid);
+                    let (mut above, mut below) = HalfRow::pair(center, px(0.), px(48.), grid);
                     let color = gpui::rgb(0x67acbe);
                     above.vertical(px(32.), color, true);
                     below.vertical(px(32.), color, true);
                     above.turn(px(416.), color, false, false);
-                    HalfRow::paint(&[&above, &below], window);
+                    HalfRow::paint(&above, &below, window);
                 });
                 cx.notify();
             });
@@ -443,18 +499,22 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
                     }
                 },
             );
-            let mut lane: Vec<_> = quads
-                .iter()
-                .filter(|q| {
+            for y in [7., 21.] {
+                if (row == 1 && y < 14.) || (row == 3 && y > 14.) {
+                    continue;
+                }
+                let mut lane = quads.iter().filter(|q| {
                     q.corner_radii.top_left.0 == 0.0
                         && (q.bounds.center().x.0 - xs[col]).abs() < 0.5
-                })
-                .collect();
-            lane.sort_by_key(|q| q.bounds.center().y.0 as i32);
-            if row == 3 {
-                lane.truncate(1);
+                        && q.bounds.top().0 < y
+                        && q.bounds.bottom().0 > y
+                });
+                strokes.push(lane.next().unwrap().background);
+                assert!(
+                    lane.next().is_none(),
+                    "overlapping strokes on row {row} at {y}"
+                );
             }
-            strokes.extend(lane.into_iter().map(|q| q.background));
         }
         assert_eq!(strokes.len(), 4);
         if selection.is_none() {
@@ -518,8 +578,8 @@ fn diff_stream_joins_the_existing_dev_lane_above_the_git_flow_commits(
             paint_row_with(&view, cx, theme, &rows[6], (6, routes.row(6), None), |_| {
                 width
             });
-        assert_eq!(straight_runs_at(&quads, (xs[4] + xs[5]) * 0.5), 0);
-        assert_eq!(straight_runs_at(&quads, xs[0]), 2);
+        assert!(lane_intervals(&quads, (xs[4] + xs[5]) * 0.5).is_empty());
+        assert_eq!(lane_intervals(&quads, xs[0]), [(0., 28.)]);
     }
     for row in 5..=9 {
         assert!(
@@ -553,7 +613,7 @@ fn a_solid_merge_keeps_a_separate_line_beside_a_dashed_lane(cx: &mut gpui::TestA
             px(200.0)
         });
     let middle = (xs[0] + xs[1]) * 0.5;
-    assert_eq!(straight_runs_at(&quads, middle), 2);
+    assert_eq!(lane_intervals(&quads, middle), [(0., 28.)]);
     let dev = history_graph::lane_color(theme, rows[3].node_color_ix);
     assert!(
         quads
@@ -572,7 +632,7 @@ fn a_solid_merge_keeps_a_separate_line_beside_a_dashed_lane(cx: &mut gpui::TestA
         );
         assert_eq!(paths, expect);
     }
-    for (width, paths, runs) in [(45.0, 0, 0), (52.0, 1, 0), (61.0, 1, 0), (62.0, 1, 2)] {
+    for (width, paths, runs) in [(45.0, 0, 0), (52.0, 1, 0), (61.0, 1, 0), (62.0, 1, 1)] {
         let (_, _, turns) =
             paint_row_with(&view, cx, theme, &rows[1], (1, routes.row(1), None), |_| {
                 px(width)
@@ -582,7 +642,11 @@ fn a_solid_merge_keeps_a_separate_line_beside_a_dashed_lane(cx: &mut gpui::TestA
             paint_row_with(&view, cx, theme, &rows[2], (2, routes.row(2), None), |_| {
                 px(width)
             });
-        assert_eq!(straight_runs_at(&quads, middle), runs, "gap at {width}px");
+        assert_eq!(
+            lane_intervals(&quads, middle).len(),
+            runs,
+            "gap at {width}px"
+        );
     }
 }
 
@@ -733,20 +797,10 @@ fn paint_row_with(
 fn lane_intervals(lanes: &[gpui::Quad], x: f32) -> Vec<(f32, f32)> {
     let mut runs = lanes
         .iter()
+        .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
         .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
-        .map(|quad| {
-            assert_eq!(quad.corner_radii.top_left.0, 0.0);
-            (quad.bounds.top().0, quad.bounds.bottom().0)
-        })
+        .map(|quad| (quad.bounds.top().0, quad.bounds.bottom().0))
         .collect::<Vec<_>>();
     runs.sort_by(|a, b| a.0.total_cmp(&b.0));
     runs
-}
-
-fn straight_runs_at(lanes: &[gpui::Quad], x: f32) -> usize {
-    lanes
-        .iter()
-        .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
-        .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
-        .count()
 }

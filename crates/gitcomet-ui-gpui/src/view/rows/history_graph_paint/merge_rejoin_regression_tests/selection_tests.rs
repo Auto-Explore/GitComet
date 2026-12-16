@@ -35,16 +35,19 @@ fn discovery_history() -> [Commit; 7] {
     ]
 }
 
-fn assert_both_halves(quads: &[gpui::Quad], x: f32, color: gpui::Rgba) {
-    let mut count = 0;
+fn assert_full_lane(quads: &[gpui::Quad], x: f32, color: gpui::Rgba) {
+    let mut end = 0.;
+    for (top, bottom) in lane_intervals(quads, x) {
+        assert_eq!(top, end);
+        end = bottom;
+    }
+    assert_eq!(end, 28.);
     for quad in quads
         .iter()
         .filter(|q| q.corner_radii.top_left.0 == 0.0 && (q.bounds.center().x.0 - x).abs() < 0.5)
     {
         assert_eq!(quad.background, color.into());
-        count += 1;
     }
-    assert_eq!(count, 2);
 }
 
 #[gpui::test]
@@ -71,7 +74,7 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
         |_| px(240.0),
     );
     let color = history_graph::lane_color(theme, 6);
-    assert_both_halves(&quads, xs[col], color);
+    assert_full_lane(&quads, xs[col], color);
     let from_merge = routes
         .row(0)
         .outgoing(col, rows[0].lanes_next[col].color_ix);
@@ -181,7 +184,7 @@ fn selecting_quotes_stops_at_discovery_before_the_migrations_connection(
                 |_| px(240.0),
             );
             let color = lane_wash_color(theme, rows[ix].node_color_ix, Some(ix == anchor));
-            assert_both_halves(&quads, xs[col], color);
+            assert_full_lane(&quads, xs[col], color);
             let junction = routes.row(2);
             let point = if ix == 1 {
                 junction.incoming(col, rows[2].lanes_now[col].color_ix)

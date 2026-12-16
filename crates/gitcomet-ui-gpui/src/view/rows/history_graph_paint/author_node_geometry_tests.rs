@@ -127,24 +127,20 @@ fn pinned_icons_clear_unrelated_strokes_but_keep_their_joins(cx: &mut gpui::Test
             let (nodes, lines): (Vec<&gpui::Quad>, Vec<&gpui::Quad>) =
                 quads.iter().partition(|q| q.corner_radii.top_left.0 > 0.0);
             assert_eq!(nodes.len(), 1);
-            assert_eq!(lines.len(), 2);
+            assert_eq!(lines.len(), if join { 1 } else { 2 });
             let node = nodes[0].bounds;
-            let center = node.center().y.0;
-            let gap = 4.0 * device;
-            let top_end = if join { center } else { node.top().0 - gap };
-            let bottom_start = if join || shared {
-                center
-            } else {
-                node.bottom().0 + gap
-            };
-            assert!(
-                (lines[0].bounds.bottom().0 - top_end).abs() < 0.01,
-                "incoming {device}x {join} {shared} {reveal}"
-            );
-            assert!(
-                (lines[1].bounds.top().0 - bottom_start).abs() < 0.01,
-                "outgoing {device}x {join} {shared} {reveal}"
-            );
+            assert_eq!(lines[0].bounds.top().0, 0.0);
+            assert_eq!(lines.last().unwrap().bounds.bottom().0, 40.0 * device);
+            if !join {
+                let gap = 4.0 * device;
+                let bottom_start = if shared {
+                    node.center().y.0
+                } else {
+                    node.bottom().0 + gap
+                };
+                assert_eq!(lines[0].bounds.bottom().0, node.top().0 - gap);
+                assert_eq!(lines[1].bounds.top().0, bottom_start);
+            }
             for line in lines {
                 assert_eq!(line.background, history_graph::lane_color(theme, 3).into());
             }
@@ -251,14 +247,13 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                 );
                 let expected_ring = if reveal > 0.0 { ring } else { 0.0 };
                 assert_eq!(nodes[0].border_widths.top.0, expected_ring, "{case}");
-                assert_eq!(lanes.len(), 2, "{case}: incoming and continuing runs");
-                for lane in lanes {
-                    assert!(
-                        (lane.bounds.center().x.0 - node.center().x.0).abs() < 1e-3,
-                        "{case}: lane {:?} off node {node:?}",
-                        lane.bounds
-                    );
-                }
+                assert_eq!(lanes.len(), 1, "{case}: a continuous lane");
+                let lane = lanes[0].bounds;
+                assert!(lane.top() < node.center().y && lane.bottom() > node.center().y);
+                assert!(
+                    (lane.center().x.0 - node.center().x.0).abs() < 1e-3,
+                    "{case}: lane {lane:?} off node {node:?}"
+                );
             }
         }
     }

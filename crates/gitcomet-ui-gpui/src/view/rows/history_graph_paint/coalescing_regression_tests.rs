@@ -32,10 +32,14 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
                         ] {
                             paint_straight_connector(from, to, stroke, colour, window);
                         }
-                        let mut below =
-                            HalfRow::new(p(40.0, 10.0), grid.snap(px(30.0 * scale)), grid);
+                        let (above, mut below) = HalfRow::pair(
+                            p(40.0, 10.0),
+                            px(0.0),
+                            grid.snap(px(30.0 * scale)),
+                            grid,
+                        );
                         below.turn(grid.snap(px(40.0 * scale)), colour, false, false);
-                        HalfRow::paint(&[&below], window);
+                        HalfRow::paint(&above, &below, window);
                         // Degenerate strokes contribute no geometry.
                         paint_straight_connector(p(5.0, 5.0), p(5.0, 5.0), px(1.6), colour, window);
                     },
@@ -127,9 +131,10 @@ fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContex
                 |_, _, _| (),
                 |_, (), window, _| {
                     let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
-                    let mut below = HalfRow::new(point(px(20.0), px(10.0)), px(30.0), grid);
+                    let (above, mut below) =
+                        HalfRow::pair(point(px(20.0), px(10.0)), px(0.0), px(30.0), grid);
                     below.turn(px(20.25), gpui::rgb(0xabcdef), false, false);
-                    HalfRow::paint(&[&below], window);
+                    HalfRow::paint(&above, &below, window);
                 },
             )
             .w(px(60.0))
@@ -250,11 +255,11 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                 } else if displayed == 1 {
                     0
                 } else {
-                    2
+                    1
                 };
                 assert_eq!(
                     history_perf::count(Work::PaintSegmentQuad),
-                    2 * (displayed - 1) + edge_quads,
+                    displayed - 1 + edge_quads,
                     "pixels={pixels} band={band} width={width}"
                 );
             }
@@ -301,7 +306,8 @@ fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppConte
                     |_, _, _| (),
                     move |_, (), window, _| {
                         let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
-                        let mut above = HalfRow::new(point(px(16.0), px(20.0)), px(0.0), grid);
+                        let (mut above, below) =
+                            HalfRow::pair(point(px(16.0), px(20.0)), px(0.0), px(40.0), grid);
                         for col in 1..=7 {
                             above.turn(
                                 px(16.0 + 28.0 * col as f32),
@@ -311,7 +317,7 @@ fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppConte
                             );
                         }
                         above.turn(px(240.0), gpui::rgb(0xabcdef), dotted, false);
-                        HalfRow::paint(&[&above], window);
+                        HalfRow::paint(&above, &below, window);
                     },
                 )
                 .w(px(250.0))

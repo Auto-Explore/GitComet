@@ -28,8 +28,11 @@ full-size author disc, it shares the last visible lane until there is
 room. Commit rows, worktrees, author hover targets and dotted ref leaders
 use the same device-pixel grid.
 
-Straight runs use quads. At a junction, each half of a row orders the turns
-on each side by distance and draws a cubic curve per distinct destination.
+Straight runs use quads. The painter combines matching runs above and
+below the row center before clipping and dashing them. A change of color
+or dash style keeps the two halves separate. At a junction, each half of
+a row orders the turns on each side by distance and draws a cubic curve
+per distinct destination.
 Consecutive turns of the same color reserve their vertex buffer together
 and share one path submission. Solid and dashed turns sample the same
 cubic. The painter takes more samples at higher display densities and

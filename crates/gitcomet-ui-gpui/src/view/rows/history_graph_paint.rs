@@ -201,8 +201,7 @@ pub(super) fn paint_history_graph(
     let joins_out_of = |col: usize| !same_x(columns.x(col), node_x) && joins_node(col);
 
     let node = point(left + node_x, y_center);
-    let mut above = HalfRow::new(node, y_top, grid);
-    let mut below = HalfRow::new(node, y_bottom, grid);
+    let (mut above, mut below) = HalfRow::pair(node, y_top, y_bottom, grid);
     let incoming = coalesced_lanes(
         &row.lanes_now,
         pin_col,
@@ -335,7 +334,7 @@ pub(super) fn paint_history_graph(
             );
         }
     }
-    HalfRow::paint(&[&above, &below], window);
+    HalfRow::paint(&above, &below, window);
 
     // Within one paint layer gpui draws all quads before any path, so the
     // node (a quad) would sit under the lane lines no matter the call
@@ -689,8 +688,7 @@ pub(super) fn paint_history_graph_band(
     let node_x = left + columns.x(usize::from(node.col));
     let exit_x = left + columns.x(usize::from(node.exit_col));
     let node_center = point(node_x, y_center);
-    let mut above = HalfRow::new(node_center, y_top, grid);
-    let mut below = HalfRow::new(node_center, y_bottom, grid);
+    let (mut above, mut below) = HalfRow::pair(node_center, y_top, y_bottom, grid);
     let radius = grid.icon_diameter(scale) * 0.5;
     let mut through = |x, color, dotted| {
         if same_x(x, node_x) {
@@ -735,7 +733,7 @@ pub(super) fn paint_history_graph_band(
         }
     }
     below.turn(exit_x, node.color, true, false);
-    HalfRow::paint(&[&above, &below], window);
+    HalfRow::paint(&above, &below, window);
 
     paint_uncommitted_node(
         theme,
