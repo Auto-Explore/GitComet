@@ -34,6 +34,7 @@ pub(super) struct PickerRowMenu {
 #[derive(Clone)]
 pub(super) enum PickerRowMenuTarget {
     Repo(repo_picker::RepoPickerEntry),
+    StashFiles(stash_prompt::FileMenu),
     /// A row of the branch badge's checkout picker. Reuses the menu the branch's
     /// sidebar row opens, so the two offer the same actions by construction.
     Branch {
@@ -54,6 +55,7 @@ impl PickerRowMenuTarget {
     fn model(&self, this: &PopoverHost, cx: &gpui::Context<PopoverHost>) -> ContextMenuModel {
         match self {
             Self::Repo(entry) => this.repo_picker_row_menu_model(entry),
+            Self::StashFiles(menu) => menu.model(this),
             Self::Branch { .. } | Self::Worktree { .. } => self
                 .popover_kind(this)
                 .and_then(|kind| this.context_menu_model(&kind, cx))
@@ -64,7 +66,7 @@ impl PickerRowMenuTarget {
     /// The popover whose menu this row borrows, for the targets that borrow one.
     fn popover_kind(&self, this: &PopoverHost) -> Option<PopoverKind> {
         match self {
-            Self::Repo(_) => None,
+            Self::Repo(_) | Self::StashFiles(_) => None,
             Self::Branch { repo_id, row } => match row {
                 branch_picker::BranchPickerNavTarget::Ref(name) => Some(PopoverKind::BranchMenu {
                     repo_id: *repo_id,
@@ -105,6 +107,7 @@ impl PickerRowMenuTarget {
     pub(super) fn has_menu(&self, this: &PopoverHost) -> bool {
         match self {
             Self::Repo(entry) => !this.repo_picker_row_menu_model(entry).items.is_empty(),
+            Self::StashFiles(menu) => !menu.model(this).items.is_empty(),
             Self::Branch { .. } | Self::Worktree { .. } => self.popover_kind(this).is_some(),
         }
     }
@@ -114,6 +117,7 @@ impl PickerRowMenuTarget {
     /// gone — filtered out, or closed from under the menu.
     fn row_position(&self, this: &PopoverHost, query: &str) -> Option<usize> {
         match self {
+            Self::StashFiles(_) => None,
             Self::Repo(entry) => repo_picker::filtered_layout(this, query)
                 .0
                 .iter()
@@ -134,6 +138,7 @@ impl PickerRowMenuTarget {
     /// entries that take you somewhere else are the exceptions.
     fn keeps_picker_open(&self, action: &ContextMenuAction) -> bool {
         match self {
+            Self::StashFiles(_) => true,
             Self::Repo(_) => matches!(
                 action,
                 ContextMenuAction::PinRepository { .. }
@@ -308,6 +313,10 @@ pub(super) fn activate(
         return;
     };
     close_for_action(this, cx);
+    if let PickerRowMenuTarget::StashFiles(menu) = target {
+        menu.apply(this, action, cx);
+        return;
+    }
     // Acting on a row leaves the picker up so the next one can be acted on
     // straight after; the entries that take you somewhere else are the ones that
     // close it, and they close it themselves.

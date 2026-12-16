@@ -1,4 +1,5 @@
 mod files;
+mod menus;
 mod preview;
 mod selection;
 
@@ -13,6 +14,7 @@ use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::StashSubmission;
 use gpui::prelude::*;
+pub(super) use menus::FileMenu;
 use preview::Preview;
 use selection::Selection;
 use std::path::PathBuf;
@@ -24,6 +26,7 @@ pub(super) struct StashPromptState {
     cancellation: CancellationToken,
     draft: Loadable<Draft>,
     pub(super) submitting: bool,
+    pub(super) menu_index: Option<usize>,
     error: Option<String>,
 }
 
@@ -92,6 +95,7 @@ impl PopoverHost {
             cancellation: cancellation.clone(),
             draft: Loadable::Loading,
             submitting: false,
+            menu_index: None,
             error: None,
         }));
         let repository = self.store.repository(repo_id, lifetime);
@@ -341,6 +345,7 @@ pub(super) fn panel(
         .flex_col()
         .w(width)
         .h(height)
+        .capture_key_down(cx.listener(PopoverHost::stash_menu_keys))
         .child(
             div()
                 .flex()

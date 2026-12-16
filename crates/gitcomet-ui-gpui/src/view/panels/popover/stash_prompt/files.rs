@@ -331,7 +331,8 @@ impl Section {
                             host.set_stash_area(&paths, area, mark != CheckState::Checked, cx);
                         }),
                     ),
-            );
+            )
+            .when(total > 0, |header| header.child(self.controls(theme, cx)));
         let row_count = self.plan().row_len();
         self.list
             .update(cx, |list, _| list.refresh(Some(row_count), None));

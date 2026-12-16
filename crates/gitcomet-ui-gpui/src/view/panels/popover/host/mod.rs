@@ -1563,6 +1563,10 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.stash_prompt.is_some() && self.picker_row_menu.is_some() {
+            picker_row_menu::close(self, cx);
+            return;
+        }
         if self
             .stash_prompt
             .as_deref()
@@ -2514,6 +2518,7 @@ impl PopoverHost {
     /// say so.
     pub(super) fn open_picker_selected_index(&mut self) -> Option<&mut Option<usize>> {
         match &self.popover {
+            Some(PopoverKind::StashPrompt(_)) => Some(&mut self.stash_prompt.as_mut()?.menu_index),
             Some(PopoverKind::RepoPicker { .. }) => Some(&mut self.repo_picker_selected_index),
             Some(PopoverKind::BranchPicker { .. }) => Some(&mut self.branch_picker_selected_index),
             Some(PopoverKind::Repo {
@@ -2526,6 +2531,7 @@ impl PopoverHost {
 
     pub(super) fn open_picker_selected_index_value(&self) -> Option<usize> {
         match &self.popover {
+            Some(PopoverKind::StashPrompt(_)) => self.stash_prompt.as_ref()?.menu_index,
             Some(PopoverKind::RepoPicker { .. }) => self.repo_picker_selected_index,
             Some(PopoverKind::BranchPicker { .. }) => self.branch_picker_selected_index,
             Some(PopoverKind::Repo {
