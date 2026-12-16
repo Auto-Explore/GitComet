@@ -622,7 +622,7 @@ fn history_table_row(
         history_canvas::history_row_menu_is_open(active, repo_id, commit.id.as_ref())
     });
     let row_state = controls::InteractionState::default()
-        .selected(selected, theme.colors.accent.subtle_background)
+        .selected(selected, history_selection_overlay(theme))
         .open(context_menu_active);
     let row_style = controls::InteractionStyle::new(theme).resting_background(if is_head {
         with_alpha(theme.colors.accent.foreground, 0.06)
@@ -986,8 +986,8 @@ fn worktree_uncommitted_history_row(
     let band_lanes = graph_row.lanes_now.clone();
     // The node's middle is opaque, so it has to be filled in what the row is
     // painted over rather than in the list's bare surface.
-    let row_state = controls::InteractionState::default()
-        .selected(selected, theme.colors.accent.subtle_background);
+    let row_state =
+        controls::InteractionState::default().selected(selected, history_selection_overlay(theme));
     let row_style = controls::InteractionStyle::new(theme);
     let row_paint = InteractionPaint::new(row_style, row_state);
     let paint = row_paint.clone();
@@ -1247,8 +1247,8 @@ fn working_tree_summary_history_row(
     // the lane running through its column without leaving an untinted disc
     // punched into a selected row. The shared tracker supplies the background
     // during hover and press, including gestures over the sibling label.
-    let row_state = controls::InteractionState::default()
-        .selected(selected, theme.colors.accent.subtle_background);
+    let row_state =
+        controls::InteractionState::default().selected(selected, history_selection_overlay(theme));
     let row_style = controls::InteractionStyle::new(theme);
     let row_paint = InteractionPaint::new(row_style, row_state);
     let paint = row_paint.clone();

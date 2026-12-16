@@ -284,8 +284,17 @@ pub(in crate::view) fn selected_branch_label_color(theme: AppTheme) -> gpui::Rgb
     theme.colors.interaction.selected_foreground
 }
 
+pub(in crate::view) fn history_selection_overlay(theme: AppTheme) -> gpui::Rgba {
+    theme.colors.accent.subtle_background
+}
+
 pub(in crate::view) fn selected_branch_row_bg(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.interaction.selected_background
+    // Resolve the log's overlay on its canvas so the sidebar's different
+    // surfaces all show the same selection colour.
+    composite_over(
+        theme.colors.surface.canvas,
+        history_selection_overlay(theme),
+    )
 }
 
 /// Which ref a history row should mark as the one the sidebar selected.

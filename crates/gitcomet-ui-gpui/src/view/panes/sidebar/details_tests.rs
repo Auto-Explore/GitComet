@@ -343,7 +343,11 @@ fn open_items_share_their_fill_and_selection_with_their_details(cx: &mut gpui::T
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
     let surface = theme.colors.surface.chrome;
-    let selected: gpui::Background = composite_over(surface, selected_branch_row_bg(theme)).into();
+    let selected: gpui::Background = composite_over(
+        theme.colors.surface.canvas,
+        theme.colors.accent.subtle_background,
+    )
+    .into();
     for (index, row) in ["stash_sidebar_row_0", "stash_sidebar_row_1"]
         .into_iter()
         .enumerate()

@@ -888,13 +888,14 @@ impl SidebarRowContext {
     }
 
     fn entry_background(&self, surface: gpui::Rgba, selected: bool) -> gpui::Rgba {
-        let fill = if selected {
-            selected_branch_row_bg(self.theme)
-        } else {
-            let hover = self.theme.hover_overlay();
-            with_alpha(hover, hover.alpha * OPEN_ENTRY_HOVER_OPACITY)
-        };
-        composite_over(surface, fill)
+        if selected {
+            return selected_branch_row_bg(self.theme);
+        }
+        let hover = self.theme.hover_overlay();
+        composite_over(
+            surface,
+            with_alpha(hover, hover.alpha * OPEN_ENTRY_HOVER_OPACITY),
+        )
     }
 
     fn item_row_look(

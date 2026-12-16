@@ -126,8 +126,8 @@ letters fit on each side of the ellipsis. For example,
 end. Hover the row to read the full name.
 
 A branch icon marks a local branch and a cloud marks a remote branch. The
-selected branch's icon takes its lane colour. The row keeps the theme's
-usual selection colour.
+selected sidebar row and its open details share the Git log's selection
+background.
 
 The active repository tab’s initials match the current worktree icon.
 Inactive tabs show a faded version of their own worktree colour.

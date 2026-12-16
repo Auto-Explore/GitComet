@@ -3,15 +3,25 @@
 use super::*;
 
 #[test]
-fn selected_sidebar_branch_colors_come_from_theme_interaction_tokens() {
-    let mut theme = AppTheme::gitcomet_dark();
-    let selected_background = gpui::rgba(0x12345678);
-    let selected_foreground = gpui::rgba(0xabcdefee);
-    theme.colors.interaction.selected_background = selected_background;
-    theme.colors.interaction.selected_foreground = selected_foreground;
-
-    assert_eq!(selected_branch_row_bg(theme), selected_background);
-    assert_eq!(selected_branch_label_color(theme), selected_foreground);
+fn selected_sidebar_rows_match_the_git_log_and_keep_the_selected_text_color() {
+    for mut theme in [
+        AppTheme::gitcomet_dark(),
+        AppTheme::gitcomet_light(),
+        AppTheme::from_key("amber_dark").expect("embedded Amber Dark theme"),
+    ] {
+        theme.colors.interaction.selected_foreground = gpui::rgba(0xabcdefee);
+        assert_eq!(
+            selected_branch_row_bg(theme),
+            composite_over(
+                theme.colors.surface.canvas,
+                theme.colors.accent.subtle_background
+            )
+        );
+        assert_eq!(
+            selected_branch_label_color(theme),
+            theme.colors.interaction.selected_foreground
+        );
+    }
 }
 
 #[test]
