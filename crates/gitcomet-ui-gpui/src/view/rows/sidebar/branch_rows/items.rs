@@ -162,9 +162,8 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         ix: usize,
         branch: Option<&str>,
-        detached: bool,
     ) -> smallvec::SmallVec<[AnyElement; 3]> {
-        let Some(branch) = branch.filter(|_| !detached).and_then(|name| {
+        let Some(branch) = branch.and_then(|name| {
             self.active_repo()?
                 .branches
                 .ready()?
@@ -318,13 +317,15 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let open_worktree_repo = this.open_repo_for_workdir(&path);
         let head = WorktreeHead::of(branch.as_ref(), detached, open_worktree_repo);
+        let attached = head.branch();
+        let detached = matches!(head, WorktreeHead::Detached);
         let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
         let toggle = ctx.details_toggle(slot, || DetailsOwner::Worktree(path.clone()));
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         // The checked-out branch's push and pull state, as on its branch row.
-        let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
+        let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, attached.map(AsRef::as_ref));
         // Uncommitted changes, counted as the log's worktree changes row counts them.
         let dirty_counts = this.worktree_dirty_counts(ctx, ix, &path);
         let name_color = if selected {
@@ -333,7 +334,6 @@ impl SidebarPaneView {
             theme.colors.foreground.primary
         };
 
-        let attached = head.branch();
         let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
         let folder_note = attached
             .filter(|branch| !folder_repeats_branch(&name, branch))
@@ -345,7 +345,7 @@ impl SidebarPaneView {
                 "folder missing",
                 theme.colors.status.warning.foreground,
             ))
-        } else if attached.is_none() {
+        } else if detached {
             Some(ctx.state_note(state_selector, "detached", theme.colors.foreground.primary))
         } else {
             None
@@ -458,12 +458,14 @@ impl SidebarPaneView {
             )
         } else if is_active {
             ctx.tree_icon_slot("icons/check.svg", lane_color, BRANCH_TREE_ICON_PX)
-        } else if attached.is_none() {
+        } else if detached {
             ctx.tree_icon_slot(
                 "icons/git_commit.svg",
                 ctx.icon_primary,
                 BRANCH_TREE_ICON_PX,
             )
+        } else if attached.is_none() {
+            ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
         } else {
             ctx.icon_slot(
                 div()
@@ -495,7 +497,7 @@ impl SidebarPaneView {
                 let sidebar = cx.weak_entity();
                 let name = name.clone();
                 let path = path.clone();
-                let branch = branch.clone();
+                let branch = attached.cloned();
                 let activity = activity.clone();
                 let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
                 move |cx: &mut App| {
@@ -517,8 +519,10 @@ impl SidebarPaneView {
                             &path,
                             branch.as_deref(),
                             local,
-                            this.listed_worktree(&path)
-                                .and_then(|worktree| worktree.head.as_ref()),
+                            this.open_repo_for_workdir(&path)
+                                .and_then(RepoState::head_commit_id)
+                                .as_ref()
+                                .or_else(|| this.listed_worktree(&path)?.head.as_ref()),
                             &activity,
                             is_active,
                             detached,

@@ -245,7 +245,13 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                             })
                             .unwrap_or_else(|| panic!("no enabled {label:?} in {row:?}'s menu"))
                     };
-                    let lines = item_details(repo, row).expect("the row has details");
+                    let worktree = crate::view::sidebar_details::WorktreeFacts::for_row(
+                        repo,
+                        std::slice::from_ref(repo),
+                        row,
+                    );
+                    let lines =
+                        item_details(repo, row, worktree.as_ref()).expect("the row has details");
                     for (button, menu_label) in pairs {
                         let action = if *button == "copy" {
                             lines.iter().find_map(DetailLine::copy_action)

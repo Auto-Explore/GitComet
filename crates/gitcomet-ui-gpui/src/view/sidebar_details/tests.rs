@@ -97,7 +97,8 @@ fn branch_row(target: BranchMenuTarget, is_head: bool, is_upstream: bool) -> Bra
 }
 
 fn details(repo: &RepoState, row: &BranchSidebarRow) -> Vec<DetailLine> {
-    item_details(repo, row)
+    let worktree = WorktreeFacts::for_row(repo, std::slice::from_ref(repo), row);
+    item_details(repo, row, worktree.as_ref())
         .expect("the row has details")
         .to_vec()
 }
@@ -284,7 +285,7 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
             DetailLine::Date(made)
         ]
     );
-    assert!(item_details(&repo, &BranchSidebarRow::SectionSpacer).is_none());
+    assert!(item_details(&repo, &BranchSidebarRow::SectionSpacer, None).is_none());
 }
 
 #[test]

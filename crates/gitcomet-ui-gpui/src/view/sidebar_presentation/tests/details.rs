@@ -461,6 +461,43 @@ fn replacing_an_open_item_hides_its_native_details_until_it_returns() {
 }
 
 #[test]
+fn open_worktree_details_follow_a_linked_tab_detaching_and_switching_back() {
+    let mut state = with_worktree("/tmp/feature");
+    let mut linked = RepoState::new_opening(
+        RepoId(9001),
+        gitcomet_core::domain::RepoSpec {
+            workdir: "/tmp/feature".into(),
+        },
+    );
+    linked.head_branch = Loadable::Ready("feat/A".into());
+    state.repos.push(linked);
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    let ix = position(&base, is_worktree);
+    open_row(&mut open, &state, &base, ix);
+    let mut shows_upstream = |state: &AppState| {
+        let shown = build(&mut cache, state, &empty, &empty, "", &open);
+        let BranchSidebarRow::ItemDetails { lines } = &shown.rows[ix + 1] else {
+            panic!("the worktree lost its open details");
+        };
+        lines
+            .iter()
+            .any(|line| matches!(line, DetailLine::Upstream(_)))
+    };
+    assert!(shows_upstream(&state));
+    let linked = state.repos.last_mut().unwrap();
+    linked.head_branch = Loadable::Ready("HEAD".into());
+    linked.detached_head_commit = Some(CommitId("1234".into()));
+    assert!(!shows_upstream(&state));
+    let linked = state.repos.last_mut().unwrap();
+    linked.head_branch = Loadable::Ready("feat/A".into());
+    linked.detached_head_commit = None;
+    assert!(shows_upstream(&state));
+}
+
+#[test]
 fn open_worktree_details_follow_a_missing_and_restored_folder() {
     let path = PathBuf::from("/tmp/feature");
     let mut state = with_worktree("/tmp/feature");

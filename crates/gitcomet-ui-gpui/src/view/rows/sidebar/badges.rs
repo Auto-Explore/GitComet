@@ -138,7 +138,7 @@ pub(super) fn upstream_badge_colors(palette: WorktreeBadgePalette) -> WorktreeBa
 /// What a worktree has checked out. An open tab's live HEAD wins over the
 /// listing, which can lag behind it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::view::rows) enum WorktreeHead {
+pub(in crate::view) enum WorktreeHead {
     Branch(SharedString),
     Detached,
     /// Neither the tab nor the listing says.
@@ -146,7 +146,7 @@ pub(in crate::view::rows) enum WorktreeHead {
 }
 
 impl WorktreeHead {
-    pub(in crate::view::rows) fn of(
+    pub(in crate::view) fn of(
         branch: Option<&SharedString>,
         detached: bool,
         open_repo: Option<&RepoState>,
@@ -170,7 +170,7 @@ impl WorktreeHead {
         }
     }
 
-    pub(in crate::view::rows) fn branch(&self) -> Option<&SharedString> {
+    pub(in crate::view) fn branch(&self) -> Option<&SharedString> {
         match self {
             Self::Branch(branch) => Some(branch),
             Self::Detached | Self::Unknown => None,

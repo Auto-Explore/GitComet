@@ -304,11 +304,39 @@ pub(in crate::view) fn linked_worktree_summary<'a>(
         .find(|summary| summary.path == path)
 }
 
-pub(in crate::view) fn worktree_has_changes(repo: &RepoState, path: &Path) -> bool {
-    if path == repo.spec.workdir {
-        return repo.shows_uncommitted_changes_row();
+#[derive(Eq, PartialEq)]
+pub(super) struct WorktreeFacts {
+    branch: Option<SharedString>,
+    dirty: bool,
+}
+
+impl WorktreeFacts {
+    pub(super) fn for_row(
+        repo: &RepoState,
+        open_repos: &[RepoState],
+        row: &BranchSidebarRow,
+    ) -> Option<Self> {
+        let BranchSidebarRow::WorktreeItem {
+            path,
+            branch,
+            detached,
+            ..
+        } = row
+        else {
+            return None;
+        };
+        let tab = open_repos.iter().find(|tab| tab.spec.workdir == *path);
+        let head = crate::view::rows::sidebar::WorktreeHead::of(branch.as_ref(), *detached, tab);
+        let dirty = if *path == repo.spec.workdir {
+            repo.shows_uncommitted_changes_row()
+        } else {
+            linked_worktree_summary(repo, path).is_some_and(|summary| summary.is_dirty())
+        };
+        Some(Self {
+            branch: head.branch().cloned(),
+            dirty,
+        })
     }
-    linked_worktree_summary(repo, path).is_some_and(|summary| summary.is_dirty())
 }
 
 fn upstream_fact(branch: &gitcomet_core::domain::Branch) -> UpstreamFact {
@@ -339,15 +367,17 @@ fn local_branch<'a>(repo: &'a RepoState, name: &str) -> Option<&'a gitcomet_core
 pub(in crate::view) fn item_details(
     repo: &RepoState,
     row: &BranchSidebarRow,
+    worktree: Option<&WorktreeFacts>,
 ) -> Option<Rc<[DetailLine]>> {
     let mut lines = Vec::new();
     match row {
         BranchSidebarRow::WorktreeItem {
             path,
             branch,
-            detached,
             is_active,
+            ..
         } => {
+            let worktree = worktree?;
             let listed = repo
                 .worktrees
                 .ready()
@@ -357,14 +387,14 @@ pub(in crate::view) fn item_details(
                 lines.push(DetailLine::MissingFolder);
             }
             lines.push(DetailLine::Folder(path.clone()));
-            if let Some(local) = branch
+            if let Some(local) = worktree
+                .branch
                 .as_deref()
-                .filter(|_| !detached)
                 .and_then(|name| local_branch(repo, name))
             {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
-            if worktree_has_changes(repo, path) {
+            if worktree.dirty {
                 lines.push(DetailLine::Changes);
             }
             if missing {

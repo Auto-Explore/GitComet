@@ -4,7 +4,7 @@ use super::caches::{
     branch_sidebar_cache_lookup_by_cached_source, branch_sidebar_cache_lookup_by_source,
     branch_sidebar_cache_store,
 };
-use super::sidebar_details::{DetailLine, DetailsInput, item_details, worktree_has_changes};
+use super::sidebar_details::{DetailLine, DetailsInput, WorktreeFacts, item_details};
 use super::sidebar_search::SidebarSearch;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
@@ -96,7 +96,7 @@ struct DetailedRows {
     /// The open set's revision.
     revision: u64,
     status_revs: (u64, u64),
-    worktree_changes: Vec<(PathBuf, bool)>,
+    worktrees: Vec<(usize, WorktreeFacts)>,
     presentation: SidebarPresentation,
 }
 
@@ -534,6 +534,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
         &mut cache.detailed,
         base,
         repo,
+        &state.repos,
         open,
         contributed.map(|sections| sections.overrides),
     ))
@@ -543,27 +544,31 @@ fn with_open_details(
     cache: &mut Option<DetailedRows>,
     base: SidebarPresentation,
     repo: &RepoState,
+    open_repos: &[RepoState],
     open: DetailsInput<'_>,
     overrides: Option<&SidebarOverrides>,
 ) -> SidebarPresentation {
     let status_revs = (repo.status_cache_rev(), repo.worktree_dirty_rev);
+    let facts = |ix| WorktreeFacts::for_row(repo, open_repos, &base.rows[ix]);
     if let Some(cached) = cache
         && cached.revision == open.revision
         && Rc::ptr_eq(&cached.base_rows, &base.rows)
-        && (cached.status_revs == status_revs
+        && ((cached.status_revs == status_revs
+            && Arc::ptr_eq(
+                &cached.presentation.worktree_badges.active_paths_by_branch,
+                &base.worktree_badges.active_paths_by_branch,
+            ))
             || cached
-                .worktree_changes
+                .worktrees
                 .iter()
-                .all(|(path, dirty)| worktree_has_changes(repo, path) == *dirty))
+                .all(|(ix, previous)| facts(*ix).as_ref() == Some(previous)))
     {
         cached.status_revs = status_revs;
-        return SidebarPresentation {
-            worktree_badges: base.worktree_badges,
-            ..cached.presentation.clone()
-        };
+        cached.presentation.worktree_badges = base.worktree_badges;
+        return cached.presentation.clone();
     }
 
-    let mut worktree_changes = Vec::new();
+    let mut worktrees = Vec::new();
     let opened = base
         .row_keys
         .iter()
@@ -574,9 +579,10 @@ fn with_open_details(
             if overrides.is_some_and(|overrides| row_replacement(overrides, item).is_some()) {
                 return None;
             }
-            let lines = item_details(repo, item)?;
-            if let BranchSidebarRow::WorktreeItem { path, .. } = item {
-                worktree_changes.push((path.clone(), lines.contains(&DetailLine::Changes)));
+            let worktree = facts(ix);
+            let lines = item_details(repo, item, worktree.as_ref())?;
+            if let Some(worktree) = worktree {
+                worktrees.push((ix, worktree));
             }
             Some((ix, lines))
         })
@@ -586,7 +592,7 @@ fn with_open_details(
         base_rows: Rc::clone(&base.rows),
         revision: open.revision,
         status_revs,
-        worktree_changes,
+        worktrees,
         presentation: presentation.clone(),
     });
     presentation

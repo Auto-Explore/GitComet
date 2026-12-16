@@ -591,6 +591,123 @@ fn opening_a_row_cut_by_the_top_edge_keeps_that_row_in_place(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn a_worktrees_note_and_tooltip_distinguish_a_live_detached_head_from_an_unknown_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::Worktree;
+
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.spec.workdir = "/tmp/a-very-long-worktree-folder-name".into();
+    repo.head_branch = Loadable::Ready("HEAD".to_owned());
+    repo.detached_head_commit = Some(CommitId("fa37531".into()));
+    repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+        name: "main".into(),
+        target: CommitId("7654321".into()),
+        upstream: Some(gitcomet_core::domain::Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        }),
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    let current = Worktree {
+        bare: false,
+        path: repo.spec.workdir.clone(),
+        head: Some(CommitId("7654321".into())),
+        branch: Some("main".to_owned()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    };
+    let unknown = Worktree {
+        path: "/tmp/unknown".into(),
+        branch: None,
+        ..current.clone()
+    };
+    repo.worktrees = Loadable::Ready(Arc::new(vec![current, unknown]));
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::set_sidebar_width_for_test(view, px(200.0), cx);
+        })
+    });
+    test_support::redraw(cx);
+    let list = rows(&pane, cx);
+    let worktree = |active| {
+        list.rows
+            .iter()
+            .position(|row| {
+                matches!(row,
+                    BranchSidebarRow::WorktreeItem { is_active, .. } if *is_active == active
+                )
+            })
+            .unwrap()
+    };
+    let current = worktree(true);
+    let row = bounds(cx, format!("worktree_row_81_{current}")).unwrap();
+    let note = bounds(cx, format!("worktree_state_note_{current}")).unwrap();
+    assert!(note.top() >= row.bottom());
+    let name = bounds(cx, format!("worktree_path_label_{current}")).unwrap();
+    cx.simulate_mouse_move(name.center(), None, gpui::Modifiers::default());
+    test_support::wait_for_native_tooltip(cx);
+    let tooltip = test_support::tooltip_text(cx, &view).unwrap();
+    assert!(
+        tooltip.contains("current worktree") && tooltip.contains("Detached HEAD"),
+        "{tooltip}"
+    );
+    let unknown = worktree(false);
+    assert!(bounds(cx, format!("worktree_state_note_{unknown}")).is_none());
+    click(cx, name.center(), 1);
+    let opened = rows(&pane, cx);
+    let BranchSidebarRow::ItemDetails { lines } = &opened.rows[current + 1] else {
+        panic!("no details for the current worktree");
+    };
+    assert!(
+        !lines
+            .iter()
+            .any(|line| matches!(line, sidebar_details::DetailLine::Upstream(_))),
+        "{lines:?}"
+    );
+    assert!(
+        tooltip.contains("fa37531") && !tooltip.contains("7654321"),
+        "{tooltip}"
+    );
+}
+
+#[gpui::test]
+fn a_worktree_tooltip_keeps_the_live_branch_and_its_commit_together(cx: &mut gpui::TestAppContext) {
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.head_branch = Loadable::Ready("shared/topic-000000".into());
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: repo.spec.workdir.clone(),
+        head: Some(CommitId("abcdef0".into())),
+        branch: Some("main".to_owned()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    let ix = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+        .unwrap();
+    let name = bounds(cx, format!("worktree_path_label_{ix}")).unwrap();
+    cx.simulate_mouse_move(name.center(), None, gpui::Modifiers::default());
+    test_support::wait_for_native_tooltip(cx);
+    let tooltip = test_support::tooltip_text(cx, &view).unwrap();
+    assert!(
+        tooltip.contains("shared/topic-000000") && tooltip.lines().any(|line| line == "a"),
+        "{tooltip}"
+    );
+    assert!(!tooltip.contains("abcdef0"), "{tooltip}");
+}
+
+#[gpui::test]
 fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     cx: &mut gpui::TestAppContext,
 ) {
