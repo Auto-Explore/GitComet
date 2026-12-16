@@ -10,6 +10,7 @@ const DETAILS_ICON_PX: f32 = 12.0;
 const DETAILS_COPY_PX: f32 = 18.0;
 /// An action button, a little under the line's height.
 const DETAILS_BUTTON_H_PX: f32 = 20.0;
+const DETAILS_BUTTON_PAD_X_PX: f32 = 6.0;
 
 impl SidebarRowContext {
     /// Where an item's details start: under the item's icon, so their icons
@@ -144,6 +145,7 @@ impl SidebarRowContext {
                     )
                     .flex_none()
                     .h(self.px(DETAILS_BUTTON_H_PX))
+                    .px(self.px(DETAILS_BUTTON_PAD_X_PX))
                     .text_size(theme.ui_text(12.0))
                     .gitcomet_tooltip(theme, action.menu_label().into())
                     .into_any_element()
@@ -409,20 +411,32 @@ impl SidebarRowContext {
             }
             DetailLine::Recorded(id) => row
                 .child(self.details_icon("icons/git_commit.svg", secondary))
-                .child(self.kept("Recorded ", secondary))
+                .child(self.kept("Recorded", secondary))
                 .child(self.short_sha(id))
                 .children(copy(cx, "Copy recorded SHA")),
             DetailLine::CheckedOut { id, branch } => row
-                .child(self.details_icon("icons/git_branch.svg", secondary))
+                .child(self.details_icon(
+                    if branch.is_some() {
+                        "icons/git_branch.svg"
+                    } else {
+                        "icons/git_commit.svg"
+                    },
+                    secondary,
+                ))
                 .child(
-                    self.kept("Head ", secondary)
-                        .id(("sidebar_details_head", ix))
-                        .gitcomet_tooltip(theme, "The commit it has checked out".into()),
+                    self.kept(
+                        if branch.is_some() { "HEAD" } else { "Detached" },
+                        secondary,
+                    )
+                    .id(("sidebar_details_head", ix))
+                    .gitcomet_tooltip(theme, "The commit it has checked out".into()),
                 )
-                .child(self.short_sha(id))
-                .child(match branch {
-                    Some(branch) => self.cut(format!(" · {branch}"), primary),
-                    None => self.kept(" · detached", secondary),
+                .child(
+                    self.short_sha(id)
+                        .debug_selector(|| format!("sidebar_details_{ix}_checked_out_sha")),
+                )
+                .when_some(branch.as_ref(), |row, branch| {
+                    row.child(self.cut(format!("· {branch}"), primary))
                 }),
             DetailLine::Commit(id) => row
                 .child(self.details_icon("icons/git_commit.svg", secondary))

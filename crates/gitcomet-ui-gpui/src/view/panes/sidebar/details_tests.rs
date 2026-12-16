@@ -770,10 +770,8 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     assert!(std::rc::Rc::ptr_eq(&opened.rows, &rows(&pane, cx).rows));
 }
 
-/// In a 220px sidebar a submodule's buttons sit side by side whole: no
-/// label is cut, and none runs past its line.
 #[gpui::test]
-fn a_narrow_sidebar_cuts_no_details_button(cx: &mut gpui::TestAppContext) {
+fn a_submodules_detached_state_and_actions_fit_at_minimum_width(cx: &mut gpui::TestAppContext) {
     // Real glyph widths: the test shaper gives every glyph one width.
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (_store, view, pane, cx) = open_sidebar(cx);
@@ -791,7 +789,7 @@ fn a_narrow_sidebar_cuts_no_details_button(cx: &mut gpui::TestAppContext) {
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state, cx);
-            test_support::set_sidebar_width_for_test(view, px(220.0), cx);
+            test_support::set_sidebar_width_for_test(view, px(200.0), cx);
         })
     });
     test_support::redraw(cx);
@@ -804,8 +802,13 @@ fn a_narrow_sidebar_cuts_no_details_button(cx: &mut gpui::TestAppContext) {
     click(cx, row.center(), 1);
     assert!(has_details(&pane, cx, ix));
     let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
-    assert!(details.size.width <= px(222.0), "{details:?}");
-    // Status, recorded, checked out, then Open and the recorded commit's.
+    assert!(details.size.width <= px(202.0), "{details:?}");
+    let checked_out = bounds(cx, format!("sidebar_details_{}_line_2", ix + 1)).unwrap();
+    let sha = bounds(cx, format!("sidebar_details_{}_checked_out_sha", ix + 1)).unwrap();
+    assert!(
+        sha.right() <= checked_out.right(),
+        "{sha:?} exceeds {checked_out:?}"
+    );
     let buttons = format!("sidebar_details_{}_line_3", ix + 1);
     let line = bounds(cx, buttons).expect("the action line");
     for n in 0..2 {
