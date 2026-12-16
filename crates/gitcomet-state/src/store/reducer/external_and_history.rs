@@ -247,8 +247,9 @@ pub(super) fn repo_externally_changed(
     if change.worktree {
         repo_state.record_worktree_change(change.paths.clone());
     }
-    let session_reloads =
+    let mut effects =
         if change.worktree || change.index || change.git_state || change.text_attributes {
+            repo_state.external_checkout_rev = repo_state.external_checkout_rev.wrapping_add(1);
             super::diff_session::reload_worktree_sessions(repo_state, &change, None)
         } else {
             Vec::new()
@@ -261,7 +262,6 @@ pub(super) fn repo_externally_changed(
     );
 
     // Coalesce refreshes while a refresh is already in flight.
-    let mut effects = session_reloads;
     effects.extend(if change.git_state {
         // A git-state watcher event can be produced by the safety fetch that
         // prepared a pending force-push lease. Preserve that offer; the force

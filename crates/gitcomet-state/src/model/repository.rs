@@ -233,6 +233,7 @@ pub struct RepoState {
 
     pub open_rev: u64,
     pub ops_rev: u64,
+    pub external_checkout_rev: u64,
     /// Bumped when the watcher (or the window-focus full refresh) reports a
     /// working-tree write. The view stats the open file when this moves.
     pub worktree_change_rev: u64,
@@ -490,6 +491,7 @@ impl RepoState {
             conflict_state: ConflictState::default(),
             open_rev: 0,
             ops_rev: 0,
+            external_checkout_rev: 0,
             worktree_change_rev: 0,
             worktree_changed_paths: crate::msg::ChangedPaths::Unknown,
             diff_sessions: Arc::default(),
