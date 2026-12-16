@@ -384,27 +384,37 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
         cx,
         state(vec![repo(RepoId(1), "/tmp/side-keys")], RepoId(1)),
     );
-    struct Notes(gpui::FocusHandle);
+    struct Notes {
+        focus: gpui::FocusHandle,
+        page: &'static str,
+    }
     impl Render for Notes {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-            div().size_full().track_focus(&self.0)
+            let page = self.page;
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .child(div().size_full().debug_selector(move || page.to_owned()))
         }
     }
-    let (handle, target) = opened.cx.update(|_, app| {
-        let target = app.focus_handle();
+    let (handle, content) = opened.cx.update(|_, app| {
+        let content = app.new(|cx| Notes {
+            focus: cx.focus_handle(),
+            page: "notes_list",
+        });
         let request = SidePanelRequest::new(
             notes(),
             SidePanelOwner::View(ViewTarget::History),
             SidePanelPlacement::RightEdge,
-            app.new(|_| Notes(target.clone())).into(),
+            content.clone().into(),
         )
-        .with_focus(target.clone());
+        .with_focus(content.read(app).focus.clone());
         (
             opened
                 .host
                 .open_side_panel(&opened.repository, request, app)
                 .unwrap(),
-            target,
+            content,
         )
     });
     let view = &opened.view;
@@ -425,7 +435,18 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
     settle(opened.cx);
     opened.cx.simulate_keystrokes("f6");
     settle(opened.cx);
+    let bounds = opened.cx.debug_bounds("notes_list").unwrap();
+    opened.cx.update(|_, app| {
+        content.update(app, |notes, cx| {
+            notes.page = "note_editor";
+            cx.notify();
+        });
+    });
+    settle(opened.cx);
+    assert!(opened.cx.debug_bounds("notes_list").is_none());
+    assert_eq!(opened.cx.debug_bounds("note_editor"), Some(bounds));
     opened.cx.update(|window, app| {
+        assert_eq!(handle.placement(app), Some(SidePanelPlacement::SplitRight));
         let root = view.read(app);
         let owner = root.panel_owner().unwrap();
         let panel = root
@@ -437,7 +458,7 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
             .unwrap()
             .1;
         assert!(panel.focus.contains_focused(window, app));
-        assert!(target.is_focused(window));
+        assert!(content.read(app).focus.is_focused(window));
         assert!(root.diff_shortcut_target(window, app).is_none());
         handle.close(app);
     });

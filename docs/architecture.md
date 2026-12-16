@@ -169,7 +169,16 @@ view, including `ViewTarget::History`, or a
 `SidePanelOwner::CanvasOverlay(overlay_id)`. Switching away hides it. Closing
 the repository, dropping the owning overlay or closing the window releases
 it. A second request for the same feature or view under the same owner is
-rejected. Use `with_focus` on the request to choose a control for `F6`.
+rejected.
+
+For content that changes in place, keep an `Entity` in the extension and pass
+`entity.clone().into()` to the request. Update that entity and call
+`cx.notify()` to switch the child views it renders. The panel retains its
+position and width. Moving the panel also preserves the entity.
+
+Use `with_focus` on the request to choose a control for `F6`. Otherwise,
+`F6` focuses a hosted diff in the panel when available, preferring the one
+used most recently. A panel with no hosted diff receives focus itself.
 
 The [Changes example](../crates/gitcomet-extension-example/src/changes/side_panels.rs)
 moves a live hosted diff and a separate review log independently. Its
