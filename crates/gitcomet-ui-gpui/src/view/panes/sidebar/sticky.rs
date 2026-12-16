@@ -286,14 +286,44 @@ const HEADER_SCROLL_DURATION: std::time::Duration = std::time::Duration::from_mi
 
 pub(super) struct ScrollAnimation {
     repo_id: RepoId,
-    key: SharedString,
+    row: usize,
     row_keys: Rc<[SharedString]>,
     start: f32,
     target: f32,
     last_offset: f32,
-    started: std::time::Instant,
+    started: Option<std::time::Instant>,
     bounds: Bounds<Pixels>,
     metrics: RowMetrics,
+}
+
+fn waiting_for_section_rows(repo: &RepoState, row: &BranchSidebarRow) -> bool {
+    fn pending<T>(items: &Loadable<T>) -> bool {
+        matches!(items, Loadable::Loading | Loadable::NotLoaded)
+    }
+    use BranchSidebarRow::*;
+    match row {
+        SectionHeader {
+            section,
+            collapsed: false,
+            ..
+        } => match section {
+            BranchSection::Local => pending(&repo.branches),
+            BranchSection::Remote => pending(&repo.remote_branches),
+        },
+        WorktreesHeader {
+            collapsed: false, ..
+        } => pending(&repo.worktrees),
+        SubmodulesHeader {
+            collapsed: false, ..
+        } => pending(&repo.submodules),
+        StashHeader {
+            collapsed: false, ..
+        } => pending(&repo.stashes),
+        TagsHeader {
+            collapsed: false, ..
+        } => pending(&repo.tags),
+        _ => false,
+    }
 }
 
 fn animated_scroll_offset(start: f32, target: f32, elapsed: std::time::Duration) -> f32 {
@@ -323,7 +353,6 @@ fn navigation_destination(
 
 #[derive(Clone)]
 pub(super) enum NavigationTarget {
-    #[cfg(test)]
     Header(SharedString),
     Branch(BranchMenuTarget),
     RowKey(SharedString),
@@ -622,13 +651,13 @@ impl SidebarPaneView {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(in crate::view) fn navigate_sidebar_header(
         &mut self,
         key: SharedString,
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_sidebar_navigation = Some(NavigationTarget::Header(key));
+        self.clear_sidebar_click_target();
         cx.notify();
     }
 
@@ -676,7 +705,6 @@ impl SidebarPaneView {
         let row_height = tops.line();
         let navigation = self.pending_sidebar_navigation.take();
         let target = navigation.as_ref().and_then(|target| match target {
-            #[cfg(test)]
             NavigationTarget::Header(key) => presentation
                 .structure
                 .headers
@@ -695,21 +723,22 @@ impl SidebarPaneView {
             let offset = navigation_destination(context, &tops, ix, center, height);
             let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
             self.sidebar_scroll_animation = None;
-            if !center
+            let animate = !center
                 && crate::ui_runtime::current().uses_pane_animations()
                 && !cx.reduce_motion()
                 && self.collapsed_popover_section.is_none()
-                && (current - offset).abs() > 0.5
+                && (current - offset).abs() > 0.5;
+            if (animate || matches!(navigation, Some(NavigationTarget::Header(_))))
                 && let Some(repo_id) = self.state.active_repo
             {
                 self.sidebar_scroll_animation = Some(ScrollAnimation {
                     repo_id,
-                    key: presentation.row_keys[ix].clone(),
+                    row: ix,
                     row_keys: Rc::clone(&presentation.row_keys),
                     start: current,
                     target: offset,
                     last_offset: current,
-                    started: std::time::Instant::now(),
+                    started: animate.then(std::time::Instant::now),
                     bounds,
                     metrics,
                 });
@@ -743,8 +772,9 @@ impl SidebarPaneView {
                     if let Some(ix) = presentation
                         .row_keys
                         .iter()
-                        .position(|key| *key == animation.key)
+                        .position(|key| *key == animation.row_keys[animation.row])
                     {
+                        animation.row = ix;
                         animation.target =
                             navigation_destination(context, &tops, ix, false, height);
                         animation.row_keys = Rc::clone(&presentation.row_keys);
@@ -753,14 +783,23 @@ impl SidebarPaneView {
                     }
                 }
                 if target_exists {
-                    let elapsed = animation.started.elapsed();
+                    let elapsed = animation
+                        .started
+                        .map_or(HEADER_SCROLL_DURATION, |start| start.elapsed());
                     let next = animated_scroll_offset(animation.start, animation.target, elapsed)
                         .clamp(0.0, (tops.total() - height).max(0.0));
                     offset = Some(next);
                     animation.last_offset = next;
-                    if elapsed < HEADER_SCROLL_DURATION {
-                        self.sidebar_scroll_animation = Some(animation);
+                    let moving = elapsed < HEADER_SCROLL_DURATION;
+                    if moving {
                         cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                    if moving
+                        || self.active_repo().is_some_and(|repo| {
+                            waiting_for_section_rows(repo, &presentation.rows[animation.row])
+                        })
+                    {
+                        self.sidebar_scroll_animation = Some(animation);
                     }
                 }
             }
@@ -1178,7 +1217,7 @@ mod animation_tests {
                         .expect("live header navigation animates");
                     assert!(animation.target > animation.start + 10_000.0);
                     animation.started =
-                        std::time::Instant::now() - std::time::Duration::from_millis(50);
+                        Some(std::time::Instant::now() - std::time::Duration::from_millis(50));
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     let offset = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
                     let animation = pane.sidebar_scroll_animation.as_ref().unwrap();
@@ -1216,7 +1255,7 @@ mod animation_tests {
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     let target = pane.sidebar_scroll_animation.as_ref().unwrap().target;
                     pane.sidebar_scroll_animation.as_mut().unwrap().started =
-                        std::time::Instant::now() - std::time::Duration::from_millis(150);
+                        Some(std::time::Instant::now() - std::time::Duration::from_millis(150));
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     assert!(pane.sidebar_scroll_animation.is_none());
                     assert_eq!(

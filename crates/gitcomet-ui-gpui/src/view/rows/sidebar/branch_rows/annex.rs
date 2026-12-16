@@ -17,12 +17,6 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let context_menu_invoker: SharedString = format!("annex_section_menu_{}", repo_id.0).into();
@@ -31,7 +25,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("annex_section_{ix}"))
             .relative()
             .h(ctx.row_height())
@@ -43,9 +37,9 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "git-annex", count))
+            .child(ctx.section_title(ix, "git-annex", fold.count))
             .when_some(summary, |row, summary| {
                 row.child(
                     div()
@@ -55,7 +49,7 @@ impl SidebarPaneView {
                         .child(summary),
                 )
             })
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(
                 theme,
                 "git-annex repositories and special remotes (right-click for sync, remotes and more)".into(),
@@ -67,7 +61,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(

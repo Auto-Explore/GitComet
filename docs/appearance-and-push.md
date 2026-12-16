@@ -196,8 +196,10 @@ After the title the header shows how many items the section holds, such as
 not counted, only branches. A section in which an extension hides rows shows
 no count.
 
-A header stuck to the top or bottom of the list, away from its rows, scrolls
-to its section when clicked instead of folding it.
+Clicking a folded header opens the section and scrolls to its rows in one
+step, even when the header is stuck to the top or bottom of the list. If the
+section is already open, clicking its stuck header scrolls to its rows and
+leaves it open.
 
 Folded sections are remembered per repository, and shared by its worktrees as
 folded branch folders are. A folded Submodules, Stashes or Tags section does

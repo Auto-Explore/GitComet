@@ -158,7 +158,7 @@ Extensions add to it from data, never views:
 
 | Extension point | What it does |
 |---|---|
-| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, a fold chevron and the count of its rows; a click folds or unfolds the section. `with_header_action` gives the click something else to do where the section starts, and the chevron still folds it; a header stuck to an edge scrolls to its section instead. Rows can carry a detail, shown as a note on their line, buttons and a menu, and sit in collapsible groups; an empty section can show a caption. |
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, a fold chevron and the count of its rows; a click folds or unfolds the section. Clicking a folded or stuck header reveals its rows. `with_header_action` runs when the open header is at the start of its rows. The chevron still folds it. Rows can carry a detail, shown as a note on their line, buttons and a menu, and sit in collapsible groups; an empty section can show a caption. |
 | `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections, and adds entries to built-in rows' menus; where two decorate the same row or branch, both decorations show in registration order, and for hiding, replacing and sections the later decorator wins. |
 
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.

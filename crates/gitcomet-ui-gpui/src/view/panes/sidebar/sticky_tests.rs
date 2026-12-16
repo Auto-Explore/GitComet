@@ -2589,6 +2589,134 @@ fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contribut
         "and scrolled from a stack: {}",
         scrolled.get()
     );
+
+    let go_to = |cx: &mut gpui::VisualTestContext, rank: usize| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.navigate_sidebar_header(keys[rank].clone(), cx)
+            })
+        });
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+    };
+    for (rank, away) in [(0, keys.len() - 1), (keys.len() - 2, 0), (contributed, 0)] {
+        go_to(cx, rank);
+        let ix = measure(cx).2[rank];
+        let header = cx.debug_bounds(selector(ix)).unwrap();
+        cx.simulate_click(header.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+        assert!(
+            measure(cx).5 < rows,
+            "{} folded before scrolling",
+            keys[rank]
+        );
+        go_to(cx, away);
+        let (viewport, _, headers, natural, ..) = measure(cx);
+        let stuck = cx.debug_bounds(selector(headers[rank])).unwrap();
+        assert!((f32::from(stuck.top() - viewport.top()) - natural[rank]).abs() > 0.5);
+        click_header(cx, rank, "a folded section at the edge");
+    }
+}
+
+#[gpui::test]
+fn opening_a_folded_section_reveals_its_rows_when_they_arrive_unless_the_user_scrolled(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::Tag;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let key = branch_sidebar::tags_section_storage_key();
+    let mut state = fixture(80);
+    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+                view.set_sidebar_collapsed(false, cx);
+            })
+        });
+        test_support::redraw(cx);
+    };
+    let offset = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.read(app)
+                .branches_scroll
+                .0
+                .borrow()
+                .base_handle
+                .offset()
+                .y
+        })
+    };
+    for manual in [false, true] {
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::NotLoaded;
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.set_active_repo_collapse_key(
+                    branch_sidebar::section_fold_storage_key(key).into(),
+                    true,
+                    cx,
+                );
+                pane.branches_scroll
+                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            })
+        });
+        test_support::redraw(cx);
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .structure
+                    .headers[key]
+            })
+        });
+        let header = cx.debug_bounds(selector(ix)).unwrap();
+        cx.simulate_click(header.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Loading;
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        let loading = offset(cx);
+        assert!(loading < px(-500.0));
+        if manual {
+            scroll(cx, header.center(), point(px(0.0), px(350.0)));
+            test_support::redraw(cx);
+            assert!(offset(cx) > loading);
+        }
+        let before = offset(cx);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Ready(Arc::new(
+            (0..80)
+                .map(|i| Tag {
+                    name: format!("tag-{i}"),
+                    target: CommitId(format!("{i:040x}").into()),
+                    created: None,
+                })
+                .collect(),
+        ));
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        test_support::redraw(cx);
+        if manual {
+            assert_eq!(offset(cx), before);
+        } else {
+            assert!(
+                offset(cx) < loading,
+                "scroll to the loaded list, not the placeholder"
+            );
+            assert!(
+                cx.debug_bounds(format!("tag_sidebar_row_{}", ix + 6).leak())
+                    .is_some()
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -2704,6 +2832,13 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
         items
     };
     assert_eq!(click_chevron(cx), 30, "open until the chevron is clicked");
+    click(cx, "section:extension:");
+    assert_eq!(
+        clicks.get(),
+        1,
+        "opening a folded section leaves its action alone"
+    );
+    assert_eq!(click_chevron(cx), 30, "the header click unfolded it");
     assert_eq!(click_chevron(cx), 0, "folded by the first click");
     assert_eq!(click_chevron(cx), 30, "and unfolded by the second");
     assert_eq!(clicks.get(), 1, "the chevron leaves the action alone");

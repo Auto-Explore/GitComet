@@ -8,20 +8,17 @@ const REMOTE_HIDDEN_IN_HISTORY_TOOLTIP: &str =
     "Hidden from the history graph (right-click to show it again)";
 
 impl SidebarPaneView {
-    /// A section header's click: in place it folds or unfolds the section,
-    /// stuck to an edge it scrolls the section into view. The rail's flyout
-    /// draws no section header, so this is the expanded sidebar's alone.
     pub(super) fn activate_section_header(
         &mut self,
-        ix: usize,
+        fold: &SectionFold,
         stuck: bool,
-        fold_key: SharedString,
         cx: &mut gpui::Context<Self>,
     ) {
-        if stuck {
-            self.navigate_sidebar_row(ix, cx);
-        } else {
-            self.toggle_active_repo_collapse_key(fold_key, cx);
+        if fold.collapsed || !stuck {
+            self.set_active_repo_collapse_key(fold.fold_key(), !fold.collapsed, cx);
+        }
+        if fold.collapsed || stuck {
+            self.navigate_sidebar_header(fold.collapse_key.clone(), cx);
         }
     }
 
@@ -40,12 +37,6 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let (icon_path, label): (&'static str, SharedString) = match section {
@@ -65,7 +56,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .relative()
             .h(ctx.row_height())
             .w_full()
@@ -76,13 +67,13 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(
                 ctx.tree_icon_slot(icon_path, ctx.icon_primary, BRANCH_TREE_ICON_PX)
                     .debug_selector(move || format!("sidebar_header_icon_{ix}")),
             )
-            .child(ctx.section_title(ix, label, count))
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_title(ix, label, fold.count))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, tooltip.clone())
             .on_activate(
                 false,
@@ -91,7 +82,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -125,17 +116,11 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let show_stash_spinner = this.active_repo().is_some_and(|r| {
             matches!(r.stashes, Loadable::Loading)
-                || (!collapsed && matches!(r.stashes, Loadable::NotLoaded))
+                || (!fold.collapsed && matches!(r.stashes, Loadable::NotLoaded))
         });
         let context_menu_invoker: SharedString = format!("stash_section_menu_{}", repo_id.0).into();
         let context_menu_active =
@@ -144,7 +129,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("stash_section_{ix}"))
             .relative()
             .h(ctx.row_height())
@@ -156,9 +141,9 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Stashes", count))
+            .child(ctx.section_title(ix, "Stashes", fold.count))
             .when(show_stash_spinner, |d| {
                 d.child(
                     div()
@@ -166,7 +151,7 @@ impl SidebarPaneView {
                         .child(ctx.svg_spinner(("stash_spinner", repo_id.0), ctx.icon_muted, 12.0)),
                 )
             })
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, "Stashes (Right-click for actions)".into())
             .on_activate(
                 false,
@@ -175,7 +160,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -209,17 +194,11 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let show_tags_spinner = this.active_repo().is_some_and(|r| {
             matches!(r.tags, Loadable::Loading)
-                || (!collapsed && matches!(r.tags, Loadable::NotLoaded))
+                || (!fold.collapsed && matches!(r.tags, Loadable::NotLoaded))
         });
         let context_menu_invoker: SharedString = format!("tags_section_menu_{}", repo_id.0).into();
         let context_menu_active =
@@ -227,7 +206,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("tags_section_{ix}"))
             .relative()
             .h(ctx.row_height())
@@ -239,9 +218,9 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Tags", count))
+            .child(ctx.section_title(ix, "Tags", fold.count))
             .when(show_tags_spinner, |d| {
                 d.child(
                     div()
@@ -249,7 +228,7 @@ impl SidebarPaneView {
                         .child(ctx.svg_spinner(("tags_spinner", repo_id.0), ctx.icon_muted, 12.0)),
                 )
             })
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, "Tags (Right-click for actions)".into())
             .on_activate(
                 false,
@@ -258,7 +237,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -299,19 +278,13 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
-        let toggle_key = fold_key.clone();
+        let toggle = fold.clone();
         let action = this.contributed_section_header_action(section);
         let tooltip = action.as_ref().map(|action| action.label().clone());
         // Only "Hide"; an extension gives a section no menu entries.
         let menu = this.section_header_menu(
-            &CollapsedSidebarSection::Contributed(collapse_key.clone()),
+            &CollapsedSidebarSection::Contributed(fold.collapse_key.clone()),
             ctx.repo_id,
         );
         let row_state = components::InteractiveRowState::default().open(menu.as_ref().is_some_and(
@@ -319,7 +292,7 @@ impl SidebarPaneView {
         ));
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("sidebar_contribution_header_{section}"))
             .relative()
             .h(ctx.row_height())
@@ -332,14 +305,14 @@ impl SidebarPaneView {
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(
-                ctx.section_toggle_slot(ix, collapsed)
+                ctx.section_toggle_slot(ix, fold.collapsed)
                     .id(("sidebar_section_toggle", ix))
                     .h_full()
                     .on_activate(
                         false,
                         controls::ControlActivation::Nested,
                         cx.listener(move |this, _, _, cx| {
-                            this.activate_section_header(ix, stuck, toggle_key.clone(), cx);
+                            this.activate_section_header(&toggle, stuck, cx);
                         }),
                     ),
             )
@@ -347,8 +320,8 @@ impl SidebarPaneView {
                 ctx.named_icon_slot(this.contributed_section_icon(section))
                     .debug_selector(move || format!("sidebar_contribution_header_icon_{section}")),
             )
-            .child(ctx.section_title(ix, title, count))
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_title(ix, title, fold.count))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .when_some(menu, |row, (invoker, kind)| {
                 row.on_pointer_click(
                     MouseButton::Right,
@@ -371,8 +344,8 @@ impl SidebarPaneView {
                         return;
                     }
                     match &action {
-                        Some(action) if !stuck => action.invoke(cx),
-                        _ => this.activate_section_header(ix, stuck, fold_key.clone(), cx),
+                        Some(action) if !stuck && !fold.collapsed => action.invoke(cx),
+                        _ => this.activate_section_header(&fold, stuck, cx),
                     }
                 }),
             )
@@ -395,18 +368,12 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let show_worktrees_spinner = this.active_repo().is_some_and(|r| {
             r.worktrees_in_flight > 0
                 || matches!(r.worktrees, Loadable::Loading)
-                || (!collapsed && matches!(r.worktrees, Loadable::NotLoaded))
+                || (!fold.collapsed && matches!(r.worktrees, Loadable::NotLoaded))
         });
         let context_menu_invoker: SharedString =
             format!("worktrees_section_menu_{}", repo_id.0).into();
@@ -416,7 +383,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("worktrees_section_{ix}"))
             .relative()
             .h(ctx.row_height())
@@ -428,9 +395,9 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Worktrees", count))
+            .child(ctx.section_title(ix, "Worktrees", fold.count))
             .when(show_worktrees_spinner, |d| {
                 d.child(
                     div()
@@ -442,7 +409,7 @@ impl SidebarPaneView {
                         )),
                 )
             })
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())
             .on_activate(
                 false,
@@ -451,7 +418,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -485,12 +452,6 @@ impl SidebarPaneView {
             row_style,
             row_surface,
         } = slot;
-        let fold_key = fold.fold_key();
-        let SectionFold {
-            collapsed,
-            collapse_key,
-            count,
-        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let show_submodules_spinner = this
@@ -504,7 +465,7 @@ impl SidebarPaneView {
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
-            .id(collapse_key.clone())
+            .id(fold.collapse_key.clone())
             .debug_selector(move || format!("submodules_section_{ix}"))
             .relative()
             .h(ctx.row_height())
@@ -516,9 +477,9 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
-            .child(ctx.section_toggle_slot(ix, collapsed))
+            .child(ctx.section_toggle_slot(ix, fold.collapsed))
             .child(ctx.tree_icon_slot("icons/box.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(ctx.section_title(ix, "Submodules", count))
+            .child(ctx.section_title(ix, "Submodules", fold.count))
             .when(show_submodules_spinner, |d| {
                 d.child(
                     div()
@@ -530,7 +491,7 @@ impl SidebarPaneView {
                         )),
                 )
             })
-            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .child(ctx.section_actions(this, ix, &fold.collapse_key, cx))
             .gitcomet_tooltip(theme, "Submodules (Add / Update / Open / Remove)".into())
             .on_activate(
                 false,
@@ -539,7 +500,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
+                    this.activate_section_header(&fold, stuck, cx);
                 }),
             )
             .on_pointer_click(

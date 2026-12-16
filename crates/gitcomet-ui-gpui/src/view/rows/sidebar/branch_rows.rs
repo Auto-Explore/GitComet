@@ -172,6 +172,7 @@ enum FocusEyeState {
 }
 
 /// A section header's fold state, section key and item count.
+#[derive(Clone)]
 struct SectionFold {
     collapsed: bool,
     collapse_key: SharedString,
