@@ -1,3 +1,4 @@
+use super::extension_panels::repo_key;
 use super::*;
 use gitcomet_state::model::AuthPromptState;
 
@@ -105,15 +106,34 @@ fn outer_failure_after_hooks(operation: &GitHookOperation) -> bool {
 }
 
 impl GitCometView {
-    fn sync_repository_views(&mut self, cx: &mut gpui::Context<Self>) {
+    fn sync_repository_views(
+        &mut self,
+        previous_repos: &FxHashMap<RepoId, &RepoState>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let changed = self.state.repos.len() != previous_repos.len()
+            || self.state.repos.iter().any(|repo| {
+                previous_repos
+                    .get(&repo.id)
+                    .is_none_or(|old| old.lifetime() != repo.lifetime())
+            });
+        let open = changed.then(|| {
+            self.state
+                .repos
+                .iter()
+                .map(repo_key)
+                .collect::<FxHashSet<_>>()
+        });
         if let Some(extension_window) = self.extension_window.as_ref() {
-            extension_window.set_state(&self.state, cx);
+            extension_window.set_state(&self.state, open.as_ref(), cx);
         }
-        self.repositories
-            .side_panels
-            .update(cx, |panels, _| panels.retain_open(&self.state));
-        self.retain_open_repository_views();
-        self.retain_open_canvas_overlays(cx);
+        if let Some(open) = open {
+            self.repositories
+                .side_panels
+                .update(cx, |panels, _| panels.retain_open(&open));
+            self.retain_open_repository_views();
+            self.retain_open_canvas_overlays(cx);
+        }
         if self.repository_views.is_some() || self.canvas_overlays_registered() {
             self.sync_extension_navigation(cx);
         }
@@ -754,7 +774,7 @@ impl GitCometView {
             }
             self.hide_active_canvas_overlay(cx);
         }
-        self.sync_repository_views(cx);
+        self.sync_repository_views(&previous_repos, cx);
         if !self.document_routing.pending.is_empty() {
             self.finish_document_routing(cx);
         }

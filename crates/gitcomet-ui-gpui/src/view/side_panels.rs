@@ -119,13 +119,8 @@ impl SidePanels {
         before != self.open.len()
     }
 
-    pub(super) fn retain_open(&mut self, state: &gitcomet_state::model::AppState) {
-        self.retain(|_, panel| {
-            state
-                .repos
-                .iter()
-                .any(|repo| repo_key(repo) == panel.owner.repo)
-        });
+    pub(super) fn retain_open(&mut self, open: &rustc_hash::FxHashSet<RepoKey>) {
+        self.retain(|_, panel| open.contains(&panel.owner.repo));
     }
 
     pub(super) fn overlay_has_focus(

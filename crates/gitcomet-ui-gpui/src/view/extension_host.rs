@@ -6,7 +6,7 @@
 
 use super::canvas_overlays::{announce, leave_later};
 use super::command_palette::{CommandEntry, Needs};
-use super::extension_panels::handle_key;
+use super::extension_panels::{RepoKey, handle_key, repo_key};
 use super::nav_timeline_host::history_visit_data::SharedHistoryVisits;
 use super::*;
 use crate::kit::components::Shortcut;
@@ -1769,7 +1769,12 @@ impl ExtensionWindow {
 
     /// Publishes the view's latest state to extension handles and schedules
     /// one notification for its observers, if any.
-    pub(in crate::view) fn set_state(&self, state: &Arc<AppState>, cx: &mut App) {
+    pub(in crate::view) fn set_state(
+        &self,
+        state: &Arc<AppState>,
+        changed_repositories: Option<&FxHashSet<RepoKey>>,
+        cx: &mut App,
+    ) {
         if Arc::ptr_eq(&self.state.borrow(), state) {
             return;
         }
@@ -1778,22 +1783,17 @@ impl ExtensionWindow {
         if !self.instances.borrow().is_empty() {
             let handle = |repo: &RepoState| repository_handle(self.host.id(), repo);
             let mut events = Vec::new();
-            for old in &previous.repos {
-                if !state
-                    .repos
-                    .iter()
-                    .any(|repo| repo.id == old.id && repo.lifetime() == old.lifetime())
-                {
-                    events.push(ShellEvent::RepositoryClosed(handle(old)));
+            if let Some(open) = changed_repositories {
+                for old in &previous.repos {
+                    if !open.contains(&repo_key(old)) {
+                        events.push(ShellEvent::RepositoryClosed(handle(old)));
+                    }
                 }
-            }
-            for repo in &state.repos {
-                if !previous
-                    .repos
-                    .iter()
-                    .any(|old| repo.id == old.id && repo.lifetime() == old.lifetime())
-                {
-                    events.push(ShellEvent::RepositoryOpened(handle(repo)));
+                let previous_keys: FxHashSet<_> = previous.repos.iter().map(repo_key).collect();
+                for repo in &state.repos {
+                    if !previous_keys.contains(&repo_key(repo)) {
+                        events.push(ShellEvent::RepositoryOpened(handle(repo)));
+                    }
                 }
             }
             if previous.active_repo != state.active_repo {
