@@ -1,9 +1,10 @@
 mod files;
+mod preview;
 mod selection;
 
 use super::{
-    AppTheme, CheckState, Entity, Loadable, Msg, PopoverHost, StashSeed, Window, cancel_button,
-    components, div, popover_title, px,
+    AppTheme, CheckState, DiffArea, DiffRenderer, Entity, Loadable, Msg, PopoverHost, StashSeed,
+    Window, cancel_button, components, div, popover_title, px,
 };
 use crate::view::changed_file_list::ChangedFileListView;
 use crate::view::rows;
@@ -13,7 +14,9 @@ use gitcomet_core::stash::{StashOutcome, StashRequest, StashSelection, StashSnap
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::StashSubmission;
 use gpui::prelude::*;
+use preview::Preview;
 use selection::Selection;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(super) struct StashPromptState {
@@ -37,6 +40,9 @@ struct Draft {
     rows: Vec<CommitFileChange>,
     presentations: Arc<[rows::CommitFileRowPresentation]>,
     list: Entity<ChangedFileListView>,
+    active: Option<PathBuf>,
+    preview: Loadable<Preview>,
+    preview_cancel: CancellationToken,
 }
 
 pub(super) fn name_input(
@@ -106,7 +112,9 @@ impl PopoverHost {
                     return;
                 };
                 state.draft = match result {
-                    Ok(snapshot) => Loadable::Ready(Draft::new(seed, snapshot, cx)),
+                    Ok(snapshot) => {
+                        Loadable::Ready(Draft::new(seed, snapshot, &state.cancellation, cx))
+                    }
                     Err(error) => Loadable::Error(error),
                 };
                 cx.notify();
@@ -268,7 +276,13 @@ impl PopoverHost {
 
     pub(super) fn stash_draft_error(&self) -> Option<&str> {
         let state = self.stash_prompt.as_ref()?;
-        state.error.as_deref()
+        state.error.as_deref().or_else(|| {
+            if let Loadable::Error(error) = &state.draft.ready()?.preview {
+                Some(error.as_str())
+            } else {
+                None
+            }
+        })
     }
 }
 

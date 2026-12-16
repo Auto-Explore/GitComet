@@ -5,7 +5,9 @@ use crate::theme::AppTheme;
 use crate::view::changed_file_list::{BuiltinFileList, ChangedFileListView};
 use crate::view::rows;
 use gitcomet_core::domain::{CommitFileChange, FileStatusKind};
+use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashFile, StashSelection, StashSnapshot};
+use gitcomet_state::model::Loadable;
 use gpui::{AnyElement, ClickEvent, Div, Pixels, div, prelude::*, px};
 use std::sync::Arc;
 
@@ -13,6 +15,7 @@ impl Draft {
     pub(super) fn new(
         seed: StashSeed,
         snapshot: StashSnapshot,
+        cancel: &CancellationToken,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
@@ -56,6 +59,9 @@ impl Draft {
             rows,
             presentations,
             list,
+            active: None,
+            preview: Loadable::NotLoaded,
+            preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
         }
     }
 
@@ -81,7 +87,7 @@ impl Draft {
                     cx.stop_propagation();
                     if let Some(draft) = host.editing_stash() {
                         draft.selection.toggle_file(&path);
-                        draft.list.update(cx, |_, cx| cx.notify());
+                        draft.notify_preview(cx);
                         cx.notify();
                     }
                 }),
@@ -95,7 +101,7 @@ impl Draft {
                 presentation: &self.presentations[index],
                 is_tree: false,
                 depth: 0,
-                selected: false,
+                selected: self.active.as_ref() == Some(&file.path),
                 context_menu_active: false,
                 path_alignment_group: None,
                 diff_stat: false,
@@ -120,11 +126,19 @@ impl Draft {
                     })
                     .child(label),
             )
+            .on_activate(
+                false,
+                ControlActivation::Action,
+                cx.listener(move |host, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    host.open_stash_file(path.clone(), window, cx);
+                }),
+            )
             .into_any_element(),
         )
     }
 
-    fn header(&self, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> Div {
+    fn header(&self, theme: AppTheme, narrow: bool, cx: &mut gpui::Context<PopoverHost>) -> Div {
         let count = self.selection.files.len();
         let total = self.rows.len();
         let mark = if count == 0 {
@@ -167,11 +181,22 @@ impl Draft {
                                 } else {
                                     Selection::from_seed(StashSeed::All, &draft.snapshot)
                                 };
-                                draft.list.update(cx, |_, cx| cx.notify());
+                                draft.notify_preview(cx);
                                 cx.notify();
                             }
                         }),
                     ),
+            )
+            .when(
+                !narrow
+                    && self.active.is_none()
+                    && self.snapshot.files.values().any(StashFile::supports_lines),
+                |row| {
+                    row.child(popover_detail(
+                        theme,
+                        "Click a tracked file to select chunks or lines.",
+                    ))
+                },
             )
             .child(popover_detail(
                 theme,
@@ -185,27 +210,51 @@ impl Draft {
     pub(super) fn body(
         &self,
         theme: AppTheme,
-        _width: Pixels,
+        width: Pixels,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Div {
         if self.rows.is_empty() {
             return popover_detail(theme, "No changes to stash.");
         }
+        let has_preview = self.active.is_some();
+        let narrow = width < super::super::popover_scaled_px_fn(cx)(740.0);
         let files = div()
             .flex()
             .flex_col()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .flex_1()
+            .when(!has_preview, |list| list.flex_1())
+            .when(has_preview && narrow, |list| {
+                list.h(gpui::relative(0.35)).w_full()
+            })
+            .when(has_preview && !narrow, |list| {
+                list.w(gpui::relative(0.42)).h_full()
+            })
             .child(self.list.clone());
         div()
             .flex_1()
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .child(self.header(theme, cx))
+            .child(self.header(theme, narrow, cx))
             .child(popover_rule(theme))
-            .child(files)
+            .child(
+                div()
+                    .flex()
+                    .when(narrow, |row| row.flex_col())
+                    .min_h(px(0.0))
+                    .flex_1()
+                    .overflow_hidden()
+                    .child(files)
+                    .when(has_preview, |row| {
+                        let preview_width = if narrow {
+                            width
+                        } else {
+                            width * 0.58 - px(1.0)
+                        };
+                        row.child(self.preview_panel(theme, narrow, preview_width, cx))
+                    }),
+            )
             .when_some(
                 self.selection.errors.first_key_value(),
                 |body, (path, error)| {
