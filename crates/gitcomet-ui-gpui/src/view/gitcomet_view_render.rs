@@ -269,8 +269,7 @@ impl Render for GitCometView {
             // Any click anywhere hides visible tooltips (both gpui-managed
             // bubbles and the canvas-driven TooltipHost overlay).
             .capture_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
-                #[cfg(target_os = "linux")]
-                super::wslg::cancel_focus(cx);
+                super::review_navigation::cancel_focus(cx);
                 tooltip::dismiss_tooltips_on_mouse_down(cx);
                 this.tooltip_host.update(cx, |host, cx| {
                     host.clear_tooltip(cx);

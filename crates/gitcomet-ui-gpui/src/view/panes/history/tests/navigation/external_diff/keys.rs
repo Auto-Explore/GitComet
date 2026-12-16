@@ -2,10 +2,7 @@ use super::*;
 use crate::view::review_navigation::ReviewNavigation;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange, Diff, FileDiffText, FileStatusKind};
 
-fn open_files(
-    fixture: &NavigationFixture,
-    cx: &mut gpui::VisualTestContext,
-) -> gpui::VisualTestContext {
+fn prepare_files(fixture: &NavigationFixture, cx: &mut gpui::VisualTestContext) {
     let mut state = (*fixture.store.snapshot()).clone();
     let repo = &mut state.repos[0];
     let id = fixture.commits[0].id.clone();
@@ -46,6 +43,13 @@ fn open_files(
             view.set_diff_content_mode(DiffContentMode::Collapsed, cx);
         });
     });
+}
+
+fn open_files(
+    fixture: &NavigationFixture,
+    cx: &mut gpui::VisualTestContext,
+) -> gpui::VisualTestContext {
+    prepare_files(fixture, cx);
     fixture.place_diff(cx, DiffPlacement::ExternalWindow);
     drawn(fixture.external_window(cx).expect("detached diff"), cx)
 }
@@ -416,18 +420,71 @@ fn the_keyboard_alone_walks_history_files_and_the_diff_window(cx: &mut gpui::Tes
     assert!(fixture.shown_diff().is_some(), "and its diff");
 }
 
+fn open_preview(
+    fixture: &NavigationFixture,
+    cx: &mut gpui::VisualTestContext,
+) -> gpui::VisualTestContext {
+    fixture.place_diff(cx, DiffPlacement::SplitBelow);
+    prepare_files(fixture, cx);
+    cx.update(|window, _| window.activate());
+    fixture.focus_stop(cx, MainStop::History);
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    fixture.place_diff(cx, DiffPlacement::ExternalWindow);
+    drawn(fixture.external_window(cx).expect("preview"), cx)
+}
+
+#[gpui::test]
+fn a_new_preview_returns_unsolicited_focus_to_the_files(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let mut external = open_preview(&fixture, cx);
+    let main = cx.update(|window, _| window.window_handle());
+    external.update(|window, _| window.activate());
+    external.run_until_parked();
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        fixture.external_window(cx)
+    );
+}
+
+#[gpui::test]
+fn entering_a_new_preview_explicitly_keeps_focus_there(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let mut external = open_preview(&fixture, cx);
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        fixture.external_window(cx)
+    );
+    assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
+}
+
+#[gpui::test]
+fn clicking_the_preview_keeps_the_keyboard_in_its_menu(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let mut external = open_preview(&fixture, cx);
+    let position = external.debug_bounds("diff_placement").unwrap().center();
+    external.simulate_click(position, gpui::Modifiers::default());
+    external.update(|window, _| window.activate());
+    external.run_until_parked();
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        fixture.external_window(cx)
+    );
+    assert!(external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
+}
+
 #[cfg(target_os = "linux")]
 fn watch_file_preview(
     fixture: &NavigationFixture,
     cx: &mut gpui::VisualTestContext,
 ) -> (gpui::VisualTestContext, crate::view::wslg::MockHost) {
-    let mut external = open_files(fixture, cx);
-    cx.update(|window, _| window.activate());
-    fixture.focus_stop(cx, MainStop::History);
-    cx.simulate_keystrokes("enter");
-    sync_view_with_store(cx, &fixture.root);
-    let requests = external.update(GitCometView::watch_wslg_preview);
-    (external, requests)
+    let requests = cx.update(|_, app| crate::view::wslg::MockHost::install(app));
+    (open_preview(fixture, cx), requests)
 }
 
 #[cfg(target_os = "linux")]
@@ -469,8 +526,8 @@ fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
     assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
     external.simulate_keystrokes("secondary-f escape");
     external.run_until_parked();
-    let input = external.update(|_, cx| crate::view::wslg::input_serial(cx));
-    assert_ne!(input, Some(enter), "search cancels any in-flight handoff");
+    let input = external.update(|_, cx| crate::view::review_navigation::input_serial(cx));
+    assert_ne!(input, enter, "search cancels any in-flight handoff");
     assert!(
         requests.next_focus().is_none(),
         "search consumes the first Escape"

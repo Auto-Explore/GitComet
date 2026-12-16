@@ -2,17 +2,16 @@
 //! manager rejects focus changes outside the compositor. Use Windows interop
 //! only for explicit keyboard transfers and returning an unsolicited preview.
 
+use super::review_navigation::{input_serial, track_input};
 use super::{GitCometView, GitCometViewMode, pop_out::PopOutView};
 use gpui::{AnyWindowHandle, App, AsyncApp, WindowId};
 use smol::channel::{Receiver, Sender, unbounded};
 use smol::process::Child;
-use std::cell::Cell;
 
 mod host;
 
 struct Bridge {
     requests: Sender<Request>,
-    input_serial: Cell<u64>,
     // Drop the WSL interop process on quit even if the GPUI event loop
     // stops before the task can observe its closed channel.
     child: Option<Child>,
@@ -34,7 +33,7 @@ struct Focus {
 
 impl Focus {
     fn current(self, cx: &App) -> bool {
-        if input_serial(cx) != Some(self.serial) {
+        if input_serial(cx) != self.serial {
             return false;
         }
         // On remap WSLg can already give the Linux keyboard to the target
@@ -70,11 +69,9 @@ fn install(cx: &mut App) -> Receiver<Request> {
     let (requests, receiver) = unbounded();
     cx.set_global(Bridge {
         requests,
-        input_serial: Cell::new(0),
         child: None,
     });
-    cx.intercept_keystrokes(|_, _, cx| cancel_focus(cx))
-        .detach();
+    track_input(cx);
     cx.on_window_closed(|cx, id| send(Request::Forget(id), cx))
         .detach();
     cx.on_app_quit(|cx| {
@@ -89,25 +86,9 @@ fn install(cx: &mut App) -> Receiver<Request> {
     receiver
 }
 
-pub(super) fn input_serial(cx: &App) -> Option<u64> {
-    cx.try_global::<Bridge>()
-        .map(|bridge| bridge.input_serial.get())
-}
-
-/// Starting the interop process may take longer than the interval between
-/// keystrokes. Do not steal focus after another interaction in either window.
-pub(super) fn cancel_focus(cx: &App) {
-    if let Some(bridge) = cx.try_global::<Bridge>() {
-        // This runs for every keystroke. No view observes the serial.
-        bridge
-            .input_serial
-            .set(bridge.input_serial.get().wrapping_add(1));
-    }
-}
-
 pub(super) fn focus(source: AnyWindowHandle, target: AnyWindowHandle, cx: &mut App) {
-    cancel_focus(cx);
-    if let Some(serial) = input_serial(cx) {
+    if cx.has_global::<Bridge>() {
+        let serial = input_serial(cx);
         send(
             Request::Focus(Focus {
                 source,
@@ -176,7 +157,7 @@ fn remap_can_reach_the_target_before_windows_activates_it(cx: &mut gpui::TestApp
     let request = Focus {
         source: source.into(),
         target: target.into(),
-        serial: cx.update(|app| input_serial(app).unwrap()),
+        serial: cx.update(|app| input_serial(app)),
     };
     for (window, current) in [
         (source, true),
@@ -187,10 +168,10 @@ fn remap_can_reach_the_target_before_windows_activates_it(cx: &mut gpui::TestApp
         window.update(cx, |_, window, _| window.activate()).unwrap();
         assert_eq!(cx.update(|app| request.current(app)), current);
     }
-    cx.update(|app| cancel_focus(app));
+    cx.update(|app| super::review_navigation::cancel_focus(app));
     assert!(!cx.update(|app| request.current(app)));
     let fresh = Focus {
-        serial: cx.update(|app| input_serial(app).unwrap()),
+        serial: cx.update(|app| input_serial(app)),
         ..request
     };
     source

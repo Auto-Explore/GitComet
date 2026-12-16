@@ -4,8 +4,8 @@
 use super::MainPaneView;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests};
 use crate::view::{
-    DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, stable_overlay_view,
-    tooltip,
+    DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, review_navigation,
+    stable_overlay_view, tooltip,
 };
 use gitcomet_state::model::RepoId;
 use gitcomet_state::session;
@@ -44,29 +44,17 @@ struct ExternalDiffView {
 }
 
 impl GitCometView {
-    #[cfg(all(test, target_os = "linux"))]
-    pub(in crate::view) fn watch_wslg_preview(
-        window: &mut Window,
-        cx: &mut App,
-    ) -> crate::view::wslg::MockHost {
-        let requests = crate::view::wslg::MockHost::install(cx);
-        let view = crate::view::pop_out::content::<ExternalDiffView>(window, cx).unwrap();
-        view.update(cx, |view, cx| {
-            ExternalDiffView::watch_preview(&view.root.upgrade().unwrap(), window, cx);
-        });
-        requests
-    }
-
     /// Activate either end of the file list ↔ external diff transition.
     pub(in crate::view) fn activate_review_window(
         window: &Window,
         source: gpui::AnyWindowHandle,
         cx: &mut App,
     ) {
+        review_navigation::cancel_focus(cx);
         #[cfg(target_os = "linux")]
         crate::view::wslg::focus(source, window.window_handle(), cx);
         #[cfg(not(target_os = "linux"))]
-        let _ = (source, cx);
+        let _ = source;
         window.activate();
     }
 
@@ -108,6 +96,7 @@ impl ExternalDiffView {
         diff: Entity<DiffRenderer>,
         root: Entity<GitCometView>,
         owner: WeakEntity<MainPaneView>,
+        preview: Option<gpui::FocusHandle>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
@@ -153,8 +142,9 @@ impl ExternalDiffView {
             });
         })
         .detach();
-        #[cfg(target_os = "linux")]
-        Self::watch_preview(&root, window, cx);
+        if let Some(focus) = preview {
+            Self::watch_preview(root.read(cx).window_handle, focus, window, cx);
+        }
         Self {
             diff,
             root: root.downgrade(),
@@ -163,49 +153,42 @@ impl ExternalDiffView {
         }
     }
 
-    /// WSLg can activate a newly mapped preview despite WindowOptions::focus
-    /// being false. Undo only the first unsolicited activation while the user
-    /// is still reviewing files. A click or a new keystroke takes precedence.
-    #[cfg(target_os = "linux")]
     fn watch_preview(
-        root: &Entity<GitCometView>,
+        main: gpui::AnyWindowHandle,
+        focus: gpui::FocusHandle,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        use crate::view::wslg;
-        let Some(input) = wslg::input_serial(cx) else {
-            return;
-        };
-        let main = root.read(cx).window_handle;
-        if cx.active_window() != Some(main) {
-            return;
-        }
-        let Ok(Some(focus)) = main.update(cx, |_, window, cx| {
-            root.read(cx)
-                .details_pane
-                .read(cx)
-                .visible_review_focus_handles()
-                .into_iter()
-                .find(|focus| focus.is_focused(window))
-        }) else {
-            return;
-        };
+        let input = review_navigation::track_input(cx);
+        let source = window.window_handle();
         let preview_until = cx.background_executor().now() + std::time::Duration::from_secs(1);
-        let mut preview = Some(focus);
-        cx.observe_window_activation(window, move |_, window, cx| {
-            if window.is_window_active()
-                && let Some(focus) = preview.take()
-                && cx.background_executor().now() < preview_until
-                && wslg::input_serial(cx) == Some(input)
-            {
-                let source = window.window_handle();
+        let restore = move |cx: &mut App| {
+            cx.spawn(async move |cx| {
                 let _ = main.update(cx, |_, window, cx| {
-                    window.focus(&focus, cx);
-                    GitCometView::activate_review_window(window, source, cx);
+                    if cx.background_executor().now() < preview_until
+                        && review_navigation::input_serial(cx) == input
+                        && cx.active_window() == Some(source)
+                    {
+                        window.focus(&focus, cx);
+                        GitCometView::activate_review_window(window, source, cx);
+                    }
                 });
-            }
-        })
-        .detach();
+            })
+            .detach();
+        };
+        if window.is_window_active() {
+            restore(cx);
+        } else {
+            let mut pending = Some(restore);
+            cx.observe_window_activation(window, move |_, window, cx| {
+                if window.is_window_active()
+                    && let Some(restore) = pending.take()
+                {
+                    restore(cx);
+                }
+            })
+            .detach();
+        }
     }
 
     fn menu_open(&self, cx: &App) -> bool {
@@ -230,8 +213,7 @@ impl Render for ExternalDiffView {
                     },
                 )
                 .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    #[cfg(target_os = "linux")]
-                    crate::view::wslg::cancel_focus(cx);
+                    review_navigation::cancel_focus(cx);
                     tooltip::dismiss_tooltips_on_mouse_down(cx);
                     this.tooltip.update(cx, |host, cx| host.clear_tooltip(cx));
                 }))
@@ -309,12 +291,23 @@ impl MainPaneView {
             .read(cx)
             .history_panel_focus_handle
             .clone();
-        let Ok(focus) = main_window.update(cx, |_, window, cx| {
+        let Ok((focus, preview)) = main_window.update(cx, |_, window, cx| {
             let in_diff = diff_focus.is_focused(window) || diff_focus.contains_focused(window, cx);
             if in_diff {
                 window.focus(&history_focus, cx);
             }
-            in_diff && cx.active_window() == Some(main_window)
+            let active = cx.active_window() == Some(main_window);
+            let preview = if active && !in_diff {
+                root.read(cx)
+                    .details_pane
+                    .read(cx)
+                    .visible_review_focus_handles()
+                    .into_iter()
+                    .find(|focus| focus.is_focused(window))
+            } else {
+                None
+            };
+            (in_diff && active, preview)
         }) else {
             return;
         };
@@ -324,7 +317,7 @@ impl MainPaneView {
             focus,
             self.external.placement.as_ref(),
             Box::new(move |window, cx| {
-                cx.new(|cx| ExternalDiffView::new(diff, root, owner, window, cx))
+                cx.new(|cx| ExternalDiffView::new(diff, root, owner, preview, window, cx))
                     .into()
             }),
             // Deferred: closing the diff reaches the root view.

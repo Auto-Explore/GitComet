@@ -4,6 +4,29 @@ use crate::view::panes::main::MainPaneContent;
 use crate::view::repository_views::MainSlot;
 use gitcomet_state::session::SidePanelPlacement;
 
+struct ReviewInput(std::cell::Cell<u64>);
+
+impl gpui::Global for ReviewInput {}
+
+pub(super) fn track_input(cx: &mut App) -> u64 {
+    if !cx.has_global::<ReviewInput>() {
+        cx.set_global(ReviewInput(Default::default()));
+        cx.intercept_keystrokes(|_, _, cx| cancel_focus(cx))
+            .detach();
+    }
+    input_serial(cx)
+}
+
+pub(super) fn input_serial(cx: &App) -> u64 {
+    cx.global::<ReviewInput>().0.get()
+}
+
+pub(super) fn cancel_focus(cx: &App) {
+    if let Some(serial) = cx.try_global::<ReviewInput>() {
+        serial.0.set(serial.0.get().wrapping_add(1));
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::view) enum ReviewNavigation {
     Files { from_graph: bool },
