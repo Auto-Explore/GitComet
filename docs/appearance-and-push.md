@@ -284,7 +284,7 @@ double-click still runs the row's action, such as checking out a branch or
 applying a stash.
 
 Several rows can stay open at once. Each open item shares a background with
-its details. Hovering an open worktree highlights just its top line.
+its details. Hovering an open item highlights just its top line.
 Right-clicking that line keeps it highlighted while the menu is open.
 On hover, an arrow at the left points right for a closed row and down for
 an open row.

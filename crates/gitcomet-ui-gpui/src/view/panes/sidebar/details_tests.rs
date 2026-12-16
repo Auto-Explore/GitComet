@@ -320,9 +320,48 @@ fn an_open_rows_actions_button_stays_shown_without_the_pointer(cx: &mut gpui::Te
     assert!(has_details(&pane, cx, ix), "and the press folds nothing");
 }
 
-#[gpui::test]
-fn open_items_share_their_fill_and_selection_with_their_details(cx: &mut gpui::TestAppContext) {
+fn check_expanded_header(
+    view: &Entity<GitCometView>,
+    ix: usize,
+    header: &'static str,
+    cx: &mut gpui::VisualTestContext,
+) -> (gpui::Background, PopoverKind) {
     use crate::test_support::painted_control_quads as paint;
+
+    let details: &'static str = format!("sidebar_item_details_{}", ix + 1).leak();
+    let top = cx.debug_bounds(header).unwrap();
+    let body = cx.debug_bounds(details).unwrap();
+    assert_eq!(top.bottom(), body.top());
+    assert_eq!(top.size.width, body.size.width);
+    let fill = |cx: &mut gpui::VisualTestContext, selector| paint(cx, selector).last().unwrap().0;
+    cx.simulate_mouse_move(body.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let resting = fill(cx, details);
+    assert_eq!(fill(cx, header), resting, "{header} at rest");
+
+    cx.simulate_mouse_move(top.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let hovered = fill(cx, header);
+    assert_ne!(hovered, resting, "{header} on hover");
+    assert_eq!(fill(cx, details), resting);
+
+    let menu = test_support::right_click_menu(cx, view, header).expect("the row's menu opens");
+    let active = cx.update(|_, app| AppTheme::current(app).active_overlay().into());
+    assert_eq!(fill(cx, header), active, "{header} with its menu open");
+    assert_ne!(active, hovered);
+    assert_eq!(fill(cx, details), resting);
+
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    assert_eq!(fill(cx, header), resting, "{header} after closing its menu");
+    assert_eq!(fill(cx, details), resting);
+    (resting, menu)
+}
+
+#[gpui::test]
+fn expanded_stash_headers_highlight_without_changing_their_details_or_selection(
+    cx: &mut gpui::TestAppContext,
+) {
     use gitcomet_ui_kit::theme::composite_over;
 
     let (store, view, pane, cx) = open_sidebar(cx);
@@ -353,23 +392,10 @@ fn open_items_share_their_fill_and_selection_with_their_details(cx: &mut gpui::T
         .enumerate()
     {
         let ix = stash_ix(&pane, cx, index);
-        let details: &'static str = format!("sidebar_item_details_{}", ix + 1).leak();
-        let top = cx.debug_bounds(row).unwrap();
-        let body = cx.debug_bounds(details).unwrap();
-        assert_eq!(top.bottom(), body.top());
-        assert_eq!(top.size.width, body.size.width);
-        let fill = paint(cx, details)
-            .last()
-            .expect("the details have a background")
-            .0;
+        let (fill, menu) = check_expanded_header(&view, ix, row, cx);
         assert_ne!(fill, surface.into());
         assert_eq!(fill == selected, index == 0);
-        for at in [body.center(), top.center()] {
-            cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
-            test_support::redraw(cx);
-            assert_eq!(paint(cx, row).last().unwrap().0, fill);
-            assert_eq!(paint(cx, details).last().unwrap().0, fill);
-        }
+        assert!(matches!(menu, PopoverKind::StashMenu { index: opened, .. } if opened == index));
     }
 }
 
@@ -437,7 +463,9 @@ fn a_branch_opens_details_only_at_its_natural_position(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn open_local_and_remote_branches_keep_their_own_actions_button(cx: &mut gpui::TestAppContext) {
+fn open_local_and_remote_branch_headers_highlight_and_keep_their_own_actions_button(
+    cx: &mut gpui::TestAppContext,
+) {
     let (_store, view, pane, cx) = open_sidebar(cx);
     for target in [
         BranchMenuTarget::local("shared/topic-000000"),
@@ -447,9 +475,9 @@ fn open_local_and_remote_branches_keep_their_own_actions_button(cx: &mut gpui::T
         let label = bounds(cx, format!("sidebar_branch_label_{ix}")).unwrap();
         click(cx, label.center(), 1);
         assert!(has_details(&pane, cx, ix));
-        let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
-        cx.simulate_mouse_move(details.center(), None, gpui::Modifiers::default());
-        test_support::redraw(cx);
+        let header = format!("branch_row_81_{ix}").leak();
+        let (_, menu) = check_expanded_header(&view, ix, header, cx);
+        assert!(matches!(menu, PopoverKind::BranchMenu { target: opened, .. } if opened == target));
         let actions = bounds(cx, format!("branch_end_{ix}_actions")).unwrap();
         click(cx, actions.center(), 1);
         assert!(matches!(
@@ -731,8 +759,6 @@ fn current_worktree_state() -> Arc<AppState> {
 fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_details(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::test_support::painted_control_quads as paint;
-
     let state = current_worktree_state();
     let path = state.repos[0].spec.workdir.clone();
     let (_store, view, pane, cx) = open_with_state(cx, state);
@@ -741,40 +767,23 @@ fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_deta
         .iter()
         .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
         .unwrap();
-    let header: &'static str = format!("worktree_row_81_{ix}").leak();
-    let details: &'static str = format!("sidebar_item_details_{}", ix + 1).leak();
+    let header = format!("worktree_row_81_{ix}").leak();
     let top = cx.debug_bounds(header).unwrap();
     click(cx, top.center(), 1);
-    let body = cx.debug_bounds(details).unwrap();
+    let (fill, menu) = check_expanded_header(&view, ix, header, cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
-    let fill = |cx: &mut gpui::VisualTestContext, selector| paint(cx, selector).last().unwrap().0;
-    cx.simulate_mouse_move(body.center(), None, gpui::Modifiers::default());
-    test_support::redraw(cx);
-    assert_eq!(fill(cx, header), selected);
-    assert_eq!(fill(cx, details), selected);
-    cx.simulate_mouse_move(top.center(), None, gpui::Modifiers::default());
-    test_support::redraw(cx);
-    let hovered = fill(cx, header);
-    assert_ne!(hovered, selected);
-    assert_eq!(fill(cx, details), selected);
+    assert_eq!(fill, crate::view::selected_branch_row_bg(theme).into());
     assert_eq!(
-        test_support::right_click_menu(cx, &view, header),
-        Some(PopoverKind::worktree(
+        menu,
+        PopoverKind::worktree(
             RepoId(81),
             WorktreePopoverKind::Menu {
                 path,
                 branch: Some("main".to_owned())
             },
-        )),
+        ),
     );
-    assert_eq!(fill(cx, header), theme.active_overlay().into());
-    assert_ne!(fill(cx, header), hovered);
-    assert_eq!(fill(cx, details), selected);
-    cx.simulate_keystrokes("escape");
-    test_support::redraw(cx);
     assert!(has_details(&pane, cx, ix));
-    assert_eq!(fill(cx, header), selected);
 }
 
 #[gpui::test]
@@ -901,11 +910,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     assert!(std::rc::Rc::ptr_eq(&opened.rows, &rows(&pane, cx).rows));
 }
 
-#[gpui::test]
-fn a_submodules_detached_state_and_actions_fit_at_minimum_width(cx: &mut gpui::TestAppContext) {
-    // Real glyph widths: the test shaper gives every glyph one width.
-    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
-    let (_store, view, pane, cx) = open_sidebar(cx);
+fn details_with_submodule() -> Arc<AppState> {
     let mut state = details_fixture();
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     repo.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
@@ -917,9 +922,44 @@ fn a_submodules_detached_state_and_actions_fit_at_minimum_width(cx: &mut gpui::T
         url: None,
     }]));
     repo.submodules_rev += 1;
+    state
+}
+
+#[gpui::test]
+fn open_tag_and_submodule_headers_highlight_independently_of_their_details(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_store, view, pane, cx) = open_with_state(cx, details_with_submodule());
+    let list = rows(&pane, cx);
+    let tag = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+        .unwrap();
+    let module = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }))
+        .unwrap();
+    for (ix, selector) in [
+        (tag, format!("tag_sidebar_row_{tag}")),
+        (module, format!("submodule_row_{module}")),
+    ] {
+        let header = selector.leak();
+        let top = cx.debug_bounds(header).unwrap();
+        click(cx, top.center(), 1);
+        check_expanded_header(&view, ix, header, cx);
+        assert!(has_details(&pane, cx, ix));
+    }
+}
+
+#[gpui::test]
+fn a_submodules_detached_state_and_actions_fit_at_minimum_width(cx: &mut gpui::TestAppContext) {
+    // Real glyph widths: the test shaper gives every glyph one width.
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (_store, view, pane, cx) = open_with_state(cx, details_with_submodule());
     cx.update(|_, app| {
         view.update(app, |view, cx| {
-            test_support::push_test_state(view, state, cx);
             test_support::set_sidebar_width_for_test(view, px(200.0), cx);
         })
     });

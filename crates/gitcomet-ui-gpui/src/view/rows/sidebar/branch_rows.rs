@@ -909,16 +909,8 @@ impl SidebarRowContext {
     ) {
         let state = components::InteractiveRowState::default().open(menu_open);
         if self.entry_open(slot) {
-            let fill = self.entry_background(slot.row_surface, selected);
-            let style = if matches!(
-                self.rows.get(slot.ix),
-                Some(BranchSidebarRow::WorktreeItem { .. })
-            ) {
-                slot.row_style.tinted((!menu_open).then_some(fill))
-            } else {
-                slot.row_style.tinted(Some(fill)).without_hover()
-            };
-            (style, state)
+            let fill = (!menu_open).then(|| self.entry_background(slot.row_surface, selected));
+            (slot.row_style.tinted(fill), state)
         } else {
             (
                 slot.row_style,
