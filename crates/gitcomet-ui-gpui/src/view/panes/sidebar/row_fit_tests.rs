@@ -194,14 +194,28 @@ impl Fit<'_> {
     }
 }
 
-/// Short of room, a worktree row loses its folder note before its name is
-/// cut, and its status stays whole while the name shortens to its floor. Then
-/// the status gives way to keep that much name: the state note, which the
-/// row's icon repeats, then the changes fold to their total, then the arrows
-/// go, then the total. The time never goes, and every row's time ends at one
-/// edge.
 #[gpui::test]
-fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_order(
+fn a_clipped_state_note_cannot_intercept_the_next_worktrees_menu(cx: &mut gpui::TestAppContext) {
+    let mut fit = Fit::open(cx);
+    fit.at(220.0);
+    let first = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
+    let hidden = format!("worktree_state_note_{first}");
+    let next = fit.whole(format!("worktree_row_81_{}", first + 1));
+    assert!(next.contains(&fit.whole(hidden.clone()).center()));
+    assert_eq!(
+        test_support::right_click_menu(fit.cx, &fit.view, hidden.leak()),
+        Some(PopoverKind::worktree(
+            RepoId(81),
+            WorktreePopoverKind::Menu {
+                path: "/tmp/elsewhere".into(),
+                branch: Some("fix".into()),
+            },
+        )),
+    );
+}
+
+#[gpui::test]
+fn a_worktree_loses_its_folder_then_state_then_shortens_its_name_before_folding_changes(
     cx: &mut gpui::TestAppContext,
 ) {
     let mut fit = Fit::open(cx);
@@ -233,9 +247,8 @@ fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_or
         "a wide row shows the breakdown"
     );
 
-    // What the sweep must pass through, or the order is not proven.
-    let mut seen = [false; 4];
-    for width in sweep() {
+    let mut seen = [false; 5];
+    for width in (50..=225).map(|step| step as f32 * 4.0) {
         fit.at(width);
         let row = fit.whole(format!("worktree_row_81_{long}"));
         let name_bounds = fit.whole(name(long));
@@ -258,9 +271,11 @@ fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_or
             breakdown.is_none() || total_bounds.is_none(),
             "the changes and their total together at {width}px"
         );
-        // Each step is taken only after the one before it.
+        let folder_bounds = fit.on_line(folder.clone(), row);
         let steps = [
+            folder_bounds.is_none(),
             state.is_none(),
+            name_cut,
             breakdown.is_none(),
             push.is_none(),
             pull.is_none(),
@@ -270,30 +285,17 @@ fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_or
             steps.is_sorted_by(|earlier, later| *earlier || !*later),
             "status gave way out of order at {width}px: {steps:?}"
         );
-        // While any status is left, it is not the name that pays.
-        if !steps[4] {
+        if breakdown.is_some() || total_bounds.is_some() {
             assert!(
                 name_bounds.size.width >= px(60.0),
                 "the row keeps both ends of its name at {width}px: {name_bounds:?}"
             );
         }
 
-        // The folder note goes before the name loses a letter.
-        let folder_bounds = fit.part(folder.clone());
-        if name_cut {
-            assert_eq!(
-                folder_bounds, None,
-                "a cut name beside a folder at {width}px"
-            );
-        }
-
         let mut parts = vec![name_bounds];
+        parts.extend(state);
         parts.extend(folder_bounds);
-        parts.extend(
-            [state, breakdown, total_bounds, pull, push]
-                .into_iter()
-                .flatten(),
-        );
+        parts.extend([breakdown, total_bounds, pull, push].into_iter().flatten());
         parts.push(time_bounds);
         fit.assert_one_line(width, row, &parts);
 
@@ -307,15 +309,16 @@ fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_or
         assert_eq!(other_row.size.height, fit.line);
         assert_eq!(other_row.top(), row.bottom());
 
-        seen[0] |= name_cut && !steps[0];
-        seen[1] |= steps[0] && !steps[1];
-        seen[2] |= total_bounds.is_some() && !steps[2];
-        seen[3] |= total_bounds.is_some() && steps[2];
+        seen[0] |= folder_bounds.is_none() && state.is_some();
+        seen[1] |= state.is_none() && !name_cut;
+        seen[2] |= name_cut && breakdown.is_some();
+        seen[3] |= total_bounds.is_some() && push.is_some();
+        seen[4] |= total_bounds.is_some() && push.is_none();
     }
     assert_eq!(
-        seen, [true; 4],
-        "the sweep must show: a cut name beside whole status, no state note beside the \
-         breakdown, the total beside both arrows, the total after an arrow went"
+        seen, [true; 5],
+        "state without folder, whole name without state, cut name beside breakdown, \
+         total beside both arrows, then total after an arrow went"
     );
 }
 

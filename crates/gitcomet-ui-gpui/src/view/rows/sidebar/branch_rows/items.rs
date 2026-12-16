@@ -271,7 +271,6 @@ impl SidebarPaneView {
                 .is_some_and(|selected| branch == Some(selected.target.branch_name()))
     }
 
-    /// One linked worktree with its branch pill; double-click opens it.
     pub(super) fn sidebar_worktree_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -334,61 +333,41 @@ impl SidebarPaneView {
             theme.colors.foreground.primary
         };
 
-        // One line: what is checked out names the row, and the folder follows
-        // only when it says something the branch has not. Detached or missing
-        // leads the status at the row's end.
         let attached = head.branch();
         let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
         let folder_note = attached
             .filter(|branch| !folder_repeats_branch(&name, branch))
             .map(|_| name.clone());
-        let state_note: Option<(SharedString, gpui::Rgba)> = if missing {
-            Some((
-                "folder missing".into(),
+        let state_selector = format!("worktree_state_note_{ix}");
+        let state_note = if missing {
+            Some(ctx.state_note(
+                state_selector,
+                "folder missing",
                 theme.colors.status.warning.foreground,
             ))
         } else if attached.is_none() {
-            Some(("detached".into(), theme.colors.foreground.secondary))
+            Some(ctx.state_note(state_selector, "detached", theme.colors.foreground.primary))
         } else {
             None
         };
-        let note_text = |text: SharedString, color: gpui::Rgba| {
-            components::TruncatedText::new(text.clone(), theme.ui_text(12.0))
-                .highlights(search_label_highlights(
-                    &ctx.filter_query,
-                    &text,
-                    theme.colors.accent.foreground,
-                ))
-                // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                .text_color(color)
-                .render(cx)
-        };
-        // Short of room, the folder note, then an extension's note take only
-        // what the name leaves, then the name shortens to its floor. Then the
-        // status gives way to keep that much name, each step an inner line of
-        // the next: the state note first, since the row's icon says the same,
-        // then the changes fold to their total, then an extension's spans go,
-        // then the arrows, then the total.
         let gap = ctx.part_gap();
         let floor = || ctx.label_floor(&label);
         let folder_note = folder_note.map(|folder| {
-            div()
-                .debug_selector(move || format!("worktree_folder_note_{ix}"))
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .child(div().flex_none().child("\u{b7}"))
-                .child(note_text(folder, theme.colors.foreground.secondary))
+            let text = components::TruncatedText::new(folder.clone(), theme.ui_text(12.0))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    &folder,
+                    theme.colors.accent.foreground,
+                ));
+            ctx.text_note(format!("worktree_folder_note_{ix}"), text, cx)
         });
-        // An extension's detail is a note right after the name, e.g. a merge
-        // state, which the row shows nowhere else; the folder gives way first.
         let extension_note = patch
             .as_ref()
             .and_then(|patch| patch.detail.as_ref())
             .and_then(|detail| {
                 ctx.extension_note(&detail.spans, format!("worktree_extension_detail_{ix}"), cx)
             });
-        let mut middle = ctx.name_and_note(
+        let mut middle = ctx.name_state_notes(
             div()
                 .debug_selector(move || format!("worktree_path_label_{ix}"))
                 .min_w(px(0.0))
@@ -405,19 +384,9 @@ impl SidebarPaneView {
                     .id(("worktree_path_text", ix))
                     .render(cx),
                 ),
+            state_note,
             ctx.notes(extension_note, folder_note),
         );
-        if let Some((text, color)) = state_note {
-            middle = ctx
-                .fitted_line(gap)
-                .child(ctx.lead_box(floor(), middle))
-                .child(
-                    div()
-                        .debug_selector(move || format!("worktree_state_note_{ix}"))
-                        .flex_none()
-                        .child(note_text(text, color)),
-                );
-        }
         let mut outer_floor = floor();
         let mut lone_count = None;
         match dirty_counts {

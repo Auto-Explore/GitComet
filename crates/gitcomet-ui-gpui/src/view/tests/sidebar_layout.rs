@@ -3835,8 +3835,17 @@ fn a_detached_worktree_row_says_so_and_opens_the_worktree_menu(cx: &mut gpui::Te
             branch: None,
         },
     );
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::set_sidebar_width_for_test(view, px(420.0), cx);
+        })
+    });
     let ix = draw_worktree_row(cx, &store, &view, state);
     let selector: &'static str = format!("worktree_state_note_{ix}").leak();
+    let row = cx
+        .debug_bounds(format!("worktree_row_1_{ix}").leak())
+        .unwrap();
+    assert!(row.contains(&cx.debug_bounds(selector).unwrap().center()));
     assert_eq!(
         test_support::right_click_menu(cx, &view, selector),
         Some(menu)
