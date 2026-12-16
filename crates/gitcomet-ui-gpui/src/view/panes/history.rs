@@ -139,12 +139,13 @@ fn history_lane_selection<'a>(
 ) -> Option<HistoryLaneSelection> {
     use crate::view::caches::HistoryRefListItemKind as Kind;
     let lane = lane?;
-    let branch = if lane.from_merge {
+    let primary = lane.primary;
+    let branch = if primary.from_merge {
         None
-    } else if lane.col == 0 && lane.first_row == 0 {
+    } else if primary.col == 0 && primary.first_row == 0 {
         head.filter(|name| *name != "HEAD").map(SharedString::new)
     } else {
-        decoration(lane.first_row)
+        decoration(primary.first_row)
             .into_iter()
             .flat_map(|row| row.ref_items.iter())
             .filter_map(|item| match &item.kind {
@@ -2111,10 +2112,6 @@ impl HistoryView {
         });
     }
 
-    /// The lane the selection sits on. Every other lane — and everything else
-    /// coloured from a lane, the nodes, the message borders and the graph fade —
-    /// washes out against it.
-    ///
     /// The anchor is the selected commit, or HEAD while the workspace's default
     /// row holds the selection. Dirty changes sit on HEAD, and a clean workspace
     /// defaults to HEAD itself, so either state lights the active branch lane.
@@ -2179,6 +2176,7 @@ impl HistoryView {
             .and_then(|anchor_row| {
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
+                    &cache.base.graph_routes,
                     anchor_row,
                     on_branch,
                 )

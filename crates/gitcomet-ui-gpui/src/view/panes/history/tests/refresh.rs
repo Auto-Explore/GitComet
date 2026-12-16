@@ -1952,7 +1952,7 @@ fn cached_indexed_selection_paints_the_lane_with_its_row(cx: &mut gpui::TestAppC
                 let window = history.indexed.window.as_ref().unwrap();
                 assert!(Arc::ptr_eq(&rows, &window.cache.base.graph_rows));
                 let selection = window.selected_lane.as_ref().unwrap();
-                assert_eq!(selection.lane.col, rows[ix].node_col);
+                assert_eq!(selection.lane.primary.col, rows[ix].node_col);
                 assert_eq!(selection.branch.as_deref(), Some(name));
             }
             history.history_highlight_commit_chain = false;

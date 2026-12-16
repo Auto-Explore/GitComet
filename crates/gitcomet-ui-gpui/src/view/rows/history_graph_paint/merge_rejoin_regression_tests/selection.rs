@@ -61,13 +61,13 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
     let parent = &rows[1];
     let col = usize::from(parent.node_col);
     assert_ne!(parent.lanes_now[col].color_ix, parent.node_color_ix);
-    let selected = selected_lane_at(&rows, 1, None);
+    let selected = selected_lane_at(&rows, &routes, 1, None);
     let (quads, xs, _) = paint_row_with(
         &view,
         cx,
         theme,
         parent,
-        (1, routes.row(1), selected),
+        (1, routes.row(1), selected.clone()),
         |_| px(240.0),
     );
     let color = history_graph::lane_color(theme, 6);
@@ -75,7 +75,81 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
     let from_merge = routes
         .row(0)
         .outgoing(col, rows[0].lanes_next[col].color_ix);
-    assert_eq!(lane_segment_color(theme, from_merge, selected), color);
+    assert_eq!(
+        lane_segment_color(theme, from_merge, selected.as_ref()),
+        color
+    );
+}
+
+#[test]
+fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
+    let commits = [
+        commit("tip", &["merge"]),
+        commit("parallel", &["shared"]),
+        commit("side", &["merge"]),
+        commit("sibling", &["last"]),
+        commit("merge", &["first", "shared", "new", "last"]),
+        commit("first", &[]),
+        commit("shared", &[]),
+        commit("new", &[]),
+        commit("last", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["last"],
+        Some("tip"),
+        &[],
+        &rustc_hash::FxHashMap::from_iter([("last", 6)]),
+    );
+    let selected = selected_lane_at(&rows, &routes, 4, None).unwrap();
+    for (ix, row) in rows.iter().enumerate().skip(5) {
+        assert!(
+            selected.covers(ix, row.node_col.into(), row.node_color_ix),
+            "parent {ix}"
+        );
+    }
+    let selected = selected_lane_at(&rows, &routes, 6, None).unwrap();
+    let carried = usize::from(rows[2].node_col);
+    let layout = routes.row(5);
+    let lanes = &rows[5].lanes_now;
+    assert!(usize::from(rows[6].node_col) < carried);
+    assert!(selected.contains_point(layout.incoming(carried, lanes[carried].color_ix)));
+    assert_eq!(
+        selected.column_in(&layout, carried, lanes, |col, color| layout
+            .incoming(col, color)),
+        Some(carried)
+    );
+}
+
+#[test]
+fn a_merge_lights_its_own_lane_and_each_direct_parent_without_following_nested_merges() {
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &login_history(),
+        [WAIT, DIAGNOSTICS],
+        Some(LOGIN),
+        &[],
+        &rustc_hash::FxHashMap::from_iter([(WAIT, 6), (DIAGNOSTICS, 7)]),
+    );
+    let theme = AppTheme::gitcomet_dark();
+    for (anchor, targets) in [(0, [0, 1, 2]), (2, [0, 2, 3])] {
+        let selection = selected_lane_at(&rows, &routes, anchor, None);
+        for (ix, row) in rows[..4].iter().enumerate() {
+            let col = usize::from(row.node_col);
+            let related = targets.contains(&ix);
+            let (_, active) = node_lane(theme, col, row.node_color_ix, ix, selection.as_ref());
+            assert_eq!(active, Some(related), "selected {anchor}, row {ix}");
+            if ix == 1 || ix == 3 {
+                let merge = ix - 1;
+                let point = routes
+                    .row(merge)
+                    .outgoing(col, rows[merge].lanes_next[col].color_ix);
+                assert_eq!(
+                    lane_segment_color(theme, point, selection.as_ref()),
+                    lane_wash_color(theme, row.node_color_ix, Some(related))
+                );
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -96,14 +170,14 @@ fn selecting_quotes_stops_at_discovery_before_the_migrations_connection(
     assert_eq!(rows[2].joins_in[0].from_col, rows[1].node_col);
     assert_eq!(rows[2].lanes_next[col].color_ix, rows[1].node_color_ix);
     for anchor in [1, 3] {
-        let selection = selected_lane_at(&rows, anchor, None);
+        let selection = selected_lane_at(&rows, &routes, anchor, None);
         for ix in [3, 1] {
             let (quads, xs, _) = paint_row_with(
                 &view,
                 cx,
                 theme,
                 &rows[ix],
-                (ix, routes.row(ix), selection),
+                (ix, routes.row(ix), selection.clone()),
                 |_| px(240.0),
             );
             let color = lane_wash_color(theme, rows[ix].node_color_ix, Some(ix == anchor));
@@ -114,7 +188,7 @@ fn selecting_quotes_stops_at_discovery_before_the_migrations_connection(
             } else {
                 junction.outgoing(col, rows[2].lanes_next[col].color_ix)
             };
-            assert_eq!(lane_segment_color(theme, point, selection), color);
+            assert_eq!(lane_segment_color(theme, point, selection.as_ref()), color);
         }
     }
 }

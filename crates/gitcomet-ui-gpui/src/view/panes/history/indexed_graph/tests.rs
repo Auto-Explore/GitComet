@@ -42,10 +42,10 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
     let cancellation = CancellationToken::new();
     let graph = merge_graph(&[&[2, 1], &[3], &[3], &[]]);
     let window = graph.window(0..4, &cancellation).unwrap();
-    let side = paint::selected_lane_at(&window.rows, 1, None).unwrap();
+    let side = paint::selected_lane_at(&window.rows, &graph.routes, 1, None).unwrap();
     assert_eq!(
         graph.selected_lane(1, None, 1, &cancellation).unwrap(),
-        Some(side.relative_to(1))
+        Some(side.clone().relative_to(1))
     );
     assert!(side.covers(
         0,
@@ -60,6 +60,26 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
 }
 
 #[test]
+fn a_merge_selects_its_parents_across_windows_and_stops_before_the_next_side_lane() {
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    for (anchor, branch, other) in [(0, 1, 3), (2, 3, 1)] {
+        let cached = graph.lane_for_row(anchor, &rows[anchor], None);
+        for ix in [0, 2, branch, other, 4] {
+            let row = &rows[ix];
+            let col = usize::from(row.node_col);
+            assert_eq!(cached.covers(ix, col, row.node_color_ix), ix != other);
+            let window = graph
+                .selected_lane(anchor, None, ix, &cancellation)
+                .unwrap()
+                .unwrap();
+            assert_eq!(window.covers(0, col, row.node_color_ix), ix != other);
+        }
+    }
+}
+
+#[test]
 fn a_side_lane_reused_by_the_next_merge_starts_a_new_selection() {
     use crate::view::rows::history_graph_paint as paint;
     let cancellation = CancellationToken::new();
@@ -68,7 +88,7 @@ fn a_side_lane_reused_by_the_next_merge_starts_a_new_selection() {
     assert_eq!(rows[1].node_col, rows[3].node_col);
     assert_eq!(rows[1].node_color_ix, rows[3].node_color_ix);
     for (anchor, other) in [(1, 3), (3, 1)] {
-        let page = paint::selected_lane_at(&rows, anchor, None).unwrap();
+        let page = paint::selected_lane_at(&rows, &graph.routes, anchor, None).unwrap();
         let col = usize::from(rows[anchor].node_col);
         let color = rows[anchor].node_color_ix;
         assert!(page.covers(anchor, col, color));
@@ -328,9 +348,17 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             for &anchor in &anchors {
                 use crate::view::rows::history_graph_paint as paint;
                 for branch in [None, Some(false), Some(true)] {
-                    let expected = paint::selected_lane_at(&base.graph_rows, anchor, branch);
+                    let expected = paint::selected_lane_at(
+                        &base.graph_rows,
+                        &base.graph_routes,
+                        anchor,
+                        branch,
+                    );
                     if branch.is_none() {
-                        assert_eq!(expected.unwrap().col, base.graph_rows[anchor].node_col);
+                        assert_eq!(
+                            expected.as_ref().unwrap().primary.col,
+                            base.graph_rows[anchor].node_col
+                        );
                     }
                     let actual = graph
                         .selected_lane(anchor, branch, start, &CancellationToken::new())

@@ -600,16 +600,15 @@ impl IndexedGraph {
         cancellation: &CancellationToken,
     ) -> Result<Option<crate::view::rows::history_graph_paint::SelectedLane>> {
         let key = (anchor, on_branch);
-        let cached = *self.selection_cache.lock().unwrap();
-        let absolute =
-            if let Some((cached_key, lane)) = cached.filter(|(cached_key, _)| *cached_key == key) {
-                let _ = cached_key;
-                lane
-            } else {
-                let lane = self.selected_lane_absolute(anchor, on_branch, cancellation)?;
-                *self.selection_cache.lock().unwrap() = Some((key, lane));
-                lane
-            };
+        let cached = self.selection_cache.lock().unwrap().clone();
+        let absolute = if let Some((_, lane)) = cached.filter(|(cached_key, _)| *cached_key == key)
+        {
+            lane
+        } else {
+            let lane = self.selected_lane_absolute(anchor, on_branch, cancellation)?;
+            *self.selection_cache.lock().unwrap() = Some((key, lane.clone()));
+            lane
+        };
         Ok(absolute.map(|lane| lane.relative_to(window_start)))
     }
 
@@ -636,32 +635,24 @@ impl IndexedGraph {
         row: &history_graph::GraphRow,
         on_branch: Option<bool>,
     ) -> crate::view::rows::history_graph_paint::SelectedLane {
-        use crate::view::rows::history_graph_paint::{self as paint, SelectedLane};
-        let (col, color) = paint::selection_target(row, on_branch);
-        let start = if row
-            .lanes_now
-            .get(col)
-            .is_some_and(|lane| lane.is_active() && lane.color_ix == color)
-        {
-            anchor
-        } else {
-            anchor + 1
-        };
-        let span = self.lane_spans.get(col).and_then(|spans| {
-            let ix = spans.partition_point(|span| (span.last as usize) < start);
-            spans
-                .get(ix)
-                .filter(|span| span.first as usize <= start && span.color == color)
-        });
-        let (first, last) = span.map_or((anchor, anchor), |span| {
-            (
-                span.first as usize - usize::from(span.from_node),
-                span.last as usize,
-            )
-        });
-        let mut selected = SelectedLane::span(col, color, first, last);
-        selected.from_merge = span.is_some_and(|span| span.from_merge);
-        selected
+        use crate::view::rows::history_graph_paint::{LaneRun, SelectedLane};
+        SelectedLane::for_row(row, &self.routes, anchor, on_branch, |ix, col, color| {
+            let span = self.lane_spans.get(col).and_then(|spans| {
+                let first = spans.partition_point(|span| (span.last as usize) < ix);
+                spans[first..]
+                    .iter()
+                    .take_while(|span| span.first as usize <= ix + usize::from(span.from_node))
+                    .find(|span| span.color == color)
+            });
+            LaneRun {
+                col: col as u16,
+                color_ix: color,
+                first_row: span
+                    .map_or(ix, |span| span.first as usize - usize::from(span.from_node)),
+                last_row: span.map_or(ix, |span| span.last as usize),
+                from_merge: span.is_some_and(|span| span.from_merge),
+            }
+        })
     }
 
     pub fn window(

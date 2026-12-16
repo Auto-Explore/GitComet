@@ -653,7 +653,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     let (after, after_fresh) = selected_lane_colour(cx, &view);
     let after_fresh = after_fresh.expect("the selected commit is still on a lane");
     assert_ne!(
-        before.color_ix, after_fresh.color_ix,
+        before.primary.color_ix, after_fresh.primary.color_ix,
         "fixture must actually recolour the selected lane, or this test proves \
              nothing about the memo"
     );
@@ -743,6 +743,7 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
                     .expect("feature HEAD should be visible");
                 let expected = crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
+                    &cache.base.graph_routes,
                     anchor_row,
                     None,
                 );

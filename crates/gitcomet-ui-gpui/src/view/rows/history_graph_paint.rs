@@ -132,11 +132,7 @@ pub(super) fn paint_history_graph(
     // uncommitted-changes row it leads up to is shown.
     draw_reserved: bool,
     is_stash_node: bool,
-    // The lane the selected commit sits on. Every colour the graph draws goes
-    // through `lane`, so that one lane stays saturated along its whole run and
-    // every other lane recedes along its whole run -- a property of the lane, not
-    // of which rows happen to connect to the selection.
-    selected_lane: Option<SelectedLane>,
+    selected_lane: Option<&SelectedLane>,
     // What the row is actually painted over, tints included. Node fills composite
     // their lane tint over it so they match hovered, selected and browsed rows.
     row_visual: history_canvas::HistoryRowVisual,
@@ -218,7 +214,7 @@ pub(super) fn paint_history_graph(
         &row.lanes_now,
         pin_col,
         selected_lane.and_then(|lane| {
-            lane.column_in(pin_col, &row.lanes_now, |col, color| {
+            lane.column_in(layout, pin_col, &row.lanes_now, |col, color| {
                 layout.incoming(col, color)
             })
         }),
@@ -272,7 +268,7 @@ pub(super) fn paint_history_graph(
         same_x(node_x, edge_x),
         draw_reserved,
         selected_lane.and_then(|lane| {
-            lane.column_in(pin_col, &row.lanes_next, |col, color| {
+            lane.column_in(layout, pin_col, &row.lanes_next, |col, color| {
                 layout.outgoing(col, color)
             })
         }),
@@ -470,132 +466,15 @@ pub(in crate::view) fn worktree_band_connect_from_top_col_in_window(
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) struct SelectedLane {
-    pub(in crate::view) col: u16,
-    pub(in crate::view) from_merge: bool,
-    pub(in crate::view) color_ix: history_graph::LaneColorIx,
-    pub(in crate::view) first_row: usize,
-    last_row: usize,
-    window_start: usize,
-}
-
-impl SelectedLane {
-    pub(in crate::view) fn relative_to(self, window_start: usize) -> Self {
-        Self {
-            window_start,
-            ..self
-        }
-    }
-
-    pub(in crate::view) fn span(
-        col: usize,
-        color_ix: history_graph::LaneColorIx,
-        first_row: usize,
-        last_row: usize,
-    ) -> Self {
-        Self {
-            col: col as u16,
-            color_ix,
-            first_row,
-            last_row,
-            window_start: 0,
-            from_merge: false,
-        }
-    }
-
-    fn covers_row(self, row_ix: usize) -> bool {
-        (self.first_row..=self.last_row).contains(&(self.window_start + row_ix))
-    }
-
-    fn contains_point(self, point: history_graph::LanePoint) -> bool {
-        let row = point.row as usize;
-        self.col == point.col
-            && self.color_ix == point.color
-            && (self.first_row..=self.last_row).contains(&row)
-            && !(self.from_merge && row == self.first_row)
-    }
-
-    fn column_in(
-        self,
-        pin_col: usize,
-        lanes: &[history_graph::LanePaint],
-        point: impl Fn(usize, u8) -> history_graph::LanePoint,
-    ) -> Option<usize> {
-        let col = usize::from(self.col);
-        if col < pin_col {
-            return None;
-        }
-        let lane = lanes.get(col)?;
-        self.contains_point(point(col, lane.color_ix))
-            .then_some(col)
-    }
-
-    pub(in crate::view) fn covers(
-        self,
-        row_ix: usize,
-        col: usize,
-        color_ix: history_graph::LaneColorIx,
-    ) -> bool {
-        usize::from(self.col) == col && self.color_ix == color_ix && self.covers_row(row_ix)
-    }
-}
-
-pub(in crate::view) fn selection_target(
-    row: &history_graph::GraphRow,
-    on_branch: Option<bool>,
-) -> (usize, history_graph::LaneColorIx) {
-    if let Some(on_branch) = on_branch {
-        let band = band_node_for(row, on_branch);
-        return (band.lane_col(row), band.color_ix);
-    }
-    (usize::from(row.node_col), row.node_color_ix)
-}
-
-pub(in crate::view) fn selected_lane_at(
-    graph_rows: &[history_graph::GraphRow],
-    anchor_row: usize,
-    on_branch: Option<bool>,
-) -> Option<SelectedLane> {
-    let (col, color) = selection_target(graph_rows.get(anchor_row)?, on_branch);
-    let handed_on = |row: &history_graph::GraphRow| {
-        row.is_merge
-            && row
-                .joins_in
-                .iter()
-                .any(|edge| usize::from(edge.from_col) == col)
-    };
-    let continues = |row_ix: usize| {
-        graph_rows
-            .get(row_ix)
-            .and_then(|row| row.lanes_now.get(col))
-            .is_some_and(|lane| lane.incoming() && lane.color_ix == color)
-    };
-    let mut first = anchor_row;
-    while first > 0 && continues(first) && !handed_on(&graph_rows[first]) {
-        first -= 1;
-    }
-    let mut last = anchor_row;
-    while !handed_on(&graph_rows[last]) && continues(last + 1) {
-        last += 1;
-    }
-    let mut lane = SelectedLane::span(col, color, first, last);
-    let origin = &graph_rows[first];
-    lane.from_merge = col != usize::from(origin.node_col)
-        && (handed_on(origin)
-            || origin
-                .lanes_next
-                .get(col)
-                .is_some_and(|lane| lane.starts_at_node()));
-    Some(lane)
-}
+mod selection;
+pub(in crate::view) use selection::{LaneRun, SelectedLane, selected_lane_at};
 
 pub(super) fn node_lane(
     theme: AppTheme,
     col: usize,
     color_ix: history_graph::LaneColorIx,
     row_ix: usize,
-    selected: Option<SelectedLane>,
+    selected: Option<&SelectedLane>,
 ) -> (gpui::Rgba, Option<bool>) {
     let related = selected.map(|lane| lane.covers(row_ix, col, color_ix));
     (lane_wash_color(theme, color_ix, related), related)
@@ -618,7 +497,7 @@ fn lane_wash_color(
 fn lane_segment_color(
     theme: AppTheme,
     point: history_graph::LanePoint,
-    selected: Option<SelectedLane>,
+    selected: Option<&SelectedLane>,
 ) -> gpui::Rgba {
     lane_wash_color(
         theme,
@@ -780,7 +659,7 @@ pub(super) fn paint_history_graph_band(
     layout: &history_graph::RowLayout,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
-    selected_lane: Option<SelectedLane>,
+    selected_lane: Option<&SelectedLane>,
     node: BandNodePaint,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
@@ -837,7 +716,9 @@ pub(super) fn paint_history_graph_band(
             lanes,
             pin_col,
             selected_lane.and_then(|lane| {
-                lane.column_in(pin_col, lanes, |col, color| layout.incoming(col, color))
+                lane.column_in(layout, pin_col, lanes, |col, color| {
+                    layout.incoming(col, color)
+                })
             }),
             |col, lane| {
                 lane.is_active() && (passes_through(col, lane) || (!top && col == node_col))

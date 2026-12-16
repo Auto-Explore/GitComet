@@ -517,7 +517,7 @@ impl HistoryRowVisual {
         theme: AppTheme,
         row: &history_graph::GraphRow,
         row_ix: usize,
-        selected_lane: Option<super::history_graph_paint::SelectedLane>,
+        selected_lane: Option<&super::history_graph_paint::SelectedLane>,
         background: gpui::Rgba,
     ) -> Self {
         let (lane, related_to_selection) = super::history_graph_paint::node_lane(
@@ -2159,7 +2159,7 @@ pub(super) fn history_commit_row_canvas(
                 theme,
                 graph_row,
                 graph_row_ix,
-                selected_lane,
+                selected_lane.as_ref(),
                 row_background,
             );
             let related_to_selection = row_visual.related_to_selection;
@@ -2338,7 +2338,7 @@ pub(super) fn history_commit_row_canvas(
                                 connect_from_top_col,
                                 draw_reserved,
                                 is_stash_node,
-                                selected_lane,
+                                selected_lane.as_ref(),
                                 row_visual,
                                 &author,
                                 initials_reveal,

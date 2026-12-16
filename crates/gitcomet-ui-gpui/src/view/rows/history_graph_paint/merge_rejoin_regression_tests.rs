@@ -25,7 +25,7 @@ fn selecting_a_branch_does_not_light_a_parallel_merge_with_the_same_color() {
         commit("flow-parent", &["base"]),
         commit("base", &[]),
     ];
-    let (rows, _) = history_graph::compute_graph_lanes_styled(
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
         &commits,
         ["git-flow", "curved-log", "dev"],
         Some("dev"),
@@ -36,13 +36,13 @@ fn selecting_a_branch_does_not_light_a_parallel_merge_with_the_same_color() {
     assert_eq!(rows[0].node_color_ix, rows[1].node_color_ix);
     let theme = AppTheme::gitcomet_dark();
     for (anchor, bright) in [(1, [1, 2]), (0, [0, 4]), (2, [1, 2])] {
-        let selection = selected_lane_at(&rows, anchor, None);
+        let selection = selected_lane_at(&rows, &routes, anchor, None);
         for ix in [0, 1, 2, 4] {
             let visual = history_canvas::HistoryRowVisual::new(
                 theme,
                 &rows[ix],
                 ix,
-                selection,
+                selection.as_ref(),
                 gpui::rgba(0),
             );
             assert_eq!(
@@ -274,7 +274,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let col = usize::from(rows[1].node_col);
     assert_eq!(col, 1);
-    let selected = selected_lane_at(&rows, 3, None).unwrap();
+    let selected = selected_lane_at(&rows, &routes, 3, None).unwrap();
     for selection in [None, Some(selected)] {
         let mut strokes = Vec::new();
         for (row, graph_row) in rows[..=3].iter().enumerate().skip(1) {
@@ -283,7 +283,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
                 cx,
                 theme,
                 graph_row,
-                (row, routes.row(row), selection),
+                (row, routes.row(row), selection.clone()),
                 |grid| {
                     if selection.is_none() {
                         grid.margin_x + grid.col_gap + grid.margin_right
@@ -395,7 +395,7 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
     assert!(!base.lanes_now[3].dotted());
     assert!(base.lanes_now[4].dotted());
     for (chosen, paths) in [(None, 2), (Some(4), 3), (Some(3), 3), (Some(2), 3)] {
-        let selection = chosen.and_then(|anchor| selected_lane_at(&rows, anchor, None));
+        let selection = chosen.and_then(|anchor| selected_lane_at(&rows, &routes, anchor, None));
         let (_, xs, batches) = paint_row_with(
             &view,
             cx,
@@ -489,12 +489,12 @@ fn paint_row_with(
                     None,
                     true,
                     false,
-                    selected,
+                    selected.as_ref(),
                     history_canvas::HistoryRowVisual::new(
                         theme,
                         row,
                         row_ix,
-                        selected,
+                        selected.as_ref(),
                         theme.colors.surface.canvas,
                     ),
                     &HistoryAuthorVm::new("Ada Lovelace".into()),

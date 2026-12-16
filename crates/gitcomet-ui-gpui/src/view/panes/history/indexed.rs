@@ -192,7 +192,7 @@ impl WindowCache {
             history_lane_selection(lane, self.presentation.head_branch.as_deref(), |row| {
                 self.decorations.get(&row)
             });
-        self.key.selection = lane.and(selection);
+        self.key.selection = self.selected_lane.as_ref().and(selection);
     }
 }
 

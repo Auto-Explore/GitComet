@@ -75,6 +75,13 @@ separate line. When no such gap is available, the curve joins the existing
 line directly. The saved checkpoints, selection spans and branch labels
 keep the original lane identities.
 
+Selecting a merge also highlights each direct parent's lane. Selecting a
+parent keeps its line to the merge bright. This lookup stops after one
+generation, so a merge on a parent lane does not light its other branches.
+The sidebar still follows the selected commit's branch. For narrow columns,
+the graph indexes merge lines that change columns at the parent, so the
+painter can keep a selected line at the edge without scanning hidden lanes.
+
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the
 background executor; the store worker prepares squash eligibility once per

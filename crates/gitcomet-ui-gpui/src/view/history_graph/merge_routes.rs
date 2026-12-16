@@ -1,4 +1,4 @@
-use super::{GraphEdge, GraphTransition, GraphWalk, LaneColorIx};
+use super::{GraphEdge, GraphRow, GraphTransition, GraphWalk, LaneColorIx};
 use crate::view::HISTORY_GRAPH_FULL_WIDTH_LANES;
 use std::sync::Arc;
 
@@ -32,6 +32,7 @@ impl MergeSpan {
 pub(in crate::view) struct MergeRoutes {
     spans: Vec<Vec<MergeSpan>>,
     gaps: Vec<Vec<SharedEdge>>,
+    rejoins: Vec<(u16, u16)>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -58,6 +59,28 @@ pub(in crate::view) struct RowLayout {
 }
 
 impl MergeRoutes {
+    pub fn parents<'a>(
+        &'a self,
+        row: usize,
+        graph: &'a GraphRow,
+    ) -> impl Iterator<Item = LanePoint> + 'a {
+        let new_lanes = graph
+            .from_node_cols
+            .iter()
+            .copied()
+            .filter(|&col| col != graph.node_col);
+        let reused = graph.joins_in.iter().map(|edge| edge.from_col);
+        let shared = graph.shared_parent_edges().map(|edge| edge.to_col);
+        std::iter::once(graph.node_col)
+            .chain(new_lanes)
+            .chain(reused)
+            .chain(shared)
+            .filter_map(move |col| {
+                self.span(usize::from(col), row as u32 + 1)
+                    .map(MergeSpan::parent)
+            })
+    }
+
     pub fn row(self: &Arc<Self>, row: usize) -> RowLayout {
         RowLayout {
             row: row as u32,
@@ -73,6 +96,15 @@ impl MergeRoutes {
 }
 
 impl RowLayout {
+    pub fn rejoining_columns(&self, parent_col: u16) -> impl Iterator<Item = usize> + '_ {
+        let pairs = &self.routes.rejoins;
+        let first = pairs.partition_point(|&(parent, _)| parent < parent_col);
+        pairs[first..]
+            .iter()
+            .take_while(move |&&(parent, _)| parent == parent_col)
+            .map(|&(_, col)| usize::from(col))
+    }
+
     pub fn merge_lanes(&self, available_gaps: usize) -> impl Iterator<Item = MergeLane> + '_ {
         let row = self.row;
         self.routes
@@ -222,6 +254,9 @@ impl MergeRouteBuilder {
         let Some((start, shared_only)) = self.pending.get_mut(col).and_then(Option::take) else {
             return;
         };
+        if !shared_only && col != usize::from(parent_col) {
+            self.routes.rejoins.push((parent_col, col as u16));
+        }
         let spans = &mut self.routes.spans;
         if spans.len() <= col {
             spans.resize_with(col + 1, Vec::new);
@@ -235,7 +270,26 @@ impl MergeRouteBuilder {
         });
     }
 
-    pub fn finish(self) -> Arc<MergeRoutes> {
+    pub fn finish(mut self) -> Arc<MergeRoutes> {
+        let pairs = &mut self.routes.rejoins;
+        pairs.sort_unstable();
+        pairs.dedup();
+        pairs.shrink_to_fit();
         Arc::new(self.routes)
     }
+}
+
+#[test]
+fn rejoining_columns_depend_on_distinct_routes_instead_of_history_length() {
+    let mut routes = MergeRouteBuilder::default();
+    routes.begin(0, 3, false);
+    for row in 1..=1000 {
+        routes.begin(row, 2, false);
+        routes.arrive(row + 1, 2, 0, 4);
+    }
+    routes.arrive(1002, 3, 1, 5);
+    let layout = routes.finish().row(2);
+    assert!(layout.rejoining_columns(0).eq([2]));
+    assert!(layout.rejoining_columns(1).eq([3]));
+    assert!(layout.rejoining_columns(2).next().is_none());
 }

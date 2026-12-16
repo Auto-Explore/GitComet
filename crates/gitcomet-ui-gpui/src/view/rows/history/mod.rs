@@ -56,8 +56,6 @@ impl HistoryView {
         };
         let stash_ids = this.ensure_history_stash_ids_cache();
         let worktree_cache = this.ensure_history_worktree_chips_cache();
-        // One lane keeps full colour; the rest wash out. Resolved once here rather
-        // than per row -- it is a scan of the page behind a memo.
         let selected_lane = this.history_lane_highlight().lane();
         let find_query = this.history_find_query().cloned();
 
@@ -157,7 +155,7 @@ impl HistoryView {
                             cache.base.graph_routes.row(visible_ix),
                             connect_from_top_col,
                             plan.show_working_tree_summary_row(),
-                            selected_lane,
+                            selected_lane.clone(),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -182,7 +180,7 @@ impl HistoryView {
                             widths,
                             visible,
                             worktree_node_color_ix,
-                            selected_lane,
+                            selected_lane.clone(),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -300,7 +298,7 @@ impl HistoryView {
                         Arc::clone(&decoration_row_vm.branch_chips),
                         Arc::clone(&decoration_row_vm.ref_items),
                         selected_branch,
-                        selected_lane,
+                        selected_lane.clone(),
                         lane_branch_name,
                         base_row_vm.author.clone(),
                         base_row_vm.author_run_interior,
@@ -606,7 +604,7 @@ fn history_table_row(
         usize::from(node.node_col),
         node.node_color_ix,
         graph_row_ix,
-        selected_lane,
+        selected_lane.as_ref(),
     );
     let chip_style = history_lane_chip_style(theme, node_color, related);
     let commit_row = history_canvas::history_commit_row_canvas(
@@ -913,7 +911,7 @@ fn worktree_uncommitted_history_row(
         band_node.lane_col(graph_row),
         band_node.color_ix,
         visible_ix,
-        selected_lane,
+        selected_lane.as_ref(),
     );
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
@@ -951,7 +949,7 @@ fn worktree_uncommitted_history_row(
                 &graph_layout,
                 connect_from_top_col,
                 draw_reserved,
-                selected_lane,
+                selected_lane.as_ref(),
                 super::history_graph_paint::BandNodePaint {
                     col: band_node.col,
                     color: node_color,
@@ -1148,7 +1146,7 @@ fn working_tree_summary_history_row(
     // the label still follows the row's relation to the selection.
     // The pinned row sits above the newest commit, so it shares row 0's lanes.
     let (node_color, on_selected_lane) =
-        super::history_graph_paint::node_lane(theme, 0, node_color_ix, 0, selected_lane);
+        super::history_graph_paint::node_lane(theme, 0, node_color_ix, 0, selected_lane.as_ref());
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
     let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
         div()
