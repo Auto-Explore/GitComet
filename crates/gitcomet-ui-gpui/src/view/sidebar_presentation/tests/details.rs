@@ -330,3 +330,36 @@ fn folding_all_then_opening_another_row_shows_that_rows_details() {
         "the stash's details, not the tag's"
     );
 }
+
+#[test]
+fn the_rails_flyout_shows_no_details() {
+    let state = foldable_fixture();
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    open_row(&mut open, &state, &base, position(&base, is_tag("v2")));
+    assert_eq!(
+        details_rows(&build(&mut cache, &state, &empty, &empty, "", &open)).len(),
+        1
+    );
+
+    let flyout = build_sidebar_presentation_with_details(
+        &mut cache,
+        &state,
+        &empty,
+        &empty,
+        &Arc::default(),
+        "",
+        TextSearchOptions::default(),
+        Some(branch_sidebar::tags_section_storage_key()),
+        None,
+        Some(open.input(&state.repos[0])),
+    )
+    .unwrap();
+    position(&flyout, is_tag("v2"));
+    assert!(
+        details_rows(&flyout).is_empty(),
+        "the flyout opened details"
+    );
+}

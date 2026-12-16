@@ -38,7 +38,10 @@ type Opened<'a> = (
 );
 
 fn open_sidebar(cx: &mut gpui::TestAppContext) -> Opened<'_> {
-    let state = details_fixture();
+    open_with_state(cx, details_fixture())
+}
+
+fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Opened<'_> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
@@ -72,6 +75,18 @@ fn stash_ix(
             |row| matches!(row, BranchSidebarRow::StashItem { index: ix, .. } if *ix == index),
         )
         .expect("the stash is listed")
+}
+
+fn branch_ix(
+    pane: &Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+    branch: &BranchMenuTarget,
+) -> usize {
+    rows(pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::Branch { target, .. } if target == branch))
+        .expect("the branch is listed")
 }
 
 /// Whether the row after `ix` is its details.
@@ -303,6 +318,69 @@ fn an_open_rows_actions_button_stays_shown_without_the_pointer(cx: &mut gpui::Te
         "the shown button opens the stash's menu"
     );
     assert!(has_details(&pane, cx, ix), "and the press folds nothing");
+}
+
+#[gpui::test]
+fn a_branch_in_the_rail_selects_its_tip_without_opening_details(cx: &mut gpui::TestAppContext) {
+    let (store, view, pane, cx) = open_sidebar(cx);
+    let target = BranchMenuTarget::local("shared/topic-000000");
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_sidebar_collapsed(true, cx);
+            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Local, cx);
+        })
+    });
+    test_support::redraw(cx);
+    let ix = branch_ix(&pane, cx, &target);
+    let label = bounds(cx, format!("sidebar_branch_label_{ix}")).unwrap();
+    click(cx, label.center(), 1);
+    cx.update(|_, app| {
+        let pane = pane.read(app);
+        assert_eq!(pane.selected_branch().unwrap().target, target);
+        let repo = &store.snapshot().repos[0];
+        assert!(pane.open_details.open_keys(&repo.spec.workdir).is_empty());
+    });
+    cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(false, cx)));
+    test_support::redraw(cx);
+    let ix = branch_ix(&pane, cx, &target);
+    assert!(!has_details(&pane, cx, ix));
+}
+
+#[gpui::test]
+fn a_branch_opens_details_only_at_its_natural_position(cx: &mut gpui::TestAppContext) {
+    let mut state = long_list_tests::branch_fixture(120);
+    Arc::make_mut(&mut state).repos[0]
+        .history_state
+        .selected_commit = Some(CommitId("a".into()));
+    let repo_id = state.repos[0].id;
+    let (store, _view, pane, cx) = open_with_state(cx, state);
+    let target = BranchMenuTarget::local("shared/topic-000080");
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.set_selected_branch(repo_id, target.clone(), None, cx)
+        })
+    });
+    test_support::redraw(cx);
+    let ix = branch_ix(&pane, cx, &target);
+    let stuck = cx.debug_bounds("sidebar_sticky_selected_branch").unwrap();
+    let natural_top = cx.update(|_, app| px(pane.read(app).sidebar_row_tops_for_test().top(ix)));
+    assert!(natural_top > stuck.bottom());
+    click(cx, stuck.center(), 1);
+    assert!(revealed(&store, &CommitId("a".into())));
+    assert!(!has_details(&pane, cx, ix));
+
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.branches_scroll
+                .scroll_to_item_strict(ix, gpui::ScrollStrategy::Center);
+            cx.notify();
+        })
+    });
+    test_support::redraw(cx);
+    let label = bounds(cx, format!("sidebar_branch_label_{ix}")).unwrap();
+    assert!(label.bottom() < stuck.top());
+    click(cx, label.center(), 1);
+    assert!(has_details(&pane, cx, ix));
 }
 
 #[gpui::test]
