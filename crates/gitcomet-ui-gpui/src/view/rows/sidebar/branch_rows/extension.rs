@@ -5,14 +5,6 @@ use super::*;
 use gitcomet_extension_api::{SidebarRow, SidebarSpan};
 
 impl SidebarRowContext {
-    /// A time as the sidebar's rows write it: "5m", "2d".
-    pub(in crate::view) fn short_time(&self, at: std::time::SystemTime) -> SharedString {
-        let secs = at
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs() as i64);
-        date_time::format_relative_time_short(secs, self.now).into()
-    }
-
     /// An extension's detail as a note on a row's line: a "·", then its
     /// spans, with texts and times run together into one text that is cut at
     /// its end. `None` when it has no spans. Callers let it give way.

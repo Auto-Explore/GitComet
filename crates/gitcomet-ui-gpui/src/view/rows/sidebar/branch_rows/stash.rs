@@ -45,9 +45,7 @@ impl SidebarPaneView {
         } else {
             theme.colors.foreground.primary
         };
-        let age: SharedString = created_at
-            .map(|at| date_time::format_relative_time_short(unix_seconds(at), ctx.now).into())
-            .unwrap_or_default();
+        let age = created_at.map(|at| ctx.short_time(at)).unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
         let stash_menu = PopoverKind::StashMenu {
             repo_id,
@@ -188,11 +186,6 @@ impl SidebarPaneView {
             )
             .into_any_element()
     }
-}
-
-fn unix_seconds(at: std::time::SystemTime) -> i64 {
-    at.duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() as i64)
 }
 
 /// A stash row's tooltip: its whole title in bold with `stash@{N}`, the

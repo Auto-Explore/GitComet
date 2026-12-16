@@ -1176,6 +1176,13 @@ impl SidebarRowContext {
         marks
     }
 
+    pub(in crate::view) fn short_time(&self, at: std::time::SystemTime) -> SharedString {
+        let secs = at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
+        date_time::format_relative_time_short(secs, self.now).into()
+    }
+
     /// The end of an item row: its time, which gives way to the row's actions
     /// button while the pointer is on the row or its menu is open. The two
     /// share one slot, so nothing in the row moves.

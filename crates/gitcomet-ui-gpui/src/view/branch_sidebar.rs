@@ -683,15 +683,11 @@ pub(in crate::view) fn missing_worktree_tooltip_lines(
         )
 }
 
-/// A worktree's uncommitted changes as one tooltip line of modified, added and
-/// deleted counts in their status colours; nothing when it is clean.
-pub(in crate::view) fn changes_tooltip_line(
+pub(in crate::view) fn worktree_change_kinds(
     theme: AppTheme,
-    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
     (added, modified, deleted): (usize, usize, usize),
-) -> gitcomet_ui_kit::tooltip::RichTooltip {
-    use gitcomet_ui_kit::tooltip::TooltipTone;
-    let counts = [
+) -> impl Iterator<Item = (&'static str, gpui::Rgba, usize, &'static str)> {
+    [
         (
             "icons/pencil.svg",
             theme.colors.status.warning.foreground,
@@ -710,18 +706,23 @@ pub(in crate::view) fn changes_tooltip_line(
             deleted,
             "deleted",
         ),
-    ];
-    let mut first = true;
-    for (icon, color, count, what) in counts {
-        if count == 0 {
-            continue;
-        }
-        tooltip = if first {
+    ]
+    .into_iter()
+    .filter(|(_, _, count, _)| *count != 0)
+}
+
+pub(in crate::view) fn changes_tooltip_line(
+    theme: AppTheme,
+    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    changes: (usize, usize, usize),
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    for (ix, (icon, color, count, what)) in worktree_change_kinds(theme, changes).enumerate() {
+        tooltip = if ix == 0 {
             tooltip.line()
         } else {
             tooltip.text("  ", TooltipTone::Muted)
         };
-        first = false;
         tooltip = tooltip
             .icon(icon, color)
             .text(format!("{count} {what}"), TooltipTone::Color(color));

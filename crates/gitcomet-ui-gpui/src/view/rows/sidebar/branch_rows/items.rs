@@ -1,7 +1,31 @@
 //! Leaf rows of the tag and worktree sections.
 
 use super::*;
+use crate::view::branch_sidebar::worktree_change_kinds;
 use crate::view::sidebar_details::DetailsOwner;
+
+impl SidebarRowContext {
+    fn change_mark(&self, icon: &'static str, color: gpui::Rgba, count: usize) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(self.px(2.0))
+            .child(self.svg_icon(icon, color, 11.0))
+            .child(count.to_string())
+    }
+
+    pub(super) fn worktree_change_breakdown(&self, changes: (usize, usize, usize)) -> gpui::Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(self.px(6.0))
+            .children(
+                worktree_change_kinds(self.theme, changes)
+                    .map(|(icon, color, count, _)| self.change_mark(icon, color, count)),
+            )
+    }
+}
 
 impl SidebarPaneView {
     /// One tag; click reveals its commit, right-click opens the tag actions.
@@ -183,46 +207,14 @@ impl SidebarPaneView {
         ix: usize,
         path: &std::path::Path,
     ) -> Option<WorktreeChanges> {
-        let (added, modified, deleted) = self.worktree_change_counts(path)?;
-        let theme = ctx.theme;
-        let warning = theme.colors.status.warning.foreground;
-        let counts = [
-            ("icons/pencil.svg", warning, modified),
-            (
-                "icons/plus.svg",
-                theme.colors.status.success.foreground,
-                added,
-            ),
-            (
-                "icons/minus.svg",
-                theme.colors.status.danger.foreground,
-                deleted,
-            ),
-        ];
-        let count = |(icon, color, count): (&'static str, gpui::Rgba, usize)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(ctx.px(2.0))
-                .child(ctx.svg_icon(icon, color, 11.0))
-                .child(count.to_string())
-        };
-        let kinds = counts.iter().filter(|(_, _, count)| *count > 0).count();
+        let changes = self.worktree_change_counts(path)?;
+        let kinds = worktree_change_kinds(ctx.theme, changes).count();
         if kinds == 0 {
             return None;
         }
-        let breakdown = div()
-            .debug_selector(move || format!("worktree_dirty_counts_{ix}"))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(ctx.px(6.0))
-            .children(
-                counts
-                    .into_iter()
-                    .filter(|(_, _, count)| *count > 0)
-                    .map(count),
-            );
+        let breakdown = ctx
+            .worktree_change_breakdown(changes)
+            .debug_selector(move || format!("worktree_dirty_counts_{ix}"));
         if kinds == 1 {
             return Some(WorktreeChanges {
                 counts: breakdown.into_any_element(),
@@ -231,13 +223,18 @@ impl SidebarPaneView {
         }
         // Several kinds fold to their total where the breakdown does not fit.
         // The total's place is sized by its digits, with no text measured.
+        let (added, modified, deleted) = changes;
         let total = added + modified + deleted;
         let digits = total.checked_ilog10().unwrap_or(0) + 1;
         let place_width = ctx.px(WORKTREE_CHANGE_TOTAL_MARK_PX + 7.0 * digits as f32);
         let fold = components::FoldPlace::default();
         let short = div().size_full().flex().items_center().child(
-            count(("icons/pencil.svg", warning, total))
-                .debug_selector(move || format!("worktree_dirty_total_{ix}")),
+            ctx.change_mark(
+                "icons/pencil.svg",
+                ctx.theme.colors.status.warning.foreground,
+                total,
+            )
+            .debug_selector(move || format!("worktree_dirty_total_{ix}")),
         );
         Some(WorktreeChanges {
             counts: fold
@@ -304,12 +301,7 @@ impl SidebarPaneView {
         );
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
-            .map(|at| {
-                let secs = at
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |since| since.as_secs() as i64);
-                date_time::format_relative_time_short(secs, ctx.now).into()
-            })
+            .map(|at| ctx.short_time(at))
             .unwrap_or_default();
         let context_menu_invoker: SharedString =
             format!("worktree_menu_{}_{}", repo_id.0, path.display()).into();
