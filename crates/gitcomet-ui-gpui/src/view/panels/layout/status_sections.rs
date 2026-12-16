@@ -284,11 +284,7 @@ pub(super) fn status_section_action_count(
     let Some(entry) = repo.status_entry_for_path(*area, path.as_path()) else {
         return 0;
     };
-    usize::from(match section {
-        StatusSection::Untracked => entry.kind == FileStatusKind::Untracked,
-        StatusSection::Unstaged => entry.kind != FileStatusKind::Untracked,
-        StatusSection::CombinedUnstaged | StatusSection::Staged => true,
-    })
+    usize::from(section.includes_kind(entry.kind))
 }
 
 impl DetailsPaneView {

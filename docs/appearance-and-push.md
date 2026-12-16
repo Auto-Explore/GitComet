@@ -147,10 +147,12 @@ Click **Stash** in the toolbar to start with all changes checked. To start
 with specific files, select them in the changes panel, right-click the
 selection and choose **Stash selected changes**.
 
-In **Create stash**, enter a name and review **Unstaged**, **Untracked** and
-**Staged**. Each list starts with the panel's grouping and sort order. You can
-change them in the dialog without changing the panel. If a file appears in
-both **Staged** and **Unstaged**, check both rows to include all its edits.
+In **Create stash**, enter a name and review the files. The dialog follows
+your **Change tracking** setting. Untracked files appear under **Unstaged**
+or in a separate **Untracked** section above it. Each list starts with the
+panel's grouping and sort order. You can change them in the dialog without
+changing the panel. If a file appears in both **Staged** and **Unstaged**,
+check both rows to include all its edits.
 
 Click a tracked text file to choose hunks or individual changed lines in the
 diff. The row shows how many lines you picked. The dialog flags overlapping

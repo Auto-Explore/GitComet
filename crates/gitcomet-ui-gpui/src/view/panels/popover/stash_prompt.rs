@@ -39,7 +39,7 @@ impl Drop for StashPromptState {
 struct Draft {
     snapshot: Arc<StashSnapshot>,
     selection: Selection,
-    sections: [files::Section; 3],
+    sections: Box<[files::Section]>,
     checking: bool,
     active: Option<(PathBuf, DiffArea)>,
     view_mode: DiffViewMode,

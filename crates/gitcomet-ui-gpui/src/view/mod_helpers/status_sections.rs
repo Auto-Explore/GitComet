@@ -23,13 +23,14 @@ impl StatusSection {
             Self::Staged => "staged",
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum StatusSectionFilter {
-    All,
-    UntrackedOnly,
-    ExcludeUntracked,
+    pub(crate) fn includes_kind(self, kind: FileStatusKind) -> bool {
+        match self {
+            Self::CombinedUnstaged | Self::Staged => true,
+            Self::Untracked => kind == FileStatusKind::Untracked,
+            Self::Unstaged => kind != FileStatusKind::Untracked,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -46,34 +47,20 @@ pub(crate) enum StatusSectionIndexes {
 
 impl<'a> StatusSectionEntries<'a> {
     pub(crate) fn from_repo(repo: &'a RepoState, section: StatusSection) -> Option<Self> {
-        let (entries, filter) = match section {
-            StatusSection::CombinedUnstaged => {
-                (repo.worktree_status_entries()?, StatusSectionFilter::All)
-            }
-            StatusSection::Untracked => (
-                repo.worktree_status_entries()?,
-                StatusSectionFilter::UntrackedOnly,
-            ),
-            StatusSection::Unstaged => (
-                repo.worktree_status_entries()?,
-                StatusSectionFilter::ExcludeUntracked,
-            ),
-            StatusSection::Staged => (repo.staged_status_entries()?, StatusSectionFilter::All),
+        let entries = match section.diff_area() {
+            DiffArea::Staged => repo.staged_status_entries()?,
+            DiffArea::Unstaged => repo.worktree_status_entries()?,
         };
-        let indexes = match filter {
-            StatusSectionFilter::All => StatusSectionIndexes::All,
-            StatusSectionFilter::UntrackedOnly | StatusSectionFilter::ExcludeUntracked => {
-                StatusSectionIndexes::Filtered(
-                    entries
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(ix, entry)| {
-                            status_section_filter_matches(filter, entry).then_some(ix)
-                        })
-                        .collect::<Vec<_>>()
-                        .into(),
-                )
-            }
+        let indexes = match section {
+            StatusSection::CombinedUnstaged | StatusSection::Staged => StatusSectionIndexes::All,
+            StatusSection::Untracked | StatusSection::Unstaged => StatusSectionIndexes::Filtered(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(ix, entry)| section.includes_kind(entry.kind).then_some(ix))
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
         };
         Some(Self { entries, indexes })
     }
@@ -167,17 +154,6 @@ impl<'a, 'indexes> Iterator for StatusSectionIter<'a, 'indexes> {
                 indexes.next().and_then(|ix| entries.get(*ix))
             }
         }
-    }
-}
-
-pub(crate) fn status_section_filter_matches(
-    filter: StatusSectionFilter,
-    entry: &FileStatus,
-) -> bool {
-    match filter {
-        StatusSectionFilter::All => true,
-        StatusSectionFilter::UntrackedOnly => entry.kind == FileStatusKind::Untracked,
-        StatusSectionFilter::ExcludeUntracked => entry.kind != FileStatusKind::Untracked,
     }
 }
 

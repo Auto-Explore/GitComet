@@ -630,7 +630,21 @@ fn stash_prompt_section_checkboxes_and_split_diff_keep_partial_changes(
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     open_named_stash(&view, cx, StashSeed::All);
-    click_debug_selector(cx, "stash_untracked_all");
+    assert!(cx.debug_bounds("stash_untracked_all").is_none());
+    click_debug_selector(cx, "stash_unstaged_all");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Unstaged),
+            CheckState::Clear
+        );
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Staged),
+            CheckState::Checked
+        );
+    });
+    click_debug_selector(cx, "stash_check_0");
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
     click_debug_selector(cx, "diff_split");
@@ -712,7 +726,7 @@ fn stash_prompt_groups_and_sorts_without_losing_the_draft(cx: &mut gpui::TestApp
     open_named_stash(&view, cx, StashSeed::All);
     wait_for_stash_control(cx, "stash_check_2");
     click_debug_selector(cx, "stash_check_2");
-    click_debug_selector(cx, "stash_untracked_sort_button");
+    click_debug_selector(cx, "stash_unstaged_sort_button");
     wait_for_stash_control(cx, "picker_row_action_3");
     click_debug_selector(cx, "picker_row_action_3");
     refresh_and_draw(cx);
@@ -720,20 +734,24 @@ fn stash_prompt_groups_and_sorts_without_losing_the_draft(cx: &mut gpui::TestApp
         cx.debug_bounds("stash_check_2").unwrap().origin.y
             < cx.debug_bounds("stash_check_1").unwrap().origin.y
     );
-    click_debug_selector(cx, "stash_untracked_layout_button");
-    wait_for_stash_control(cx, "stash_untracked_dir_1");
-    click_debug_selector(cx, "stash_untracked_dir_1");
+    assert!(
+        cx.debug_bounds("stash_check_1").unwrap().origin.y
+            < cx.debug_bounds("stash_check_0").unwrap().origin.y
+    );
+    click_debug_selector(cx, "stash_unstaged_layout_button");
+    wait_for_stash_control(cx, "stash_unstaged_dir_2");
+    click_debug_selector(cx, "stash_unstaged_dir_2");
     refresh_and_draw(cx);
     assert!(cx.debug_bounds("stash_check_2").is_none());
-    click_debug_selector(cx, "stash_untracked_layout_button");
-    wait_for_stash_control(cx, "stash_untracked_group_5");
-    click_debug_selector(cx, "stash_untracked_group_5");
+    click_debug_selector(cx, "stash_unstaged_layout_button");
+    wait_for_stash_control(cx, "stash_unstaged_group_5");
+    click_debug_selector(cx, "stash_unstaged_group_5");
     refresh_and_draw(cx);
     assert!(cx.debug_bounds("stash_check_1").is_none());
     assert!(cx.debug_bounds("stash_check_0").is_some());
-    click_debug_selector(cx, "stash_untracked_group_5");
+    click_debug_selector(cx, "stash_unstaged_group_5");
     wait_for_stash_control(cx, "stash_check_2");
-    click_debug_selector(cx, "stash_untracked_sort_button");
+    click_debug_selector(cx, "stash_unstaged_sort_button");
     wait_for_stash_control(cx, "picker_row_action_2");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -803,14 +821,15 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
         },
     );
     assert!(cx.debug_bounds("stash_check_0").is_none());
-    assert!(cx.debug_bounds("stash_untracked_group_5").is_some());
+    assert!(cx.debug_bounds("stash_untracked_all").is_none());
+    assert!(cx.debug_bounds("stash_unstaged_group_5").is_some());
     assert!(
         cx.debug_bounds("stash_check_2").unwrap().origin.y
             < cx.debug_bounds("stash_check_1").unwrap().origin.y
     );
     click_debug_selector(cx, "stash_unstaged_group_2");
     wait_for_stash_control(cx, "stash_check_0");
-    click_debug_selector(cx, "stash_untracked_sort_button");
+    click_debug_selector(cx, "stash_unstaged_sort_button");
     wait_for_stash_control(cx, "picker_row_action_2");
     cx.simulate_keystrokes("down enter");
     cx.run_until_parked();
@@ -820,7 +839,7 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
         cx.debug_bounds("stash_check_1").unwrap().origin.y
             < cx.debug_bounds("stash_check_2").unwrap().origin.y
     );
-    click_debug_selector(cx, "stash_untracked_layout_button");
+    click_debug_selector(cx, "stash_unstaged_layout_button");
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);
         assert_eq!(
@@ -888,10 +907,18 @@ fn stash_prompt_follows_the_split_panel_and_stashes_only_the_untracked_selection
     );
     assert!(cx.debug_bounds("stash_untracked_group_5").is_some());
     assert!(cx.debug_bounds("stash_unstaged_group_2").is_none());
+    assert!(cx.debug_bounds("stash_unstaged_group_5").is_none());
     assert!(
         cx.debug_bounds("stash_untracked_all").unwrap().origin.y
             < cx.debug_bounds("stash_unstaged_all").unwrap().origin.y
     );
+    click_debug_selector(cx, "stash_untracked_all");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Clear);
+    });
+    click_debug_selector(cx, "stash_untracked_all");
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);
         assert_eq!(host.stash_file_state("a.txt"), CheckState::Clear);

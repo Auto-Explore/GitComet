@@ -39,15 +39,8 @@ impl Section {
         repo_id: RepoId,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
-        let source = if kind != StatusSection::Staged
-            && host.change_tracking_view != ChangeTrackingView::SplitUntracked
-        {
-            StatusSection::CombinedUnstaged
-        } else {
-            kind
-        };
         let details = host.details_pane.read(cx);
-        let id = rows::FileListId::Status(source);
+        let id = rows::FileListId::Status(kind);
         let controller = BuiltinFileList::default().controller;
         {
             let mut list = controller.borrow_mut();
@@ -399,36 +392,34 @@ impl Draft {
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
         let mut offset = 0;
-        use StatusSection::{Staged, Unstaged, Untracked};
-        let order = match host.change_tracking_view {
-            ChangeTrackingView::Combined => [Unstaged, Untracked, Staged],
-            ChangeTrackingView::SplitUntracked => [Untracked, Unstaged, Staged],
+        use StatusSection::{CombinedUnstaged, Staged, Unstaged, Untracked};
+        let order: &[StatusSection] = match host.change_tracking_view {
+            ChangeTrackingView::Combined => &[CombinedUnstaged, Staged],
+            ChangeTrackingView::SplitUntracked => &[Untracked, Unstaged, Staged],
         };
-        let sections = order.map(|section| {
-            let files: Vec<_> = snapshot
-                .files
-                .iter()
-                .filter_map(|(path, file)| {
-                    let kind = match section {
-                        StatusSection::Staged => file.staged?,
-                        StatusSection::Untracked => file
-                            .unstaged
-                            .filter(|kind| *kind == FileStatusKind::Untracked)?,
-                        _ => file
-                            .unstaged
-                            .filter(|kind| *kind != FileStatusKind::Untracked)?,
-                    };
-                    let mut row = CommitFileChange::new(path.clone(), kind);
-                    if kind == FileStatusKind::Renamed {
-                        row.old_path = file.rename_from.clone();
-                    }
-                    Some(row)
-                })
-                .collect();
-            let start = offset;
-            offset += files.len();
-            Section::new(section, files, start, host, repo_id, cx)
-        });
+        let sections = order
+            .iter()
+            .map(|&section| {
+                let files: Vec<_> = snapshot
+                    .files
+                    .iter()
+                    .filter_map(|(path, file)| {
+                        let kind = match section {
+                            StatusSection::Staged => file.staged?,
+                            _ => file.unstaged.filter(|kind| section.includes_kind(*kind))?,
+                        };
+                        let mut row = CommitFileChange::new(path.clone(), kind);
+                        if kind == FileStatusKind::Renamed {
+                            row.old_path = file.rename_from.clone();
+                        }
+                        Some(row)
+                    })
+                    .collect();
+                let start = offset;
+                offset += files.len();
+                Section::new(section, files, start, host, repo_id, cx)
+            })
+            .collect();
         Self {
             snapshot: Arc::new(snapshot),
             selection,
