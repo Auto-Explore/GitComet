@@ -703,7 +703,12 @@ fn a_hidden_overlay_returns_focus_only_if_it_held_it(cx: &mut gpui::TestAppConte
         let root = view.read(app);
         (
             root.canvas_overlay_focus.clone(),
-            root.diff_renderer.read(app).diff_panel_focus_handle.clone(),
+            root.main_pane
+                .read(app)
+                .history_view
+                .read(app)
+                .history_panel_focus_handle
+                .clone(),
         )
     });
 

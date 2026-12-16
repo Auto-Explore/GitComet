@@ -190,10 +190,9 @@ fn panel_visibility_follows_the_owning_view_overlay_and_repository_lifetime(
 fn a_hosted_diff_keeps_its_view_and_shortcuts_while_moving_between_sides(
     cx: &mut gpui::TestAppContext,
 ) {
-    let mut opened = open(
-        cx,
-        state(vec![repo(RepoId(1), "/tmp/side-diff")], RepoId(1)),
-    );
+    let mut repo = repo(RepoId(1), "/tmp/side-diff");
+    repo.diff_state.diff_target = Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
+    let mut opened = open(cx, state(vec![repo], RepoId(1)));
     opened.show();
     let (pane, panel) = opened.cx.update(|_, app| {
         let pane = opened
@@ -310,7 +309,7 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
         )
     });
     let view = &opened.view;
-    opened.cx.update(|window, app| {
+    let history = opened.cx.update(|window, app| {
         crate::app::bind_app_keys_for_test(app);
         handle.move_to(SidePanelPlacement::SplitRight, app).unwrap();
         let history = view
@@ -322,6 +321,7 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
             .history_panel_focus_handle
             .clone();
         window.focus(&history, app);
+        history
     });
     settle(opened.cx);
     opened.cx.simulate_keystrokes("f6");
@@ -343,8 +343,14 @@ fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_cl
         handle.close(app);
     });
     settle(opened.cx);
-    let primary = test_support::diff_renderer(opened.cx, view);
-    opened.cx.update(|window, app| {
-        assert!(primary.read(app).diff_panel_focus_handle.is_focused(window));
-    });
+    assert!(opened.cx.update(|window, _| history.is_focused(window)));
+    opened.cx.simulate_keystrokes("shift-f6");
+    settle(opened.cx);
+    assert!(opened.cx.update(|window, app| {
+        view.read(app)
+            .sidebar_pane
+            .read(app)
+            .sidebar_focus
+            .contains_focused(window, app)
+    }));
 }

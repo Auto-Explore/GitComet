@@ -114,6 +114,18 @@ impl GitCometView {
             .cloned()
     }
 
+    pub(in crate::view) fn preferred_main_focus(&self, cx: &App) -> Option<FocusHandle> {
+        if self.mounted_slot() == MainSlot::History
+            && matches!(
+                self.main_pane.read(cx).active_content(cx),
+                MainPaneContent::Diff | MainPaneContent::Split
+            )
+        {
+            return Some(self.diff_renderer.read(cx).diff_panel_focus_handle.clone());
+        }
+        self.main_fallback_focus(cx)
+    }
+
     pub(in crate::view) fn focus_after_external_diff(
         &self,
         window: &mut Window,
@@ -122,14 +134,7 @@ impl GitCometView {
         if self.background_hovers_blocked(cx) {
             return;
         }
-        let mounted = self.panel_focus_order(cx);
-        let diff = &self.diff_renderer.read(cx).diff_panel_focus_handle;
-        if let Some(focus) = mounted
-            .iter()
-            .find(|focus| *focus == diff)
-            .cloned()
-            .or_else(|| self.main_fallback_focus(cx))
-        {
+        if let Some(focus) = self.preferred_main_focus(cx) {
             window.focus(&focus, cx);
         }
     }

@@ -828,8 +828,6 @@ impl GitCometView {
         cx.notify();
     }
 
-    /// Gives the keyboard to `repo`'s main view: the selected extension view's
-    /// own focus, its scope, or History's diff.
     pub(in crate::view) fn focus_main_view(
         &self,
         repo: &RepoState,
@@ -855,8 +853,7 @@ impl GitCometView {
             window.focus(&focus, cx);
         } else if selected.is_some() {
             window.focus(&self.repository_view_focus, cx);
-        } else {
-            let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+        } else if let Some(focus) = self.preferred_main_focus(cx) {
             window.focus(&focus, cx);
         }
     }
