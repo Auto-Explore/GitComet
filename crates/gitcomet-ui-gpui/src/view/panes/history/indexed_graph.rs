@@ -36,6 +36,25 @@ struct WalkState {
     labels: SmallVec<[Option<(u16, u32)>; 8]>,
 }
 
+impl WalkState {
+    fn checkpoint(&self, reusable: Option<&Checkpoint>) -> Checkpoint {
+        let mut labels = Vec::with_capacity(self.labels.iter().flatten().count());
+        labels.extend(self.labels.iter().enumerate().filter_map(|(col, label)| {
+            label.map(|(label, seeded)| SavedLabel {
+                column: col as u16,
+                label,
+                seeded,
+            })
+        }));
+        Checkpoint {
+            walk: reusable
+                .map(|old| old.walk.clone())
+                .unwrap_or_else(|| Arc::new(self.walk.checkpoint())),
+            labels,
+        }
+    }
+}
+
 type GeometryWindow = (std::ops::Range<usize>, Arc<[history_graph::GraphRow]>);
 type SelectedSpan = (
     (usize, Option<bool>),
@@ -108,6 +127,7 @@ fn indexed_dotted_rows(
 
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
+    pub(super) routes: Arc<history_graph::MergeRoutes>,
     checkpoints: Vec<Checkpoint>,
     /// Each branch tip's row and the colour its lane takes.
     branch_heads: FxHashMap<usize, history_graph::LaneColorIx>,
@@ -126,6 +146,8 @@ pub(in crate::view) struct IndexedGraph {
 #[derive(Clone, Copy)]
 struct LaneSpan {
     first: u32,
+    from_node: bool,
+    from_merge: bool,
     last: u32,
     color: history_graph::LaneColorIx,
 }
@@ -345,6 +367,9 @@ impl IndexedGraph {
         };
         let mut graph = Self {
             projection,
+            routes: styled_geometry
+                .map(|old| old.routes.clone())
+                .unwrap_or_default(),
             checkpoints: Vec::new(),
             branch_heads,
             main,
@@ -369,6 +394,8 @@ impl IndexedGraph {
                 .unwrap()
                 .push(vec![LaneSpan {
                     first: 0,
+                    from_node: false,
+                    from_merge: false,
                     last: graph.projection.len() as u32 - 1,
                     color: 0,
                 }]);
@@ -381,48 +408,49 @@ impl IndexedGraph {
         graph
             .checkpoints
             .reserve_exact(graph.projection.len().div_ceil(CHECKPOINT_STRIDE));
+        let mut routes = styled_geometry
+            .is_none()
+            .then(history_graph::MergeRouteBuilder::default);
         for row in 0..graph.projection.len() {
             if row.is_multiple_of(CHECKPOINT_STRIDE) {
                 cancellation.check_cancelled()?;
-                let mut labels = Vec::with_capacity(state.labels.iter().flatten().count());
-                labels.extend(state.labels.iter().enumerate().filter_map(|(col, label)| {
-                    label.map(|(label, seeded)| SavedLabel {
-                        column: col as u16,
-                        label,
-                        seeded,
-                    })
-                }));
-                graph.checkpoints.push(Checkpoint {
-                    walk: reusable
-                        .map(|old| old.checkpoints[row / CHECKPOINT_STRIDE].walk.clone())
-                        .unwrap_or_else(|| Arc::new(state.walk.checkpoint())),
-                    labels,
-                });
+                let saved = reusable.map(|old| &old.checkpoints[row / CHECKPOINT_STRIDE]);
+                graph.checkpoints.push(state.checkpoint(saved));
             }
-            if graph.plain_step(row, &mut state).is_some() {
+            if graph.plain_step(row, &mut state, routes.as_mut()).is_some() {
                 continue;
             }
             let (transition, _) = graph.step(row, &mut state, false);
-            if reusable.is_some() {
-                continue;
+            if let Some(routes) = &mut routes {
+                routes.visit(row, &transition, &state.walk);
             }
-            for (col, lane) in transition.now {
-                graph.change_span(col, row, lane);
+            if reusable.is_none() {
+                graph.record_spans(row, &transition);
             }
-            for (col, lane) in transition.next {
-                graph.change_span(col, row + 1, lane);
-            }
+        }
+        if let Some(routes) = routes {
+            graph.routes = routes.finish();
         }
         cancellation.check_cancelled()?;
         Ok(graph)
     }
 
-    fn change_span(&mut self, col: usize, row: usize, lane: history_graph::LanePaint) {
+    fn record_spans(&mut self, row: usize, transition: &history_graph::GraphTransition) {
+        let node = usize::from(transition.paint.node_col);
+        for &(col, lane) in &transition.now {
+            self.change_span(col, row, lane, false);
+        }
+        for &(col, lane) in &transition.next {
+            self.change_span(col, row + 1, lane, col != node);
+        }
+    }
+
+    fn change_span(&mut self, col: usize, row: usize, lane: history_graph::LanePaint, side: bool) {
         let columns = Arc::get_mut(&mut self.lane_spans).expect("new geometry");
         columns.resize_with(columns.len().max(col + 1), Vec::new);
         let spans = &mut columns[col];
         if let Some(last) = spans.last_mut().filter(|span| span.last as usize >= row) {
-            if lane.is_active() && last.color == lane.color_ix {
+            if lane.is_active() && !side && last.color == lane.color_ix {
                 return;
             }
             if last.first as usize == row {
@@ -434,6 +462,8 @@ impl IndexedGraph {
         if lane.is_active() && row < self.projection.len() {
             spans.push(LaneSpan {
                 first: row as u32,
+                from_node: side || lane.starts_at_node(),
+                from_merge: side,
                 last: self.projection.len() as u32 - 1,
                 color: lane.color_ix,
             });
@@ -486,14 +516,25 @@ impl IndexedGraph {
     /// [`Self::step`] for a row nobody paints, where it is one that
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
     /// label. The row's lane keeps its span and its label.
-    fn plain_step(&self, row: usize, state: &mut WalkState) -> Option<Option<u16>> {
+    fn plain_step(
+        &self,
+        row: usize,
+        state: &mut WalkState,
+        routes: Option<&mut history_graph::MergeRouteBuilder>,
+    ) -> Option<Option<u16>> {
         if self.branch_heads.contains_key(&row) {
             return None;
         }
-        let (raw, parents, _) = self.parents(row);
-        let (col, _) = state
+        let (raw, parents, is_merge) = self.parents(row);
+        if is_merge {
+            return None;
+        }
+        let (col, color) = state
             .walk
             .plain_step(row, &parents, self.dotted_rows[raw])?;
+        if let Some(routes) = routes {
+            routes.arrive(row, col, col as u16, color);
+        }
         let width = state.walk.width();
         Some(self.label(row, raw, state, col, &[], &[], width))
     }
@@ -559,16 +600,15 @@ impl IndexedGraph {
         cancellation: &CancellationToken,
     ) -> Result<Option<crate::view::rows::history_graph_paint::SelectedLane>> {
         let key = (anchor, on_branch);
-        let cached = *self.selection_cache.lock().unwrap();
-        let absolute =
-            if let Some((cached_key, lane)) = cached.filter(|(cached_key, _)| *cached_key == key) {
-                let _ = cached_key;
-                lane
-            } else {
-                let lane = self.selected_lane_absolute(anchor, on_branch, cancellation)?;
-                *self.selection_cache.lock().unwrap() = Some((key, lane));
-                lane
-            };
+        let cached = self.selection_cache.lock().unwrap().clone();
+        let absolute = if let Some((_, lane)) = cached.filter(|(cached_key, _)| *cached_key == key)
+        {
+            lane
+        } else {
+            let lane = self.selected_lane_absolute(anchor, on_branch, cancellation)?;
+            *self.selection_cache.lock().unwrap() = Some((key, lane.clone()));
+            lane
+        };
         Ok(absolute.map(|lane| lane.relative_to(window_start)))
     }
 
@@ -578,40 +618,41 @@ impl IndexedGraph {
         on_branch: Option<bool>,
         cancellation: &CancellationToken,
     ) -> Result<Option<crate::view::rows::history_graph_paint::SelectedLane>> {
-        use crate::view::rows::history_graph_paint::{self as paint, SelectedLane};
         let saved_geometry = self.geometry_cache.lock().unwrap().take();
         let saved = self.window_cache.lock().unwrap().take();
         let window = self.window(anchor..anchor + 1, cancellation)?;
         *self.window_cache.lock().unwrap() = saved;
         *self.geometry_cache.lock().unwrap() = saved_geometry;
-        let Some(row) = window.rows.first() else {
-            return Ok(None);
-        };
-        let color = on_branch.map_or(row.node_color_ix, |on_branch| {
-            paint::band_node_for(row, on_branch).color_ix
-        });
-        let Some(col) = paint::lane_col_for_color(row, color) else {
-            return Ok(None);
-        };
-        let start = if row
-            .lanes_now
-            .get(col)
-            .is_some_and(|lane| lane.is_active() && lane.color_ix == color)
-        {
-            anchor
-        } else {
-            anchor + 1
-        };
-        let span = self.lane_spans.get(col).and_then(|spans| {
-            let ix = spans.partition_point(|span| (span.last as usize) < start);
-            spans
-                .get(ix)
-                .filter(|span| span.first as usize <= start && span.color == color)
-        });
-        let (first, last) = span.map_or((anchor, anchor), |span| {
-            (span.first as usize, span.last as usize)
-        });
-        Ok(Some(SelectedLane::span(color, first, last)))
+        Ok(window
+            .rows
+            .first()
+            .map(|row| self.lane_for_row(anchor, row, on_branch)))
+    }
+
+    pub(super) fn lane_for_row(
+        &self,
+        anchor: usize,
+        row: &history_graph::GraphRow,
+        on_branch: Option<bool>,
+    ) -> crate::view::rows::history_graph_paint::SelectedLane {
+        use crate::view::rows::history_graph_paint::{LaneRun, SelectedLane};
+        SelectedLane::for_row(row, &self.routes, anchor, on_branch, |ix, col, color| {
+            let span = self.lane_spans.get(col).and_then(|spans| {
+                let first = spans.partition_point(|span| (span.last as usize) < ix);
+                spans[first..]
+                    .iter()
+                    .take_while(|span| span.first as usize <= ix + usize::from(span.from_node))
+                    .find(|span| span.color == color)
+            });
+            LaneRun {
+                col: col as u16,
+                color_ix: color,
+                first_row: span
+                    .map_or(ix, |span| span.first as usize - usize::from(span.from_node)),
+                last_row: span.map_or(ix, |span| span.last as usize),
+                from_merge: span.is_some_and(|span| span.from_merge),
+            }
+        })
     }
 
     pub fn window(
@@ -648,7 +689,9 @@ impl IndexedGraph {
                     cancellation.check_cancelled()?;
                 }
                 let paint = geometry.is_none() && row >= range.start;
-                let plain = (!paint).then(|| self.plain_step(row, &mut state)).flatten();
+                let plain = (!paint)
+                    .then(|| self.plain_step(row, &mut state, None))
+                    .flatten();
                 let label = match plain {
                     Some(label) => label,
                     None => {
@@ -839,6 +882,7 @@ mod geometry_reuse_regressions {
         )
         .unwrap();
         assert!(Arc::ptr_eq(&first.lane_spans, &next.lane_spans));
+        assert!(Arc::ptr_eq(&first.routes, &next.routes));
         assert!(Arc::ptr_eq(
             &first.checkpoints[0].walk,
             &next.checkpoints[0].walk

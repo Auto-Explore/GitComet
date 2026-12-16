@@ -121,21 +121,15 @@ impl BranchLaneColors {
 }
 
 /// Which lane a repository's log highlights, as the sidebar fades by it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum LaneFocus {
     /// No lane: every lane keeps its full colour.
     Nothing,
     /// This lane keeps its colour and the rest wash out.
-    Lane(LaneColorIx),
+    Lane(Option<gpui::SharedString>),
     /// The log has not said yet. Every lane washes until it does, so the lane
     /// it picks brightens instead of all the others dimming.
     Unknown,
-}
-
-impl From<Option<LaneColorIx>> for LaneFocus {
-    fn from(lane: Option<LaneColorIx>) -> Self {
-        lane.map_or(Self::Nothing, Self::Lane)
-    }
 }
 
 /// How strongly a lane's colour shows.
@@ -148,11 +142,10 @@ pub(in crate::view) enum LaneTone {
 }
 
 impl LaneTone {
-    /// The tone of a lane coloured `color` beside the log's `focus`.
-    pub(in crate::view) fn beside(color: LaneColorIx, focus: LaneFocus) -> Self {
+    pub(in crate::view) fn beside(branch: &str, focus: &LaneFocus) -> Self {
         match focus {
             LaneFocus::Nothing => Self::Full,
-            LaneFocus::Lane(selected) if selected == color => Self::Full,
+            LaneFocus::Lane(Some(selected)) if selected.as_ref() == branch => Self::Full,
             LaneFocus::Lane(_) | LaneFocus::Unknown => Self::Washed,
         }
     }
@@ -221,7 +214,7 @@ impl SelectedLaneColors {
     pub(in crate::view) fn for_repo(&self, repo_id: gitcomet_state::model::RepoId) -> LaneFocus {
         self.by_repo
             .get(&repo_id)
-            .copied()
+            .cloned()
             .unwrap_or(LaneFocus::Nothing)
     }
 
@@ -229,9 +222,9 @@ impl SelectedLaneColors {
     pub(in crate::view) fn holds(
         &self,
         repo_id: gitcomet_state::model::RepoId,
-        focus: LaneFocus,
+        focus: &LaneFocus,
     ) -> bool {
-        self.by_repo.get(&repo_id) == Some(&focus)
+        self.by_repo.get(&repo_id) == Some(focus)
     }
 
     /// Whether a lane, or no lane, is recorded for `repo_id`: by its log, or by
@@ -248,7 +241,7 @@ impl SelectedLaneColors {
         repo_id: gitcomet_state::model::RepoId,
         focus: LaneFocus,
     ) -> bool {
-        self.by_repo.insert(repo_id, focus) != Some(focus)
+        self.by_repo.insert(repo_id, focus.clone()) != Some(focus)
     }
 }
 

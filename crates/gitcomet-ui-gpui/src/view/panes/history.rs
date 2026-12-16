@@ -93,12 +93,12 @@ fn history_lane_anchor(repo: &RepoState) -> Option<HistoryLaneAnchor> {
 }
 
 /// The lane the log highlights, once the log can say.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum HistoryLaneHighlight {
     /// The active repository's log is not built yet.
     Pending,
     /// `None` highlights no lane, so nothing washes.
-    Resolved(Option<crate::view::rows::history_graph_paint::SelectedLane>),
+    Resolved(Option<HistoryLaneSelection>),
 }
 
 impl HistoryLaneHighlight {
@@ -107,7 +107,7 @@ impl HistoryLaneHighlight {
     ) -> Option<crate::view::rows::history_graph_paint::SelectedLane> {
         match self {
             Self::Pending => None,
-            Self::Resolved(lane) => lane,
+            Self::Resolved(selection) => selection.map(|selection| selection.lane),
         }
     }
 }
@@ -123,7 +123,40 @@ struct HistorySelectedLaneColorCache {
     base_request: HistoryBaseCacheRequest,
     anchor: HistoryLaneAnchor,
     /// `None` when the anchor is not on screen — then no lane is highlighted.
+    selection: Option<HistoryLaneSelection>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct HistoryLaneSelection {
+    lane: crate::view::rows::history_graph_paint::SelectedLane,
+    branch: Option<SharedString>,
+}
+
+fn history_lane_selection<'a>(
     lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    head: Option<&str>,
+    decoration: impl FnOnce(usize) -> Option<&'a HistoryDecorationRowVm>,
+) -> Option<HistoryLaneSelection> {
+    use crate::view::caches::HistoryRefListItemKind as Kind;
+    let lane = lane?;
+    let primary = lane.primary;
+    let branch = if primary.from_merge {
+        None
+    } else if primary.col == 0 && primary.first_row == 0 {
+        head.filter(|name| *name != "HEAD").map(SharedString::new)
+    } else {
+        decoration(primary.first_row)
+            .into_iter()
+            .flat_map(|row| row.ref_items.iter())
+            .filter_map(|item| match &item.kind {
+                Kind::LocalBranch { name } => Some((false, name)),
+                Kind::RemoteBranch { branch, .. } => Some((true, branch)),
+                _ => None,
+            })
+            .min()
+            .map(|(_, name)| SharedString::new(name))
+    };
+    Some(HistoryLaneSelection { lane, branch })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2014,7 +2047,7 @@ impl HistoryView {
     /// built. Set here rather than mid-render, so the sidebar's first frame of
     /// the tab already reads it.
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{HEAD_LANE_COLOR, LaneFocus, SelectedLaneColors};
+        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
         if !self.history_highlight_commit_chain {
             return;
         }
@@ -2027,13 +2060,13 @@ impl HistoryView {
         {
             return;
         }
-        let on_branch = repo.head_branch.ready().is_some_and(|head| head != "HEAD");
+        let branch = repo.head_branch.ready().filter(|head| *head != "HEAD");
         let head_selected = repo
             .head_commit_id()
-            .filter(|_| on_branch)
+            .filter(|_| branch.is_some())
             .is_some_and(|head| history_lane_anchor(repo) == Some(HistoryLaneAnchor::Commit(head)));
         let focus = if head_selected {
-            LaneFocus::Lane(HEAD_LANE_COLOR)
+            LaneFocus::Lane(branch.map(SharedString::new))
         } else {
             LaneFocus::Unknown
         };
@@ -2059,10 +2092,12 @@ impl HistoryView {
         let HistoryLaneHighlight::Resolved(selected_lane) = self.history_lane_highlight() else {
             return;
         };
-        let focus = LaneFocus::from(selected_lane.map(|lane| lane.color_ix));
+        let focus = selected_lane.map_or(LaneFocus::Nothing, |selection| {
+            LaneFocus::Lane(selection.branch)
+        });
         if cx
             .try_global::<SelectedLaneColors>()
-            .is_some_and(|current| current.holds(repo_id, focus))
+            .is_some_and(|current| current.holds(repo_id, &focus))
         {
             return;
         }
@@ -2077,10 +2112,6 @@ impl HistoryView {
         });
     }
 
-    /// The lane the selection sits on. Every other lane — and everything else
-    /// coloured from a lane, the nodes, the message borders and the graph fade —
-    /// washes out against it.
-    ///
     /// The anchor is the selected commit, or HEAD while the workspace's default
     /// row holds the selection. Dirty changes sit on HEAD, and a clean workspace
     /// defaults to HEAD itself, so either state lights the active branch lane.
@@ -2099,7 +2130,7 @@ impl HistoryView {
         }
         if self.indexed.presentation.is_some() {
             return match self.indexed.window.as_ref() {
-                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane),
+                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane.clone()),
                 None => HistoryLaneHighlight::Pending,
             };
         }
@@ -2130,7 +2161,7 @@ impl HistoryView {
             && memo.base_request == *base_request
             && memo.anchor == anchor
         {
-            return HistoryLaneHighlight::Resolved(memo.lane);
+            return HistoryLaneHighlight::Resolved(memo.selection.clone());
         }
 
         let (head, on_branch) = match &anchor {
@@ -2143,31 +2174,25 @@ impl HistoryView {
             .get(head)
             .copied()
             .and_then(|anchor_row| {
-                let row = cache.base.graph_rows.get(anchor_row)?;
-                let color_ix = match on_branch {
-                    Some(on_branch) => {
-                        crate::view::rows::history_graph_paint::band_node_for(row, on_branch)
-                            .color_ix
-                    }
-                    None => row.node_color_ix,
-                };
-                // The colour alone would also match unrelated lanes elsewhere on
-                // the page that recycled the index; this resolves it to the one
-                // lane's row span.
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
+                    &cache.base.graph_routes,
                     anchor_row,
-                    color_ix,
+                    on_branch,
                 )
             });
 
+        let selection =
+            history_lane_selection(lane, repo.head_branch.ready().map(String::as_str), |row| {
+                cache.decorations.row_vms.get(row)
+            });
         let base_request = base_request.clone();
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
             base_request,
             anchor,
-            lane,
+            selection: selection.clone(),
         });
-        HistoryLaneHighlight::Resolved(lane)
+        HistoryLaneHighlight::Resolved(selection)
     }
 
     /// Builds (or reuses) the mapping from list indices to rows.

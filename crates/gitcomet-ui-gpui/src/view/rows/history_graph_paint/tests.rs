@@ -1,32 +1,146 @@
 use super::*;
 
-/// Design geometry the radius has to sit inside: the column pitch and a 14px
+/// Design geometry the tangent has to sit inside: the column pitch and a 14px
 /// half-row.
 const COL_GAP: f32 = HISTORY_GRAPH_COL_GAP_PX;
 const HALF_ROW: f32 = 14.0;
 /// Half a 16px node icon.
 const ICON_HALF: Pixels = px(8.0);
 
+fn columns(width: Pixels) -> LaneColumns {
+    GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100)).columns(width)
+}
+
 fn edge_x(width: Pixels) -> Pixels {
-    graph_edge_x(
-        px(HISTORY_GRAPH_MARGIN_X_PX),
-        px(HISTORY_GRAPH_MARGIN_RIGHT_PX),
-        width,
-    )
+    columns(width).edge
 }
 
 /// Design-scale x of column `col` in a graph cell `width` wide.
 fn col_x(col: usize, width: Pixels) -> Pixels {
-    graph_col_x(
-        col,
-        px(HISTORY_GRAPH_MARGIN_X_PX),
-        px(HISTORY_GRAPH_COL_GAP_PX),
-        edge_x(width),
-    )
+    columns(width).x(col)
 }
 
-/// Widening the lane pitch for author discs must not cut how many lanes the
-/// widest column can separate; 14 was the capacity at the 16px pitch.
+#[test]
+fn resizing_keeps_full_lane_spacing_and_overflow_tracks_the_right_edge() {
+    let mut previous = columns(px(34.0));
+    for width in 34..=398 {
+        let width = px(width as f32);
+        let lanes = columns(width);
+        assert!(lanes.edge <= width - px(18.0));
+        for col in 0..=14 {
+            let natural = px(16.0 + 28.0 * col as f32);
+            assert!(lanes.x(col) >= previous.x(col), "column {col} at {width:?}");
+            if natural <= width - px(18.0) {
+                assert_eq!(lanes.x(col), natural, "column {col} at {width:?}");
+            }
+            assert_eq!(
+                lanes.x(col),
+                natural.min(lanes.edge),
+                "column {col} at {width:?}"
+            );
+        }
+        assert_eq!(lanes.x(5260), lanes.edge);
+        previous = lanes;
+    }
+}
+
+#[test]
+fn partial_lanes_share_the_edge_until_there_is_room_for_a_node() {
+    for (width, pin, gaps, sticky) in [
+        (90, 2, 2, 72),
+        (91, 2, 2, 72),
+        (102, 2, 2, 72),
+        (104, 3, 2, 86),
+        (117, 3, 2, 99),
+        (118, 3, 3, 100),
+    ] {
+        let lanes = columns(px(width as f32));
+        assert_eq!(lanes.x(pin), px(sticky as f32));
+        assert_eq!(lanes.x(pin + 1), lanes.x(pin));
+        assert_eq!(lanes.x(pin - 1), px(16.0 + 28.0 * (pin - 1) as f32));
+        assert_eq!(lanes.merge_gaps, gaps);
+    }
+}
+
+#[test]
+fn edge_and_merge_lines_clear_full_author_discs_at_every_density() {
+    use crate::appearance::{Appearance, UiDensity};
+    for density in UiDensity::ALL {
+        for &percent in ui_scale::UI_SCALE_PRESETS {
+            for ui_font_size_px in [10, 14, 18, 24] {
+                let scale = ui_scale::UiScale::from_percent(percent).with_appearance(Appearance {
+                    density,
+                    ui_font_size_px,
+                    ..Appearance::default()
+                });
+                for device in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                    let grid = GraphGrid::for_scale(device, scale);
+                    let diameter =
+                        grid.even(super::super::history_node::author_diameter(scale, 1.0));
+                    let clearance = (diameter + grid.stroke_width) * 0.5;
+                    let full = grid.columns(scale.px(HISTORY_COL_GRAPH_MAX_PX));
+                    for gap in 0..full.merge_gaps {
+                        let x = grid.gap_x(gap);
+                        assert!(x - full.x(gap) > clearance, "{grid:?} at {scale:?}");
+                        assert!(full.x(gap + 1) - x > clearance, "{grid:?} at {scale:?}");
+                    }
+                    for width in 34..=120 {
+                        let lanes = grid.columns(scale.px(width as f32));
+                        if lanes.pin_col > 0 {
+                            let gap = lanes.edge - lanes.x(lanes.pin_col - 1);
+                            assert!(gap > clearance, "{grid:?} at {scale:?}, width {width}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn narrow_grids_keep_nodes_clear_of_the_next_lane_and_bound_the_overflow() {
+    let scale = ui_scale::UiScale::from_percent(100);
+    for device in [1.0, 1.25, 1.5, 2.0] {
+        let grid = GraphGrid::for_scale(device, scale);
+        let diameter = grid
+            .even(super::super::history_node::author_diameter(scale, 1.0))
+            .max(grid.icon_diameter(scale));
+        for width in HISTORY_COL_GRAPH_MIN_PX as usize..=HISTORY_COL_GRAPH_MAX_PX as usize {
+            let width = px(width as f32);
+            let lanes = grid.columns(width);
+            assert!(
+                lanes.pin_col < HISTORY_GRAPH_FULL_WIDTH_LANES,
+                "{grid:?} at {width:?}"
+            );
+            assert_eq!(lanes.x(5260), lanes.edge);
+            for col in 0..lanes.pin_col {
+                assert_eq!(lanes.x(col), grid.margin_x + grid.col_gap * col as f32);
+                let gap = lanes.x(col + 1) - lanes.x(col);
+                assert!(
+                    gap > (diameter + grid.stroke_width) * 0.5,
+                    "{grid:?} at {width:?}"
+                );
+            }
+            for gap in 0..lanes.merge_gaps {
+                assert!(grid.gap_x(gap) + diameter * 0.5 < lanes.edge);
+            }
+        }
+    }
+}
+
+#[test]
+fn rounding_at_small_ui_scales_never_squeezes_an_extra_lane_onto_the_edge() {
+    for percent in [80, 90, 110, 125, 150, 200] {
+        let scale = ui_scale::UiScale::from_percent(percent);
+        let width = scale.px(HISTORY_COL_GRAPH_MAX_PX);
+        for device in [1.0, 1.25, 1.5, 2.0] {
+            let lanes = GraphGrid::for_scale(device, scale).columns(width);
+            assert_eq!(lanes.x(13), lanes.x(14), "{lanes:?}");
+        }
+    }
+}
+
+/// The widest column must still fit the 14 lanes it held at the old 16px pitch.
 #[test]
 fn the_widest_graph_column_separates_fourteen_lanes() {
     let width = px(crate::view::HISTORY_COL_GRAPH_MAX_PX);
@@ -60,10 +174,8 @@ fn a_pushed_out_node_stays_inside_a_column_too_narrow_for_it() {
     assert!(offset >= px(0.0), "got {offset:?}");
 }
 
-/// The connector's far end is clamped like the node's, or the elbow -- whose
-/// direction is the sign of `x_to - x_from` -- turns away from the lane and
-/// leaves through the clipped edge, deleting the only thing joining the band
-/// to the commit below.
+/// Clamping both ends keeps the connector from leaving the cell and losing
+/// the link between the band and the commit below.
 #[test]
 fn a_narrow_column_clamps_the_connector_as_well_as_the_node() {
     // Wide enough for both: the node sits right of its exit lane, so the
@@ -77,7 +189,7 @@ fn a_narrow_column_clamps_the_connector_as_well_as_the_node() {
     );
 
     // Narrower than one margin: both ends land on the same drawable x, which
-    // `paint_node_to_lane` renders as a straight drop rather than an elbow
+    // `HalfRow` renders as a straight drop rather than a bend
     // aimed off-screen.
     let narrow = px(4.0);
     let node_x = col_x(6, narrow);
@@ -149,37 +261,8 @@ fn the_edge_line_paints_the_selected_lane_last() {
     assert_eq!(order, [1, 2, 5, 6, 4]);
 }
 
-/// Beside a node on the edge line the line takes the node's colour: in a
-/// one-lane column that is every row, so the line matches each row's dot.
-/// A node that still has a column of its own never recolours the edge.
-#[test]
-fn a_node_on_the_edge_line_colours_the_line_beside_it() {
-    let takes = |node: usize, segment: usize, width: Pixels| {
-        edge_takes_node_colour(col_x(node, width), col_x(segment, width), edge_x(width))
-    };
-
-    let one_lane = px(crate::view::HISTORY_COL_GRAPH_MIN_PX);
-    for node in 0..20 {
-        for segment in 0..20 {
-            assert!(
-                takes(node, segment, one_lane),
-                "node {node}, segment {segment}"
-            );
-        }
-    }
-
-    // Four lanes' room: column 6 is pinned, column 1 is not.
-    let wide = px(80.0);
-    assert!(takes(6, 8, wide), "a pinned node colours the edge line");
-    assert!(!takes(6, 1, wide), "but not a lane that has its own column");
-    assert!(
-        !takes(1, 8, wide),
-        "an on-screen node leaves the edge line alone"
-    );
-}
-
 /// gpui snaps the quads that draw straight runs but not the paths that draw
-/// elbows, so an off-grid lane drew 4px solid in one row and 3.2px
+/// curves, so an off-grid lane drew 4px solid in one row and 3.2px
 /// antialiased in the next. Every lane edge has to land on a device pixel.
 #[test]
 fn lanes_sit_on_the_device_pixel_grid() {
@@ -204,9 +287,9 @@ fn lanes_sit_on_the_device_pixel_grid() {
 
             // Graph cells are laid out on whole device pixels.
             for width in [41.0, 160.0, 333.0] {
-                let edge = grid.edge_x(from_device(width * scale_factor));
+                let lanes = grid.columns(from_device(width * scale_factor));
                 for col in 0..24 {
-                    let x = device(grid.col_x(col, edge));
+                    let x = device(lanes.x(col));
                     assert!(
                         whole(x - stroke / 2.0) && whole(x + stroke / 2.0),
                         "{label}: column {col} at {x} with stroke {stroke}"
@@ -234,40 +317,36 @@ fn lanes_sit_on_the_device_pixel_grid() {
 }
 
 #[test]
-fn elbow_radius_fits_a_one_column_jog_at_normal_scale() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(HALF_ROW));
+fn tangent_length_fits_a_one_column_jog_at_normal_scale() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(HALF_ROW));
     // Neither clamp binds, so the corner keeps its designed radius and
-    // leaves straight runs on both sides of the turn.
-    assert_eq!(r, px(HISTORY_GRAPH_ELBOW_RADIUS_PX));
+    // fits between the lane boundary and the node.
+    assert_eq!(r, px(HISTORY_GRAPH_TANGENT_PX));
     assert!(r < px(COL_GAP));
     assert!(r < px(HALF_ROW));
 }
 
 #[test]
-fn elbow_radius_clamps_to_a_short_horizontal_run() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(2.0), px(HALF_ROW));
+fn tangent_length_clamps_to_a_short_horizontal_run() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(2.0), px(HALF_ROW));
     assert_eq!(r, px(2.0));
 }
 
 #[test]
-fn elbow_radius_clamps_to_a_short_vertical_run() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(3.0));
+fn tangent_length_clamps_to_a_short_vertical_run() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(3.0));
     assert_eq!(r, px(3.0));
 }
 
 #[test]
-fn elbow_radius_is_direction_agnostic_and_never_negative() {
-    let right = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(HALF_ROW));
-    let left = elbow_radius(
-        px(HISTORY_GRAPH_ELBOW_RADIUS_PX),
-        px(-COL_GAP),
-        px(HALF_ROW),
-    );
+fn tangent_length_is_direction_agnostic_and_never_negative() {
+    let right = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(HALF_ROW));
+    let left = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(-COL_GAP), px(HALF_ROW));
     assert_eq!(right, left);
 
     // A degenerate row would otherwise produce a corner bulging the wrong way.
     assert_eq!(
-        elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(-1.0)),
+        tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(-1.0)),
         px(0.0)
     );
 }

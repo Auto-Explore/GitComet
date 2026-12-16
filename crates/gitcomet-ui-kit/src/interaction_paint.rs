@@ -97,7 +97,8 @@ impl InteractionPaint {
         let Some(pointer) = pointer.as_ref() else {
             return;
         };
-        let hitbox = pointer.hitbox.clone();
+        let hitbox = pointer.hitbox.id;
+        let hovered_at_paint = hitbox.is_hovered(window);
         let pressed = pointer.pressed.clone();
         let pressed_on_down = pressed.clone();
         // Press feedback is painted by this view alone: dirty it, not the window.
@@ -117,11 +118,12 @@ impl InteractionPaint {
                 cx.notify(view);
             }
         });
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-            if phase == DispatchPhase::Capture
-                && event.pressed_button.is_none()
-                && pressed.replace(false)
-            {
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            let released = event.pressed_button.is_none() && pressed.replace(false);
+            if released || (hovered_at_paint && !hitbox.is_hovered(window)) {
                 cx.notify(view);
             }
         });
