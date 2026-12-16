@@ -1,3 +1,5 @@
+mod external;
+
 use super::branch::{click_debug_selector, create_tracking_store, wait_until};
 use super::*;
 use crate::test_support::{git, refresh_and_draw};
@@ -589,8 +591,8 @@ fn stash_prompt_inline_rows_fill_the_viewport_from_the_first_frame(cx: &mut gpui
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|_, app| {
-        view.read(app).diff_renderer.clone().update(app, |pane, _| {
-            pane.diff_view = crate::view::DiffViewMode::Inline;
+        view.update(app, |view, cx| {
+            view.set_diff_view_mode(crate::view::DiffViewMode::Inline, cx);
         });
     });
     open_named_stash(&view, cx, StashSeed::All);
@@ -961,6 +963,7 @@ fn stash_prompt_keeps_the_draft_after_a_stale_file_and_retries_without_it(
     let root = dir.path();
     fs::write(root.join("new.txt"), "newer\n").unwrap();
     click_debug_selector(cx, "stash_go");
+    wait_for_stash_control(cx, "stash_refresh");
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);
         assert!(host.is_open());

@@ -158,6 +158,13 @@ Click a tracked text file to choose hunks or individual changed lines in the
 diff. The row shows how many lines you picked. The dialog flags overlapping
 edits that must move together. Untracked files are stashed whole.
 
+If files change while the dialog is open, GitComet flags the affected files.
+Click **Refresh** to reload the list and diff. This keeps the stash name and
+your choices on unchanged files. Changed and newly listed files start
+unchecked. You can also uncheck the affected files and stash the rest
+without refreshing. If HEAD moves, you must refresh and select the changes
+again.
+
 Click **Stash** to save the checked changes and remove them locally. Unchecked
 edits stay in place. If you later apply the stash while the same file still
 has local edits, Git can refuse to overwrite them.

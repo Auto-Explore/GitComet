@@ -34,8 +34,6 @@ pub(super) struct Section {
 impl Section {
     fn new(
         kind: StatusSection,
-        files: Vec<CommitFileChange>,
-        offset: usize,
         host: &PopoverHost,
         repo_id: RepoId,
         cx: &mut gpui::Context<PopoverHost>,
@@ -48,7 +46,6 @@ impl Section {
             list.set_mode(mode_for(details.file_list_layout_for(repo_id, id)));
             list.set_sort(details.file_list_sort_for(id));
             list.copy_collapsed_from(&details.file_controller(repo_id, id).borrow());
-            list.set_files(Arc::new(files), 0);
         }
         let owner = cx.weak_entity();
         let scroll = gpui::UniformListScrollHandle::default();
@@ -74,7 +71,7 @@ impl Section {
             controller,
             list,
             scroll,
-            offset,
+            offset: 0,
         }
     }
 
@@ -227,7 +224,9 @@ impl Section {
         );
         let path = file.path;
         let kind = group_label(group_of(file.kind));
+        let changed = draft.path_changed(&path);
         let label = match draft.selection.counts(&path, area) {
+            _ if changed => "Changed on disk".to_owned(),
             Some((n, total)) if checked == CheckState::Mixed => format!("{n}/{total} lines"),
             _ => kind.to_owned(),
         };
@@ -237,7 +236,9 @@ impl Section {
                 div()
                     .flex_none()
                     .text_size(theme.ui_text(12.0))
-                    .text_color(if invalid {
+                    .text_color(if changed {
+                        theme.colors.status.warning.foreground
+                    } else if invalid {
                         theme.colors.status.danger.foreground
                     } else if checked == CheckState::Mixed {
                         theme.colors.accent.foreground
@@ -379,11 +380,11 @@ impl Draft {
         repo_id: RepoId,
         seed: StashSeed,
         snapshot: StashSnapshot,
+        revision: u64,
         cancel: &CancellationToken,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
-        let mut offset = 0;
         use StatusSection::{CombinedUnstaged, Staged, Unstaged, Untracked};
         let order: &[StatusSection] = match host.change_tracking_view {
             ChangeTrackingView::Combined => &[CombinedUnstaged, Staged],
@@ -391,29 +392,11 @@ impl Draft {
         };
         let sections = order
             .iter()
-            .map(|&section| {
-                let files: Vec<_> = snapshot
-                    .files
-                    .iter()
-                    .filter_map(|(path, file)| {
-                        let kind = match section {
-                            StatusSection::Staged => file.staged?,
-                            _ => file.unstaged.filter(|kind| section.includes_kind(*kind))?,
-                        };
-                        let mut row = CommitFileChange::new(path.clone(), kind);
-                        if kind == FileStatusKind::Renamed {
-                            row.old_path = file.rename_from.clone();
-                        }
-                        Some(row)
-                    })
-                    .collect();
-                let start = offset;
-                offset += files.len();
-                Section::new(section, files, start, host, repo_id, cx)
-            })
+            .map(|&section| Section::new(section, host, repo_id, cx))
             .collect();
-        Self {
+        let mut draft = Self {
             snapshot: Arc::new(snapshot),
+            watch: super::changes::Watch::new(revision),
             selection,
             sections,
             checking: false,
@@ -421,6 +404,38 @@ impl Draft {
             view_mode: host.primary_diff_renderer.read(cx).diff_view,
             preview: Loadable::NotLoaded,
             preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
+        };
+        draft.populate_sections();
+        draft
+    }
+
+    pub(super) fn populate_sections(&mut self) {
+        let mut offset = 0;
+        for section in &mut self.sections {
+            let files: Vec<_> = self
+                .snapshot
+                .files
+                .iter()
+                .filter_map(|(path, file)| {
+                    let kind = match section.kind {
+                        StatusSection::Staged => file.staged?,
+                        _ => file
+                            .unstaged
+                            .filter(|kind| section.kind.includes_kind(*kind))?,
+                    };
+                    let mut row = CommitFileChange::new(path.clone(), kind);
+                    if kind == FileStatusKind::Renamed {
+                        row.old_path = file.rename_from.clone();
+                    }
+                    Some(row)
+                })
+                .collect();
+            section.offset = offset;
+            offset += files.len();
+            section
+                .controller
+                .borrow_mut()
+                .set_files(Arc::new(files), 0);
         }
     }
 
@@ -429,13 +444,18 @@ impl Draft {
     }
 
     pub(super) fn fill_line_stats(&self, repo: &gitcomet_state::model::RepoState) {
+        if self.has_change_notice() {
+            return;
+        }
         for section in &self.sections {
             let mut list = section.controller.borrow_mut();
-            if list.files_rev == 0
-                && let Some(stats) = repo.line_stats_for_area(section.kind.diff_area())
+            let area = section.kind.diff_area();
+            let revision = repo.line_stats_rev(area).wrapping_add(1);
+            if list.files_rev != revision
+                && let Some(stats) = repo.line_stats_for_area(area)
             {
                 let files = with_line_stats(&list.files, stats);
-                list.set_files(files, 1);
+                list.set_files(files, revision);
             }
         }
     }

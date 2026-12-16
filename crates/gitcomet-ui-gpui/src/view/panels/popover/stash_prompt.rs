@@ -1,3 +1,4 @@
+mod changes;
 mod files;
 mod menus;
 mod preview;
@@ -11,7 +12,7 @@ use crate::view::{DiffViewMode, GitCometTooltipExt as _, svg_icon};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
-use gitcomet_state::model::RepoId;
+use gitcomet_state::model::{AppState, RepoId, RepoState};
 use gitcomet_state::msg::StashSubmission;
 use gpui::prelude::*;
 pub(super) use menus::FileMenu;
@@ -36,8 +37,18 @@ impl Drop for StashPromptState {
     }
 }
 
+impl StashPromptState {
+    fn repo<'a>(&self, state: &'a AppState) -> Option<&'a RepoState> {
+        state
+            .repos
+            .iter()
+            .find(|repo| repo.id == self.repo_id && repo.lifetime() == self.lifetime)
+    }
+}
+
 struct Draft {
     snapshot: Arc<StashSnapshot>,
+    watch: changes::Watch,
     selection: Selection,
     sections: Box<[files::Section]>,
     checking: bool,
@@ -88,6 +99,7 @@ impl PopoverHost {
             return;
         };
         let lifetime = repo.lifetime();
+        let revision = repo.external_checkout_rev;
         let cancellation = CancellationToken::new();
         self.stash_prompt = Some(Box::new(StashPromptState {
             repo_id,
@@ -117,6 +129,7 @@ impl PopoverHost {
                         repo_id,
                         seed,
                         snapshot,
+                        revision,
                         &cancellation,
                         cx,
                     )),
@@ -126,6 +139,7 @@ impl PopoverHost {
                     return;
                 };
                 state.draft = draft;
+                host.sync_stash_changes(cx);
                 host.check_stash_sides(cx);
                 cx.notify();
             });
@@ -154,6 +168,7 @@ impl PopoverHost {
         };
         !state.submitting
             && draft.selection.ready()
+            && !draft.selection_is_stale()
             && self.active_repo().is_some_and(|repo| {
                 repo.id == state.repo_id
                     && repo.lifetime() == state.lifetime
@@ -266,7 +281,10 @@ impl PopoverHost {
                             stash.short()
                         ));
                     }
-                    Ok(Err(error)) => state.error = Some(error.to_string()),
+                    Ok(Err(error)) => {
+                        state.error = Some(error.to_string());
+                        host.recheck_stash_changes(cx);
+                    }
                     Err(_) => {
                         state.error = Some(
                             "The stash request did not complete. Check repository status.".into(),
@@ -325,12 +343,7 @@ pub(super) fn panel(
     let submitting = state.is_some_and(|state| state.submitting);
     let body = match state.map(|state| (state, &state.draft)) {
         Some((state, Loadable::Ready(draft))) => {
-            if let Some(repo) = this
-                .state
-                .repos
-                .iter()
-                .find(|repo| state.repo_id == repo.id && state.lifetime == repo.lifetime())
-            {
+            if let Some(repo) = state.repo(&this.state) {
                 draft.fill_line_stats(repo);
             }
             draft.body(theme, width, cx)
@@ -378,6 +391,7 @@ pub(super) fn panel(
                 .min_w(px(0.0))
                 .child(this.stash_message_input.clone()),
         )
+        .children(this.stash_change_notice(theme, cx))
         .child(div().flex().flex_col().flex_1().min_h(px(0.0)).child(body))
         .when_some(
             state.and_then(|state| state.error.as_ref()),

@@ -135,6 +135,11 @@ impl Selection {
         self.files.keys()
     }
 
+    pub fn remove(&mut self, path: &Path) {
+        self.files.remove(path);
+        self.errors.remove(path);
+    }
+
     pub fn ready(&self) -> bool {
         !self.files.is_empty()
             && self.errors.is_empty()

@@ -219,6 +219,7 @@ impl PopoverHost {
             this.close_working_tree_prompt_in_bare_mode(cx);
             this.follow_open_menu(shown_menu, cx);
             this.sync_tag_push_previews(cx);
+            this.sync_stash_changes(cx);
             if matches!(
                 this.popover,
                 Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })

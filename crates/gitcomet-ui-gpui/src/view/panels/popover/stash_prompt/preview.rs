@@ -74,10 +74,6 @@ impl PopoverHost {
         let Loadable::Ready(draft) = &mut state.draft else {
             return;
         };
-        draft.preview_cancel.cancel();
-        if let Some(preview) = draft.preview.ready() {
-            draft.view_mode = preview.renderer.read(cx).diff_view;
-        }
         let cached = draft.selection.patch(&path).cloned().or_else(|| {
             draft
                 .active
@@ -85,7 +81,7 @@ impl PopoverHost {
                 .filter(|(active, _)| *active == path)?;
             draft.preview.ready()?.patch.clone()
         });
-        draft.preview = Loadable::NotLoaded;
+        draft.clear_preview(cx);
         cx.notify();
         if draft
             .active
@@ -303,6 +299,14 @@ impl Preview {
 }
 
 impl Draft {
+    pub(super) fn clear_preview(&mut self, cx: &gpui::App) {
+        self.preview_cancel.cancel();
+        if let Some(preview) = self.preview.ready() {
+            self.view_mode = preview.renderer.read(cx).diff_view;
+        }
+        self.preview = Loadable::NotLoaded;
+    }
+
     pub(super) fn notify_preview(&self, cx: &mut gpui::Context<PopoverHost>) {
         for section in &self.sections {
             section.list.update(cx, |_, cx| cx.notify());

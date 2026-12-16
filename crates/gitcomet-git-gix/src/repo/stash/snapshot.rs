@@ -187,9 +187,7 @@ impl GixRepo {
     pub(super) fn validate_stash(&self, request: &StashRequest) -> Result<()> {
         let current = self.stash_snapshot_impl(&CancellationToken::new(), Some(request))?;
         if current.head != request.snapshot.head {
-            return Err(failure(
-                "HEAD changed. Reopen the stash dialog to review the changes.",
-            ));
+            return Err(failure("HEAD changed since the stash was prepared."));
         }
         for path in request.selected.keys() {
             if !current.files.contains_key(path)
@@ -204,7 +202,7 @@ impl GixRepo {
 
 pub(super) fn stale(path: &Path) -> gitcomet_core::error::Error {
     failure(format!(
-        "{} changed. Reopen the stash dialog to review it.",
+        "{} changed since the stash was prepared.",
         path.display()
     ))
 }
