@@ -242,11 +242,12 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
                 "{name}: column {col} must not run straight down from the centre: {lanes:?}"
             );
         }
-        for &col in [0].iter().chain(shape.passing) {
+        assert_eq!(on_col(0), 2, "{name}: the merge lane is uninterrupted");
+        for &col in shape.passing {
             assert_eq!(
-                on_col(col),
-                2,
-                "{name}: column {col} runs the full height: {lanes:?}"
+                lane_intervals(&lanes, xs[col]),
+                [(0., 7.), (13., 14.), (14., 15.), (21., 28.)],
+                "{name}: column {col} continues between and beyond both crossings"
             );
         }
         assert_eq!(
@@ -312,6 +313,77 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
 }
 
 #[gpui::test]
+fn crossings_leave_a_six_pixel_opening_without_covering_the_row_background(
+    cx: &mut gpui::TestAppContext,
+) {
+    let commits = [
+        commit("main", &["base"]),
+        commit("passing", &["older"]),
+        commit("side", &["base"]),
+        commit("base", &["older"]),
+        commit("older", &[]),
+    ];
+    let theme = AppTheme::gitcomet_dark();
+    let graph = history_graph::compute_graph(&commits, theme, [], None);
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (quads, xs, paths) = paint_row(&view, cx, theme, &graph[3], |_| px(200.0));
+    assert_eq!(paths, 1);
+    let runs = lane_intervals(&quads, xs[1]);
+    let ink = history_graph::lane_color(theme, graph[1].node_color_ix);
+    assert!(
+        quads
+            .iter()
+            .filter(|q| (q.bounds.center().x.0 - xs[1]).abs() < 0.5)
+            .all(|q| q.background == ink.into())
+    );
+    let gap = runs
+        .windows(2)
+        .map(|pair| pair[1].0 - pair[0].1)
+        .sum::<f32>();
+    assert!((6.0..=7.0).contains(&gap), "crossing gap is {gap}px");
+}
+
+#[gpui::test]
+fn clipping_a_dash_across_the_row_center_preserves_its_phase(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    for (scale, start, end) in [(1.0, 20., 26.), (1.25, 25., 32.)] {
+        cx.update(|window, app| {
+            window.set_scale_factor(scale);
+            view.update(app, |view, cx| {
+                view.0 = Rc::new(|window, _| {
+                    let mut grid = GraphGrid::new(window, ui_scale::UiScale::from_percent(100));
+                    grid.dash_origin = px(6.);
+                    let center = point(px(16.), px(24.));
+                    let mut above = HalfRow::new(center, px(0.), grid);
+                    let mut below = HalfRow::new(center, px(48.), grid);
+                    let color = gpui::rgb(0x67acbe);
+                    above.vertical(px(32.), color, true);
+                    below.vertical(px(32.), color, true);
+                    above.turn(px(416.), color, false, false);
+                    HalfRow::paint(&[&above, &below], window);
+                });
+                cx.notify();
+            });
+            let _ = window.draw(app);
+            let runs = lane_intervals(&window.painted_quads(), 32. * scale);
+            let device = |y| (f32::from(window.pixel_snap(px(y))) * scale).round();
+            assert_eq!(
+                runs,
+                [
+                    (0., device(1.)),
+                    (device(6.), device(14.)),
+                    (device(19.), start),
+                    (end, device(27.)),
+                    (device(32.), device(40.)),
+                    (device(45.), device(48.)),
+                ],
+                "scale {scale}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn two_joins_cross_a_passing_lane_at_separate_heights(cx: &mut gpui::TestAppContext) {
     let commits = [
         commit("main", &["base"]),
@@ -326,22 +398,9 @@ fn two_joins_cross_a_passing_lane_at_separate_heights(cx: &mut gpui::TestAppCont
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let (quads, xs, paths) = paint_row(&view, cx, theme, &graph[4], |_| px(200.0));
     assert_eq!(paths, 2);
-    let vertical = |quad: &&gpui::Quad| (quad.bounds.center().x.0 - xs[1]).abs() < 0.5;
-    let layers: Vec<_> = quads
-        .iter()
-        .filter(vertical)
-        .map(|quad| quad.corner_radii.top_left.0 > 0.0)
-        .collect();
-    assert_eq!(layers, [false, false, true, true]);
-    let mut gaps: Vec<_> = quads
-        .iter()
-        .filter(vertical)
-        .filter(|quad| quad.corner_radii.top_left.0 > 0.0)
-        .map(|quad| quad.bounds.center().y.0)
-        .collect();
-    gaps.sort_by(f32::total_cmp);
-    assert_eq!(gaps.len(), 2);
-    assert!(gaps[1] - gaps[0] >= 3.0, "crossings at {gaps:?}");
+    let runs = lane_intervals(&quads, xs[1]);
+    let clear: f32 = runs.windows(2).map(|pair| pair[1].0 - pair[0].1).sum();
+    assert!(clear >= 9.0, "both bends must clear the vertical, {runs:?}");
 }
 
 #[gpui::test]
@@ -669,6 +728,19 @@ fn paint_row_with(
         (window.painted_quads(), xs)
     });
     (quads, xs, history_perf::count(Work::PaintPath))
+}
+
+fn lane_intervals(lanes: &[gpui::Quad], x: f32) -> Vec<(f32, f32)> {
+    let mut runs = lanes
+        .iter()
+        .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
+        .map(|quad| {
+            assert_eq!(quad.corner_radii.top_left.0, 0.0);
+            (quad.bounds.top().0, quad.bounds.bottom().0)
+        })
+        .collect::<Vec<_>>();
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    runs
 }
 
 fn straight_runs_at(lanes: &[gpui::Quad], x: f32) -> usize {

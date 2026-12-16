@@ -220,7 +220,7 @@ pub(super) fn paint_history_graph(
         if pinned_behind(col) && !joins_node(col) {
             above.clear_node(radius, color, dotted, window);
         } else {
-            above.vertical(left + columns.x(col), color, dotted, window);
+            above.vertical(left + columns.x(col), color, dotted);
         }
     }
 
@@ -282,7 +282,7 @@ pub(super) fn paint_history_graph(
         {
             below.clear_node(radius, color, dotted, window);
         } else {
-            below.vertical(left + x_out, color, dotted, window);
+            below.vertical(left + x_out, color, dotted);
         }
     }
 
@@ -296,8 +296,8 @@ pub(super) fn paint_history_graph(
         } else if link.ends {
             above.turn(x, color, link.dotted, false);
         } else {
-            above.vertical(x, color, link.dotted, window);
-            below.vertical(x, color, link.dotted, window);
+            above.vertical(x, color, link.dotted);
+            below.vertical(x, color, link.dotted);
         }
     }
 
@@ -335,8 +335,7 @@ pub(super) fn paint_history_graph(
             );
         }
     }
-    above.paint(row_background, window);
-    below.paint(row_background, window);
+    HalfRow::paint(&[&above, &below], window);
 
     // Within one paint layer gpui draws all quads before any path, so the
     // node (a quad) would sit under the lane lines no matter the call
@@ -700,8 +699,8 @@ pub(super) fn paint_history_graph_band(
                 below.clear_node(radius, color, dotted, window);
             }
         } else {
-            above.vertical(x, color, dotted, window);
-            below.vertical(x, color, dotted, window);
+            above.vertical(x, color, dotted);
+            below.vertical(x, color, dotted);
         }
     };
     let winners = coalesced_lanes(
@@ -736,8 +735,7 @@ pub(super) fn paint_history_graph_band(
         }
     }
     below.turn(exit_x, node.color, true, false);
-    above.paint(row_background, window);
-    below.paint(row_background, window);
+    HalfRow::paint(&[&above, &below], window);
 
     paint_uncommitted_node(
         theme,

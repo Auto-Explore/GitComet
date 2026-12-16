@@ -36,8 +36,11 @@ cubic. The painter takes more samples at higher display densities and
 near sharp bends. Tests check that the approximation stays within a
 quarter of a device pixel. The minimum vertical tangent grows with the
 square root of the span, up to the height of the half row. The other
-control point compensates to keep adjacent turns apart. Small gaps in
-unrelated vertical lines distinguish crossings from joins.
+control point compensates to keep adjacent turns apart. At a crossing
+the painter cuts a six-pixel opening in the vertical line, widening it
+for steeper bends and thicker strokes. Both halves of the row share the
+cuts, so a crossing near the row center leaves the background visible
+on both sides of the curve. Joins keep their endpoints.
 
 Local lanes use eight logical pixels of ink and five of space. The
 pattern follows arc length around bends. At a row boundary its phase

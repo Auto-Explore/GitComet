@@ -12,11 +12,25 @@ struct Turn {
     selected: bool,
 }
 
+struct Vertical {
+    x: Pixels,
+    color: Rgba,
+    dotted: bool,
+}
+
+struct Gap {
+    x: Pixels,
+    from: Pixels,
+    to: Pixels,
+}
+
+type Gaps = SmallVec<[Gap; 12]>;
+
 pub(super) struct HalfRow {
     node: Point<Pixels>,
     boundary: Pixels,
     grid: GraphGrid,
-    verticals: SmallVec<[Pixels; 16]>,
+    verticals: SmallVec<[Vertical; 16]>,
     turns: SmallVec<[Turn; 4]>,
 }
 
@@ -49,17 +63,8 @@ impl HalfRow {
         }
     }
 
-    pub(super) fn vertical(&mut self, x: Pixels, color: Rgba, dotted: bool, window: &mut Window) {
-        self.verticals.push(x);
-        paint_lane_vertical(
-            x,
-            self.node.y.min(self.boundary),
-            self.node.y.max(self.boundary),
-            self.grid,
-            color,
-            dotted,
-            window,
-        );
+    pub(super) fn vertical(&mut self, x: Pixels, color: Rgba, dotted: bool) {
+        self.verticals.push(Vertical { x, color, dotted });
     }
 
     pub(super) fn turn(&mut self, x: Pixels, color: Rgba, dotted: bool, selected: bool) {
@@ -79,7 +84,36 @@ impl HalfRow {
         }
     }
 
-    pub(super) fn paint(self, background: Rgba, window: &mut Window) {
+    pub(super) fn paint(halves: &[&Self], window: &mut Window) {
+        let mut gaps = Gaps::new();
+        for half in halves {
+            if !half.turns.is_empty() {
+                half.paint_turns(&mut gaps, window);
+            }
+        }
+        gaps.sort_unstable_by(|a, b| f32::from(a.from).total_cmp(&f32::from(b.from)));
+        for half in halves {
+            let start = half.node.y.min(half.boundary);
+            let end = half.node.y.max(half.boundary);
+            for &Vertical { x, color, dotted } in &half.verticals {
+                let mut from = start;
+                for gap in &gaps {
+                    if x != gap.x || gap.to <= from || gap.from >= end {
+                        continue;
+                    }
+                    if from < gap.from {
+                        paint_lane_vertical(x, from, gap.from, half.grid, color, dotted, window);
+                    }
+                    from = gap.to;
+                }
+                if from < end {
+                    paint_lane_vertical(x, from, end, half.grid, color, dotted, window);
+                }
+            }
+        }
+    }
+
+    fn paint_turns(&self, gaps: &mut Gaps, window: &mut Window) {
         let left = self.turns.partition_point(|turn| turn.x < self.node.x);
         let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
         let width = self.grid.stroke_width;
@@ -112,14 +146,9 @@ impl HalfRow {
                     (i - right, self.turns.len() - right)
                 };
                 let curve = Curve::new(self.node, end, self.grid.tangent_length, rank, count);
-                for &x in &self.verticals {
-                    if let Some(y) = curve.crossing(x) {
-                        let radius = width * 1.5;
-                        let bounds = gpui::Bounds::from_corners(
-                            point(x - radius, y - radius),
-                            point(x + radius, y + radius),
-                        );
-                        super::super::history_shapes::paint_disc(bounds, background, window);
+                for vertical in &self.verticals {
+                    if let Some(gap) = curve.gap(vertical.x, self.grid) {
+                        gaps.push(gap);
                     }
                 }
                 curve.append(&mut segments, self.grid, turn.dotted);
@@ -183,7 +212,7 @@ impl Curve {
         point(x, y)
     }
 
-    fn crossing(&self, x: Pixels) -> Option<Pixels> {
+    fn parameter_at_x(&self, x: Pixels) -> Option<f32> {
         if x <= self.node.x.min(self.end.x) || x >= self.node.x.max(self.end.x) {
             return None;
         }
@@ -197,7 +226,24 @@ impl Curve {
                 high = t;
             }
         }
-        Some(self.at((low + high) * 0.5).y)
+        Some((low + high) * 0.5)
+    }
+
+    fn gap(&self, x: Pixels, grid: GraphGrid) -> Option<Gap> {
+        let t = self.parameter_at_x(x)?;
+        let section = self.section(t, px(1.0));
+        let radius = (grid.stroke_width * 0.5 + px(2.0)).max(px(3.0));
+        let half = radius / f32::from(section.offset.y.abs());
+        Some(Gap {
+            x,
+            from: grid.snap(section.center.y - half),
+            to: grid.snap(section.center.y + half),
+        })
+    }
+
+    #[cfg(test)]
+    fn crossing(&self, x: Pixels) -> Option<Pixels> {
+        self.parameter_at_x(x).map(|t| self.at(t).y)
     }
 
     fn samples(&self, scale: f32) -> impl ExactSizeIterator<Item = f32> {
