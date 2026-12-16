@@ -399,13 +399,12 @@ impl Draft {
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
         let mut offset = 0;
-        let sections = [
-            StatusSection::Unstaged,
-            StatusSection::Untracked,
-            StatusSection::Staged,
-        ]
-        .into_iter()
-        .map(|section| {
+        use StatusSection::{Staged, Unstaged, Untracked};
+        let order = match host.change_tracking_view {
+            ChangeTrackingView::Combined => [Unstaged, Untracked, Staged],
+            ChangeTrackingView::SplitUntracked => [Untracked, Unstaged, Staged],
+        };
+        let sections = order.map(|section| {
             let files: Vec<_> = snapshot
                 .files
                 .iter()
@@ -429,8 +428,7 @@ impl Draft {
             let start = offset;
             offset += files.len();
             Section::new(section, files, start, host, repo_id, cx)
-        })
-        .collect();
+        });
         Self {
             snapshot: Arc::new(snapshot),
             selection,
@@ -464,12 +462,7 @@ impl Draft {
         let total = self.snapshot.files.len();
         let mark = if count == 0 {
             CheckState::Clear
-        } else if count == total
-            && self
-                .selection
-                .paths()
-                .all(|path| self.selection.file_state(path) == CheckState::Checked)
-        {
+        } else if count == total && self.selection.all_whole() {
             CheckState::Checked
         } else {
             CheckState::Mixed

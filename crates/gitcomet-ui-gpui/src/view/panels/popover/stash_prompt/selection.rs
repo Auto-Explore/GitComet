@@ -125,6 +125,12 @@ impl Selection {
         self.files.len()
     }
 
+    pub fn all_whole(&self) -> bool {
+        self.files
+            .values()
+            .all(|choice| matches!(choice, Choice::Whole))
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         self.files.keys()
     }

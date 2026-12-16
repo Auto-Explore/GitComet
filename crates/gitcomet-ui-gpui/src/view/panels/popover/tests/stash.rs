@@ -677,35 +677,42 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
 ) {
     use crate::view::rows::{CommitFileSort, FileListId};
     use crate::view::{FileListLayout, StatusSection};
+    use gitcomet_state::model::{RepositoryFileSort, RepositoryPreferenceUpdate};
 
     let (dir, store, events, repo_id) = stash_store();
     fs::write(dir.path().join("z.txt"), "keep\n").unwrap();
+    let source = FileListId::Status(StatusSection::CombinedUnstaged);
+    store.dispatch(Msg::UpdateRepositoryPreference {
+        repo_id,
+        update: RepositoryPreferenceUpdate::FileSort {
+            list: source.preference_key(),
+            sort: RepositoryFileSort::PathDescending,
+        },
+    });
+    wait_until("saved sort order", || {
+        store.snapshot().repos[0]
+            .shared_preferences
+            .as_ref()
+            .is_some_and(|snapshot| {
+                snapshot
+                    .preferences
+                    .file_sorts
+                    .get(&source.preference_key())
+                    == Some(&RepositoryFileSort::PathDescending)
+            })
+    });
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    let source = FileListId::Status(StatusSection::CombinedUnstaged);
     let details = cx.update(|window, app| {
-        view.update(app, |view, cx| {
-            crate::view::test_support::sync_store_snapshot(view, cx)
-        });
         let _ = window.draw(app);
         let details = view.read(app).popover_host.read(app).details_pane.clone();
         details.update(app, |pane, cx| {
             pane.set_list_file_layout(repo_id, source, FileListLayout::Groups, cx);
-            pane.set_file_list_sort(source, CommitFileSort::PathDescending, cx);
             pane.file_controller(repo_id, source)
                 .borrow_mut()
                 .toggle_group(2);
         });
         details
-    });
-    wait_until("main list sorted", || {
-        cx.run_until_parked();
-        cx.update(|_, app| {
-            view.update(app, |view, cx| {
-                crate::view::test_support::sync_store_snapshot(view, cx)
-            });
-            details.read(app).file_list_sort_for(source) == CommitFileSort::PathDescending
-        })
     });
     open_named_stash(
         &view,
@@ -765,6 +772,65 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
     click_debug_selector(cx, "stash_close");
     wait_for_stash_close(&view, cx);
     assert!(git(dir.path(), &["stash", "list"]).is_empty());
+}
+
+#[gpui::test]
+fn stash_prompt_follows_the_split_panel_and_stashes_only_the_untracked_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::rows::FileListId;
+    use crate::view::{ChangeTrackingView, FileListLayout, StatusSection};
+
+    let (dir, store, events, repo_id) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.sync_change_tracking_view(ChangeTrackingView::SplitUntracked, cx);
+            host.details_pane.update(cx, |pane, cx| {
+                pane.set_list_file_layout(
+                    repo_id,
+                    FileListId::Status(StatusSection::Untracked),
+                    FileListLayout::Groups,
+                    cx,
+                );
+            });
+        });
+    });
+    open_named_stash(
+        &view,
+        cx,
+        StashSeed::Selected {
+            repo_id,
+            area: DiffArea::Unstaged,
+            paths: vec!["new.txt".into()].into(),
+        },
+    );
+    assert!(cx.debug_bounds("stash_untracked_group_5").is_some());
+    assert!(cx.debug_bounds("stash_unstaged_group_2").is_none());
+    assert!(
+        cx.debug_bounds("stash_untracked_all").unwrap().origin.y
+            < cx.debug_bounds("stash_unstaged_all").unwrap().origin.y
+    );
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Clear);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Checked);
+    });
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "diff_view_toggle");
+    assert!(cx.debug_bounds("stash_patch_4").is_none());
+    click_debug_selector(cx, "stash_go");
+    wait_for_stash_close(&view, cx);
+    let root = dir.path();
+    assert_eq!(git(root, &["show", "stash^3:new.txt"]), b"untracked\n");
+    assert!(!root.join("new.txt").exists());
+    assert_eq!(git(root, &["show", ":a.txt"]), b"base\nstaged\n");
+    assert_eq!(
+        fs::read(root.join("a.txt")).unwrap(),
+        b"base\nstaged\none\ntwo\n"
+    );
 }
 
 #[gpui::test]

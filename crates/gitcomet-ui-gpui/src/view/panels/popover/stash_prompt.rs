@@ -39,7 +39,7 @@ impl Drop for StashPromptState {
 struct Draft {
     snapshot: Arc<StashSnapshot>,
     selection: Selection,
-    sections: Vec<files::Section>,
+    sections: [files::Section; 3],
     checking: bool,
     active: Option<(PathBuf, DiffArea)>,
     view_mode: DiffViewMode,
@@ -306,7 +306,7 @@ impl PopoverHost {
 
 const SIZE: super::dialog_size::DialogSize = super::dialog_size::DialogSize {
     width_px: 760.0,
-    height_px: 480.0,
+    height_px: 520.0,
     max_width_px: 1260.0,
     max_height_px: 850.0,
     width_fraction: 0.83,
