@@ -711,6 +711,72 @@ fn a_worktree_tooltip_keeps_the_live_branch_and_its_commit_together(cx: &mut gpu
     assert!(!tooltip.contains("abcdef0"), "{tooltip}");
 }
 
+fn current_worktree_state() -> Arc<AppState> {
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.history_state.selected_commit = Some(CommitId("a".into()));
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: repo.spec.workdir.clone(),
+        head: repo.history_state.selected_commit.clone(),
+        branch: Some("main".to_owned()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    state
+}
+
+#[gpui::test]
+fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_details(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_support::painted_control_quads as paint;
+
+    let state = current_worktree_state();
+    let path = state.repos[0].spec.workdir.clone();
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    let ix = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+        .unwrap();
+    let header: &'static str = format!("worktree_row_81_{ix}").leak();
+    let details: &'static str = format!("sidebar_item_details_{}", ix + 1).leak();
+    let top = cx.debug_bounds(header).unwrap();
+    click(cx, top.center(), 1);
+    let body = cx.debug_bounds(details).unwrap();
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let selected: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let fill = |cx: &mut gpui::VisualTestContext, selector| paint(cx, selector).last().unwrap().0;
+    cx.simulate_mouse_move(body.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert_eq!(fill(cx, header), selected);
+    assert_eq!(fill(cx, details), selected);
+    cx.simulate_mouse_move(top.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let hovered = fill(cx, header);
+    assert_ne!(hovered, selected);
+    assert_eq!(fill(cx, details), selected);
+    assert_eq!(
+        test_support::right_click_menu(cx, &view, header),
+        Some(PopoverKind::worktree(
+            RepoId(81),
+            WorktreePopoverKind::Menu {
+                path,
+                branch: Some("main".to_owned())
+            },
+        )),
+    );
+    assert_eq!(fill(cx, header), theme.active_overlay().into());
+    assert_ne!(fill(cx, header), hovered);
+    assert_eq!(fill(cx, details), selected);
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    assert!(has_details(&pane, cx, ix));
+    assert_eq!(fill(cx, header), selected);
+}
+
 #[gpui::test]
 fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     cx: &mut gpui::TestAppContext,
