@@ -456,26 +456,12 @@ impl HistoryView {
             Loadable::Ready(head) => Some(head.clone()),
             _ => None,
         };
-        let head = match head_branch.as_deref() {
-            Some("HEAD") => key
-                .detached_head_commit
-                .as_ref()
-                .map(|id| id.as_ref().to_owned())
-                .or_else(|| {
-                    // Row 0 is HEAD only when the walk was seeded from HEAD.
-                    repo.history_state
-                        .history_focus
-                        .head_is_first(index.mode)
-                        .then(|| index.commit_id(0))
-                        .flatten()
-                        .map(|id| id.as_ref().to_owned())
-                }),
-            Some(name) => branches
-                .iter()
-                .find(|branch| branch.name == name)
-                .map(|branch| branch.target.as_ref().to_owned()),
-            None => None,
-        };
+        let head = resolve_history_head_target(
+            key.detached_head_commit.as_ref(),
+            head_branch.as_deref(),
+            &branches,
+        )
+        .map(str::to_owned);
         if let Some((_, cancellation)) = self.indexed.building.take() {
             cancellation.cancel();
         }
@@ -1686,12 +1672,12 @@ impl HistoryView {
                     focus: Default::default(),
                 }),
                 IndexedRevealMiss::WidenScope(scope) => {
-                    self.store.dispatch(HistoryFilterMsg::SetScope {
-                        repo_id: pending.repo_id,
-                        scope,
-                    })
+                    self.retry_missed_reveal(&pending, Some(scope));
                 }
                 IndexedRevealMiss::NotFound => {
+                    if self.retry_missed_reveal(&pending, None) {
+                        return true;
+                    }
                     if let HistoryRevealTarget::Tag(tag) = &pending.target {
                         self.note_tag_not_in_log(tag, cx);
                     }

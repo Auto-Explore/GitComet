@@ -75,6 +75,61 @@ fn a_clean_worktree_with_no_resolvable_head_focuses_nothing() {
 }
 
 #[test]
+fn only_tips_in_the_walk_allow_removing_an_author_filter() {
+    use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, StashEntry};
+    let mut repo = RepoState::new_opening(
+        RepoId(7),
+        RepoSpec {
+            workdir: "/tmp/author-filter".into(),
+        },
+    );
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("main", "head"),
+        branch("topic", "local"),
+    ]));
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
+        remote: "origin".into(),
+        name: "topic".into(),
+        target: CommitId("remote".into()),
+    }]));
+    repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
+        index: 0,
+        id: CommitId("stash".into()),
+        message: "wip".into(),
+        created_at: None,
+    }]));
+    let known = |repo: &RepoState, id: &str| {
+        PendingHistoryReveal {
+            repo_id: repo.id,
+            commit_id: CommitId(id.into()),
+            fallback_scope: Some(LogScope::AllBranches),
+            target: HistoryRevealTarget::Commit,
+        }
+        .is_known_log_tip(repo)
+    };
+    repo.history_state.history_scope = LogScope::FirstParent;
+    assert!(known(&repo, "head"));
+    assert!(!known(&repo, "local"));
+    repo.history_state.history_scope = LogScope::AllBranches;
+    for id in ["head", "local", "remote", "stash"] {
+        assert!(known(&repo, id));
+    }
+    assert!(!known(&repo, "unknown"));
+    repo.history_state.hidden_refs = gitcomet_core::services::HistoryRefFilter::excluding([
+        "refs/heads/topic",
+        "refs/remotes/origin",
+        "refs/stash",
+    ]);
+    for id in ["local", "remote", "stash"] {
+        assert!(!known(&repo, id));
+    }
+    repo.history_state.history_focus =
+        HistoryFocusSet::from_iter([HistoryFocus::local_branch("topic")]);
+    assert!(!known(&repo, "head"));
+}
+
+#[test]
 fn history_default_selection_uses_dirty_changes_then_head() {
     let mut repo = RepoState::new_opening(
         RepoId(1),

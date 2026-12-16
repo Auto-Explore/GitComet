@@ -248,13 +248,6 @@ impl HistoryVisibleIndices {
         }
     }
 
-    pub(in crate::view) fn first(&self) -> Option<usize> {
-        match self {
-            Self::All { len } => (*len > 0).then_some(0),
-            Self::Filtered(indices) => indices.first().copied(),
-        }
-    }
-
     pub(in crate::view) fn get(&self, visible_ix: usize) -> Option<usize> {
         match self {
             Self::All { len } => (visible_ix < *len).then_some(visible_ix),

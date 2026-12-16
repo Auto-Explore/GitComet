@@ -80,7 +80,6 @@ fn multi_cherry_pick_plan(
     // The colours of the rows the history list shows for these commits.
     let graph = crate::view::panes::history::build_history_page_graph(
         repo.history_state.history_scope,
-        &repo.history_state.history_focus,
         crate::view::lane_colors::detached_head(repo),
         repo.head_branch.ready().map(String::as_str),
         branches,

@@ -37,7 +37,6 @@ fn a_shared_tip_uses_the_worktrees_colour_only_above_the_commit() {
         let style = HistoryGraphStyle::for_repo(&repo, &colors);
         let graph = build_history_page_graph(
             LogScope::AllBranches,
-            &Default::default(),
             repo.detached_head_commit.as_ref(),
             Some(head),
             &branches,

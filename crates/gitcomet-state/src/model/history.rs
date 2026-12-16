@@ -12,6 +12,13 @@ use std::sync::Arc;
 pub struct FileHistoryRequestId(pub(crate) u64);
 
 impl HistoryState {
+    pub fn head_first_page(&self, scope: LogScope) -> Option<&LogPage> {
+        if self.history_author_filter.is_some() || !self.history_focus.head_is_first(scope) {
+            return None;
+        }
+        self.log.ready().map(AsRef::as_ref)
+    }
+
     /// The change list on screen for a commit or comparison target, while it
     /// is that target's: the commit's details, or the comparison's files.
     pub fn listed_files(&self, target: &DiffTarget) -> Option<&[CommitFileChange]> {

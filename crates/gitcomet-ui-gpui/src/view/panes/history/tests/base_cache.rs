@@ -4,34 +4,37 @@ use super::*;
 fn a_focused_walk_does_not_infer_detached_head_from_its_first_commit() {
     use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
 
-    let commits = vec![commit("feature", &["base"], "feature tip")];
-    let visible = build_history_visible_indices(&commits, &FxHashSet::default());
-    let focus = HistoryFocusSet::from_iter([HistoryFocus::local_branch("feature")]);
-    let head = CommitId("actual-head".into());
-    assert_eq!(
-        resolve_history_head_target(
-            LogScope::FirstParent,
-            &focus,
-            None,
-            Some("HEAD"),
-            &[],
-            &visible,
-            &commits,
-        ),
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "/tmp/focused".into(),
+        },
+    );
+    repo.head_branch = Loadable::Ready("HEAD".to_owned());
+    repo.history_state.history_scope = LogScope::FirstParent;
+    repo.history_state.log = Loadable::Ready(Arc::new(log_page(
+        vec![commit("feature", &["base"], "feature tip")],
         None,
-    );
-    assert_eq!(
+    )));
+    repo.history_state.history_focus =
+        HistoryFocusSet::from_iter([HistoryFocus::local_branch("feature")]);
+    let resolve = |repo: &RepoState| {
         resolve_history_head_target(
-            LogScope::FirstParent,
-            &focus,
-            Some(&head),
-            Some("HEAD"),
+            lane_colors::detached_head(repo),
+            repo.head_branch.ready().map(String::as_str),
             &[],
-            &visible,
-            &commits,
-        ),
-        Some("actual-head"),
-    );
+        )
+        .map(str::to_owned)
+    };
+    assert_eq!(resolve(&repo), None);
+    repo.detached_head_commit = Some(CommitId("actual-head".into()));
+    assert_eq!(resolve(&repo).as_deref(), Some("actual-head"));
+    repo.detached_head_commit = None;
+    repo.history_state.history_focus = HistoryFocusSet::default();
+    repo.history_state.history_author_filter = Some("author".to_string());
+    assert_eq!(resolve(&repo), None);
+    repo.history_state.history_author_filter = None;
+    assert_eq!(resolve(&repo).as_deref(), Some("feature"));
 }
 
 fn author_run_base(commits: Vec<Commit>) -> (HistoryBaseCache, LogPage) {

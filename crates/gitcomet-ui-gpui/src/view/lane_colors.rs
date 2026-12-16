@@ -17,17 +17,29 @@ pub(in crate::view) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
 /// An all-branches log can start at any tip. Git's worktree list also records
 /// the checked-out commit when the log didn't supply a detached HEAD.
 pub(in crate::view) fn detached_head(repo: &RepoState) -> Option<&CommitId> {
-    repo.detached_head_commit.as_ref().or_else(|| {
-        if repo.head_branch.ready()? != "HEAD" {
-            return None;
-        }
-        repo.worktrees
-            .ready()?
-            .iter()
-            .find(|tree| tree.detached && tree.path == repo.spec.workdir)?
-            .head
-            .as_ref()
-    })
+    if let Some(head) = repo.detached_head_commit.as_ref() {
+        return Some(head);
+    }
+    if repo.head_branch.ready()? != "HEAD" {
+        return None;
+    }
+    repo.worktrees
+        .ready()
+        .and_then(|trees| {
+            trees
+                .iter()
+                .find(|tree| tree.detached && tree.path == repo.spec.workdir)?
+                .head
+                .as_ref()
+        })
+        .or_else(|| {
+            let history = &repo.history_state;
+            history
+                .head_first_page(history.history_scope)?
+                .commits
+                .first()
+                .map(|commit| &commit.id)
+        })
 }
 
 /// FNV-1a on the name or raw Git object ID gives every worktree the same

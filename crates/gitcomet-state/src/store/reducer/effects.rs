@@ -2663,11 +2663,9 @@ pub(super) fn head_branch_loaded(
             Ok(v) => {
                 if v == "HEAD" {
                     if repo_state.detached_head_commit.is_none()
-                        && repo_state
+                        && let Some(page) = repo_state
                             .history_state
-                            .history_focus
-                            .head_is_first(repo_state.history_state.history_scope)
-                        && let Loadable::Ready(page) = &repo_state.history_state.log
+                            .head_first_page(repo_state.history_state.history_scope)
                     {
                         repo_state
                             .set_detached_head_commit(page.commits.first().map(|c| c.id.clone()));

@@ -27,26 +27,12 @@ pub(super) fn stash_summary_from_log_summary(summary: &str) -> Option<&str> {
 }
 
 pub(super) fn resolve_history_head_target<'a>(
-    history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
     detached_head_commit: Option<&'a CommitId>,
     head_branch: Option<&'a str>,
     branches: &'a [Branch],
-    visible_indices: &HistoryVisibleIndices,
-    commits: &'a [Commit],
 ) -> Option<&'a str> {
     match head_branch {
-        Some("HEAD") => detached_head_commit.map(AsRef::as_ref).or_else(|| {
-            history_focus
-                .head_is_first(history_scope)
-                .then(|| {
-                    visible_indices
-                        .first()
-                        .and_then(|ix| commits.get(ix))
-                        .map(|commit| commit.id.as_ref())
-                })
-                .flatten()
-        }),
+        Some("HEAD") => detached_head_commit.map(AsRef::as_ref),
         Some(head) => branches
             .iter()
             .find(|branch| branch.name == head)
@@ -92,7 +78,6 @@ impl HistoryPageGraph<'_> {
 
 pub(in crate::view) fn build_history_page_graph<'a>(
     history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
     detached_head_commit: Option<&'a CommitId>,
     head_branch: Option<&'a str>,
     branches: &'a [Branch],
@@ -104,15 +89,7 @@ pub(in crate::view) fn build_history_page_graph<'a>(
     let stash_analysis = analyze_history_stashes(commits, stashes);
     let stash_helper_ids = stash_analysis.stash_helper_ids;
     let visible_indices = build_history_visible_indices(commits, &stash_helper_ids);
-    let head_target = resolve_history_head_target(
-        history_scope,
-        history_focus,
-        detached_head_commit,
-        head_branch,
-        branches,
-        &visible_indices,
-        commits,
-    );
+    let head_target = resolve_history_head_target(detached_head_commit, head_branch, branches);
     let branch_heads = graph_branch_heads(history_scope, branches, remote_branches);
     let dotted = style.dotted_page(commits, &visible_indices);
     let rows = if stash_helper_ids.is_empty() {
@@ -182,7 +159,6 @@ pub(super) fn build_history_base_cache_styled(
         rows: graph_rows,
     } = build_history_page_graph(
         request.history_scope,
-        &request.history_focus,
         request.detached_head_commit.as_ref(),
         head_branch,
         branches,
@@ -282,15 +258,8 @@ pub(super) fn build_history_decoration_cache(
     remote_branches: &[RemoteBranch],
     tags: &[Tag],
 ) -> HistoryDecorationCache {
-    let head_target = resolve_history_head_target(
-        request.base_request.history_scope,
-        &request.base_request.history_focus,
-        request.detached_head_commit.as_ref(),
-        head_branch,
-        branches,
-        &base.visible_indices,
-        &page.commits,
-    );
+    let head_target =
+        resolve_history_head_target(request.detached_head_commit.as_ref(), head_branch, branches);
     let (mut branch_text_by_target, head_branches_text) =
         build_history_branch_text_by_target(branches, remote_branches, head_branch, head_target);
     let (mut branch_chips_by_target, head_branch_chips) =

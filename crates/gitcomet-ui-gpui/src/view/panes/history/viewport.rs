@@ -89,17 +89,7 @@ impl HistoryView {
                 target: HistoryRevealTarget::OpeningTip,
             });
         } else if !matches!(&repo.history_state.log, Loadable::Error(_))
-            && (!status_known
-                || match &repo.head_branch {
-                    Loadable::Loading | Loadable::NotLoaded => true,
-                    Loadable::Ready(name) if name == "HEAD" => {
-                        matches!(repo.worktrees, Loadable::Loading | Loadable::NotLoaded)
-                    }
-                    Loadable::Ready(_) => {
-                        matches!(repo.branches, Loadable::Loading | Loadable::NotLoaded)
-                    }
-                    Loadable::Error(_) => false,
-                })
+            && (!status_known || waiting_for_history_head(repo))
         {
             self.opening_tab = Some(OpeningTab::Worktree);
         }

@@ -930,6 +930,249 @@ fn opening_a_worktree_waits_for_the_branch_tip_even_if_the_filtered_log_starts_e
 }
 
 #[gpui::test]
+fn the_previous_authors_first_commit_is_not_head_while_the_log_reloads(
+    cx: &mut gpui::TestAppContext,
+) {
+    let page = Arc::new(log_page(commits(10), None));
+    let (view, cx, mut state, store) = mount(cx, page.clone());
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("HEAD".into());
+    repo.head_branch_rev += 1;
+    repo.history_state.history_scope = LogScope::FirstParent;
+    repo.history_state.log = Loadable::Loading;
+    repo.history_state.retained_log_while_loading = Some(page.clone());
+    repo.history_state.log_rev += 1;
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    let draw = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        draw_first_frame_of_tab(cx, &view, state);
+        wait_until(cx, "first-parent rows", |cx| {
+            cx.update(|_, app| {
+                history
+                    .read(app)
+                    .history_cache
+                    .as_ref()
+                    .is_some_and(|cache| {
+                        cache.base.request.history_scope == LogScope::FirstParent
+                            && cache.page.commits.len()
+                                == if state.repos[0].history_state.log.is_loading() {
+                                    10
+                                } else {
+                                    12
+                                }
+                    })
+            })
+        });
+        cx.update(|_, app| {
+            history
+                .read(app)
+                .history_cache
+                .as_ref()
+                .unwrap()
+                .base
+                .row_vms[0]
+                .is_head
+        })
+    };
+    assert!(!draw(cx, &state));
+    let repo = &mut state.repos[0];
+    repo.history_state.log = Loadable::Ready(Arc::new(log_page(commits(12), None)));
+    repo.history_state.retained_log_while_loading = None;
+    repo.history_state.log_rev += 1;
+    assert!(draw(cx, &state));
+}
+
+#[gpui::test]
+fn an_author_filtered_worktree_waits_for_the_branch_table_before_changing_scope(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(15), None)));
+    let repo = &mut state.repos[0];
+    repo.history_state.history_scope = LogScope::FirstParent;
+    repo.history_state.history_author_filter = Some("author".to_string());
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Loading;
+    repo.branches_rev += 1;
+    repo.status = Loadable::Ready(Default::default());
+    repo.status_rev += 1;
+    let id = repo.id;
+    let path = repo.spec.workdir.clone();
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    wait_until(cx, "first parent graph", |cx| {
+        cx.update(|_, app| {
+            history
+                .read(app)
+                .history_cache
+                .as_ref()
+                .is_some_and(|p| p.base.request.history_scope == LogScope::FirstParent)
+        })
+    });
+    cx.update(|_, app| {
+        history.update(app, |h, cx| {
+            h.reveal_worktree(id, path, true, Some(CommitId("c40".into())), cx);
+        })
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(
+        store.snapshot().repos[0].history_state.history_scope,
+        LogScope::FirstParent
+    );
+    cx.update(|_, app| assert!(history.read(app).pending_history_reveal.is_some()));
+    state.repos[0].branches = Loadable::Ready(Arc::new(vec![branch("main", "c40")]));
+    state.repos[0].branches_rev += 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    wait_until(cx, "the author filter to clear once HEAD is known", |_| {
+        store.snapshot().repos[0]
+            .history_state
+            .history_author_filter
+            .is_none()
+    });
+    assert_eq!(
+        store.snapshot().repos[0].history_state.history_scope,
+        LogScope::FirstParent
+    );
+}
+
+fn reveal_author_filtered_tip(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (index, commits) = indexed_fixture(64);
+    let shown_tip = commits[3].id.clone();
+    let hidden_tip = CommitId("ffff000000000000000000000000000000000000".into());
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits, None)));
+    if indexed {
+        install_index(&mut state, index);
+    }
+    let repo = &mut state.repos[0];
+    repo.history_state.history_author_filter = Some("author".to_string());
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![branch("main", hidden_tip.as_ref())]));
+    repo.branches_rev += 1;
+    repo.status = Loadable::Ready(Default::default());
+    repo.status_rev += 1;
+    let id = repo.id;
+    let path = repo.spec.workdir.clone();
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    wait_until(cx, "author-filtered Git log", |cx| {
+        cx.update(|_, app| {
+            let h = history.read(app);
+            if indexed {
+                h.indexed
+                    .presentation
+                    .as_ref()
+                    .is_some_and(|p| p.key.history_author_filter.is_some())
+            } else {
+                h.history_cache
+                    .as_ref()
+                    .is_some_and(|p| p.base.request.history_author_filter.is_some())
+            }
+        })
+    });
+    cx.update(|_, app| {
+        history.update(app, |h, cx| {
+            h.request_reveal_commit(id, shown_tip.clone(), Some(LogScope::AllBranches), cx);
+        })
+    });
+    wait_until(cx, "a visible match", |_| {
+        store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .as_ref()
+            == Some(&shown_tip)
+    });
+    assert!(
+        store.snapshot().repos[0]
+            .history_state
+            .history_author_filter
+            .is_some()
+    );
+    for tag in [false, true] {
+        let missing = CommitId("eeee000000000000000000000000000000000000".into());
+        cx.update(|_, app| {
+            history.update(app, |h, cx| {
+                if tag {
+                    h.request_reveal_tag(id, missing, "orphan".into(), cx);
+                } else {
+                    h.request_reveal_commit(id, missing, Some(LogScope::AllBranches), cx);
+                }
+            });
+        });
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+        assert_eq!(
+            store.snapshot().repos[0]
+                .history_state
+                .history_author_filter
+                .as_deref(),
+            Some("author"),
+            "a missing reference must leave the filter alone"
+        );
+        cx.update(|_, app| assert!(history.read(app).pending_history_reveal.is_none()));
+    }
+    cx.update(|_, app| {
+        history.update(app, |h, cx| {
+            h.reveal_worktree(id, path, true, Some(hidden_tip.clone()), cx);
+        })
+    });
+    wait_until(cx, "the author filter hiding HEAD to clear", |_| {
+        store.snapshot().repos[0]
+            .history_state
+            .history_author_filter
+            .is_none()
+    });
+    assert_eq!(
+        store.snapshot().repos[0].history_state.history_scope,
+        LogScope::AllBranches
+    );
+    let mut unfiltered = (*state.repos[0].history_state.log.ready().unwrap().as_ref()).clone();
+    unfiltered
+        .commits
+        .push(commit(hidden_tip.as_ref(), &[], "older worktree"));
+    let log = &mut state.repos[0].history_state;
+    log.history_author_filter = None;
+    log.indexed = Default::default();
+    log.log_snapshot = None;
+    log.log = Loadable::Ready(Arc::new(unfiltered));
+    log.log_rev += 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    wait_until(cx, "the previously hidden tip to come into view", |cx| {
+        store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .as_ref()
+            == Some(&hidden_tip)
+            && cx.update(|_, app| history.read(app).pending_history_reveal.is_none())
+    });
+    crate::view::test_support::redraw(cx);
+    cx.update(|_, app| assert_tip_visible(history.read(app), 64));
+}
+
+#[gpui::test]
+fn a_paged_worktree_jump_clears_only_the_author_filter_that_hides_its_tip(
+    cx: &mut gpui::TestAppContext,
+) {
+    reveal_author_filtered_tip(cx, false);
+}
+
+#[gpui::test]
+fn an_indexed_worktree_jump_clears_only_the_author_filter_that_hides_its_tip(
+    cx: &mut gpui::TestAppContext,
+) {
+    reveal_author_filtered_tip(cx, true);
+}
+
+#[gpui::test]
 fn an_opening_worktrees_pending_jump_yields_to_a_manual_selection(cx: &mut gpui::TestAppContext) {
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(100), Some("c99"))));
     let other = linked_tab(&mut state, "c180");

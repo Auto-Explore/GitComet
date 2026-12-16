@@ -141,6 +141,36 @@ enum HistoryRevealTarget {
 }
 
 impl PendingHistoryReveal {
+    fn is_known_log_tip(&self, repo: &RepoState) -> bool {
+        let history = &repo.history_state;
+        if !history.history_focus.is_empty() {
+            return false;
+        }
+        let all_branches = history.history_scope.is_all_branches();
+        if (all_branches || history.history_scope.guarantees_head_visibility())
+            && history_head(repo).as_ref() == Some(&self.commit_id)
+        {
+            return true;
+        }
+        if !all_branches {
+            return false;
+        }
+        let hidden = &history.hidden_refs;
+        repo.branches.ready().is_some_and(|branches| {
+            branches.iter().any(|branch| {
+                branch.target == self.commit_id
+                    && !hidden.excludes(format!("refs/heads/{}", branch.name))
+            })
+        }) || repo.history_remote_branches_iter().any(|branch| {
+            branch.target == self.commit_id
+                && !hidden.excludes(format!("refs/remotes/{}/{}", branch.remote, branch.name))
+        }) || (!hidden.excludes("refs/stash")
+            && repo
+                .stashes
+                .ready()
+                .is_some_and(|stashes| stashes.iter().any(|stash| stash.id == self.commit_id)))
+    }
+
     fn worktree_path(&self) -> Option<&std::path::Path> {
         match &self.target {
             HistoryRevealTarget::LinkedWorktree(path) => Some(path),
@@ -287,6 +317,20 @@ impl PendingHistoryMembers {
                 anchor_log_rev: Some(*log_rev),
             },
         }
+    }
+}
+
+fn waiting_for_history_head(repo: &RepoState) -> bool {
+    if repo.is_bare() || repo.detached_head_commit.is_some() {
+        return false;
+    }
+    match &repo.head_branch {
+        Loadable::Loading | Loadable::NotLoaded => true,
+        Loadable::Ready(name) if name == "HEAD" => {
+            matches!(repo.worktrees, Loadable::Loading | Loadable::NotLoaded)
+        }
+        Loadable::Ready(_) => matches!(repo.branches, Loadable::Loading | Loadable::NotLoaded),
+        Loadable::Error(_) => false,
     }
 }
 
@@ -1936,6 +1980,36 @@ impl HistoryView {
         self.finish_pending_history_reveal(decision, pending, cache_meta, &plan, cx);
     }
 
+    fn retry_missed_reveal(
+        &self,
+        pending: &PendingHistoryReveal,
+        next_scope: Option<LogScope>,
+    ) -> bool {
+        let Some(repo) = self.active_repo().filter(|repo| repo.id == pending.repo_id) else {
+            return false;
+        };
+        if pending.fallback_scope.is_some() && repo.history_state.history_author_filter.is_some() {
+            if pending.is_known_log_tip(repo) {
+                self.store.dispatch(HistoryFilterMsg::SetAuthorFilter {
+                    repo_id: repo.id,
+                    author: None,
+                });
+                return true;
+            }
+            if waiting_for_history_head(repo) {
+                return true;
+            }
+        }
+        if let Some(scope) = next_scope {
+            self.store.dispatch(HistoryFilterMsg::SetScope {
+                repo_id: repo.id,
+                scope,
+            });
+            return true;
+        }
+        false
+    }
+
     fn finish_pending_history_reveal(
         &mut self,
         decision: PendingHistoryRevealDecision,
@@ -1951,11 +2025,9 @@ impl HistoryView {
             });
             return;
         }
-        if let Some(scope) = decision.set_scope {
-            self.store.dispatch(HistoryFilterMsg::SetScope {
-                repo_id: pending.repo_id,
-                scope,
-            });
+        if (decision.not_found || decision.set_scope.is_some())
+            && self.retry_missed_reveal(&pending, decision.set_scope)
+        {
             return;
         }
         if decision.not_found
