@@ -798,6 +798,14 @@ fn branch_sidebar_fixture_scales_with_more_entries() {
     assert!(large.row_count() > small.row_count());
 }
 
+#[test]
+fn branch_sidebar_hash_distinguishes_counts_in_a_folded_section() {
+    let a = BranchSidebarFixture::new(1, 1, 1, 0, 0, 1);
+    let b = BranchSidebarFixture::new(1, 1, 1, 0, 0, 2);
+    assert_eq!(a.row_count(), b.row_count());
+    assert_ne!(a.run(), b.run());
+}
+
 /// The row hash is what a benchmark compares presentations with, so a status
 /// change must not be invisible to the measurement that exists to see it.
 #[test]

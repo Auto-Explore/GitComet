@@ -380,11 +380,7 @@ impl SidebarRowContext {
 
     fn svg_collapse(&self, collapsed: bool) -> gpui::Svg {
         self.svg_icon(
-            if collapsed {
-                "icons/chevron_right.svg"
-            } else {
-                "icons/chevron_down.svg"
-            },
+            crate::view::file_icons::chevron_icon(!collapsed),
             self.icon_muted,
             15.0,
         )
@@ -1568,7 +1564,6 @@ impl SidebarPaneView {
             }
             BranchSidebarRow::SectionHeader {
                 section,
-                top_border: _,
                 collapsed,
                 collapse_key,
                 count,
@@ -1592,7 +1587,6 @@ impl SidebarPaneView {
                 .size_full()
                 .into_any_element(),
             BranchSidebarRow::StashHeader {
-                top_border: _,
                 collapsed,
                 collapse_key,
                 count,
@@ -1632,7 +1626,6 @@ impl SidebarPaneView {
                 cx,
             ),
             BranchSidebarRow::TagsHeader {
-                top_border: _,
                 collapsed,
                 collapse_key,
                 count,
@@ -1663,7 +1656,6 @@ impl SidebarPaneView {
                 message,
             } => ctx.placeholder_row("branch_placeholder", slot.ix, message),
             BranchSidebarRow::WorktreesHeader {
-                top_border: _,
                 collapsed,
                 collapse_key,
                 count,
@@ -1690,7 +1682,6 @@ impl SidebarPaneView {
                 this, ctx, slot, path, branch, detached, is_active, cx,
             ),
             BranchSidebarRow::SubmodulesHeader {
-                top_border: _,
                 collapsed,
                 collapse_key,
                 count,

@@ -27,7 +27,6 @@ const STASH_SECTION_KEY: &str = "section:stash";
 const TAGS_SECTION_KEY: &str = "section:tags";
 const EXPANDED_DEFAULT_SECTION_PREFIX: &str = "expanded:";
 const FOLDED_SECTION_PREFIX: &str = "folded:";
-const TRAILING_BOTTOM_SPACERS: usize = 3;
 const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
 const REMOTE_GROUP_PREFIX: &str = "group:remote:";
@@ -326,7 +325,6 @@ pub(super) enum BranchSidebarRow {
     },
     SectionHeader {
         section: BranchSection,
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
         /// Items in the section once loaded; folders do not count.
@@ -378,7 +376,6 @@ pub(super) enum BranchSidebarRow {
         is_upstream: bool,
     },
     WorktreesHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
         count: Option<usize>,
@@ -393,7 +390,6 @@ pub(super) enum BranchSidebarRow {
         is_active: bool,
     },
     SubmodulesHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
         count: Option<usize>,
@@ -434,7 +430,6 @@ pub(super) enum BranchSidebarRow {
         untrusted: bool,
     },
     StashHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
         count: Option<usize>,
@@ -454,7 +449,6 @@ pub(super) enum BranchSidebarRow {
         created_at: Option<std::time::SystemTime>,
     },
     TagsHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
         count: Option<usize>,
@@ -1804,7 +1798,6 @@ fn sidebar_rows(
     // Worktrees come first: they are where the work happens.
     if !worktrees_hidden {
         rows.push(BranchSidebarRow::WorktreesHeader {
-            top_border: false,
             collapsed: worktrees_collapsed,
             collapse_key: worktrees_section_storage_key().into(),
             count: loaded_count(&repo.worktrees),
@@ -1847,7 +1840,6 @@ fn sidebar_rows(
     if !local_hidden {
         rows.push(BranchSidebarRow::SectionHeader {
             section: BranchSection::Local,
-            top_border: true,
             collapsed: local_collapsed,
             collapse_key: local_section_storage_key().into(),
             count: shown_branch_count(repo, &repo.branches, |branch| {
@@ -1923,7 +1915,6 @@ fn sidebar_rows(
     if !remote_hidden {
         rows.push(BranchSidebarRow::SectionHeader {
             section: BranchSection::Remote,
-            top_border: true,
             collapsed: remote_collapsed,
             collapse_key: remote_section_storage_key().into(),
             count: shown_branch_count(repo, &repo.remote_branches, |branch| {
@@ -2027,7 +2018,6 @@ fn sidebar_rows(
 
     if !submodules_hidden {
         rows.push(BranchSidebarRow::SubmodulesHeader {
-            top_border: true,
             collapsed: submodules_collapsed,
             collapse_key: submodules_section_storage_key().into(),
             count: loaded_count(&repo.submodules),
@@ -2073,7 +2063,6 @@ fn sidebar_rows(
 
     if !stash_hidden {
         rows.push(BranchSidebarRow::StashHeader {
-            top_border: true,
             collapsed: stash_collapsed,
             collapse_key: stash_section_storage_key().into(),
             count: loaded_count(&repo.stashes),
@@ -2114,7 +2103,6 @@ fn sidebar_rows(
     let tags_collapsed = tags_hidden || closes(tags_section_storage_key());
     if !tags_hidden {
         rows.push(BranchSidebarRow::TagsHeader {
-            top_border: true,
             collapsed: tags_collapsed,
             collapse_key: tags_section_storage_key().into(),
             count: loaded_count(&repo.tags),
@@ -2139,10 +2127,7 @@ fn sidebar_rows(
         }
     }
 
-    for _ in 0..TRAILING_BOTTOM_SPACERS {
-        rows.push(BranchSidebarRow::SectionSpacer);
-    }
-
+    rows.push(BranchSidebarRow::SectionSpacer);
     rows
 }
 
