@@ -5,6 +5,12 @@ use gpui::Rgba;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+use std::sync::Arc;
+
+mod merge_routes;
+pub(in crate::view) use merge_routes::{
+    LanePoint, LaneSegment, MergeParent, MergeRouteBuilder, MergeRoutes, RowLayout,
+};
 
 const LANE_COLOR_PALETTE_SIZE: usize = GRAPH_LANE_PALETTE_SIZE;
 /// `LanePaint` is two bytes, so eight columns fit in the same 24-byte `SmallVec`
@@ -154,15 +160,60 @@ pub struct GraphRow {
 pub(in crate::view) type FromNodeCols = SmallVec<[u16; 2]>;
 
 impl GraphRow {
-    /// The incoming edge whose colour continues below this node in a new column.
-    pub(in crate::view) fn continuing_join(&self, outgoing: LanePaint) -> Option<GraphEdge> {
-        if !outgoing.is_active() || outgoing.starts_at_node() {
-            return None;
-        }
+    /// The node can take its colour from another column, even at a root
+    /// where no outgoing edge remains to identify the winning lane.
+    pub(in crate::view) fn node_join(&self) -> Option<GraphEdge> {
         self.joins_in
             .iter()
             .copied()
-            .find(|edge| edge.color_ix == outgoing.color_ix)
+            .find(|edge| edge.color_ix == self.node_color_ix)
+    }
+
+    /// The merge can hand an incoming column to a different parent without
+    /// changing its colour. That parent still starts a separate selection.
+    pub(in crate::view) fn starts_side_parent(&self, col: usize, lane: LanePaint) -> bool {
+        self.is_merge
+            && col != usize::from(self.node_col)
+            && (lane.starts_at_node()
+                || self
+                    .joins_in
+                    .iter()
+                    .any(|edge| usize::from(edge.from_col) == col))
+    }
+
+    pub(in crate::view) fn shared_parent_edges(&self) -> impl Iterator<Item = &GraphEdge> {
+        self.shared_parent_edges_with(|col| self.lanes_next.get(col).copied())
+    }
+
+    fn reused_columns(
+        &self,
+        outgoing: impl Fn(usize) -> Option<LanePaint>,
+    ) -> impl Iterator<Item = u16> {
+        self.joins_in
+            .iter()
+            .map(|edge| edge.from_col)
+            .filter(move |&col| {
+                outgoing(usize::from(col))
+                    .is_some_and(|lane| lane.is_active() && !lane.starts_at_node())
+            })
+    }
+
+    /// The first side parents normally reuse the columns that just joined
+    /// the node. A reserved HEAD can absorb a join without handing it on,
+    /// or take a parent itself. Only skip the edges a reused column draws.
+    fn shared_parent_edges_with(
+        &self,
+        outgoing: impl Fn(usize) -> Option<LanePaint>,
+    ) -> impl Iterator<Item = &GraphEdge> {
+        let mut reused = self.reused_columns(&outgoing).count();
+        let reserved = reused > 0 && outgoing(0).is_some_and(LanePaint::reserved);
+        self.edges_out.iter().filter(move |edge| {
+            if reused == 0 || (reserved && edge.to_col == 0) {
+                return true;
+            }
+            reused -= 1;
+            false
+        })
     }
 }
 
@@ -321,6 +372,7 @@ where
         &[],
         &TipColors::default(),
     )
+    .0
 }
 
 pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
@@ -329,13 +381,13 @@ pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
     active_head_target: Option<&str>,
     dotted_rows: &[bool],
     tips: &TipColors,
-) -> Vec<GraphRow>
+) -> (Vec<GraphRow>, Arc<MergeRoutes>)
 where
     C: GraphCommitLike,
     I: IntoIterator<Item = &'a str>,
 {
     if commits.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Arc::default());
     }
     let seed = |row: usize| tips.seed(commits[row].id_str());
     let branch_heads: SmallVec<[&str; 8]> = branch_heads.into_iter().collect();
@@ -356,7 +408,7 @@ where
             tips.priority.assign(seed(0), |_| true),
         )
     {
-        return graph;
+        return (graph, Arc::default());
     }
 
     let mut required_lookup_ids: FxHashSet<&str> = FxHashSet::with_capacity_and_hasher(
@@ -420,6 +472,7 @@ where
 
     let main = tips.first_lane(main_target_ix, commits[main_target_ix].id_str());
     let mut walk = GraphWalk::new(Some(main));
+    let mut routes = MergeRouteBuilder::default();
     let mut rows = Vec::with_capacity(commits.len());
     let mut parent_ixs: SmallVec<[usize; 4]> = SmallVec::new();
     for (commit_ix, commit) in commits.iter().enumerate() {
@@ -436,24 +489,23 @@ where
             }
         }
         let is_branch_head = branch_head_mask.get(commit_ix).copied().unwrap_or(false);
-        rows.push(
-            walk.styled_transition(
-                commit_ix,
-                &parent_ixs,
-                is_merge,
-                true,
-                GraphRowStyle {
-                    branch_head: is_branch_head,
-                    dotted: dotted_rows.get(commit_ix).copied().unwrap_or(false),
-                    tip_color: tips.by_commit.get(commit.id_str()).copied(),
-                },
-                &tips.priority,
-                seed,
-            )
-            .paint,
+        let transition = walk.styled_transition(
+            commit_ix,
+            &parent_ixs,
+            is_merge,
+            true,
+            GraphRowStyle {
+                branch_head: is_branch_head,
+                dotted: dotted_rows.get(commit_ix).copied().unwrap_or(false),
+                tip_color: tips.by_commit.get(commit.id_str()).copied(),
+            },
+            &tips.priority,
+            seed,
         );
+        routes.visit(commit_ix, &transition, &walk);
+        rows.push(transition.paint);
     }
-    rows
+    (rows, routes.finish())
 }
 
 #[cfg(test)]

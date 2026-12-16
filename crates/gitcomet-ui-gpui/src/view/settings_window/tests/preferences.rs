@@ -1,6 +1,146 @@
 use super::*;
 
 #[gpui::test]
+fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.set_expanded_section(Some(SettingsSection::Diff), cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+        });
+        let _ = window.draw(app);
+    });
+    let [scroll_sync_options, diff, merge] = [
+        "settings_window_diff_scroll_sync_list_container",
+        "settings_window_external_diff_tool",
+        "settings_window_external_merge_tool",
+    ]
+    .map(|selector| cx.debug_bounds(selector).expect(selector));
+    assert!(scroll_sync_options.bottom() <= diff.top());
+    assert!(diff.bottom() <= merge.top());
+    for selector in [
+        "settings_window_external_diff_reset",
+        "settings_window_external_merge_reset",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for search in [
+        "external merge command",
+        "mergetool",
+        "merge.guitool",
+        "merge.tool",
+        "kdiff3",
+    ] {
+        assert!(SettingsCategory::Diff.matches_query(search), "{search}");
+    }
+}
+
+#[gpui::test]
+fn external_merge_command_updates_and_resets_independently(cx: &mut gpui::TestAppContext) {
+    let merge = r#""/my tools/resolve" $1 $2 $3 -o $4"#;
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|_, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+            settings
+                .external_diff
+                .input
+                .update(cx, |input, cx| input.set_text("meld $1 $2", cx));
+            settings
+                .external_merge
+                .input
+                .update(cx, |input, cx| input.set_text(merge, cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_eq!(ExternalTool::Merge.current(app), Some(merge));
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+        let _ = window.draw(app);
+    });
+    let reset = cx
+        .debug_bounds("settings_window_external_merge_reset")
+        .unwrap();
+    cx.simulate_click(reset.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(ExternalTool::Merge.current(app), None);
+        assert_eq!(settings.read(app).external_merge.input.read(app).text(), "");
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+    });
+}
+
+#[gpui::test]
+fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::TestAppContext) {
+    assert!(SettingsCategory::Diff.matches_query("external diff tool"));
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx)
+        });
+        let _ = window.draw(app);
+    });
+    assert!(
+        cx.debug_bounds("settings_window_external_diff_tool")
+            .is_some()
+    );
+    for (text, expected) in [("meld $1 $2", Some("meld $1 $2")), ("  ", None)] {
+        cx.update(|_, app| {
+            settings.update(app, |settings, cx| {
+                settings
+                    .external_diff
+                    .input
+                    .update(cx, |input, cx| input.set_text(text, cx));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| assert_eq!(ExternalTool::Diff.current(app), expected));
+    }
+}
+
+#[gpui::test]
+fn external_diff_reset_clears_the_override_and_the_input(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|_, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+            settings
+                .external_diff
+                .input
+                .update(cx, |input, cx| input.set_text("meld $1 $2", cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+        let _ = window.draw(app);
+    });
+    let reset = cx
+        .debug_bounds("settings_window_external_diff_reset")
+        .expect("Use Git default");
+    cx.simulate_click(reset.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(ExternalTool::Diff.current(app), None);
+        assert_eq!(settings.read(app).external_diff.input.read(app).text(), "");
+    });
+}
+
+#[gpui::test]
 fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_, cx) =

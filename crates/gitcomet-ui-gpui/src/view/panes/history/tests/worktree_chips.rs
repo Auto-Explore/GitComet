@@ -464,7 +464,10 @@ fn selecting_a_worktree_highlights_its_branch_even_if_another_owns_the_commit(
             let rows = &view.history_cache.as_ref().unwrap().base.graph_rows;
             assert_eq!(Some(rows[1].node_color_ix), colours.local("fix"));
             assert_eq!(Some(selected.color_ix), colours.local("side"));
-            assert_eq!(selected.on_row(1, &rows[1]).node, Some(selected.color_ix));
+            assert_eq!(
+                selected.primary_at(1, rows[1].node_col),
+                Some(selected.color_ix)
+            );
             view.publish_lane_focus(cx);
         })
     });

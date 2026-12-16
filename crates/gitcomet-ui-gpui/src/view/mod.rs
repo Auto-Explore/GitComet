@@ -292,7 +292,9 @@ pub(crate) mod documents;
 pub(crate) mod error_notices;
 pub(crate) mod extension_host;
 mod extension_panels;
+mod external_diff;
 mod external_drag;
+mod external_tools;
 mod fetch_ref;
 mod file_diff_display;
 mod file_list_controller;
@@ -483,8 +485,7 @@ const HISTORY_GRAPH_COL_GAP_PX: f32 = 28.0;
 const HISTORY_GRAPH_MARGIN_X_PX: f32 = 16.0;
 /// Keep author nodes clear of the message border, even on the pinned edge lane.
 const HISTORY_GRAPH_MARGIN_RIGHT_PX: f32 = 18.0;
-/// Rounded turns retain a straight run between the wider author-node columns.
-const HISTORY_GRAPH_ELBOW_RADIUS_PX: f32 = 6.0;
+const HISTORY_GRAPH_TANGENT_PX: f32 = 6.0;
 
 /// Width of the lane-coloured wash at the right edge of the graph column. It
 /// fades from transparent into the border on the message cell, tying a commit's

@@ -27,7 +27,6 @@ fn-lines crates/gitcomet-git-gix/src/repo/annex.rs::run_annex_command_inner 255 
 fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 173 -
 fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::diff_file_text_impl_cancellable 168 -
 fn-lines crates/gitcomet-git-gix/src/repo/history_transaction.rs::apply_branch_updates_impl 190 -
-fn-lines crates/gitcomet-git-gix/src/repo/mergetool.rs::launch_mergetool_impl 183 -
 fn-lines crates/gitcomet-git-gix/src/repo/mergetool_builtin.rs::builtin_merge_command 266 -
 fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
 fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report_markdown 166 -
@@ -136,7 +135,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popo
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 208 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 176 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 218 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::working_tree_repository 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/squash_prompt.rs::panel 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm.rs::panel 216 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/upstream_picker.rs::panel 175 -
@@ -237,7 +235,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/status.rs::render_status_rows_for
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/status.rs::status_row 316 -
 fn-lines crates/gitcomet-ui-gpui/src/view/scenario_driver.rs::step 495 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::change_tracking_card 198 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::diff_card 299 -
+fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::diff_card 292 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::general_integration_rows 195 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_executable_card 227 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_log_card 353 -
@@ -251,7 +249,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/workspaces.rs::workspa
 fn-lines crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs::build_sidebar_presentation_scoped 197 -
 fn-lines crates/gitcomet-ui-gpui/src/view/splash.rs::center_content 300 -
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 268 -
-fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::consume_store_feedback 167 -
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 230 -
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
 fn-lines crates/gitcomet-ui-gpui/src/view/ui_persistence.rs::schedule_ui_settings_persist 200 -

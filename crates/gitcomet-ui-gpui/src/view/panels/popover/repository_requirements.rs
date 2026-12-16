@@ -133,9 +133,8 @@ impl PopoverKind {
             | Self::SidebarAncestorMenu { .. }
             | Self::SidebarSectionMenu { .. }
             | Self::DeleteBranchesConfirm { .. }
-            | Self::CommitFileMenu { .. }
+            | Self::ChangeFileMenu { .. }
             | Self::WorktreeFileMenu { .. }
-            | Self::CommitRangeFileMenu { .. }
             | Self::FileBrowserFileMenu { .. }
             | Self::FileBrowserFolderMenu { .. }
             | Self::ExplorerSettingsMenu { .. }
@@ -224,7 +223,8 @@ impl PopoverHost {
             | ContextMenuAction::ApplyWorktreePatch { repo_id, .. }
             | ContextMenuAction::StageHunk { repo_id, .. }
             | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
-            ContextMenuAction::SelectDiff { repo_id, target } => match target {
+            ContextMenuAction::SelectDiff { repo_id, target }
+            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => match target {
                 DiffTarget::WorkingTree { worktree: None, .. }
                 | DiffTarget::CommitRange {
                     to_commit_id: None, ..

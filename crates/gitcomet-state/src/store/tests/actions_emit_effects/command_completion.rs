@@ -1134,7 +1134,10 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut state,
         Msg::LaunchMergetool {
             repo_id,
-            path: PathBuf::from("conflicted.txt"),
+            merge: crate::msg::MergetoolRequest {
+                path: PathBuf::from("conflicted.txt"),
+                command: None,
+            },
         },
     );
     assert!(matches!(
@@ -1223,7 +1226,10 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
         ),
         (
             RepoCommandKind::LaunchMergetool {
-                path: PathBuf::from("conflicted.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("conflicted.txt"),
+                    command: None,
+                },
             },
             "Mergetool",
         ),

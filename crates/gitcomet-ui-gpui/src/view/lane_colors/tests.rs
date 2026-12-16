@@ -186,6 +186,7 @@ fn changing_worktrees_moves_the_left_column_without_recolouring_the_history() {
             &[],
             &tips,
         )
+        .0
     };
     let main = graph("main");
     let feature = graph("feature");
@@ -204,11 +205,18 @@ fn changing_worktrees_moves_the_left_column_without_recolouring_the_history() {
         );
     }
     for rows in [main, feature] {
-        let selected =
-            crate::view::rows::history_graph_paint::selected_lane_at(&rows, 1, main_colour)
-                .unwrap();
+        let selected = crate::view::rows::history_graph_paint::selected_lane_at(
+            &rows,
+            &Default::default(),
+            1,
+            None,
+        )
+        .unwrap();
         let last = rows.len() - 1;
-        assert_eq!(selected.on_row(last, &rows[last]).node, Some(main_colour));
+        assert_eq!(
+            selected.primary_at(last, rows[last].node_col),
+            Some(main_colour)
+        );
     }
 }
 
@@ -237,6 +245,7 @@ fn reserving_a_later_head_does_not_change_an_unnamed_merge_lane_with_a_full_pale
             &[],
             &tips,
         )
+        .0
     };
     let main = graph("tip");
     let other = graph("other");
@@ -246,11 +255,21 @@ fn reserving_a_later_head_does_not_change_an_unnamed_merge_lane_with_a_full_pale
         assert_eq!(rows[2].node_color_ix, color);
         assert_ne!(rows[1].node_col, rows[2].node_col);
         for (anchor, unrelated) in [(1, 2), (2, 1)] {
-            let selected =
-                crate::view::rows::history_graph_paint::selected_lane_at(&rows, anchor, color)
-                    .unwrap();
-            assert_eq!(selected.on_row(anchor, &rows[anchor]).node, Some(color));
-            assert_eq!(selected.on_row(unrelated, &rows[unrelated]).node, None);
+            let selected = crate::view::rows::history_graph_paint::selected_lane_at(
+                &rows,
+                &Default::default(),
+                anchor,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                selected.primary_at(anchor, rows[anchor].node_col),
+                Some(color)
+            );
+            assert_eq!(
+                selected.primary_at(unrelated, rows[unrelated].node_col),
+                None
+            );
         }
     }
 }
@@ -274,6 +293,7 @@ fn a_detached_head_on_an_existing_lane_does_not_recolour_its_ancestors() {
             &[],
             &tips,
         )
+        .0
     };
     let main = graph("tip");
     let detached = graph("topic");
@@ -287,7 +307,7 @@ fn a_linear_log_uses_the_first_tips_colour_even_without_forks() {
     let tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
     let commits = [commit("tip", &["parent"]), commit("parent", &[])];
     for page in [&commits[..1], &commits[..]] {
-        let rows = crate::view::history_graph::compute_graph_lanes_styled(
+        let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
             page,
             [],
             Some("tip"),
@@ -325,7 +345,7 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
     ];
     let colors = BranchLaneColors::new(&branches, &[]);
     let tips = colors.tip_colors(&branches, &[]);
-    let rows = crate::view::history_graph::compute_graph_lanes_styled(
+    let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["m2", "t1", "o1"],
         Some("m2"),
@@ -359,7 +379,7 @@ fn a_tip_where_lanes_converge_takes_its_branchs_colour() {
     ];
     let colors = BranchLaneColors::new(&branches, &[]);
     let tips = colors.tip_colors(&branches, &[]);
-    let rows = crate::view::history_graph::compute_graph_lanes_styled(
+    let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["a1", "b1", "d", "h"],
         Some("h"),
@@ -401,7 +421,7 @@ fn the_main_lane_takes_the_colour_of_each_branch_tip_it_passes() {
     let remotes = [remote("main", "m")];
     let colors = BranchLaneColors::new(&branches, &remotes);
     let tips = colors.tip_colors(&branches, &remotes);
-    let rows = crate::view::history_graph::compute_graph_lanes_styled(
+    let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["f2", "m"],
         Some("f2"),
@@ -438,7 +458,7 @@ fn a_current_branch_view_colours_its_lane_at_each_tip() {
     let remotes = [remote("main", "m")];
     let colors = BranchLaneColors::new(&branches, &remotes);
     let tips = colors.tip_colors(&branches, &remotes);
-    let rows = crate::view::history_graph::compute_graph_lanes_styled(
+    let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         [],
         Some("f2"),

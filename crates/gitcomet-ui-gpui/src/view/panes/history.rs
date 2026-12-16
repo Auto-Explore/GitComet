@@ -96,7 +96,7 @@ pub(in crate::view) enum HistoryLaneHighlight {
     /// The active repository's log is not built yet.
     Pending,
     /// `None` highlights no lane, so nothing washes.
-    Resolved(Option<crate::view::rows::history_graph_paint::SelectedLane>),
+    Resolved(Option<HistoryLaneSelection>),
 }
 
 impl HistoryLaneHighlight {
@@ -105,7 +105,7 @@ impl HistoryLaneHighlight {
     ) -> Option<crate::view::rows::history_graph_paint::SelectedLane> {
         match self {
             Self::Pending => None,
-            Self::Resolved(lane) => lane,
+            Self::Resolved(selection) => selection.map(|selection| selection.lane),
         }
     }
 }
@@ -121,7 +121,49 @@ struct HistorySelectedLaneColorCache {
     base_request: HistoryBaseCacheRequest,
     anchor: HistoryLaneAnchor,
     /// `None` when the anchor is not on screen — then no lane is highlighted.
+    selection: Option<HistoryLaneSelection>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct HistoryLaneSelection {
+    lane: crate::view::rows::history_graph_paint::SelectedLane,
+    branch: Option<SharedString>,
+}
+
+fn history_lane_selection<'a>(
     lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    head: Option<&str>,
+    decoration: impl FnOnce(usize) -> Option<&'a HistoryDecorationRowVm>,
+) -> Option<HistoryLaneSelection> {
+    use crate::view::caches::HistoryRefListItemKind as Kind;
+    let lane = lane?;
+    let branch = lane.origin().and_then(|(first, col)| {
+        let items = decoration(first).map_or(&[][..], |row| row.ref_items.as_ref());
+        // Column zero can be reserved for a HEAD further down the log.
+        // In that case the first row's decorations describe a different tip.
+        if col == 0
+            && first == 0
+            && !items
+                .iter()
+                .any(|item| matches!(item.kind, Kind::AttachedHead { .. } | Kind::DetachedHead))
+        {
+            return head.filter(|name| *name != "HEAD").map(SharedString::new);
+        }
+        items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                Kind::AttachedHead { branch: name } | Kind::LocalBranch { name } => {
+                    Some(lane_colors::tip_owner_rank(false, name))
+                }
+                Kind::RemoteBranch { branch, .. } => {
+                    Some(lane_colors::tip_owner_rank(true, branch))
+                }
+                _ => None,
+            })
+            .min()
+            .map(|(_, _, name)| SharedString::new(name))
+    });
+    Some(HistoryLaneSelection { lane, branch })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2178,7 +2220,13 @@ impl HistoryView {
             }
             let base = base?;
             if let Some(&row) = base.visible_ix_by_commit.get(head) {
-                return Some(lane.on_row(row, base.graph_rows.get(row)?).tone(color));
+                return Some(
+                    if lane.primary_at(row, base.graph_rows.get(row)?.node_col) == Some(color) {
+                        LaneTone::Full
+                    } else {
+                        LaneTone::Washed
+                    },
+                );
             }
             let graph = &self.indexed.presentation.as_ref()?.graph;
             Some(if graph.tip_on_lane(head, lane)? {
@@ -2193,7 +2241,11 @@ impl HistoryView {
                 return Some(LaneTone::Full);
             }
             if repo.shows_uncommitted_changes_row() {
-                return Some(lane.summary().tone(color));
+                return Some(if lane.on_summary(color) {
+                    LaneTone::Full
+                } else {
+                    LaneTone::Washed
+                });
             }
             let request = &base?.request;
             let head = request
@@ -2216,6 +2268,7 @@ impl HistoryView {
         }
         LaneSelection {
             focus: LaneFocus::Lane(lane.color_ix),
+            branch: None,
             branch_tip: None,
             worktree,
             washed_worktrees,
@@ -2267,7 +2320,11 @@ impl HistoryView {
         let repo_id = repo.id;
         let mut selection = selected_lane
             .as_ref()
-            .map(|lane| self.worktree_lane_selection(repo, lane))
+            .map(|selected| {
+                let mut selection = self.worktree_lane_selection(repo, &selected.lane);
+                selection.branch = selected.branch.clone();
+                selection
+            })
             .unwrap_or_default();
         // The graph resolves shared tips even with chain highlighting off.
         // Use its cached choice without scanning the branch lists again.
@@ -2289,10 +2346,6 @@ impl HistoryView {
         });
     }
 
-    /// The lane the selection sits on. Every other lane — and everything else
-    /// coloured from a lane, the nodes, the message borders and the graph fade —
-    /// washes out against it.
-    ///
     /// The anchor is the selected commit, or HEAD while the workspace's default
     /// row holds the selection. Dirty changes sit on HEAD, and a clean workspace
     /// defaults to HEAD itself, so either state lights the active branch lane.
@@ -2351,7 +2404,7 @@ impl HistoryView {
             && memo.base_request == *base_request
             && memo.anchor == anchor
         {
-            return HistoryLaneHighlight::Resolved(memo.lane.clone());
+            return HistoryLaneHighlight::Resolved(memo.selection.clone());
         }
 
         let lane = cache
@@ -2360,24 +2413,25 @@ impl HistoryView {
             .get(&anchor.head)
             .copied()
             .and_then(|anchor_row| {
-                let row = cache.base.graph_rows.get(anchor_row)?;
-                let color_ix = anchor.worktree_color.unwrap_or(row.node_color_ix);
-                // Follow the anchor's column through joins. A passing lane
-                // can already be using the same colour on this very row.
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
+                    &cache.base.graph_routes,
                     anchor_row,
-                    color_ix,
+                    anchor.worktree_color,
                 )
             });
 
+        let selection =
+            history_lane_selection(lane, repo.head_branch.ready().map(String::as_str), |row| {
+                cache.decorations.row_vms.get(row)
+            });
         let base_request = base_request.clone();
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
             base_request,
             anchor,
-            lane: lane.clone(),
+            selection: selection.clone(),
         });
-        HistoryLaneHighlight::Resolved(lane)
+        HistoryLaneHighlight::Resolved(selection)
     }
 
     /// Builds (or reuses) the mapping from list indices to rows.

@@ -161,6 +161,13 @@ pub(super) fn with_extension_tooltip_line(
     }
 }
 
+/// Which branch a badge belongs to, as its sidebar row names it.
+#[derive(Clone, Copy)]
+enum LaneBranch<'a> {
+    Local(&'a str),
+    Remote(&'a str),
+}
+
 /// What a row's eye shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FocusEyeState {
@@ -1048,12 +1055,18 @@ impl SidebarRowContext {
 
     fn lane_badge_colors(
         &self,
-        color: Option<crate::view::history_graph::LaneColorIx>,
+        branch: LaneBranch<'_>,
         tone: Option<LaneTone>,
         neutral: WorktreeBadgeColors,
     ) -> WorktreeBadgeColors {
-        let lane = color.map(|color| {
-            let tone = tone.unwrap_or_else(|| LaneTone::beside(color, self.lane_selection.focus));
+        let lane = match branch {
+            LaneBranch::Local(name) => self.lane_colors.local(name).map(|color| (name, color)),
+            LaneBranch::Remote(name) => name
+                .split_once('/')
+                .and_then(|(_, name)| self.lane_colors.remote(name).map(|color| (name, color))),
+        };
+        let lane = lane.map(|(name, color)| {
+            let tone = tone.unwrap_or_else(|| self.lane_selection.branch_tone(name, color));
             (lane_rgba(self.theme, color, tone), tone)
         });
         lane_badge_colors(self.theme, neutral, lane)
@@ -1341,8 +1354,7 @@ impl SidebarRowContext {
         // one family.
         let colors = self
             .lane_badge_colors(
-                name.split_once('/')
-                    .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+                LaneBranch::Remote(name),
                 highlighted.then_some(LaneTone::Full),
                 upstream_badge_colors(self.worktree_badge_palette),
             )

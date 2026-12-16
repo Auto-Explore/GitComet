@@ -69,6 +69,14 @@ pub(in crate::view) struct TipColors {
 }
 
 impl TipColors {
+    #[cfg(test)]
+    pub(in crate::view) fn for_test(tips: &[(&str, LaneColorIx)]) -> Self {
+        Self {
+            by_commit: tips.iter().map(|&(id, color)| (id.into(), color)).collect(),
+            ..Self::default()
+        }
+    }
+
     pub(in crate::view) fn seed(&self, id: &str) -> LaneSeed {
         self.by_commit
             .get(id)
@@ -146,6 +154,17 @@ const CHIP_BORDER_ALPHA: f32 = 0.65;
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct BranchLaneColors {
     by_name: FxHashMap<String, LaneColorIx>,
+}
+
+/// The same commit can carry several labels. The sidebar must choose
+/// the branch that supplied the commit's colour in the graph.
+pub(in crate::view) fn tip_owner_rank(remote: bool, name: &str) -> (bool, usize, &str) {
+    let integration = INTEGRATION_BRANCH_NAMES.iter().position(|&n| n == name);
+    (
+        remote,
+        integration.unwrap_or(INTEGRATION_BRANCH_NAMES.len()),
+        name,
+    )
 }
 
 impl BranchLaneColors {
@@ -254,12 +273,7 @@ impl BranchLaneColors {
     ) -> TipColors {
         let mut owners = FxHashMap::default();
         let mut offer = |target: &'a Arc<str>, remote: bool, name: &'a str| {
-            let integration = INTEGRATION_BRANCH_NAMES.iter().position(|&n| n == name);
-            let rank = (
-                remote,
-                integration.unwrap_or(INTEGRATION_BRANCH_NAMES.len()),
-                name,
-            );
+            let rank = tip_owner_rank(remote, name);
             let owner = owners.entry(target).or_insert(rank);
             *owner = (*owner).min(rank);
         };
@@ -329,6 +343,8 @@ pub(in crate::view) enum LaneFocus {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct LaneSelection {
     pub(in crate::view) focus: LaneFocus,
+    /// Two unrelated branches can hold the same palette slot.
+    pub(in crate::view) branch: Option<gpui::SharedString>,
     /// The graph node at the selected branch tip. A second branch at this
     /// commit can have a different badge colour. Keep the ID so a delayed
     /// update cannot colour a branch selected at a different commit.
@@ -343,6 +359,14 @@ impl LaneSelection {
         cx.try_global::<SelectedLaneColors>()
             .map(|selected| selected.for_repo(repo_id))
             .unwrap_or_default()
+    }
+
+    pub(in crate::view) fn branch_tone(&self, name: &str, index: LaneColorIx) -> LaneTone {
+        if self.branch.as_deref().is_some_and(|owner| owner != name) {
+            LaneTone::Washed
+        } else {
+            LaneTone::beside(index, self.focus)
+        }
     }
 
     pub(in crate::view) fn worktree_tone(&self, index: LaneColorIx) -> LaneTone {

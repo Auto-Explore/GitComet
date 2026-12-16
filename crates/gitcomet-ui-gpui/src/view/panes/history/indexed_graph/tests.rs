@@ -8,6 +8,141 @@ fn raw(row: usize) -> [u8; 20] {
     raw
 }
 
+fn merge_graph(rows: &[&[usize]]) -> IndexedGraph {
+    let cancellation = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("merge-side".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    for (row, parents) in rows.iter().enumerate() {
+        let parents = parents.iter().copied().map(raw).collect::<Vec<_>>();
+        builder
+            .push(&raw(row), parents.iter().map(|id| id.as_slice()), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancellation).unwrap();
+    let head = index.commit_id(0).unwrap();
+    let branches = [branch("dev", head.clone())];
+    let mut style = HistoryGraphStyle::for_branches(&branches, &[]);
+    // Give each side parent the same colour. A reused column cannot be
+    // distinguished by colour alone, even though dev wins at each join.
+    for &side in rows.iter().flat_map(|parents| parents.iter().skip(1)) {
+        style
+            .tip_colors
+            .by_commit
+            .insert(index.commit_id(side).unwrap().0, 6);
+    }
+    IndexedGraph::build_styled_reusing(
+        index,
+        &branches,
+        &[],
+        &[],
+        Some("dev"),
+        Some(head.as_ref()),
+        &cancellation,
+        None,
+        &style,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[3], &[3], &[]]);
+    let window = graph.window(0..4, &cancellation).unwrap();
+    let side = paint::selected_lane_at(&window.rows, &graph.routes, 1, None).unwrap();
+    assert_eq!(
+        graph.selected_lane(1, None, 1, &cancellation).unwrap(),
+        Some(side.clone().relative_to(1))
+    );
+    assert!(side.covers(
+        0,
+        usize::from(window.rows[1].node_col),
+        window.rows[1].node_color_ix
+    ));
+    let selected = history_lane_selection(Some(side), Some("dev"), |_| {
+        panic!("the merge tip belongs to the other lane")
+    })
+    .unwrap();
+    assert_eq!(selected.branch, None);
+}
+
+#[test]
+fn a_merge_selects_its_parents_across_windows_and_stops_before_the_next_side_lane() {
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    for (anchor, branch, other) in [(0, 1, 3), (2, 3, 1)] {
+        let cached = graph.lane_for_row(anchor, &rows[anchor], None);
+        for ix in [0, 2, branch, other, 4] {
+            let row = &rows[ix];
+            let col = usize::from(row.node_col);
+            assert_eq!(cached.covers(ix, col, row.node_color_ix), ix != other);
+            let window = graph
+                .selected_lane(anchor, None, ix, &cancellation)
+                .unwrap()
+                .unwrap();
+            assert_eq!(window.covers(0, col, row.node_color_ix), ix != other);
+        }
+    }
+}
+
+#[test]
+fn selecting_a_merge_stops_at_the_direct_parent_on_a_long_side_branch() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[3], &[4], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    assert_eq!(rows[1].node_col, rows[3].node_col);
+    let page = paint::selected_lane_at(&rows, &graph.routes, 0, None).unwrap();
+    assert_eq!(page, graph.lane_for_row(0, &rows[0], None));
+    for (ix, row) in rows.iter().enumerate().take(5) {
+        let col = usize::from(row.node_col);
+        let expected = ix != 3;
+        assert_eq!(
+            page.covers(ix, col, row.node_color_ix),
+            expected,
+            "row {ix}"
+        );
+        let window = graph
+            .selected_lane(0, None, ix, &cancellation)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            window.covers(0, col, row.node_color_ix),
+            expected,
+            "window {ix}"
+        );
+    }
+}
+
+#[test]
+fn a_side_lane_reused_by_the_next_merge_starts_a_new_selection() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    assert_eq!(rows[1].node_col, rows[3].node_col);
+    assert_eq!(rows[1].node_color_ix, rows[3].node_color_ix);
+    for (anchor, other) in [(1, 3), (3, 1)] {
+        let page = paint::selected_lane_at(&rows, &graph.routes, anchor, None).unwrap();
+        let col = usize::from(rows[anchor].node_col);
+        let color = rows[anchor].node_color_ix;
+        assert!(page.covers(anchor, col, color));
+        assert!(!page.covers(other, col, color));
+        let cached = graph.lane_for_row(anchor, &rows[anchor], None);
+        assert_eq!(cached, page);
+        let offscreen = graph
+            .selected_lane(anchor, None, other, &cancellation)
+            .unwrap();
+        assert_eq!(offscreen, Some(page.relative_to(other)));
+    }
+}
+
 fn branch(name: &str, target: CommitId) -> Branch {
     Branch {
         name: name.into(),
@@ -74,14 +209,14 @@ fn a_merge_lane_and_a_branch_using_the_same_slot_stay_separate_across_windows() 
                     "the sidebar badge follows the branch even when its tip is offscreen"
                 );
                 for (offset, row) in rows[start..].iter().enumerate() {
-                    let highlighted = selection.on_row(offset, row);
+                    let highlighted = selection.primary_at(offset, row.node_col);
                     let expected = if anchor == 2 {
                         start + offset == 2
                     } else {
                         matches!(start + offset, 3 | 4 | 6)
                     };
                     assert_eq!(
-                        highlighted.node == Some(row.node_color_ix),
+                        highlighted == Some(row.node_color_ix),
                         expected,
                         "head {} anchor {anchor} start {start} offset {offset}",
                         head.name
@@ -140,9 +275,7 @@ fn switching_worktrees_preserves_colours_and_the_selected_lane_across_a_checkpoi
             .unwrap()
             .unwrap();
         assert!(
-            selected
-                .on_row(root - start, &window.rows[root - start])
-                .node
+            selected.primary_at(root - start, window.rows[root - start].node_col)
                 == Some(main_color),
             "{}",
             head.name
@@ -250,7 +383,7 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
 
 #[test]
 fn checkpoint_windows_match_continuous_graph_and_attribution() {
-    for (linear, width) in [(true, 1), (false, 83), (false, 512)] {
+    for (linear, width) in [(true, 1), (true, 2), (false, 83), (false, 512)] {
         let count = 4200;
         let mut builder =
             HistoryIndexBuilder::new(HistorySnapshot("graph".into()), LogScope::AllBranches, 20)
@@ -263,6 +396,9 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             }
             if !linear && row.is_multiple_of(37) && row + 1 < count {
                 parents.push(raw(row + 1));
+            }
+            if width == 2 && row == 33 {
+                parents.push(raw(count));
             }
             builder
                 .push(&raw(row), parents.iter().map(|id| id.as_slice()), false)
@@ -279,10 +415,23 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             });
         }
         let index = builder.finish(&CancellationToken::new()).unwrap();
-        let branches = vec![
+        let mut branches = vec![
             branch("main", commits[0].id.clone()),
             branch("feature", commits[35].id.clone()),
         ];
+        let mut anchors = vec![0, 35, 1025, 3700];
+        if width > gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE {
+            for (ix, commit) in commits.iter().take(66).enumerate().skip(1) {
+                if ix != 35 {
+                    branches.push(Branch {
+                        name: format!("topic-{ix:02}"),
+                        target: commit.id.clone(),
+                        ..branches[1].clone()
+                    });
+                }
+            }
+            anchors.extend(1..66);
+        }
         let graph = IndexedGraph::build(
             index,
             &branches,
@@ -321,6 +470,26 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             &[],
             &[],
         );
+        let graph_columns = base
+            .graph_rows
+            .iter()
+            .map(|row| row.lanes_now.len().max(row.lanes_next.len()))
+            .max()
+            .unwrap();
+        assert_eq!(graph.lane_spans.columns.len(), graph_columns);
+        assert_eq!(graph.routes, base.graph_routes);
+        if linear {
+            // The main lane recolours in place. A tip reached in a
+            // parallel lane still forks into the next free column.
+            assert_eq!(graph_columns, if width == 1 { 1 } else { width + 1 });
+        }
+        if width == 2 {
+            assert!(base.graph_rows[33].is_merge);
+            assert_ne!(
+                base.graph_rows[33].node_color_ix,
+                base.graph_rows[35].node_color_ix
+            );
+        }
         let decorations = build_history_decoration_cache(
             HistoryDecorationCacheRequest {
                 base_request: request,
@@ -345,22 +514,35 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 &base.graph_rows[start..end],
                 "linear={linear} start={start}"
             );
-            for anchor in [0, 35, 1025, 3700] {
+            for &anchor in &anchors {
                 use crate::view::rows::history_graph_paint as paint;
-                for branch_color in [
+                for branch in [
                     None,
                     Some(preferred_color(b"feature")),
                     Some(preferred_color(b"another")),
                 ] {
-                    let color = branch_color.unwrap_or(base.graph_rows[anchor].node_color_ix);
-                    let expected = paint::selected_lane_at(&base.graph_rows, anchor, color);
+                    let expected = paint::selected_lane_at(
+                        &base.graph_rows,
+                        &base.graph_routes,
+                        anchor,
+                        branch,
+                    );
+                    if branch.is_none() {
+                        assert_eq!(
+                            expected
+                                .as_ref()
+                                .unwrap()
+                                .primary_at(anchor, base.graph_rows[anchor].node_col),
+                            Some(base.graph_rows[anchor].node_color_ix)
+                        );
+                    }
                     let actual = graph
-                        .selected_lane(anchor, branch_color, start, &CancellationToken::new())
+                        .selected_lane(anchor, branch, start, &CancellationToken::new())
                         .unwrap();
                     assert_eq!(
                         actual,
                         expected.map(|lane| lane.relative_to(start)),
-                        "anchor={anchor} window={start} branch={branch_color:?}"
+                        "anchor={anchor} window={start} branch={branch:?}"
                     );
                 }
             }
@@ -420,6 +602,49 @@ fn mixed_history(count: usize, width: usize, seed: u64) -> HistoryIndexHandle {
             .unwrap();
     }
     builder.finish(&CancellationToken::new()).unwrap()
+}
+
+#[test]
+fn indexed_and_paged_selection_agree_when_head_and_merge_lanes_change_columns() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancel = CancellationToken::new();
+    for (seed, width) in [(1, 2), (2, 5), (3, 12), (4, 60)] {
+        let index = mixed_history(256, width, seed);
+        let branches = [
+            branch("main", index.commit_id(35).unwrap()),
+            branch("feature", index.commit_id(0).unwrap()),
+        ];
+        for head in &branches {
+            let graph = IndexedGraph::build(
+                index.clone(),
+                &branches,
+                &[],
+                &[],
+                Some(&head.name),
+                Some(head.target.as_ref()),
+                &cancel,
+            )
+            .unwrap();
+            let rows = graph
+                .window(0..graph.projection.len(), &cancel)
+                .unwrap()
+                .rows;
+            for (ix, row) in rows.iter().enumerate() {
+                let page = paint::selected_lane_at(&rows, &graph.routes, ix, None).unwrap();
+                assert_eq!(
+                    graph.lane_for_row(ix, row, None),
+                    page,
+                    "seed={seed} width={width} branch={} row={ix}",
+                    head.name
+                );
+                assert!(
+                    page.covers(ix, usize::from(row.node_col), row.node_color_ix),
+                    "seed={seed} width={width} branch={} row={ix}",
+                    head.name
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -502,7 +727,8 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
             PLAIN_STEPS_OFF.set(false);
             let spans = graph.lane_spans.clone();
             let checkpoints = format!("{:?}", graph.checkpoints);
-            (graph, (checkpoints, spans, windows, again))
+            let routes = graph.routes.clone();
+            (graph, (checkpoints, spans, routes, windows, again))
         };
         let (graph, plain) = shown(false);
         let (_, general) = shown(true);
@@ -512,7 +738,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         let mut state = graph.checkpoints[1].restore();
         let taken = (1_024..2_048)
             .filter(|&row| {
-                let plain = graph.plain_step(row, &mut state).is_some();
+                let plain = graph.plain_step(row, &mut state, None).is_some();
                 if !plain {
                     graph.step(row, &mut state, false);
                 }

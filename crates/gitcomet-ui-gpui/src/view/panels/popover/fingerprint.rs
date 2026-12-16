@@ -256,9 +256,8 @@ fn repo_for_popover<'a>(
         | PopoverKind::SidebarAncestorMenu { repo_id, .. }
         | PopoverKind::SidebarSectionMenu { repo_id, .. }
         | PopoverKind::DeleteBranchesConfirm { repo_id, .. }
-        | PopoverKind::CommitFileMenu { repo_id, .. }
+        | PopoverKind::ChangeFileMenu { repo_id, .. }
         | PopoverKind::WorktreeFileMenu { repo_id, .. }
-        | PopoverKind::CommitRangeFileMenu { repo_id, .. }
         | PopoverKind::FileBrowserFileMenu { repo_id, .. }
         | PopoverKind::FileBrowserFolderMenu { repo_id, .. }
         | PopoverKind::ExplorerSettingsMenu { repo_id }
@@ -537,9 +536,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::CommitMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::TagMenu { .. }
-        | PopoverKind::CommitFileMenu { .. }
+        | PopoverKind::ChangeFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
-        | PopoverKind::CommitRangeFileMenu { .. }
         | PopoverKind::ExplorerSettingsMenu { .. } => {}
         PopoverKind::Repo {
             kind: RepoPopoverKind::DisableBareModeConfirm,

@@ -119,6 +119,8 @@ pub struct UiSession {
     pub recommend_repo_maintenance: Option<bool>,
     pub git_executable_path: Option<PathBuf>,
     pub external_code_editor: Option<ExternalCodeEditorSetting>,
+    pub external_diff_command: Option<String>,
+    pub external_merge_command: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -359,6 +361,10 @@ pub(crate) struct UiSessionFile {
     git_executable_path: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_code_editor: Option<ExternalCodeEditorSettingFile>,
+    #[serde(default, deserialize_with = "lenient")]
+    external_diff_command: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    external_merge_command: Option<String>,
     #[serde(
         default,
         deserialize_with = "repository_preferences::lenient_preferences"
@@ -454,11 +460,21 @@ fn load_from_path_if_changed(
     Some(load_from_path(path))
 }
 
+impl UiSessionFile {
+    fn mergetool_window_size(&self) -> Option<(u32, u32)> {
+        // Until the mergetool saves its own size it keeps the shared legacy one.
+        self.mergetool_window_width
+            .zip(self.mergetool_window_height)
+            .or(self.window_width.zip(self.window_height))
+    }
+}
+
 pub fn load_from_path(path: &Path) -> UiSession {
     let Some(mut file) = load_file(path) else {
         return UiSession::default();
     };
 
+    let mergetool_window_size = file.mergetool_window_size();
     let stored_workspaces = file
         .workspaces
         .take()
@@ -483,11 +499,6 @@ pub fn load_from_path(path: &Path) -> UiSession {
     );
     let restored_layout = restored_workspace.map(|workspace| workspace.layout.clone());
     let restored_frame = restored_workspace.and_then(|workspace| workspace.placement.normal_frame);
-    // Until the mergetool saves its own size it keeps the shared legacy one.
-    let mergetool_window_size = file
-        .mergetool_window_width
-        .zip(file.mergetool_window_height)
-        .or(file.window_width.zip(file.window_height));
     let repo_sidebar_collapsed_items =
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
     let repo_sidebar_pinned_branches =
@@ -612,9 +623,10 @@ pub fn load_from_path(path: &Path) -> UiSession {
         recommend_repo_maintenance: file.recommend_repo_maintenance,
         git_executable_path: file
             .git_executable_path
-            .as_deref()
-            .map(path_from_storage_key),
+            .map(|key| path_from_storage_key(&key)),
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
+        external_diff_command: file.external_diff_command,
+        external_merge_command: file.external_merge_command,
     }
 }
 

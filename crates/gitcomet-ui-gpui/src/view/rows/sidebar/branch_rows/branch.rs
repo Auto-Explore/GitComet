@@ -431,7 +431,7 @@ impl SidebarPaneView {
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
         let badge_colors = ctx
             .lane_badge_colors(
-                ctx.lane_colors.local(name),
+                LaneBranch::Local(name),
                 ctx.worktree_badge_tone(&worktree_badge_path, row_selected),
                 worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
             )

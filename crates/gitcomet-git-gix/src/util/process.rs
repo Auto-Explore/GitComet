@@ -653,6 +653,14 @@ pub(crate) fn run_git_background_output(
     run_command_with_timeout_auth(cmd, label, git_command_timeout(), Some(cancellation), false)
 }
 
+pub(crate) fn run_git_background_output_until_done(
+    cmd: Command,
+    label: &str,
+    cancellation: &CancellationToken,
+) -> Result<GitOutput> {
+    run_command_with_timeout_auth(cmd, label, Duration::MAX, Some(cancellation), false)
+}
+
 pub(super) fn run_command_with_timeout_auth(
     cmd: Command,
     label: &str,

@@ -44,11 +44,10 @@ fn overlapping_lanes_with_the_same_colour_highlight_only_the_selected_chain() {
     assert_eq!(rows[2].node_color_ix, rows[3].node_color_ix);
     assert_ne!(rows[2].node_col, rows[3].node_col);
     for anchor in [2, 3, 4] {
-        let selected = selected_lane_at(&rows, anchor, 23).unwrap();
+        let selected = selected_lane_at(&rows, &Default::default(), anchor, None).unwrap();
         for (ix, row) in rows.iter().enumerate() {
-            let highlight = selected.on_row(ix, row);
             let visual =
-                HistoryRowVisual::new(theme, row, Some(highlight), theme.colors.surface.canvas);
+                HistoryRowVisual::new(theme, row, ix, Some(&selected), theme.colors.surface.canvas);
             let same_lane = row.node_col == rows[anchor].node_col;
             assert_eq!(
                 visual.related_to_selection,
@@ -723,6 +722,44 @@ fn branch_chip(
 }
 
 #[test]
+fn a_direct_parent_highlights_the_chip_matching_its_node() {
+    use super::super::history_graph_paint::selected_lane_at;
+    use crate::view::lane_colors::TipColors;
+
+    let theme = AppTheme::gitcomet_dark();
+    let colors = BranchLaneColors::default();
+    let commit = |id: &str, parents: &[&str]| gitcomet_core::domain::Commit {
+        id: CommitId(id.into()),
+        parent_ids: parents.iter().map(|p| CommitId((*p).into())).collect(),
+        summary: id.into(),
+        author: "author".into(),
+        time: std::time::UNIX_EPOCH,
+    };
+    let commits = [
+        commit("merge", &["first", "side"]),
+        commit("first", &[]),
+        commit("side", &[]),
+    ];
+    let tips = TipColors::for_test(&[("side", colors.branch("side"))]);
+    let (rows, routes) =
+        history_graph::compute_graph_lanes_styled(&commits, [], Some("merge"), &[], &tips);
+    let selected = selected_lane_at(&rows, &routes, 0, None);
+    let row = HistoryRowVisual::new(
+        theme,
+        &rows[2],
+        2,
+        selected.as_ref(),
+        theme.colors.surface.canvas,
+    );
+    assert_eq!(row.related_to_selection, Some(true));
+    for name in ["side", "alias"] {
+        let chip = branch_chip(name, false, &[(BranchSection::Local, name)]);
+        let visual = row.for_chip(theme, &chip, &commits[2].id, &colors);
+        assert_eq!(visual.related_to_selection, Some(name == "side"));
+    }
+}
+
+#[test]
 fn chips_sharing_a_commit_use_each_branchs_colour_in_either_worktree() {
     let theme = AppTheme::gitcomet_dark();
     let tip = CommitId("tip".into());
@@ -739,16 +776,13 @@ fn chips_sharing_a_commit_use_each_branchs_colour_in_either_worktree() {
     for head in ["main", "feature"] {
         let selected = super::super::history_graph_paint::selected_lane_at(
             std::slice::from_ref(&graph_row),
+            &Default::default(),
             0,
-            feature,
+            Some(feature),
         )
         .unwrap();
-        let selected_row = HistoryRowVisual::new(
-            theme,
-            &graph_row,
-            Some(selected.on_row(0, &graph_row)),
-            row.background,
-        );
+        let selected_row =
+            HistoryRowVisual::new(theme, &graph_row, 0, Some(&selected), row.background);
         for branch in ["main", "feature"] {
             let chip = branch_chip(
                 branch,

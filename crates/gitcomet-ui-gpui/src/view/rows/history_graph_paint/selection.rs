@@ -1,42 +1,41 @@
-//! A colour can belong to several live lanes. Track the selected column until
-//! a join moves it, then use the new column for the rest of that run.
+//! A lane can change columns at a join. Its runs use absolute graph rows so
+//! the paged log and an indexed window follow the same path.
 
-use crate::view::history_graph::{GraphEdge, GraphRow, LaneColorIx, LanePaint};
-use crate::view::lane_colors::LaneTone;
+use super::{LaneColumns, history_graph};
+use crate::view::history_graph::{
+    GraphEdge, GraphRow, LaneColorIx, LanePoint, LaneSegment, MergeParent, MergeRoutes,
+};
+use smallvec::SmallVec;
 use std::sync::Arc;
 
-/// One uninterrupted column of `lanes_now`, inclusive, in absolute graph rows.
+/// Where a run first seen in lanes_now came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum LaneStart {
+    /// A new tip, or the start of the log.
+    Tip,
+    /// The preceding node changed colour or column.
+    Node,
+    /// A side parent left a merge, possibly reusing an incoming column.
+    Merge,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Run {
     col: u16,
     first: usize,
     last: usize,
+    start: LaneStart,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) struct SelectedLane {
     pub(in crate::view) color_ix: LaneColorIx,
     runs: Arc<[Run]>,
+    /// The last run can land on a node in another column without
+    /// continuing below it.
+    last_join: Option<u16>,
+    parents: Option<Arc<[MergeParent]>>,
     window_start: usize,
-}
-
-/// The selected lane can pass through a row without touching its node.
-/// At a join the upper and lower halves can occupy different columns.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) struct LaneHighlight {
-    pub(in crate::view) node: Option<LaneColorIx>,
-    pub(super) incoming: Option<u16>,
-    pub(super) outgoing: Option<u16>,
-}
-
-impl LaneHighlight {
-    pub(in crate::view) fn tone(self, color: LaneColorIx) -> LaneTone {
-        if self.node == Some(color) {
-            LaneTone::Full
-        } else {
-            LaneTone::Washed
-        }
-    }
 }
 
 impl SelectedLane {
@@ -56,71 +55,168 @@ impl SelectedLane {
     /// An indexed branch tip can be outside the painted window. A fork
     /// can start at the tip and occupy its column only below the node.
     pub(in crate::view) fn at_tip(&self, row: usize, col: u16, continues: bool) -> bool {
-        self.column(row) == Some(col) || (continues && self.column(row + 1) == Some(col))
+        self.includes(row, col) || (continues && self.column(row + 1) == Some(col))
     }
 
-    pub(in crate::view) fn on_row(&self, index: usize, row: &GraphRow) -> LaneHighlight {
-        let index = self.window_start + index;
-        let matches = |lanes: &[LanePaint], col: u16| {
-            lanes
-                .get(usize::from(col))
-                .is_some_and(|lane| lane.is_active() && lane.color_ix == self.color_ix)
+    /// The branch at the top of the selected path. A side parent never owns
+    /// the branch label on the merge that created it.
+    pub(in crate::view) fn origin(&self) -> Option<(usize, u16)> {
+        let run = self.runs.first()?;
+        match run.start {
+            LaneStart::Merge => None,
+            LaneStart::Tip => Some((run.first, run.col)),
+            LaneStart::Node => Some((run.first - 1, run.col)),
+        }
+    }
+
+    fn includes(&self, row: usize, col: u16) -> bool {
+        if self.last_join == Some(col) && self.runs.last().is_some_and(|run| run.last == row) {
+            return true;
+        }
+        let ix = self.runs.partition_point(|run| run.last < row);
+        self.runs.get(ix).is_some_and(|run| {
+            run.col == col
+                && (run.first <= row || (run.first == row + 1 && run.start == LaneStart::Node))
+        }) || self
+            .runs
+            .get(ix + 1)
+            .is_some_and(|run| run.col == col && run.first == row + 1)
+    }
+
+    /// The selected colour on this node can be a worktree's own badge
+    /// colour, even when the commit at that point belongs to another branch.
+    pub(in crate::view) fn primary_at(&self, row_ix: usize, col: u16) -> Option<LaneColorIx> {
+        self.includes(self.window_start + row_ix, col)
+            .then_some(self.color_ix)
+    }
+
+    pub(in crate::view) fn on_summary(&self, color: LaneColorIx) -> bool {
+        self.color_ix == color && self.column(0) == Some(0)
+    }
+
+    fn contains_point(&self, point: LanePoint) -> bool {
+        self.color_ix == point.color && self.includes(point.row as usize, point.col)
+    }
+
+    #[cfg(test)]
+    pub(super) fn range(&self) -> (usize, usize) {
+        (
+            self.origin().map_or(self.runs[0].first, |(row, _)| row),
+            self.runs.last().unwrap().last,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn span(col: usize, color_ix: LaneColorIx, first: usize, last: usize) -> Self {
+        Self {
+            color_ix,
+            runs: Arc::from([Run {
+                col: col as u16,
+                first,
+                last,
+                start: LaneStart::Tip,
+            }]),
+            last_join: None,
+            parents: None,
+            window_start: 0,
+        }
+    }
+
+    pub(super) fn contains_segment(&self, segment: LaneSegment, gaps: usize) -> bool {
+        let primary = self.contains_point(segment.point);
+        let Some(parents) = &self.parents else {
+            return primary;
         };
-        let column = self.column(index);
-        // A selected worktree badge can sit on another branch's commit.
-        // It must not light the incoming stroke of that other branch.
-        let mut incoming = column.filter(|&col| matches(&row.lanes_now, col));
-        // A lane born at a merge starts below the node, one row before
-        // it first appears in lanes_now.
-        let outgoing = self
-            .column(index + 1)
-            .filter(|&col| matches(&row.lanes_next, col));
-        let at_node = column == Some(row.node_col)
-            || outgoing == Some(row.node_col)
-            || (row.node_color_ix == self.color_ix
-                && !matches(&row.lanes_now, row.node_col)
-                && row
-                    .joins_in
-                    .iter()
-                    .any(|edge| Some(edge.from_col) == incoming));
-        // A branch tip can start in a short fork beside the node and
-        // continue below it in the node's column.
-        if incoming.is_none() && outgoing == Some(row.node_col) {
-            incoming = row
-                .joins_in
-                .iter()
-                .find(|edge| {
-                    edge.color_ix == self.color_ix
-                        && row
-                            .lanes_now
-                            .get(usize::from(edge.from_col))
-                            .is_some_and(|lane| !lane.incoming())
-                })
-                .map(|edge| edge.from_col);
+        (primary && segment.follows(segment.point.col))
+            || parents.iter().any(|parent| parent.contains(segment, gaps))
+    }
+
+    pub(super) fn column_in(
+        &self,
+        layout: &history_graph::RowLayout,
+        columns: LaneColumns,
+        lanes: &[history_graph::LanePaint],
+        segment: impl Fn(usize, u8) -> history_graph::LaneSegment,
+    ) -> Option<usize> {
+        if columns.pin_col >= lanes.len() {
+            return None;
         }
-        LaneHighlight {
-            node: at_node.then_some(self.color_ix),
-            incoming,
-            outgoing,
+        let pinned = |col: usize| {
+            let lane = lanes.get(col)?;
+            (col >= columns.pin_col && lane.is_active()).then(|| segment(col, lane.color_ix))
+        };
+        let primary = |col| pinned(col).is_some_and(|s| self.contains_point(s.point));
+        // A merge path already carries its parent's colour above the row
+        // where that parent takes over the column. Include the next run
+        // and let the segment's endpoint decide which column is selected.
+        let ix = self
+            .runs
+            .partition_point(|run| run.last < layout.row_index());
+        let candidates = [
+            self.runs.get(ix).map(|run| run.col),
+            self.runs.get(ix + 1).map(|run| run.col).or(self.last_join),
+        ];
+        for col in candidates.into_iter().flatten().map(usize::from) {
+            if primary(col) {
+                return Some(col);
+            }
+        }
+        if let Some(parents) = &self.parents {
+            parents.iter().find_map(|parent| {
+                let col = usize::from(parent.via);
+                parent
+                    .contains(pinned(col)?, columns.merge_gaps)
+                    .then_some(col)
+            })
+        } else {
+            candidates
+                .into_iter()
+                .flatten()
+                .flat_map(|col| layout.rejoining_columns(col))
+                .find(|&col| primary(col))
         }
     }
 
-    /// The uncommitted changes connector sits above column zero of the log,
-    /// even when the indexed window has scrolled past it.
-    pub(in crate::view) fn summary(&self) -> LaneHighlight {
-        LaneHighlight {
-            node: (self.column(0) == Some(0)).then_some(self.color_ix),
-            incoming: None,
-            outgoing: None,
-        }
+    pub(super) fn on_primary(
+        &self,
+        row_ix: usize,
+        col: usize,
+        color: history_graph::LaneColorIx,
+    ) -> bool {
+        let first = &self.runs[0];
+        // A merge owns the node, but the outgoing half of its side column
+        // belongs to the new lane. The incoming segment can belong to another.
+        self.color_ix == color
+            && (self.includes(self.window_start + row_ix, col as u16)
+                || (first.start == LaneStart::Merge
+                    && first.first == self.window_start + row_ix + 1
+                    && usize::from(first.col) == col))
+    }
+
+    pub fn covers(&self, row_ix: usize, col: usize, color_ix: history_graph::LaneColorIx) -> bool {
+        self.on_primary(row_ix, col, color_ix)
+            || self
+                .parents
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|parent| {
+                    let point = parent.point;
+                    point.row as usize == self.window_start + row_ix
+                        && usize::from(point.col) == col
+                        && point.color == color_ix
+                })
     }
 }
 
 pub(in crate::view) fn selected_lane_at(
     graph_rows: &[GraphRow],
+    routes: &MergeRoutes,
     anchor: usize,
-    color: LaneColorIx,
+    worktree_color: Option<LaneColorIx>,
 ) -> Option<SelectedLane> {
+    let graph = graph_rows.get(anchor)?;
+    let color = worktree_color.unwrap_or(graph.node_color_ix);
     let run = |col: usize, start: usize| {
         let lane = |row: usize| {
             graph_rows
@@ -129,42 +225,66 @@ pub(in crate::view) fn selected_lane_at(
                 .get(col)
                 .filter(|lane| lane.is_active() && lane.color_ix == color)
         };
+        let from_merge = |row: usize| {
+            let origin = &graph_rows[row];
+            origin
+                .lanes_next
+                .get(col)
+                .is_some_and(|&lane| origin.starts_side_parent(col, lane))
+        };
         lane(start)?;
         let (mut first, mut last) = (start, start);
         while first > 0
             && lane(first).is_some_and(|lane| lane.incoming())
+            && !from_merge(first - 1)
             && lane(first - 1).is_some()
         {
             first -= 1;
         }
-        while lane(last + 1).is_some_and(|lane| lane.incoming()) {
+        while !from_merge(last) && lane(last + 1).is_some_and(|lane| lane.incoming()) {
             last += 1;
         }
-        Some((first, last))
+        let origin = if first == 0 || !lane(first)?.incoming() {
+            LaneStart::Tip
+        } else if from_merge(first - 1) {
+            LaneStart::Merge
+        } else {
+            LaneStart::Node
+        };
+        Some((first, last, origin))
     };
     Some(selected_lane_span(
-        graph_rows.get(anchor)?,
+        graph,
+        routes,
         anchor,
-        color,
+        worktree_color,
         run,
-        |row| {
-            let row = graph_rows.get(row)?;
-            row.continuing_join(*row.lanes_next.get(usize::from(row.node_col))?)
-        },
+        |row| graph_rows.get(row)?.node_join(),
     ))
 }
 
 /// Both the paged and indexed logs supply column runs and the joins between them.
 pub(in crate::view) fn selected_lane_span(
     row: &GraphRow,
+    routes: &MergeRoutes,
     anchor: usize,
-    color: LaneColorIx,
-    run: impl Fn(usize, usize) -> Option<(usize, usize)>,
+    worktree_color: Option<LaneColorIx>,
+    run: impl Fn(usize, usize) -> Option<(usize, usize, LaneStart)>,
     join: impl Fn(usize) -> Option<GraphEdge>,
 ) -> SelectedLane {
-    let run_at = |col: u16, start| {
-        let (first, last) = run(usize::from(col), start)?;
-        Some(Run { col, first, last })
+    let color = worktree_color.unwrap_or(row.node_color_ix);
+    let parents = (row.is_merge && worktree_color.is_none()).then(|| {
+        let parents: SmallVec<[_; 2]> = routes.parents(anchor, row).collect();
+        Arc::from(parents.as_slice())
+    });
+    let run_at = |col: u16, ix| {
+        let (first, last, start) = run(usize::from(col), ix)?;
+        Some(Run {
+            col,
+            first,
+            last,
+            start,
+        })
     };
     // Only the node and its edges can own this selection. A passing lane
     // can have the same colour, even in an earlier column.
@@ -188,13 +308,17 @@ pub(in crate::view) fn selected_lane_span(
                 col,
                 first: anchor,
                 last: anchor,
+                start: LaneStart::Tip,
             }]),
+            last_join: None,
+            parents,
             window_start: 0,
         };
     };
     let mut runs = vec![initial];
     let mut above = initial;
-    while above.first > 0
+    while above.start == LaneStart::Node
+        && above.first > 0
         && let Some(edge) = join(above.first - 1)
         && edge.color_ix == color
         && edge.to_col == above.col
@@ -206,18 +330,32 @@ pub(in crate::view) fn selected_lane_span(
     }
     runs.reverse();
     let mut below = initial;
+    let mut last_join = None;
     while let Some(edge) = join(below.last)
         && edge.color_ix == color
         && edge.from_col == below.col
-        && let Some(next) = run_at(edge.to_col, below.last + 1)
-        && next.first == below.last + 1
     {
+        let next = run_at(edge.to_col, below.last + 1);
+        // A fresh tip can reuse both the column and the colour of a lane
+        // that ended at a root. Only a continuation connects the two runs.
+        let Some(next) =
+            next.filter(|run| run.start == LaneStart::Node && run.first == below.last + 1)
+        else {
+            // An unrelated lane sharing this colour may already be passing
+            // through the node's column. Never steal its endpoint.
+            if run_at(edge.to_col, below.last).is_none() {
+                last_join = Some(edge.to_col);
+            }
+            break;
+        };
         runs.push(next);
         below = next;
     }
     SelectedLane {
         color_ix: color,
         runs: runs.into(),
+        last_join,
+        parents,
         window_start: 0,
     }
 }
