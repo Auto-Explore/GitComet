@@ -510,6 +510,7 @@ fn lane_segment_color(
 /// where its connector leaves the band when that column is one of its own.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BandNodePaint {
+    pub(super) list_ix: usize,
     pub(super) col: u16,
     pub(super) color: gpui::Rgba,
     pub(super) exit_col: Option<u16>,
@@ -677,7 +678,7 @@ pub(super) fn paint_history_graph_band(
 
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
-    let grid = GraphGrid::new(window, scale);
+    let grid = GraphGrid::new(window, scale).at_row(node.list_ix, bounds);
 
     let left = grid.snap(bounds.left());
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
@@ -808,6 +809,7 @@ const LANE_STROKE_PX: f32 = 1.6;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GraphGrid {
     scale_factor: f32,
+    dash_origin: Pixels,
     pub(super) stroke_width: Pixels,
     pub(super) margin_x: Pixels,
     col_gap: Pixels,
@@ -834,6 +836,7 @@ impl GraphGrid {
         let clearance_px = (f32::from(author + stroke_width) * scale_factor * 0.5).round() + 1.0;
         Self {
             scale_factor,
+            dash_origin: px(0.0),
             stroke_width,
             clearance_px,
             margin_x,
@@ -841,6 +844,15 @@ impl GraphGrid {
             margin_right: snap(scale.px(HISTORY_GRAPH_MARGIN_RIGHT_PX) + growth * 0.5),
             tangent_length: scale.px(HISTORY_GRAPH_TANGENT_PX),
         }
+    }
+
+    pub(super) fn at_row(mut self, list_ix: usize, bounds: Bounds<Pixels>) -> Self {
+        let device_height = (f32::from(bounds.size.height) * self.scale_factor).round();
+        let height = f64::from(device_height) / f64::from(self.scale_factor);
+        let offset = (list_ix as f64 - 0.5) * height;
+        let period = f64::from(super::history_shapes::LANE_PERIOD);
+        self.dash_origin = self.snap(bounds.top()) - px((offset % period) as f32);
+        self
     }
 
     fn columns(self, width: Pixels) -> LaneColumns {
@@ -930,15 +942,23 @@ pub(super) fn paint_lane_vertical(
     x: Pixels,
     from: Pixels,
     to: Pixels,
-    width: Pixels,
+    grid: GraphGrid,
     color: gpui::Rgba,
     dotted: bool,
     window: &mut Window,
 ) {
     if dotted {
-        super::history_shapes::paint_dashed_vertical(x, from, to, width, color, window);
+        super::history_shapes::paint_dashed_vertical(
+            x,
+            from,
+            to,
+            grid.stroke_width,
+            grid.dash_origin,
+            color,
+            window,
+        );
     } else {
-        paint_vertical_segment(x, from, to, width, color, window);
+        paint_vertical_segment(x, from, to, grid.stroke_width, color, window);
     }
 }
 

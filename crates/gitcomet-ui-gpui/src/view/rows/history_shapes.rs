@@ -41,9 +41,8 @@ pub(super) fn paint_rounded_rect(
     );
 }
 
-/// Dash and gap lengths along a dashed line, in stroke widths.
-/// Lanes: long dashes with wide gaps, so a lane on no remote reads at a glance.
-const LANE_DASH: (f32, f32) = (4.0, 3.0);
+pub(super) const LANE_DASH: f32 = 8.0;
+pub(super) const LANE_PERIOD: f32 = LANE_DASH + 5.0;
 /// Rings: shorter, so a small circle keeps enough dashes to read round.
 const RING_DASH: (f32, f32) = (2.0, 1.5);
 /// Straight segments approximating each dash of a ring's arc.
@@ -118,6 +117,7 @@ pub(super) fn paint_dashed_vertical(
     from: Pixels,
     to: Pixels,
     width: Pixels,
+    origin: Pixels,
     color: Rgba,
     window: &mut Window,
 ) {
@@ -126,21 +126,31 @@ pub(super) fn paint_dashed_vertical(
         return;
     }
     let half_width = width * 0.5;
-    for (start, end) in lane_dashes(length, width) {
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
+    for (start, end) in lane_dashes(length, f32::from(from - origin)) {
         let bounds = Bounds::from_corners(
             window.pixel_snap_point(point(x - half_width, from + px(start))),
             window.pixel_snap_point(point(x + half_width, from + px(end))),
         );
-        window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
+        if bounds.size.height > px(0.0) {
+            gitcomet_core::history_perf::record(
+                gitcomet_core::history_perf::Work::PaintSegmentQuad,
+            );
+            window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
+        }
     }
 }
 
-pub(super) fn lane_dashes(length: f32, width: Pixels) -> impl ExactSizeIterator<Item = (f32, f32)> {
-    let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
+pub(super) fn lane_dashes(length: f32, offset: f32) -> impl ExactSizeIterator<Item = (f32, f32)> {
+    let phase = offset.rem_euclid(LANE_PERIOD);
+    let first = if phase < LANE_DASH {
+        -phase
+    } else {
+        LANE_PERIOD - phase
+    };
+    let count = ((length - first) / LANE_PERIOD).ceil() as usize;
     (0..count).map(move |index| {
-        let center = (index as f32 + 0.5) * spacing;
-        (center - dash * 0.5, (center + dash * 0.5).min(length))
+        let start = first + index as f32 * LANE_PERIOD;
+        (start.max(0.0), (start + LANE_DASH).min(length))
     })
 }
 
@@ -286,20 +296,46 @@ mod tests {
             paint_dashed_vertical(
                 px(20.0),
                 px(0.0),
-                px(70.0),
+                px(65.0),
                 px(2.0),
+                px(0.0),
                 gpui::rgba(0xabcdefff),
                 window,
             );
         });
-        // 70px at a 14px pitch (4 + 3 stroke widths) is five 8px dashes.
         assert_eq!(quads.len(), 5);
         for (ix, quad) in quads.iter().enumerate() {
             let bounds = quad.bounds;
             assert_eq!((bounds.size.width.0, bounds.size.height.0), (2.0, 8.0));
-            assert_eq!(bounds.top().0, 3.0 + 14.0 * ix as f32);
+            assert_eq!(bounds.top().0, 13.0 * ix as f32);
         }
         assert_eq!(history_perf::count(Work::PaintPath), 0);
+    }
+
+    #[gpui::test]
+    fn normal_row_halves_keep_eight_pixel_dashes_and_five_pixel_spaces(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let quads = painted(cx, &view, 1.0, |window| {
+            for top in (0..120).step_by(20) {
+                paint_dashed_vertical(
+                    px(20.0),
+                    px(top as f32),
+                    px(top as f32 + 20.0),
+                    px(2.0),
+                    px(0.0),
+                    gpui::rgba(0xabcdefff),
+                    window,
+                );
+            }
+        });
+        for y in 0..120 {
+            let covered = quads
+                .iter()
+                .any(|q| q.bounds.top().0 <= y as f32 && q.bounds.bottom().0 > y as f32);
+            assert_eq!(covered, y % 13 < 8, "pixel {y}");
+        }
     }
 
     /// A dashed ring is its fill quad and one path of dashes.

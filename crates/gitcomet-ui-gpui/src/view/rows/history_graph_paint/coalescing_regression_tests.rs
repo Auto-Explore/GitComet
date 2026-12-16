@@ -187,6 +187,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         true,
                                         selected,
                                         BandNodePaint {
+                                            list_ix: 10,
                                             col: row.node_col,
                                             color: node_lane(
                                                 theme,

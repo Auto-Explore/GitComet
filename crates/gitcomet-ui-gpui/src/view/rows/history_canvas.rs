@@ -1887,9 +1887,10 @@ pub(super) fn history_commit_row_canvas(
             } else {
                 0.0
             };
-            let graph_grid = visible
-                .graph
-                .then(|| super::history_graph_paint::GraphGrid::new(window, scale));
+            let graph_grid = visible.graph.then(|| {
+                super::history_graph_paint::GraphGrid::new(window, scale)
+                    .at_row(row_id, graph_bounds)
+            });
             let initials_reveal = if author_run_interior
                 && branch_chips.is_empty()
                 && tag_names.is_empty()

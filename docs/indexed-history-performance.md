@@ -39,6 +39,11 @@ square root of the span, up to the height of the half row. The other
 control point compensates to keep adjacent turns apart. Small gaps in
 unrelated vertical lines distinguish crossings from joins.
 
+Local lanes use eight logical pixels of ink and five of space. The
+pattern follows arc length around bends. At a row boundary its phase
+matches the straight lane, including across inserted worktree rows.
+The list position anchors the pattern so scrolling moves it with the graph.
+
 The painter offsets each sample along the normal and extends each edge
 by one device pixel. Each half of the stroke uses the signed inset `d`
 in device pixels, positive inside the stroke. GPUI's path shader evaluates

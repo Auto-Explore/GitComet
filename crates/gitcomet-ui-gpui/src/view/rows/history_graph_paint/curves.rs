@@ -1,4 +1,4 @@
-use super::super::history_shapes::lane_dashes;
+use super::super::history_shapes::{LANE_DASH, lane_dashes};
 use super::{
     GraphGrid, Point, SmallVec, Window, paint_lane_vertical, paint_straight_connector, point,
     same_x, tangent_length,
@@ -37,7 +37,7 @@ impl HalfRow {
             x,
             self.node.y.min(self.boundary),
             self.node.y.max(self.boundary),
-            self.grid.stroke_width,
+            self.grid,
             color,
             dotted,
             window,
@@ -78,7 +78,7 @@ impl HalfRow {
                             turn.x,
                             self.node.y.min(end.y),
                             self.node.y.max(end.y),
-                            width,
+                            self.grid,
                             turn.color,
                             true,
                             window,
@@ -221,7 +221,13 @@ impl Curve {
             .samples(grid.scale_factor)
             .map(|t| self.section(t, radius));
         if dotted {
-            append_dashes(segments, sections, grid.stroke_width);
+            let phase = f32::from(self.end.y - grid.dash_origin);
+            let end_phase = if self.node.y > self.end.y {
+                LANE_DASH - phase
+            } else {
+                phase
+            };
+            append_dashes(segments, sections, end_phase);
         } else if let Some(mut prev) = sections.next() {
             for section in sections {
                 segments.push((prev, section));
@@ -273,7 +279,7 @@ fn stroke_path(
 fn append_dashes(
     output: &mut Segments,
     sections: impl IntoIterator<Item = Section>,
-    width: Pixels,
+    end_phase: f32,
 ) {
     let mut samples = SmallVec::<[(Section, f32); 32]>::new();
     let mut length = 0.0;
@@ -290,11 +296,14 @@ fn append_dashes(
         }
         samples.push((section, length));
     }
-    if length <= 0.0 || width <= px(0.0) {
+    if length <= 0.0 {
         return;
     }
     let mut segments = samples.windows(2).peekable();
-    for (from, to) in lane_dashes(length, width) {
+    for (from, to) in lane_dashes(length, end_phase - length) {
+        if to - from < 0.001 {
+            continue;
+        }
         while let Some(&&[(a, start), (b, end)]) = segments.peek() {
             if end > from {
                 let at = |s: f32| a.lerp(b, ((s - start) / (end - start)).clamp(0.0, 1.0));
@@ -503,29 +512,66 @@ mod tests {
     }
 
     #[test]
+    fn dash_phase_matches_the_vertical_at_both_ends_of_a_scrolled_row() {
+        for (scale, height) in [(1.0, 40.0), (1.25, 40.0), (1.25, 38.4), (2.0, 40.0)] {
+            let grid = GraphGrid::for_scale(scale, crate::ui_scale::UiScale::from_percent(110));
+            for top in [0.0, 127.5, 219.0] {
+                let bounds =
+                    gpui::Bounds::new(point(px(0.0), px(top)), gpui::size(px(200.0), px(height)));
+                let tenths = (height * 10.0).round() as usize;
+                for row in 10_000_000..10_000_013 {
+                    let grid = grid.at_row(row, bounds);
+                    let (start, center, end) = grid.row_ys(bounds);
+                    for (boundary, inside) in [
+                        (start, row * tenths - tenths / 2),
+                        (end, row * tenths + tenths / 2 - 1),
+                    ] {
+                        let curve = Curve::new(
+                            point(px(16.0), center),
+                            point(px(140.0), boundary),
+                            grid.tangent_length,
+                            0,
+                            1,
+                        );
+                        let mut segments = Segments::new();
+                        curve.append(&mut segments, grid, true);
+                        let last = segments.last().unwrap().1.center;
+                        let touches = (last.y - boundary).abs() < px(0.001);
+                        assert_eq!(
+                            touches,
+                            inside % 130 < 80,
+                            "row {row}, top {top}, end {boundary:?}, scale {scale}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
-        let sections = [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 70.0].map(|x| Section {
+        let sections = [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 65.0].map(|x| Section {
             center: point(px(x), px(0.0)),
             offset: point(px(0.0), px(2.0)),
         });
         let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
         let mut segments = Segments::new();
-        append_dashes(&mut segments, sections, px(2.0));
+        append_dashes(&mut segments, sections, 65.0);
         let path = stroke_path(sections[0].center, grid, &segments);
         let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
         let (triangles, remainder) = path.vertices.as_chunks::<3>();
         assert!(remainder.is_empty());
         for triangle in triangles {
-            let dash = (f32::from(triangle[0].xy_position.x) / 14.0) as usize;
+            let dash = (f32::from(triangle[0].xy_position.x) / 13.0) as usize;
             for vertex in triangle {
                 let x = f32::from(vertex.xy_position.x);
-                assert_eq!((x / 14.0) as usize, dash);
+                assert_eq!((x / 13.0) as usize, dash);
                 ranges[dash].0 = ranges[dash].0.min(x);
                 ranges[dash].1 = ranges[dash].1.max(x);
             }
         }
         for (dash, (start, end)) in ranges.into_iter().enumerate() {
-            assert!((start - (3.0 + 14.0 * dash as f32)).abs() < 0.001);
+            assert!((start - 13.0 * dash as f32).abs() < 0.001);
             assert!((end - start - 8.0).abs() < 0.001);
         }
     }

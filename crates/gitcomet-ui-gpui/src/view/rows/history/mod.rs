@@ -951,6 +951,7 @@ fn worktree_uncommitted_history_row(
                 draw_reserved,
                 selected_lane.as_ref(),
                 super::history_graph_paint::BandNodePaint {
+                    list_ix,
                     col: band_node.col,
                     color: node_color,
                     exit_col: node_exit_col,
@@ -1216,7 +1217,8 @@ fn working_tree_summary_history_row(
             let grid = super::history_graph_paint::GraphGrid::new(
                 window,
                 ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-            );
+            )
+            .at_row(0, bounds);
             let (_, center_y, bottom) = grid.row_ys(bounds);
             let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
             let selection =
@@ -1224,13 +1226,7 @@ fn working_tree_summary_history_row(
 
             // Connect the working tree node into the history graph below.
             super::history_graph_paint::paint_lane_vertical(
-                center.x,
-                center.y,
-                bottom,
-                grid.stroke_width,
-                node_color,
-                true,
-                window,
+                center.x, center.y, bottom, grid, node_color, true, window,
             );
 
             super::history_graph_paint::paint_uncommitted_node(
