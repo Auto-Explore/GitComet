@@ -251,7 +251,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     "pixels={pixels} band={band} width={width}"
                 );
                 let edge_quads = if band {
-                    1 + 8 + 2
+                    1 + 8 + 1
                 } else if displayed == 1 {
                     0
                 } else {

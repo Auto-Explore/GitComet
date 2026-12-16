@@ -126,9 +126,8 @@ fn a_worktree_circle_clears_the_committed_lane_pinned_behind_it(cx: &mut gpui::T
             for quad in quads.iter().filter(|q| {
                 q.corner_radii.top_left.0 == 0.0 && (q.bounds.center().x.0 - edge).abs() < 0.5
             }) {
-                if quad.background == worktree.into() && exit == 1 && quad.bounds.top().0 >= center
-                {
-                    connector.push((quad.bounds.top().0, quad.bounds.bottom().0));
+                if vertical_color(quad) == worktree.into() && exit == 1 {
+                    connector.extend(super::super::history_shapes::vertical_ink(quad));
                     continue;
                 }
                 assert_eq!(quad.background, committed.into());
@@ -396,7 +395,10 @@ fn matching_lanes_share_strokes_across_the_center_but_style_changes_do_not(
     );
     for quad in quads {
         let changed = quad.bounds.center().x.0 == 156. && quad.bounds.top().0 == 16.;
-        assert_eq!(quad.background, if changed { other } else { ink }.into());
+        assert_eq!(
+            vertical_color(&quad),
+            if changed { other } else { ink }.into()
+        );
     }
 }
 
@@ -794,12 +796,19 @@ fn paint_row_with(
     (quads, xs, history_perf::count(Work::PaintPath))
 }
 
+fn vertical_color(quad: &gpui::Quad) -> gpui::Background {
+    match quad.border_style {
+        gpui::BorderStyle::Dashed => quad.border_color,
+        gpui::BorderStyle::Solid => quad.background,
+    }
+}
+
 fn lane_intervals(lanes: &[gpui::Quad], x: f32) -> Vec<(f32, f32)> {
     let mut runs = lanes
         .iter()
         .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
         .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
-        .map(|quad| (quad.bounds.top().0, quad.bounds.bottom().0))
+        .flat_map(super::super::history_shapes::vertical_ink)
         .collect::<Vec<_>>();
     runs.sort_by(|a, b| a.0.total_cmp(&b.0));
     runs

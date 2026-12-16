@@ -42,7 +42,9 @@ pub(super) fn paint_rounded_rect(
 }
 
 pub(super) const LANE_DASH: f32 = 8.0;
-pub(super) const LANE_PERIOD: f32 = LANE_DASH + 5.0;
+const LANE_GAP: f32 = 5.0;
+const DASH_FIT_EPSILON: f32 = 0.0001;
+pub(super) const LANE_PERIOD: f32 = LANE_DASH + LANE_GAP;
 /// Rings: shorter, so a small circle keeps enough dashes to read round.
 const RING_DASH: (f32, f32) = (2.0, 1.5);
 /// Straight segments approximating each dash of a ring's arc.
@@ -126,7 +128,30 @@ pub(super) fn paint_dashed_vertical(
         return;
     }
     let half_width = width * 0.5;
-    for (start, end) in lane_dashes(length, f32::from(from - origin)) {
+    let offset = f32::from(from - origin);
+    if length >= LANE_PERIOD && window.scale_factor().fract() == 0.0 {
+        let phase = offset.rem_euclid(LANE_PERIOD);
+        let next = window.pixel_snap(from + px(LANE_PERIOD - phase));
+        let top = next - px(LANE_PERIOD);
+        let periods = (f32::from(to - top) / LANE_PERIOD).ceil();
+        let height = px(periods * LANE_PERIOD - LANE_GAP);
+        let left = x - half_width;
+        let bounds = Bounds::new(point(left, top), size(width, height));
+        let mask = gpui::ContentMask {
+            bounds: Bounds::new(point(left, from), size(width, to - from)),
+            ..Default::default()
+        };
+        let quad = gpui::PaintQuad::new(bounds)
+            .border_color(color)
+            .border_widths(width)
+            .border_style(BorderStyle::Dashed)
+            .border_dashed_length(LANE_DASH / f32::from(width))
+            .border_dashed_gap((LANE_GAP - DASH_FIT_EPSILON) / f32::from(width));
+        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
+        window.with_content_mask(Some(mask), |window| window.paint_quad(quad));
+        return;
+    }
+    for (start, end) in lane_dashes(length, offset) {
         let bounds = Bounds::from_corners(
             window.pixel_snap_point(point(x - half_width, from + px(start))),
             window.pixel_snap_point(point(x + half_width, from + px(end))),
@@ -169,6 +194,28 @@ pub(super) fn paint_disc(
     );
     paint_rounded_rect(disc, diameter * 0.5, color, px(0.0), color, window);
     disc
+}
+
+#[cfg(test)]
+pub(super) fn vertical_ink(q: &gpui::Quad) -> Vec<(f32, f32)> {
+    let clip = q.content_mask.bounds.intersect(&q.bounds);
+    if q.border_style == BorderStyle::Solid {
+        return vec![(clip.top().0, clip.bottom().0)];
+    }
+    let width = q.border_widths.left.0;
+    let dash = q.border_dashed_length * width;
+    let gap = q.border_dashed_gap * width;
+    let span = q.bounds.size.height.0 - dash;
+    let repeats = (span / (dash + gap)).floor();
+    let pitch = span / repeats.max(1.);
+    (0..=repeats as usize)
+        .filter_map(|index| {
+            let start = q.bounds.top().0 + index as f32 * pitch;
+            let top = start.max(clip.top().0);
+            let bottom = (start + dash).min(clip.bottom().0);
+            (top < bottom).then_some((top, bottom))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -285,6 +332,65 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn one_clipped_quad_carries_a_local_lane_on_whole_pixel_scales(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let ink = gpui::rgb(0x71e555);
+        for (scale, width) in [(1., 2.), (2., 1.), (2., 2.), (2., 3.)] {
+            let quads = painted(cx, &view, scale, move |window| {
+                paint_dashed_vertical(px(20.), px(18.), px(58.), px(width), px(0.), ink, window);
+            });
+            assert_eq!(quads.len(), 1);
+            let q = &quads[0];
+            assert_eq!(q.border_style, BorderStyle::Dashed);
+            assert_eq!(q.border_color, ink.into());
+            assert!(q.background.is_transparent());
+            assert_eq!(q.bounds.size.width.0, width * scale);
+            assert_eq!(q.bounds.top().0, 13. * scale);
+            assert_eq!(q.bounds.bottom().0, 60. * scale);
+            assert_eq!(q.content_mask.bounds.top().0, 18. * scale);
+            assert_eq!(q.content_mask.bounds.bottom().0, 58. * scale);
+            assert_eq!(q.border_widths.left.0, width * scale);
+            let period = q.border_dashed_length + q.border_dashed_gap;
+            let velocity = 1. / period / q.border_widths.left.0;
+            let repeats = q.bounds.size.height.0 * velocity - q.border_dashed_length / period;
+            assert_eq!(repeats.floor(), 3., "scale {scale}, width {width}");
+            assert_eq!(q.border_dashed_length * width, 8.);
+            assert!((q.border_dashed_gap * width - 5.).abs() < 0.001);
+        }
+    }
+
+    #[gpui::test]
+    fn fractional_scales_snap_each_dash_independently(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        for scale in [1.25, 1.5] {
+            let quads = painted(cx, &view, scale, move |window| {
+                paint_dashed_vertical(
+                    px(20.),
+                    px(18.),
+                    px(58.),
+                    px(2. / scale),
+                    px(0.),
+                    gpui::rgb(0x71e555),
+                    window,
+                );
+            });
+            assert_eq!(quads.len(), 4);
+            cx.update(|window, _| {
+                for (q, (top, bottom)) in
+                    quads
+                        .iter()
+                        .zip([(18., 21.), (26., 34.), (39., 47.), (52., 58.)])
+                {
+                    let snap = |y| (f32::from(window.pixel_snap(px(y))) * scale).round();
+                    assert_eq!(q.border_style, BorderStyle::Solid);
+                    assert_eq!(q.bounds.top().0, snap(top));
+                    assert_eq!(q.bounds.bottom().0, snap(bottom));
+                }
+            });
+        }
+    }
+
     /// A dashed lane run, painted on every scrolled row, is evenly spaced
     /// pixel-snapped quads and no path.
     #[gpui::test]
@@ -303,11 +409,12 @@ mod tests {
                 window,
             );
         });
-        assert_eq!(quads.len(), 5);
-        for (ix, quad) in quads.iter().enumerate() {
-            let bounds = quad.bounds;
-            assert_eq!((bounds.size.width.0, bounds.size.height.0), (2.0, 8.0));
-            assert_eq!(bounds.top().0, 13.0 * ix as f32);
+        let runs = quads.iter().flat_map(vertical_ink).collect::<Vec<_>>();
+        assert_eq!(runs.len(), 5);
+        assert!(quads.iter().all(|q| q.bounds.size.width.0 == 2.0));
+        for (ix, (top, bottom)) in runs.into_iter().enumerate() {
+            assert_eq!(bottom - top, 8.0);
+            assert_eq!(top, 13.0 * ix as f32);
         }
         assert_eq!(history_perf::count(Work::PaintPath), 0);
     }
@@ -330,10 +437,11 @@ mod tests {
                 );
             }
         });
+        let runs = quads.iter().flat_map(vertical_ink).collect::<Vec<_>>();
         for y in 0..120 {
-            let covered = quads
+            let covered = runs
                 .iter()
-                .any(|q| q.bounds.top().0 <= y as f32 && q.bounds.bottom().0 > y as f32);
+                .any(|&(top, bottom)| top <= y as f32 && bottom > y as f32);
             assert_eq!(covered, y % 13 < 8, "pixel {y}");
         }
     }

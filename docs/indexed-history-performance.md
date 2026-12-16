@@ -50,6 +50,15 @@ pattern follows arc length around bends. At a row boundary its phase
 matches the straight lane, including across inserted worktree rows.
 The list position anchors the pattern so scrolling moves it with the graph.
 
+At integer display scales, a straight dashed run at least one period
+long uses one GPUI border quad. The quad spans complete dashes. A content
+mask clips it to the row and any crossing gaps. GPUI rounds the number
+of periods down and fits them to the quad. A small allowance in the
+requested gap keeps rounding from dropping a period. The fitted gap
+remains five pixels. At fractional scales the pitch can fall between
+device pixels, so the painter snaps each dash separately. Short runs
+also use individual rectangles.
+
 When a node shares the edge with an unrelated lane, the lane retains
 its color and stops four logical pixels short of the icon. The painter
 checks each half of the row independently. A real join above the icon
