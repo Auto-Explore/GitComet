@@ -4,8 +4,8 @@ use crate::model::{DiffFollowRow, DiffFollowStage, PendingDiffFollow};
 use crate::msg::InternalMsg;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{
-    CommitDetails, CommitFileChange, CommitId, DiffArea, DiffTarget, FileSource, FileStatusKind,
-    RepoSpec,
+    CommitDetails, CommitFileChange, CommitId, DiffArea, DiffPreviewTextSide, DiffTarget,
+    FileSource, FileStatusKind, RepoSpec,
 };
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
 use std::path::PathBuf;
@@ -494,7 +494,64 @@ fn details_without_the_open_file_keep_its_load_plan() {
             assert_eq!(shown(&state), Some(&open));
             assert!(matches!(repo(&state).diff_state.diff, Loadable::NotLoaded));
         }
+        let preview = |side| {
+            Msg::Internal(InternalMsg::DiffPreviewTextFileLoaded {
+                repo_id: REPO,
+                target: open.clone(),
+                side,
+                result: Ok(None),
+            })
+        };
+        dispatch(&mut state, preview(DiffPreviewTextSide::Old));
+        assert!(matches!(
+            repo(&state).diff_state.diff_preview_text_file,
+            Loadable::Loading
+        ));
+        dispatch(&mut state, preview(DiffPreviewTextSide::New));
+        assert!(matches!(
+            repo(&state).diff_state.diff_preview_text_file,
+            Loadable::Ready(None)
+        ));
     }
+}
+
+#[test]
+fn the_open_submodule_can_finish_after_an_empty_commit_is_selected() {
+    let mut state = available_state_with_repo();
+    let (a, b) = (id("a"), id("b"));
+    let mut submodule = change("vendor");
+    submodule.is_submodule = true;
+    select(&mut state, &a);
+    details_loaded(&mut state, &a, vec![submodule]);
+    let open = commit_diff(&a, "vendor");
+    open_diff(&mut state, open.clone());
+    assert!(matches!(
+        repo(&state).diff_state.submodule_summary,
+        Loadable::Loading
+    ));
+    select(&mut state, &b);
+    details_loaded(&mut state, &b, Vec::new());
+    answer_first_row(&mut state, &b, None);
+    dispatch(
+        &mut state,
+        Msg::Internal(InternalMsg::SubmoduleSummaryLoaded {
+            repo_id: REPO,
+            target: open,
+            result: Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Backend("missing submodule".to_string()),
+            )),
+        }),
+    );
+    assert!(matches!(
+        repo(&state).diff_state.submodule_summary,
+        Loadable::Error(_)
+    ));
+    open_diff(&mut state, commit_diff(&a, "other.rs"));
+    assert!(matches!(
+        repo(&state).diff_state.submodule_summary,
+        Loadable::NotLoaded
+    ));
+    assert!(matches!(repo(&state).diff_state.diff, Loadable::Loading));
 }
 
 fn reload_target(effect: &Effect) -> Option<&DiffTarget> {
