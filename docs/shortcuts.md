@@ -273,6 +273,10 @@ the two windows with the keyboard.
   History when no file can take it. The diff's window stays open. Use its
   close button to dismiss it.
 
+Your window manager decides whether GitComet can bring a window forward. If it
+marks the other window for attention, switch to it with your window manager's
+shortcut.
+
 When History and the diff are both visible, these shortcuts apply.
 
 - `F6` follows the visible panes from left to right, visiting stacked panes
