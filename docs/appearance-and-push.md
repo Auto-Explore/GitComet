@@ -138,8 +138,27 @@ Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
 local tags. Fetching tags never moves a local tag that differs from the
 remote's.
 
-Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
-holds the stash's actions.
+Selecting a stash shows **Stash details**. **Stashed files** includes new files
+that were untracked when saved. The **Stash** pill opens the stash's actions.
+
+### Stash selected changes
+
+Click **Stash** in the toolbar to start with all changes checked. To start
+with specific files, select them in the changes panel, right-click the
+selection and choose **Stash selected changes**.
+
+In **Create stash**, enter a name and review **Unstaged**, **Untracked** and
+**Staged**. Each list starts with the panel's grouping and sort order. You can
+change them in the dialog without changing the panel. If a file appears in
+both **Staged** and **Unstaged**, check both rows to include all its edits.
+
+Click a tracked text file to choose hunks or individual changed lines in the
+diff. The row shows how many lines you picked. The dialog flags overlapping
+edits that must move together. Untracked files are stashed whole.
+
+Click **Stash** to save the checked changes and remove them locally. Unchecked
+edits stay in place. If you later apply the stash while the same file still
+has local edits, Git can refuse to overwrite them.
 
 ## Push with tags
 
