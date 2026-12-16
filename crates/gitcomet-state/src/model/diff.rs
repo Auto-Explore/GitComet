@@ -707,8 +707,8 @@ impl RepoState {
     pub(crate) fn set_diff_target(&mut self, target: Option<DiffTarget>) {
         if self.diff_state.diff_target != target {
             self.diff_state.diff_target_rev = self.diff_state.diff_target_rev.wrapping_add(1);
-            // Another target's side until its own plan is applied.
             self.diff_state.one_sided_side = None;
+            self.diff_state.submodule_summary = Loadable::NotLoaded;
         }
         // The override lasts while its file stays open, across views of it.
         let keeps_override = self.diff_state.text_override.as_ref().is_none_or(|open| {

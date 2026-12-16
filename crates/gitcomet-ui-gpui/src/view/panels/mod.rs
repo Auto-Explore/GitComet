@@ -440,6 +440,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffStream {
         on: bool,
     },
+    SetDiffPlacement {
+        placement: DiffPlacement,
+    },
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },

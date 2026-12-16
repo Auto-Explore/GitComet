@@ -302,18 +302,70 @@ fn attaching_to_an_already_empty_status_list_closes_the_stream(cx: &mut gpui::Te
     wait_for_stream_to_close(cx, &view);
 }
 
-#[gpui::test]
-fn switching_to_single_file_on_a_card_removes_the_stream(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+fn conflict_card_state() -> Arc<AppState> {
     let paths = ["a.rs".to_string()];
     let mut state = (*stream_state(&paths, "a.rs")).clone();
     let repo = &mut state.repos[0];
     repo.diff_state.diff_target = None;
     repo.status = unstaged_with(&paths, "a.rs", FileStatusKind::Conflicted);
     repo.has_unstaged_conflicts = true;
-    apply_state(cx, &view, Arc::new(state));
+    Arc::new(state)
+}
+
+#[gpui::test]
+fn a_stream_card_without_a_selected_file_follows_diff_placement(cx: &mut gpui::TestAppContext) {
+    use crate::view::DiffPlacement;
+    use crate::view::panes::main::MainPaneContent;
+    use gitcomet_extension_api::SidePanelPlacement;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(gpui::px(2300.), gpui::px(900.)));
+    apply_state(cx, &view, conflict_card_state());
+    draw_and_drain_test_window(cx);
+    for (placement, expected) in [
+        (DiffPlacement::SplitBelow, MainPaneContent::Split),
+        (
+            DiffPlacement::Side(SidePanelPlacement::RightEdge),
+            MainPaneContent::Split,
+        ),
+        (DiffPlacement::ExternalWindow, MainPaneContent::History),
+        (DiffPlacement::FullScreen, MainPaneContent::Diff),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| view.set_diff_placement(placement, cx));
+        });
+        draw_and_drain_test_window(cx);
+        let external = cx.update(|_, app| {
+            let main = view.read(app).main_pane.read(app);
+            assert_eq!(main.active_content(app), expected, "{placement:?}");
+            main.external_diff_window()
+        });
+        assert_eq!(
+            external.is_some(),
+            placement == DiffPlacement::ExternalWindow
+        );
+        if let Some(window) = external {
+            let mut external = gpui::VisualTestContext::from_window(window, cx);
+            draw_and_drain_test_window(&mut external);
+            assert!(external.debug_bounds("diff_stream_card").is_some());
+        } else {
+            assert!(
+                cx.debug_bounds("diff_stream_card").is_some(),
+                "{placement:?}"
+            );
+        }
+        assert!(selected_path(cx, &view).is_none());
+    }
+}
+
+#[gpui::test]
+fn switching_to_single_file_on_a_card_removes_the_stream(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    apply_state(cx, &view, conflict_card_state());
     draw_and_drain_test_window(cx);
     assert!(cx.debug_bounds("diff_stream_card").is_some());
     assert!(selected_path(cx, &view).is_none());

@@ -125,7 +125,7 @@ impl VariableHeightListDecoration for HorizontalScrollbars {
                 continue;
             };
             let pane = renderer.read(cx);
-            remeasure |= pane.hosted_content_width != Some(bounds.size.width);
+            remeasure |= pane.measured_content_width != Some(bounds.size.width);
             if pane.is_markdown_preview_active() {
                 continue;
             }

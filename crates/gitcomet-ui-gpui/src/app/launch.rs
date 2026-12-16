@@ -146,6 +146,8 @@ pub(crate) fn ensure_window_respects_min_size(window: &mut Window, min_size: Siz
 /// deterministic without touching the user's files.
 pub(crate) fn install_live_kit_policy() {
     crate::ui_runtime::install(crate::ui_runtime::UiRuntime::live());
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    crate::linux_gui_env::LinuxDisplay::install();
     crate::theme::set_user_themes_dir(session::user_themes_dir());
 }
 
@@ -577,6 +579,8 @@ pub(super) fn run_windowed_app(
             cx.set_global(gitcomet_extension_api::host::RecoveredExit(exit));
         }
         cx.set_global(clean_shutdown_tracker);
+        #[cfg(target_os = "linux")]
+        crate::view::wslg::initialize(launch.view_config.view_mode, cx);
         #[cfg(target_os = "windows")]
         cx.set_global(renderer_session);
         crate::ui_probe::start_if_enabled(cx);
@@ -888,7 +892,13 @@ pub(super) fn open_gitcomet_window(
             WindowBounds::Windowed(Bounds::centered(None, fallback_size, cx)),
             None,
         ),
-        Some(placement) => restored_workspace_window_bounds(placement, fallback_size, min_size, cx),
+        Some(placement) => restored_window_bounds(
+            placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            cx,
+        ),
     };
     let window_title = launch.title.clone();
     let app_id = launch.app_id.clone();
@@ -909,8 +919,9 @@ pub(super) fn open_gitcomet_window(
 
     let window = crate::ui_probe::time_section("open main window", || {
         let _stage = gitcomet_core::startup_trace::span("open_window");
-        cx.open_window(
-            with_main_window_background(WindowOptions {
+        open_placed_window(
+            cx,
+            with_window_appearance(WindowOptions {
                 window_bounds: Some(window_bounds),
                 window_min_size: Some(min_size),
                 titlebar: Some(TitlebarOptions {
@@ -922,7 +933,6 @@ pub(super) fn open_gitcomet_window(
                 }),
                 app_id: Some(app_id),
                 display_id,
-                window_decorations: Some(WindowDecorations::Client),
                 icon: crate::assets::window_icon(),
                 is_movable: true,
                 app_owns_titlebar_drag: true,
@@ -968,16 +978,24 @@ pub(super) fn window_open_failure_message(err: &anyhow::Error) -> String {
     )
 }
 
-/// Windows and macOS use their default opaque surfaces. Linux client-side
-/// decorations retain transparency around the inset rounded frame.
+/// WSLg X11 owns the title bar and resize edges. Request its native frame
+/// explicitly for every window, even if a compositor advertises client
+/// decorations. Only Linux client frames need a transparent inset.
 ///
 /// `GITCOMET_WINDOW_BACKGROUND=opaque|transparent` overrides the choice for
 /// compositor and startup diagnostics.
-pub(crate) fn with_main_window_background(mut options: WindowOptions) -> WindowOptions {
+pub(crate) fn with_window_appearance(mut options: WindowOptions) -> WindowOptions {
+    use crate::linux_gui_env::LinuxDisplay;
+    let native_frame = LinuxDisplay::current() == Some(LinuxDisplay::WslgX11);
+    options.window_decorations = Some(if native_frame {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
+    });
     let transparent = match std::env::var("GITCOMET_WINDOW_BACKGROUND") {
         Ok(value) if value.trim().eq_ignore_ascii_case("opaque") => false,
         Ok(value) if value.trim().eq_ignore_ascii_case("transparent") => true,
-        _ => !cfg!(any(target_os = "macos", target_os = "windows")),
+        _ => !native_frame && !cfg!(any(target_os = "macos", target_os = "windows")),
     };
     #[cfg(target_os = "macos")]
     {

@@ -451,6 +451,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let layout = workspace.layout.clone();
+        self.repositories.side_panels.update(cx, |panels, _| {
+            panels.restore(layout.side_panels);
+        });
         let scale = self.ui_scale();
         if let Some(width) = layout.sidebar_width {
             self.set_sidebar_width_from_pixels(scale.px(width as f32));
@@ -465,6 +468,18 @@ impl GitCometView {
             if let Some(height) = layout.untracked_height {
                 pane.set_untracked_height_from_pixels(Some(scale.px(height as f32)));
             }
+        });
+        self.main_pane.update(cx, |pane, cx| {
+            pane.restore_diff_placement(
+                layout
+                    .diff_placement
+                    .as_deref()
+                    .and_then(DiffPlacement::from_key)
+                    .unwrap_or_default(),
+                ui_scale::design_units_from_stored(layout.history_split_height),
+                layout.external_diff_window,
+                cx,
+            )
         });
         self.set_sidebar_collapsed(layout.sidebar_collapsed, cx);
         self.clamp_pane_widths_to_window();

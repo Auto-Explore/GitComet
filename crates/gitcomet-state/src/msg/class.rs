@@ -224,7 +224,10 @@ fn navigation(message: &NavigationMsg) -> MsgClass<'_> {
     }
 }
 
-fn stream_class(stream: &DiffStreamMsg) -> MsgClass<'_> {
+fn diff_session(message: &DiffSessionMsg) -> MsgClass<'_> {
+    let DiffSessionMsg::Stream(stream) = message else {
+        return PLAIN;
+    };
     match stream {
         DiffStreamMsg::SetMode {
             mode: crate::model::DiffSelectionMode::Stream,
@@ -254,8 +257,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SelectAllExplorerPaths { .. } => PLAIN,
         Msg::SetExplorerVisibility { .. } => PLAIN,
         Msg::IndexedHistory(message) => indexed_history(message),
-        Msg::DiffSession(DiffSessionMsg::Stream(stream)) => stream_class(stream),
-        Msg::DiffSession(..) => PLAIN,
+        Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),
@@ -308,6 +310,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ClearCommitSelection {
             repo_id,
             request_id,
+            ..
         } => select_working_tree(*repo_id, *request_id),
         Msg::CompareCommitRange { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithWorkingTree { repo_id, .. } => GIT.navigates(*repo_id, Step),
@@ -317,6 +320,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CompareWithMarked { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ClearComparisonMark { .. } => PLAIN,
         Msg::SelectDiff { repo_id, .. } => GIT.navigates(*repo_id, Step).prepares(QUERIES),
+        Msg::FollowDiffToFirstRow { .. } => GIT,
         Msg::SetTextOverride { .. } => GIT.prepares(QUERIES),
         Msg::OpenInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
         Msg::SelectInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),

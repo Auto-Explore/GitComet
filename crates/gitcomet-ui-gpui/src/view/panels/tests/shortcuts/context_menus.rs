@@ -1702,13 +1702,12 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     apply_state(cx, &view, app_state_with_active_repo(repo));
     cx.simulate_resize(gpui::size(px(1000.0), px(640.0)));
 
+    let renderer = diff_renderer(cx, &view);
     cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.rebuild_diff_cache(cx);
-                pane.ensure_diff_visible_indices();
-                cx.notify();
-            });
+        renderer.update(app, |pane, cx| {
+            pane.rebuild_diff_cache(cx);
+            pane.ensure_diff_visible_indices();
+            cx.notify();
         });
         let _ = window.draw(app);
     });
@@ -1741,7 +1740,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(
         popover_kind,
-        Some(PopoverKind::DiffActionMenu),
+        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
         "expected clicking the cog to open the diff action menu"
     );
     assert!(
@@ -1769,7 +1768,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
                 .read(app)
                 .popover_kind_for_tests()
         }),
-        Some(PopoverKind::DiffActionMenu),
+        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
         "expected reopening the cog menu to show diff actions"
     );
 
@@ -1852,7 +1851,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
             let view = view.read(app);
             (
                 crate::view::test_support::diff_case_mode(view, app),
-                view.diff_renderer.read(app).diff_case_mode,
+                renderer.read(app).diff_case_mode,
             )
         })
     };

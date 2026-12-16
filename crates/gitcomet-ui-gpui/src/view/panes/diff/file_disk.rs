@@ -452,7 +452,7 @@ impl DiffRenderer {
         self.hold_preview_place_across_reread();
         if !self.preview_holds_place() {
             let offset = self.worktree_preview_scroll.0.borrow().base_handle.offset();
-            self.worktree_preview_restore_scroll_offset = Some(offset);
+            self.file_scroll.restore_preview_offset = Some(offset);
         }
         self.worktree_preview = Loadable::NotLoaded;
         cx.notify();

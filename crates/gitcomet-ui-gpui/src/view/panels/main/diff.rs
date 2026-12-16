@@ -657,7 +657,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<Pixels> {
-        let width = self.hosted_content_width?;
+        let width = self.measured_content_width?;
         let single = self.is_file_preview_active();
         if single {
             self.ensure_single_markdown_preview_cache(cx);

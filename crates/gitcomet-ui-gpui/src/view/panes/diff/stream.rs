@@ -1007,9 +1007,9 @@ impl DiffStreamView {
             .unwrap_or(self.split_ratio);
         for renderer in self.live_renderers() {
             let pane = renderer.read(cx);
-            if pane.hosted_content_width != Some(width) || pane.diff_split_ratio != ratio {
+            if pane.measured_content_width != Some(width) || pane.diff_split_ratio != ratio {
                 renderer.update(cx, |pane, cx| {
-                    pane.hosted_content_width = Some(width);
+                    pane.measured_content_width = Some(width);
                     pane.diff_split_ratio = ratio;
                     cx.notify();
                 });
@@ -1133,7 +1133,7 @@ impl DiffStreamView {
                 pane.annotate_column_width = width;
             }
             Self::apply_display(&mut pane, preferences, display, cx);
-            pane.hosted_content_width = Some(width);
+            pane.measured_content_width = Some(width);
             pane.diff_split_ratio = split_ratio;
             pane.ensure_file_diff_cache(cx);
             pane

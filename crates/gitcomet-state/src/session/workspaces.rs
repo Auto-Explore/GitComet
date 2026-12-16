@@ -67,6 +67,14 @@ pub struct SavedWindowFrame {
     pub height: u32,
 }
 
+/// Legacy coordinates of the Windows RemoteApp surface. WSLg X11 imports
+/// these once, then stores placement in the regular Linux window frame.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct WslgWindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 /// Window edges a tiling window manager had snapped to when last captured.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
@@ -83,6 +91,8 @@ pub struct SavedWindowTiling {
 pub struct PortableWindowPlacement {
     #[serde(deserialize_with = "lenient")]
     pub normal_frame: Option<SavedWindowFrame>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub wslg_position: Option<WslgWindowPosition>,
     #[serde(deserialize_with = "lenient")]
     pub captured_visible_frame: Option<SavedWindowFrame>,
     #[serde(deserialize_with = "lenient")]
@@ -95,6 +105,70 @@ pub struct PortableWindowPlacement {
     pub tiled: Option<SavedWindowTiling>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidePanelPlacement {
+    SplitLeft,
+    SplitRight,
+    LeftEdge,
+    RightEdge,
+}
+
+impl SidePanelPlacement {
+    pub const ALL: [Self; 4] = [
+        Self::SplitLeft,
+        Self::SplitRight,
+        Self::LeftEdge,
+        Self::RightEdge,
+    ];
+
+    pub const fn is_left(self) -> bool {
+        matches!(self, Self::SplitLeft | Self::LeftEdge)
+    }
+
+    pub const fn is_edge(self) -> bool {
+        matches!(self, Self::LeftEdge | Self::RightEdge)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(default)]
+pub struct SidePanelLayout {
+    #[serde(deserialize_with = "lenient")]
+    pub placement: Option<SidePanelPlacement>,
+    #[serde(deserialize_with = "lenient")]
+    split_left: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    split_right: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    left_edge: Option<u32>,
+    #[serde(deserialize_with = "lenient")]
+    right_edge: Option<u32>,
+}
+
+impl SidePanelLayout {
+    pub fn width(&self, placement: SidePanelPlacement) -> Option<u32> {
+        match placement {
+            SidePanelPlacement::SplitLeft => self.split_left,
+            SidePanelPlacement::SplitRight => self.split_right,
+            SidePanelPlacement::LeftEdge => self.left_edge,
+            SidePanelPlacement::RightEdge => self.right_edge,
+        }
+    }
+
+    pub fn set_width(&mut self, placement: SidePanelPlacement, width: u32) {
+        let slot = match placement {
+            SidePanelPlacement::SplitLeft => &mut self.split_left,
+            SidePanelPlacement::SplitRight => &mut self.split_right,
+            SidePanelPlacement::LeftEdge => &mut self.left_edge,
+            SidePanelPlacement::RightEdge => &mut self.right_edge,
+        };
+        *slot = Some(width);
+    }
+}
+
+pub type SidePanelLayouts = BTreeMap<String, SidePanelLayout>;
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
 pub struct WorkspaceLayout {
@@ -103,6 +177,23 @@ pub struct WorkspaceLayout {
     pub sidebar_collapsed: bool,
     pub change_tracking_height: Option<u32>,
     pub untracked_height: Option<u32>,
+    /// Where an open diff sits: the UI's placement key. `None` and
+    /// unknown keys mean full screen.
+    #[serde(deserialize_with = "lenient")]
+    pub diff_placement: Option<String>,
+    /// History's height in a split, in design units.
+    pub history_split_height: Option<u32>,
+    #[serde(
+        deserialize_with = "lenient_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub side_panels: SidePanelLayouts,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub external_diff_window: Option<PortableWindowPlacement>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -411,6 +502,10 @@ pub(super) fn legacy_workspace_from_projection(file: &UiSessionFile) -> Option<W
             sidebar_collapsed: file.sidebar_collapsed.unwrap_or(false),
             change_tracking_height: file.change_tracking_height,
             untracked_height: file.untracked_height,
+            diff_placement: None,
+            history_split_height: None,
+            side_panels: SidePanelLayouts::default(),
+            external_diff_window: None,
         },
         placement: PortableWindowPlacement::default(),
         theme_mode: None,

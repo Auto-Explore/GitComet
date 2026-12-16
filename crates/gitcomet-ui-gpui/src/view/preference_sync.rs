@@ -269,9 +269,6 @@ impl GitCometView {
         }
 
         let previous_percent = self.ui_scale_percent;
-        let scale = self.ui_scale();
-        self.sidebar_width_design = scale.design_units_from_pixels(self.sidebar_width);
-        self.details_width_design = scale.design_units_from_pixels(self.details_width);
         self.ui_scale_percent = percent;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.appearance.ui_scale_percent = percent;
@@ -597,8 +594,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.content_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_content_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -653,8 +648,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.whitespace_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_whitespace_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -692,8 +685,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.case_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_case_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -731,9 +722,6 @@ impl GitCometView {
         self.diff_reveal_whitespace_chars = next;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.reveal_whitespace_chars = next;
-        });
-        self.popover_host.update(cx, |host, cx| {
-            host.sync_diff_reveal_whitespace_chars(next, cx)
         });
         self.schedule_ui_settings_persist(cx);
         true
@@ -774,8 +762,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.word_wrap = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_word_wrap(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -825,8 +811,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.show_line_numbers = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_show_line_numbers(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }

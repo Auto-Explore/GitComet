@@ -175,6 +175,7 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         self.input.update(cx, |input, cx| {
+            // gpui has applied (and clamped) the offset before laying out children.
             let scroll_offset = input
                 .interaction
                 .vertical_scroll_handle
@@ -892,9 +893,8 @@ impl Element for TextElement {
             } else {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
-            let next_height_rows = wrapped_height_rows(input);
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != next_height_rows;
+                || prev_height_rows != wrapped_height_rows(input);
             if rows_changed {
                 // Re-render ancestors with the measured rows next frame.
                 cx.notify();

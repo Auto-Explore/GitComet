@@ -44,7 +44,7 @@ impl ViewPlaces {
 #[derive(Default)]
 pub(super) struct FakePlaces {
     window_close: Option<Subscription>,
-    registered: HashMap<ContributionId, RepositoryViewDescriptor>,
+    pub(super) registered: HashMap<ContributionId, RepositoryViewDescriptor>,
     owners: HashMap<Owner, ViewPlaces>,
     selected: HashMap<RepositoryHandle, ContributionId>,
     next_request: u64,
@@ -179,6 +179,23 @@ impl Drop for Reply {
 }
 
 impl FakeWindowHost {
+    pub(super) fn watch_window_close(&self, cx: &mut App) {
+        let mut places = self.places.borrow_mut();
+        places.window_close.get_or_insert_with(|| {
+            let host = self.weak.clone();
+            cx.on_window_closed(move |cx, closed| {
+                if let Some(host) = host.upgrade()
+                    && closed == host.window
+                {
+                    let repositories = host.open.borrow().clone();
+                    for repository in repositories {
+                        host.close_repository(&repository, cx);
+                    }
+                }
+            })
+        });
+    }
+
     pub(super) fn navigation_window_open(&self, cx: &App) -> bool {
         self.places.borrow().window_close.is_none()
             || cx
@@ -319,20 +336,8 @@ impl FakeWindowHost {
             self.select_target(repository, target, None, cx);
             return Ok(());
         };
+        self.watch_window_close(cx);
         let mut places = self.places.borrow_mut();
-        places.window_close.get_or_insert_with(|| {
-            let host = self.weak.clone();
-            cx.on_window_closed(move |cx, closed| {
-                if let Some(host) = host.upgrade()
-                    && closed == host.window
-                {
-                    let repositories = host.open.borrow().clone();
-                    for repository in repositories {
-                        host.close_repository(&repository, cx);
-                    }
-                }
-            })
-        });
         places.next_request += 1;
         let id = places.next_request;
         places.pending = Some(RequestedPlace { id, owner, named });

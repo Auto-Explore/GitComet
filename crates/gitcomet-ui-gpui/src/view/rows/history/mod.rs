@@ -15,6 +15,7 @@ use crate::view::markdown_preview::{
 use crate::view::panes::diff::diff_search::DiffSearchMatcher;
 use gitcomet_state::model::SelectedWorkingTree;
 use gitcomet_state::msg::CommitSelectMode;
+use gpui::{Div, Stateful};
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 
@@ -22,28 +23,25 @@ impl HistoryView {
     pub(in super::super) fn render_history_table_rows(
         this: &mut Self,
         range: Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        Self::render_history_rows(this, range, None, cx)
+        let focused = this.history_panel_focus_handle.is_focused(window);
+        Self::render_history_rows(this, range, None, focused, cx)
     }
 
     /// `placement` is the indexed viewport's (row height, sub-row offset): rows
     /// then position themselves absolutely instead of each sitting in a wrapper
-    /// layout node of its own.
+    /// layout node of its own. `focused` outlines the cursor row.
     pub(in crate::view) fn render_history_rows(
         this: &mut Self,
         range: Range<usize>,
         placement: Option<(f64, f64)>,
+        focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         this.sync_history_loading_rows(range.clone(), cx);
         let range_start = range.start;
-        let row_top = move |list_ix: usize| {
-            placement.map(|(height, within)| {
-                px(((list_ix - range_start) as f64 * height - within) as f32)
-            })
-        };
         this.clear_history_row_hover_if_scrolled(cx);
         let (_, worktree_counts) = this.ensure_history_worktree_summary_cache();
         let indexed = this.indexed.presentation.is_some();
@@ -74,7 +72,7 @@ impl HistoryView {
         };
         let widths = HistoryCanvasColumnWidths {
             branch: this.history_ref_column_width(),
-            graph: this.history_col_graph,
+            graph: this.history_graph_width(),
             author: this.history_col_author,
             date: this.history_col_date,
             sha: this.history_col_sha,
@@ -86,7 +84,7 @@ impl HistoryView {
             date,
             sha,
         };
-        let branch_names = this.history_branch_names;
+        let branch_names = this.displayed_branch_names();
         let ui_scale = this.ui_scale();
         let display_key = HistoryDisplayKey::new(
             this.date_time_format,
@@ -114,6 +112,9 @@ impl HistoryView {
         };
         range
             .map(|list_ix| {
+                let top = placement.map(|(height, within)| {
+                    px(((list_ix - range_start) as f64 * height - within) as f32)
+                });
                 (|| {
                     let row = plan.row_at(list_ix)?;
                     if let HistoryListRow::WorktreeUncommitted {
@@ -144,10 +145,9 @@ impl HistoryView {
                             list_ix,
                             graph_start,
                         );
-                        return Some(worktree_uncommitted_history_row(
+                        let row = worktree_uncommitted_history_row(
                             theme,
                             ui_scale,
-                            row_top(list_ix),
                             widths,
                             visible,
                             graph_row,
@@ -165,18 +165,15 @@ impl HistoryView {
                             (summary.added, summary.modified, summary.deleted),
                             summary,
                             cx,
-                        ));
+                        );
+                        return Some((row, selected));
                     }
 
                     if matches!(row, HistoryListRow::WorkingTreeSummary) {
-                        let selected = match repo.shown_working_tree_selection() {
-                            Some(SelectedWorkingTree::Own) => true,
-                            None => false,
-                        };
-                        return Some(working_tree_summary_history_row(
+                        let selected = matches!(repo.shown_working_tree_selection(), Some(SelectedWorkingTree::Own));
+                        let row = working_tree_summary_history_row(
                             theme,
                             ui_scale,
-                            row_top(list_ix),
                             widths,
                             visible,
                             worktree_node_color_ix,
@@ -188,7 +185,10 @@ impl HistoryView {
                             find_query.is_some() && !selected,
                             worktree_counts,
                             cx,
-                        ));
+                        );
+                        let primary =
+                            primary_selection == Some(super::HistoryPrimarySelection::WorkingTree);
+                        return Some((row, primary));
                     }
 
                     let HistoryListRow::Commit { visible_ix } = row else {
@@ -218,11 +218,11 @@ impl HistoryView {
                             list_ix,
                             graph_start,
                         );
-                    let selected = matches!(
+                    let primary = matches!(
                         &primary_selection,
-                        Some(super::HistoryPrimarySelection::Commit(commit_id))
-                            if commit_id == &commit.id
-                    ) || repo.history_state.multi_selection.row_count() > 1
+                        Some(super::HistoryPrimarySelection::Commit(commit_id)) if commit_id == &commit.id
+                    );
+                    let selected = primary || repo.history_state.multi_selection.row_count() > 1
                         && repo.history_state.selection_contains(&commit.id);
                     let selected_branch = this.selected_branch_for_history_row(repo.id, selected);
                     let is_stash_node = base_row_vm.is_stash
@@ -277,10 +277,9 @@ impl HistoryView {
                             base_row_vm.author.as_ref(),
                             short_sha.as_ref(),
                         );
-                    Some(history_table_row(
+                    let row = history_table_row(
                         theme,
                         ui_scale,
-                        row_top(list_ix),
                         branch_names,
                         widths,
                         visible,
@@ -316,9 +315,11 @@ impl HistoryView {
                         node_worktrees,
                         comparison_mark_label(repo, &commit.id),
                         cx,
-                    ))
+                    );
+                    Some((row, primary))
                 })()
-                .unwrap_or_else(|| this.history_loading_row(list_ix, row_top(list_ix), cx))
+                .map(|(row, primary)| place_loaded_history_row(row, top, focused && primary, theme))
+                .unwrap_or_else(|| this.history_loading_row(list_ix, top, cx))
             })
             .collect()
     }
@@ -430,7 +431,7 @@ impl HistoryView {
             .px_2()
             .child(div().w(self.history_ref_column_width()).flex_none())
             .when(graph, |row| {
-                row.child(div().w(self.history_col_graph).flex_none())
+                row.child(div().w(self.history_graph_width()).flex_none())
             })
             .child(
                 div()
@@ -446,6 +447,22 @@ impl HistoryView {
             .when(sha, |row| row.child(cell(self.history_col_sha, 48.0)));
         place_history_row(row, row_top).into_any_element()
     }
+}
+
+/// Outlines only the focused log's primary row, including during multi-selection.
+fn place_loaded_history_row(
+    row: Stateful<Div>,
+    top: Option<Pixels>,
+    cursor: bool,
+    theme: AppTheme,
+) -> AnyElement {
+    let row = row.when(cursor, |row| {
+        row.child(crate::view::rows::row_focus_outline(
+            "history_row_focus",
+            theme,
+        ))
+    });
+    place_history_row(row, top).into_any_element()
 }
 
 /// Rows in the indexed viewport position themselves; a wrapper node per row
@@ -536,7 +553,6 @@ fn history_scope_shows_graph_color_marker(scope: gitcomet_core::domain::LogScope
 fn history_table_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
-    row_top: Option<Pixels>,
     branch_names: HistoryBranchNamesMode,
     widths: HistoryCanvasColumnWidths,
     visible: HistoryCanvasColumnVisibility,
@@ -578,7 +594,7 @@ fn history_table_row(
     node_worktrees: SmallVec<[HistoryNodeWorktree; 1]>,
     comparison_mark: Option<SharedString>,
     cx: &mut gpui::Context<HistoryView>,
-) -> AnyElement {
+) -> Stateful<Div> {
     let crate::view::panes::history::annotations::RowAnnotation {
         annotation,
         mark_menus,
@@ -802,7 +818,7 @@ fn history_table_row(
         );
     }
 
-    place_history_row(row, row_top).into_any_element()
+    row
 }
 
 /// A worktree's chip in the log, naming its branch and folder. Clicking it opens
@@ -880,7 +896,6 @@ fn history_worktree_chip(
 fn worktree_uncommitted_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
-    row_top: Option<Pixels>,
     widths: HistoryCanvasColumnWidths,
     visible: HistoryCanvasColumnVisibility,
     graph_row: &history_graph::GraphRow,
@@ -899,7 +914,7 @@ fn worktree_uncommitted_history_row(
     counts: (usize, usize, usize),
     summary: &gitcomet_core::domain::WorktreeDirtySummary,
     cx: &mut gpui::Context<HistoryView>,
-) -> AnyElement {
+) -> Stateful<Div> {
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     let cell_pad_x = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
     let band_node = super::history_graph_paint::band_node_for(
@@ -1016,7 +1031,7 @@ fn worktree_uncommitted_history_row(
     // These cells share the canvas graph's column offsets. Keep every fixed
     // column non-shrinking so a long worktree label can only clip its summary,
     // never move this row's graph lane away from the commit rows below it.
-    let row = div()
+    div()
         .id(row_identity)
         .when(find_dimmed, |row| row.opacity(HISTORY_FIND_DIMMED_OPACITY))
         .h(history_row_height(ui_scale))
@@ -1108,16 +1123,13 @@ fn worktree_uncommitted_history_row(
         })
         .when(visible.sha, |row| {
             row.child(div().w(widths.sha).flex_none())
-        });
-
-    place_history_row(row, row_top).into_any_element()
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn working_tree_summary_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
-    row_top: Option<Pixels>,
     widths: HistoryCanvasColumnWidths,
     visible: HistoryCanvasColumnVisibility,
     node_color_ix: history_graph::LaneColorIx,
@@ -1129,7 +1141,7 @@ fn working_tree_summary_history_row(
     find_dimmed: bool,
     counts: (usize, usize, usize),
     cx: &mut gpui::Context<HistoryView>,
-) -> AnyElement {
+) -> Stateful<Div> {
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     let cell_pad_x = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
     // The connector washes with its lane, like every other node in the graph;
@@ -1235,7 +1247,7 @@ fn working_tree_summary_history_row(
 
     // Match the same fixed column geometry used by commit and worktree rows;
     // the flexible summary is the only cell allowed to absorb width pressure.
-    let row = div()
+    div()
         .id(("history_worktree_summary", repo_id.0))
         .debug_selector(|| "history_working_tree_summary_row".to_string())
         .when(find_dimmed, |row| row.opacity(HISTORY_FIND_DIMMED_OPACITY))
@@ -1333,9 +1345,7 @@ fn working_tree_summary_history_row(
                     this.select_working_tree_summary_row(repo_id, cx);
                 }
             }),
-        );
-
-    place_history_row(row, row_top).into_any_element()
+        )
 }
 
 fn toggles_history_selection(modifiers: gpui::Modifiers) -> bool {

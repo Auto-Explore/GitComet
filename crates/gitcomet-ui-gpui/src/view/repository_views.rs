@@ -716,6 +716,7 @@ impl GitCometView {
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
+            close_diff: false,
         });
         self.finish_history_jump(jump);
         let section = match self.change_tracking_view {
@@ -827,8 +828,6 @@ impl GitCometView {
         cx.notify();
     }
 
-    /// Gives the keyboard to `repo`'s main view: the selected extension view's
-    /// own focus, its scope, or History's diff.
     pub(in crate::view) fn focus_main_view(
         &self,
         repo: &RepoState,
@@ -854,8 +853,7 @@ impl GitCometView {
             window.focus(&focus, cx);
         } else if selected.is_some() {
             window.focus(&self.repository_view_focus, cx);
-        } else {
-            let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+        } else if let Some(focus) = self.preferred_main_focus(cx) {
             window.focus(&focus, cx);
         }
     }
@@ -932,8 +930,24 @@ impl GitCometView {
         }
     }
 
+    pub(in crate::view) fn mounted_slot(&self) -> MainSlot {
+        match self.main_slot() {
+            MainSlot::View(index)
+                if self
+                    .repository_views
+                    .as_ref()
+                    .zip(self.active_repo())
+                    .and_then(|(router, repo)| router.built(repo, index))
+                    .is_none() =>
+            {
+                MainSlot::History
+            }
+            slot => slot,
+        }
+    }
+
     /// The main area for the active repository, as [`Self::main_slot`] says.
-    pub(in crate::view) fn repository_main_content(&mut self) -> AnyElement {
+    pub(in crate::view) fn repository_main_content(&mut self, cx: &App) -> AnyElement {
         match self.main_slot() {
             // Review cycling lands keyboard focus on this scope.
             MainSlot::Document => div()
@@ -963,10 +977,10 @@ impl GitCometView {
                         .track_focus(&self.repository_view_focus)
                         .child(view)
                         .into_any_element(),
-                    None => stable_cached_fill_view(self.main_pane.clone()),
+                    None => MainPaneView::mount(&self.main_pane, cx),
                 }
             }
-            MainSlot::History => stable_cached_fill_view(self.main_pane.clone()),
+            MainSlot::History => MainPaneView::mount(&self.main_pane, cx),
         }
     }
 

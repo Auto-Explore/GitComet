@@ -321,7 +321,7 @@ pub struct ReviewLog {
 }
 
 impl ReviewLog {
-    fn new(context: RepositoryViewContext, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(context: RepositoryViewContext, cx: &mut Context<Self>) -> Self {
         let reviews = reviews(cx);
         let observe = cx.observe(&reviews, |_, _, cx| cx.notify());
         Self {

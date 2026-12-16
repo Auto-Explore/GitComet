@@ -451,7 +451,7 @@ impl NavTimeline {
         jump.request
     }
 
-    pub(in crate::view) fn accept_history_reveal(
+    pub(in crate::view) fn accept_history_jump(
         &mut self,
         request: NavRequestId,
     ) -> Option<Pending> {

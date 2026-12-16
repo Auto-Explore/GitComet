@@ -5,21 +5,43 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+fn with_root_in_window(
+    root: &WeakEntity<GitCometView>,
+    window: gpui::AnyWindowHandle,
+    cx: &mut App,
+    apply: impl FnOnce(&mut GitCometView, &mut Window, &mut gpui::Context<GitCometView>),
+) {
+    let _ = window.update(cx, |_, window, cx| {
+        let _ = root.update(cx, |root, cx| apply(root, window, cx));
+    });
+}
+
+/// Escape's step from the diff to its files. From the diff's own window the
+/// keyboard goes back to the window that opened it, whose files these are.
+/// That window comes forward only once the keyboard is there: not over an
+/// overlay or prompt that holds it.
+fn focus_review_files(
+    root: &WeakEntity<GitCometView>,
+    origin: gpui::AnyWindowHandle,
+    cx: &mut App,
+) {
+    let Some(main) = root.upgrade().map(|root| root.read(cx).window_handle) else {
+        return;
+    };
+    let files = super::review_navigation::ReviewNavigation::Files { from_graph: false };
+    with_root_in_window(root, main, cx, |root, window, cx| {
+        if root.navigate_review(files, window, cx) && origin != main {
+            GitCometView::activate_review_window(window, origin, cx);
+        }
+    });
+}
+
 pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
-    let navigation = Rc::new(WindowNavigation(root.clone()));
     DiffCommands {
-        navigation: Some(navigation),
+        navigation: Some(Rc::new(WindowNavigation(root.clone()))),
         dispatch: Some(Rc::new(move |command, cx| {
             if let DiffCommand::FocusReviewFiles { window } = command {
-                let _ = window.update(cx, |_, window, cx| {
-                    let _ = root.update(cx, |root, cx| {
-                        root.navigate_review(
-                            super::review_navigation::ReviewNavigation::Files { from_graph: false },
-                            window,
-                            cx,
-                        )
-                    });
-                });
+                focus_review_files(&root, window, cx);
                 return;
             }
             if let DiffCommand::OpenHostedMenu {
@@ -29,11 +51,9 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 window,
             } = command
             {
-                let _ = window.update(cx, |_, window, cx| {
-                    let _ = root.update(cx, |root, cx| {
-                        root.popover_host.update(cx, |host, cx| {
-                            host.open_hosted_menu(id, items, anchor, None, window, cx)
-                        });
+                with_root_in_window(&root, window, cx, |root, window, cx| {
+                    root.diff_popover_host(window, cx).update(cx, |host, cx| {
+                        host.open_hosted_menu(id, items, anchor, None, window, cx)
                     });
                 });
                 return;
@@ -46,32 +66,30 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
             } = command
             {
                 let request = *request;
-                let _ = window.update(cx, |_, window, cx| {
-                    let _ = root.update(cx, |root, cx| {
-                        if let Some(pane) = pane {
-                            root.popover_host.update(cx, |host, cx| {
-                                host.bind_diff_pane(pane, cx);
-                                match anchor {
-                                    DiffPopoverAnchor::Point(point) => {
-                                        host.open_popover_at(request, point, window, cx)
-                                    }
-                                    DiffPopoverAnchor::Bounds(bounds) => {
-                                        host.open_popover_for_bounds(request, bounds, window, cx)
-                                    }
-                                }
-                            });
-                            cx.notify();
-                        } else {
+                with_root_in_window(&root, window, cx, |root, window, cx| {
+                    if let Some(pane) = pane {
+                        root.diff_popover_host(window, cx).update(cx, |host, cx| {
+                            host.bind_diff_pane(pane, cx);
                             match anchor {
                                 DiffPopoverAnchor::Point(point) => {
-                                    root.open_popover_at(request, point, window, cx)
+                                    host.open_popover_at(request, point, window, cx)
                                 }
                                 DiffPopoverAnchor::Bounds(bounds) => {
-                                    root.open_popover_for_bounds(request, bounds, window, cx)
+                                    host.open_popover_for_bounds(request, bounds, window, cx)
                                 }
                             }
+                        });
+                        cx.notify();
+                    } else {
+                        match anchor {
+                            DiffPopoverAnchor::Point(point) => {
+                                root.open_popover_at(request, point, window, cx)
+                            }
+                            DiffPopoverAnchor::Bounds(bounds) => {
+                                root.open_popover_for_bounds(request, bounds, window, cx)
+                            }
                         }
-                    });
+                    }
                 });
                 return;
             }
@@ -80,10 +98,8 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 let Ok(root_window) = root.read_with(cx, |root, _| root.window_handle) else {
                     return;
                 };
-                let _ = root_window.update(cx, |_, window, cx| {
-                    let _ = root.update(cx, |root, cx| {
-                        root.open_file_history(repo, path, window, cx)
-                    });
+                with_root_in_window(&root, root_window, cx, |root, window, cx| {
+                    root.open_file_history(repo, path, window, cx);
                 });
                 return;
             }
@@ -204,6 +220,10 @@ fn dispatch_to_root(
                 cx.notify();
             })
         }
+        DiffCommand::SetPlacement(placement) => root.set_diff_placement(placement, cx),
+        DiffCommand::SelectShownCommit { repo, commit } => root.main_pane.update(cx, |pane, cx| {
+            pane.select_shown_diff_commit(repo, commit, cx)
+        }),
         DiffCommand::OpenPopover { .. }
         | DiffCommand::FocusReviewFiles { .. }
         | DiffCommand::OpenHostedMenu { .. }

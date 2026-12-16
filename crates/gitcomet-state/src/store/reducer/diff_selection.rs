@@ -18,7 +18,7 @@ use crate::msg::RepoCommandEffect;
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
     Diff, DiffArea, DiffPreviewTextFile, DiffPreviewTextSide, DiffTarget, FileDiffImage,
-    FileDiffText, SubmoduleDiffSummary,
+    FileDiffText, FileSource, SubmoduleDiffSummary,
 };
 use gitcomet_core::error::Error;
 use smallvec::SmallVec;
@@ -253,19 +253,13 @@ pub(super) fn open_file_content(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    source: gitcomet_core::domain::FileSource,
+    source: FileSource,
     path: std::path::PathBuf,
 ) -> Vec<Effect> {
     let Some(target) = content_view_target(source.clone(), path.clone(), None) else {
         return Vec::new();
     };
-    if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        repo_state.navigation.view_history.record(ViewHistoryEntry {
-            source,
-            path,
-            old_path: None,
-        });
-    }
+    remember_file_content(state, repo_id, source, path);
     let mut effects = SelectDiffEffects::new();
     fill_select_diff_inline(
         inputs,
@@ -276,6 +270,21 @@ pub(super) fn open_file_content(
         &mut effects,
     );
     effects.into_vec()
+}
+
+pub(super) fn remember_file_content(
+    state: &mut AppState,
+    repo_id: RepoId,
+    source: FileSource,
+    path: std::path::PathBuf,
+) {
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        repo.navigation.view_history.record(ViewHistoryEntry {
+            source,
+            path,
+            old_path: None,
+        });
+    }
 }
 
 /// Open `path` as an editable buffer over the file on disk.
@@ -307,13 +316,7 @@ pub(super) fn open_file_editor(
                 })
         });
     let target = DiffTarget::working_tree(path.clone(), DiffArea::Unstaged);
-    if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        repo_state.navigation.view_history.record(ViewHistoryEntry {
-            source: gitcomet_core::domain::FileSource::WorkingDirectory,
-            path,
-            old_path: None,
-        });
-    }
+    remember_file_content(state, repo_id, FileSource::WorkingDirectory, path);
     let mut effects = SelectDiffEffects::new();
     fill_select_diff_inline(
         inputs,
@@ -498,7 +501,7 @@ pub(super) fn restore_main_view(
     match snapshot.selected_commit {
         Some(_) if keeps_comparison => {}
         Some(commit_id) => {
-            effects = super::effects::select_commit(state, repo_id, commit_id);
+            effects = super::effects::select_commit(inputs, state, repo_id, commit_id);
             // A stale load for a different commit cannot supply this one's details.
             if effects.is_empty()
                 && let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
@@ -526,6 +529,8 @@ pub(super) fn restore_main_view(
         let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
             return effects;
         };
+        // The snapshot supplies its own diff after restoring this selection.
+        super::diff_follow::cancel(repo_state);
         if repo_state.history_state.worktree_selection != snapshot.worktree_selection {
             repo_state.set_worktree_selection(snapshot.worktree_selection.clone());
             if let Some(path) = snapshot.worktree_selection.clone() {
@@ -715,6 +720,7 @@ fn admit_selection(
         return;
     }
 
+    super::diff_follow::cancel(repo_state);
     clear_inline_submodule_diff_state(repo_state);
     repo_state.diff_state.content_preview = content_preview;
     repo_state.diff_state.edit_mode = mode == ContentViewMode::Edit;

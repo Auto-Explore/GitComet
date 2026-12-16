@@ -23,6 +23,7 @@ mod diff_actions;
 mod diff_content_mode_settings;
 mod diff_editor;
 mod diff_hunk;
+mod diff_placement;
 mod explorer_operations;
 mod explorer_settings;
 mod file_browser_file;
@@ -335,6 +336,19 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
             .unwrap_or(shortcut.as_ref());
         shortcut_key.eq_ignore_ascii_case(key).then_some(ix)
     })
+}
+
+impl DiffMenu {
+    fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
+        match self {
+            Self::Actions => diff_actions::model(host, cx),
+            Self::ContentMode => diff_content_mode_settings::model(
+                host.diff_renderer.read(cx).diff_content_mode,
+                host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream,
+            ),
+            Self::Placement => diff_placement::model(host, cx),
+        }
+    }
 }
 
 impl PopoverHost {
@@ -914,6 +928,7 @@ impl PopoverHost {
                 copy_text,
                 copy_target,
             } => Some(diff_editor::model(
+                self.diff_renderer.read(cx).store.policy,
                 context_actions,
                 *repo_id,
                 *area,
@@ -981,15 +996,11 @@ impl PopoverHost {
             PopoverKind::HistoryBranchFilter { repo_id } => {
                 Some(history_branch_filter::model(self, *repo_id))
             }
-            PopoverKind::DiffActionMenu => Some(diff_actions::model(self, cx)),
+            PopoverKind::DiffMenu(menu) => Some(menu.model(self, cx)),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 Some(explorer_settings::model(self, *repo_id))
             }
             PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(self, cx)),
-            PopoverKind::DiffContentModeSettings => Some(diff_content_mode_settings::model(
-                self.diff_renderer.read(cx).diff_content_mode,
-                self.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream,
-            )),
             PopoverKind::TextFormatMenu { section } => {
                 Some(text_format_menu::model(self, *section, cx))
             }
@@ -1390,12 +1401,9 @@ impl PopoverHost {
             .resize(model.items.len(), None);
         let row_extents = self.context_menu_row_extents.clone();
         let menu_scroll = self.context_menu_scroll.clone();
-        let model_for_keys = model.clone();
-        let model_for_mouse = model.clone();
         let tooltip_host = self.tooltip_host.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
 
-        let focus = self.context_menu_focus_handle.clone();
         // No fallback highlight: the menu opens with nothing selected (like
         // native menus), and hovering a disabled entry parks the selection on
         // it, which renders as no highlight at all rather than jumping to the
@@ -1403,9 +1411,10 @@ impl PopoverHost {
         let current_selected = self.context_menu_selected_ix;
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
-        // Keep labels aligned across entries when only some of them (e.g. the
-        // checked option) carry an icon; icon-less menus stay compact.
         let reserve_icon_column = model.has_icons();
+        let generation = self.menu_generation;
+        let menu_model = Rc::new(model);
+        let model_for_keys = Rc::clone(&menu_model);
 
         div()
             .flex()
@@ -1414,7 +1423,7 @@ impl PopoverHost {
             .text_color(theme.colors.foreground.primary)
             .min_w(width.min_px(ui_scale))
             .max_w(width.max_px(ui_scale))
-            .track_focus(&focus)
+            .track_focus(&self.context_menu_focus_handle)
             // Tab moves the selection.
             .key_context(gitcomet_ui_kit::focus_order::key_context(
                 "ContextMenu",
@@ -1467,25 +1476,10 @@ impl PopoverHost {
                                 );
                             }
                         }
-                        "up" => {
+                        "up" | "down" | "tab" => {
                             cx.stop_propagation();
-                            let next =
-                                model_for_keys.next_selectable(this.context_menu_selected_ix, -1);
-                            this.context_menu_selected_ix = next;
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "down" => {
-                            cx.stop_propagation();
-                            let next =
-                                model_for_keys.next_selectable(this.context_menu_selected_ix, 1);
-                            this.context_menu_selected_ix = next;
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "tab" => {
-                            cx.stop_propagation();
-                            let direction = if mods.shift { -1 } else { 1 };
+                            let backwards = key == "up" || (key == "tab" && mods.shift);
+                            let direction = if backwards { -1 } else { 1 };
                             this.context_menu_selected_ix = model_for_keys
                                 .next_selectable(this.context_menu_selected_ix, direction);
                             this.scroll_context_menu_selection(cx);
@@ -1511,12 +1505,19 @@ impl PopoverHost {
                                 return;
                             };
                             cx.stop_propagation();
-                            this.context_menu_activate_model_entry(&model_for_keys, ix, window, cx);
+                            this.context_menu_activate_model_entry(
+                                generation,
+                                &model_for_keys,
+                                ix,
+                                window,
+                                cx,
+                            );
                         }
                         _ => {
                             if let Some(ix) = context_menu_shortcut_entry_ix(&model_for_keys, key) {
                                 cx.stop_propagation();
                                 this.context_menu_activate_model_entry(
+                                    generation,
                                     &model_for_keys,
                                     ix,
                                     window,
@@ -1537,11 +1538,11 @@ impl PopoverHost {
                 })
             })
             .children(group_context_menu_rows(
-                model
+                menu_model
                     .items
-                    .into_iter()
+                    .iter()
                     .enumerate()
-                    .map(move |(ix, item)| match item {
+                    .map(|(ix, item)| match item {
                         ContextMenuItem::Separator => {
                             components::context_menu_separator(theme, ui_scale)
                                 .id(("context_menu_sep", ix))
@@ -1550,7 +1551,7 @@ impl PopoverHost {
                         ContextMenuItem::Header(title) => components::context_menu_header(
                             theme,
                             ui_scale,
-                            title,
+                            title.clone(),
                             Some(tooltip_host.clone()),
                             cx,
                         )
@@ -1559,7 +1560,7 @@ impl PopoverHost {
                         ContextMenuItem::Description(text) => components::context_menu_description(
                             theme,
                             ui_scale,
-                            text,
+                            text.clone(),
                             Some(tooltip_host.clone()),
                             cx,
                         )
@@ -1568,7 +1569,7 @@ impl PopoverHost {
                         ContextMenuItem::Label(text) => components::context_menu_label(
                             theme,
                             ui_scale,
-                            text,
+                            text.clone(),
                             Some(tooltip_host.clone()),
                             cx,
                         )
@@ -1581,7 +1582,7 @@ impl PopoverHost {
                                 SharedString::from(format!("context_menu_segmented_{ix}")),
                             );
                             let mut actions = Vec::with_capacity(segments.len());
-                            for segment in segments {
+                            for segment in segments.iter().cloned() {
                                 let ContextMenuSegment {
                                     id,
                                     label,
@@ -1614,7 +1615,7 @@ impl PopoverHost {
                             components::context_menu_label(
                                 theme,
                                 ui_scale,
-                                label,
+                                label.clone(),
                                 Some(tooltip_host.clone()),
                                 cx,
                             )
@@ -1634,14 +1635,14 @@ impl PopoverHost {
                             action,
                         } => {
                             let selected = selected_for_render == Some(ix);
-                            let debug_selector = model
+                            let debug_selector = menu_model
                                 .entry_debug_selectors
                                 .get(&ix)
                                 .map(|selector| selector.to_string())
                                 .unwrap_or_else(|| {
                                     context_menu_entry_debug_selector(label.as_ref())
                                 });
-                            let tooltip_text = model
+                            let tooltip_text = menu_model
                                 .entry_tooltips
                                 .get(&ix)
                                 .cloned()
@@ -1649,26 +1650,26 @@ impl PopoverHost {
                             let tooltip_host_for_move = tooltip_host.clone();
                             let tooltip_text_for_move = tooltip_text.clone();
                             let tooltip_host_for_hover = tooltip_host.clone();
-                            let activate_on_release = model_for_mouse.clone();
+                            let activate_on_release = Rc::clone(&menu_model);
                             let (icon_slot, tone) =
                                 crate::view::menu_presentation::entry_presentation(
                                     label.as_ref(),
-                                    icon,
+                                    icon.clone(),
                                     action.as_ref(),
                                     reserve_icon_column,
                                 );
-                            let tone = model.entry_tones.get(&ix).copied().unwrap_or(tone);
+                            let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
-                                label,
+                                label.clone(),
                             )
-                            .detail(model.entry_details.get(&ix).cloned())
+                            .detail(menu_model.entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
-                            .shortcut(shortcut)
-                            .shortcut_keycaps(model.shortcut_keycaps)
+                            .shortcut(shortcut.clone())
+                            .shortcut_keycaps(menu_model.shortcut_keycaps)
                             .selected(selected)
-                            .disabled(disabled)
+                            .disabled(*disabled)
                             .tooltip_host(tooltip_host.clone())
                             .render(theme, ui_scale, cx)
                             .debug_selector(move || debug_selector.clone());
@@ -1699,9 +1700,10 @@ impl PopoverHost {
                                 }
                             }))
                             .on_menu_activate(
-                                disabled,
+                                *disabled,
                                 cx.listener(move |this, _e: &ClickEvent, window, cx| {
                                     this.context_menu_activate_model_entry(
+                                        generation,
                                         &activate_on_release,
                                         ix,
                                         window,

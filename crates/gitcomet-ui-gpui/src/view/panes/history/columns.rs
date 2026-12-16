@@ -415,6 +415,7 @@ pub(in crate::view) fn history_column_resize_state(
         bounds_available_width: available_width,
         max_width: history_column_resize_max_width(params, available_width, ui_scale_percent),
         visible_columns,
+        separate_branches: layout.branch_w > px(0.0),
     }
 }
 

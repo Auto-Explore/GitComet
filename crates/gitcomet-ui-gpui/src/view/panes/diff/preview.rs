@@ -2112,7 +2112,7 @@ impl DiffRenderer {
         // A reload asked for by the disk notice keeps the reader's place, as
         // does one the preview holds its line across; everything else starts
         // at the top.
-        let restore_scroll_offset = self.worktree_preview_restore_scroll_offset.take();
+        let restore_scroll_offset = self.file_scroll.restore_preview_offset.take();
         if restore_scroll_offset.is_none() {
             self.reset_diff_horizontal_scroll_state();
             self.scroll_preview_to_top();

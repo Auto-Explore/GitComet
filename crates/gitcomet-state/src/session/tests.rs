@@ -4499,3 +4499,186 @@ fn a_session_written_under_the_solo_key_still_restores_its_focus() {
         )])),
     );
 }
+
+fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
+    WorkspaceFile {
+        id: WorkspaceId::from_u128(7),
+        custom_name: None,
+        color: None,
+        repositories: vec!["/work/alpha".to_string()],
+        active_repository: Some("/work/alpha".to_string()),
+        restore_on_launch: true,
+        last_activation_order: 1,
+        layout,
+        placement: PortableWindowPlacement::default(),
+        theme_mode: None,
+        created_at: None,
+        last_opened_at: None,
+        extensions: ExtensionNamespaces::default(),
+    }
+}
+
+#[test]
+fn each_workspace_preserves_four_widths_per_side_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let mut workspace = serde_json::to_value(split_workspace(WorkspaceLayout::default())).unwrap();
+    let panels = serde_json::json!({
+        "com.example/unreadable": null,
+        "history_diff": { "split_left": 310, "split_right": 500, "left_edge": 620, "right_edge": 390 },
+        "com.example/notes": { "placement": "right_edge", "right_edge": 430, "split_left": "bad" }
+    });
+    workspace["layout"]["side_panels"] = panels;
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace]
+        }),
+    )
+    .unwrap();
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.side_panels, loaded.workspaces[0].layout.side_panels);
+    assert_eq!(loaded.side_panels.len(), 2);
+    let mut sizes = loaded.side_panels["history_diff"];
+    for (placement, expected) in SidePanelPlacement::ALL
+        .into_iter()
+        .zip([310, 500, 620, 390])
+    {
+        assert_eq!(sizes.width(placement), Some(expected));
+        sizes.set_width(placement, expected + 10);
+    }
+    for (placement, expected) in SidePanelPlacement::ALL
+        .into_iter()
+        .zip([320, 510, 630, 400])
+    {
+        assert_eq!(sizes.width(placement), Some(expected));
+    }
+    let layout = serde_json::to_value(&loaded.workspaces[0].layout).unwrap();
+    let saved = &layout["side_panels"];
+    assert_eq!(saved["history_diff"]["split_left"], 310);
+    assert_eq!(saved["history_diff"]["split_right"], 500);
+    assert_eq!(saved["history_diff"]["left_edge"], 620);
+    assert_eq!(saved["history_diff"]["right_edge"], 390);
+    assert_eq!(saved["com.example/notes"]["placement"], "right_edge");
+    assert_eq!(saved["com.example/notes"]["right_edge"], 430);
+    assert!(saved["com.example/notes"]["split_left"].is_null());
+}
+
+#[test]
+fn a_workspace_keeps_its_diff_placement() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let layout = WorkspaceLayout {
+        diff_placement: Some("split_below".into()),
+        history_split_height: Some(300),
+        external_diff_window: Some(PortableWindowPlacement {
+            wslg_position: Some(WslgWindowPosition { x: -940, y: 125 }),
+            normal_frame: Some(SavedWindowFrame {
+                x: 65,
+                y: 42,
+                width: 740,
+                height: 420,
+            }),
+            ..Default::default()
+        }),
+        ..WorkspaceLayout::default()
+    };
+    let mut workspace = split_workspace(layout.clone());
+    let main_position = WslgWindowPosition { x: 725, y: -430 };
+    workspace.placement.wslg_position = Some(main_position);
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            workspaces: Some(vec![workspace]),
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(
+        loaded.workspaces[0].placement.wslg_position,
+        Some(main_position)
+    );
+    assert_eq!(loaded.workspaces[0].layout, layout);
+    assert_eq!(loaded.diff_placement.as_deref(), Some("split_below"));
+    assert_eq!(loaded.history_split_height, Some(300));
+    assert_eq!(loaded.external_diff_window, layout.external_diff_window);
+}
+
+#[test]
+fn missing_or_invalid_wslg_positions_preserve_the_portable_frame() {
+    let placement = PortableWindowPlacement {
+        normal_frame: Some(SavedWindowFrame {
+            x: 15,
+            y: 10,
+            width: 900,
+            height: 640,
+        }),
+        ..Default::default()
+    };
+    let mut json = serde_json::to_value(&placement).unwrap();
+    assert!(json.get("wslg_position").is_none());
+    assert_eq!(
+        serde_json::from_value::<PortableWindowPlacement>(json.clone()).unwrap(),
+        placement
+    );
+    json["wslg_position"] = serde_json::json!({ "x": "bad", "y": 123 });
+    assert_eq!(
+        serde_json::from_value::<PortableWindowPlacement>(json).unwrap(),
+        placement
+    );
+}
+
+#[test]
+fn a_workspace_saved_before_the_placement_opens_without_it() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let mut workspace =
+        serde_json::to_value(split_workspace(WorkspaceLayout::default())).expect("serialize");
+    let layout = workspace["layout"].as_object_mut().expect("layout object");
+    layout.remove("diff_placement");
+    layout.remove("history_split_height");
+    layout.remove("external_diff_window");
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace],
+        }),
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.workspaces.len(), 1, "the old workspace still loads");
+    assert_eq!(loaded.diff_placement, None);
+    assert_eq!(loaded.history_split_height, None);
+    assert_eq!(loaded.external_diff_window, None);
+}
+
+/// A placement of the wrong type resets only itself, not the layout.
+#[test]
+fn a_malformed_diff_placement_keeps_the_rest_of_the_layout() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let mut workspace = serde_json::to_value(split_workspace(WorkspaceLayout {
+        history_split_height: Some(300),
+        ..WorkspaceLayout::default()
+    }))
+    .expect("serialize");
+    workspace["layout"]["diff_placement"] = serde_json::json!(7);
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace],
+        }),
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.diff_placement, None);
+    assert_eq!(loaded.history_split_height, Some(300));
+}
