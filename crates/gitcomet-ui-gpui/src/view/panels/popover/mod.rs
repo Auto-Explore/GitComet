@@ -198,6 +198,7 @@ pub(in super::super) struct PopoverHost {
     history_relative_dates: bool,
     git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     change_tracking_view: ChangeTrackingView,
+    menu_generation: u64,
     diff_settings_subscription: Option<gpui::Subscription>,
     _ui_model_subscription: gpui::Subscription,
     _repo_picker_search_input_subscription: Option<gpui::Subscription>,

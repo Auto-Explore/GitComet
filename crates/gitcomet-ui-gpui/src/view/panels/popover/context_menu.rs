@@ -1418,6 +1418,7 @@ impl PopoverHost {
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
         let reserve_icon_column = reserve_icon_column(&model);
+        let generation = self.menu_generation;
         let menu_model = Rc::new(model);
         let model_for_keys = Rc::clone(&menu_model);
 
@@ -1525,12 +1526,19 @@ impl PopoverHost {
                                 return;
                             };
                             cx.stop_propagation();
-                            this.context_menu_activate_model_entry(&model_for_keys, ix, window, cx);
+                            this.context_menu_activate_model_entry(
+                                generation,
+                                &model_for_keys,
+                                ix,
+                                window,
+                                cx,
+                            );
                         }
                         _ => {
                             if let Some(ix) = context_menu_shortcut_entry_ix(&model_for_keys, key) {
                                 cx.stop_propagation();
                                 this.context_menu_activate_model_entry(
+                                    generation,
                                     &model_for_keys,
                                     ix,
                                     window,
@@ -1716,6 +1724,7 @@ impl PopoverHost {
                                 *disabled,
                                 cx.listener(move |this, _e: &ClickEvent, window, cx| {
                                     this.context_menu_activate_model_entry(
+                                        generation,
                                         &activate_on_release,
                                         ix,
                                         window,

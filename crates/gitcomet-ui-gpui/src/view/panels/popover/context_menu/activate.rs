@@ -1590,11 +1590,23 @@ impl PopoverHost {
 
     pub(super) fn context_menu_activate_model_entry(
         &mut self,
+        generation: u64,
         model: &ContextMenuModel,
         ix: usize,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.menu_generation != generation {
+            return;
+        }
+        if self
+            .store
+            .snapshot()
+            .is_some_and(|state| self.diff_menu_invalidated_by(&state))
+        {
+            self.close_popover(cx);
+            return;
+        }
         if let Some(action) = context_menu_entry_action_at(model, ix) {
             self.context_menu_activate_action(action, window, cx);
         }

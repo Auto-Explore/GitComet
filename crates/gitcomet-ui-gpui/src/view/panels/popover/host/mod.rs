@@ -220,8 +220,11 @@ impl PopoverHost {
                     .is_interacting(hook_activity::TextSection::Hooks, cx)
                 && scroll_is_near_bottom(&this.hook_activity_hooks_scroll, px(24.0));
 
-            let shown_menu = this.open_menu_model(cx);
             let next_state = Arc::clone(&model.read(cx).state);
+            if this.diff_menu_invalidated_by(&next_state) {
+                this.close_popover(cx);
+            }
+            let shown_menu = this.open_menu_model(cx);
             let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
                 next_state
                     .repos
@@ -843,6 +846,7 @@ impl PopoverHost {
             history_relative_dates,
             git_activity_auto_open,
             change_tracking_view,
+            menu_generation: 0,
             diff_settings_subscription: None,
             _ui_model_subscription: subscription,
             _repo_picker_search_input_subscription: None,
@@ -1353,6 +1357,47 @@ impl PopoverHost {
         }
     }
 
+    pub(super) fn diff_menu_invalidated_by(&self, next: &AppState) -> bool {
+        if !matches!(
+            self.popover,
+            Some(
+                PopoverKind::DiffHunkMenu { .. }
+                    | PopoverKind::DiffEditorMenu { .. }
+                    | PopoverKind::TextFormatMenu { .. }
+                    | PopoverKind::ConflictResolverChunkMenu { .. }
+                    | PopoverKind::ConflictResolverInputRowMenu { .. }
+                    | PopoverKind::ConflictResolverOutputMenu { .. }
+            )
+        ) {
+            return false;
+        }
+        let current = self.active_repo();
+        let next = match self.store.binding {
+            Some(binding) => binding.repository(next),
+            None => self.active_repo_index.get(next),
+        };
+        let Some((current, next)) = current.zip(next) else {
+            return current.is_some() || next.is_some();
+        };
+        if current.id != next.id || current.lifetime() != next.lifetime() {
+            return true;
+        }
+        let Some((old, new)) = self
+            .bound_diff_state(current)
+            .zip(self.bound_diff_state(next))
+        else {
+            return true;
+        };
+        old.diff_target != new.diff_target
+            || old.diff_target_rev != new.diff_target_rev
+            || old.diff_rev != new.diff_rev
+            || old.diff_file_rev != new.diff_file_rev
+            || old.inline_submodule_diff_rev != new.inline_submodule_diff_rev
+            || old.content_preview != new.content_preview
+            || old.edit_mode != new.edit_mode
+            || new.diff_reload_in_flight
+    }
+
     fn open_menu_model(&self, cx: &gpui::Context<Self>) -> Option<ContextMenuModel> {
         self.popover
             .as_ref()
@@ -1669,6 +1714,7 @@ impl PopoverHost {
     }
 
     fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
+        self.menu_generation = self.menu_generation.wrapping_add(1);
         self.clear_truncated_tooltip(cx);
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
         self.diff_settings_subscription = matches!(

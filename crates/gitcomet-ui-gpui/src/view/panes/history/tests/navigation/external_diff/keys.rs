@@ -51,6 +51,46 @@ fn open_files(
 }
 
 #[gpui::test]
+fn a_detached_hunk_menu_cannot_follow_the_selection_to_another_file(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let select = |cx: &mut gpui::VisualTestContext, file: &str| {
+        let mut state = (*fixture.store.snapshot()).clone();
+        let diff = &mut state.repos[0].diff_state;
+        let target =
+            DiffTarget::working_tree(file.into(), gitcomet_core::domain::DiffArea::Unstaged);
+        diff.diff_target = Some(target.clone());
+        diff.diff_target_rev += 1;
+        diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(
+            target,
+            &format!(
+                "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n-old\n+new\n"
+            ),
+        )));
+        diff.diff_rev += 1;
+        diff.diff_state_rev += 1;
+        let state = Arc::new(state);
+        fixture.store.replace_snapshot_for_test(state.clone());
+        set_history_view_state_for_tests(cx, &fixture.root, state);
+    };
+    select(cx, "a.rs");
+    fixture.place_diff(cx, DiffPlacement::ExternalWindow);
+    let window = fixture.external_window(cx).unwrap();
+    let mut external = drawn(window, cx);
+    external.update(|window, app| {
+        fixture.diff.update(app, |pane, cx| {
+            pane.open_diff_hunk_menu_at(3, gpui::point(px(100.), px(100.)), window, cx);
+        });
+    });
+    let mut external = drawn(window, cx);
+    assert!(external.debug_bounds("context_menu_discard_hunk").is_some());
+    select(cx, "b.rs");
+    assert_eq!(fixture.external_window(cx), Some(window));
+    let mut external = drawn(window, cx);
+    assert!(!external.update(|window, app| GitCometView::external_diff_menu_open(window, app)));
+    assert!(external.debug_bounds("context_menu_discard_hunk").is_none());
+}
+
+#[gpui::test]
 fn file_keys_only_move_the_diff_in_their_window(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let mut external = open_files(&fixture, cx);
