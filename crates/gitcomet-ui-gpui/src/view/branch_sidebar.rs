@@ -1205,6 +1205,7 @@ fn hash_branch_sidebar_worktree_source<H: Hasher>(repo: &RepoState, hasher: &mut
             worktree.path.hash(hasher);
             worktree.branch.hash(hasher);
             worktree.detached.hash(hasher);
+            worktree.missing.hash(hasher);
         }
     }
 }

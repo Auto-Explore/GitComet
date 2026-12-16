@@ -1,6 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar::BranchMenuTarget;
-use crate::view::sidebar_details::{DetailsOwner, OpenDetails};
+use crate::view::sidebar_details::{DetailAction, DetailLine, DetailsOwner, OpenDetails};
 use crate::view::sidebar_sticky::{RowMetrics, RowTops};
 
 const METRICS: RowMetrics = RowMetrics {
@@ -55,6 +55,7 @@ fn details_rows(p: &SidebarPresentation) -> Vec<usize> {
 
 fn open_row(open: &mut OpenDetails, state: &AppState, p: &SidebarPresentation, ix: usize) {
     let owner = match &p.rows[ix] {
+        BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
         BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
         BranchSidebarRow::StashItem { id, .. } => DetailsOwner::Stash(id.clone()),
         BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
@@ -362,4 +363,58 @@ fn the_rails_flyout_shows_no_details() {
         details_rows(&flyout).is_empty(),
         "the flyout opened details"
     );
+}
+
+fn with_worktree(path: &str) -> AppState {
+    let mut state = foldable_fixture();
+    let repo = &mut state.repos[0];
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: path.into(),
+        head: None,
+        branch: Some("feature".into()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    state
+}
+
+fn is_worktree(row: &BranchSidebarRow) -> bool {
+    matches!(row, BranchSidebarRow::WorktreeItem { .. })
+}
+
+#[test]
+fn open_worktree_details_follow_a_missing_and_restored_folder() {
+    let path = PathBuf::from("/tmp/feature");
+    let mut state = with_worktree("/tmp/feature");
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    let ix = position(&base, is_worktree);
+    open_row(&mut open, &state, &base, ix);
+    for missing in [false, true, false] {
+        let repo = &mut state.repos[0];
+        let Loadable::Ready(trees) = &mut repo.worktrees else {
+            unreachable!()
+        };
+        Arc::make_mut(trees)[0].missing = missing;
+        repo.worktrees_rev += 1;
+        repo.branch_sidebar_rev += 1;
+        let shown = build(&mut cache, &state, &empty, &empty, "", &open);
+        let BranchSidebarRow::ItemDetails { lines } = &shown.rows[ix + 1] else {
+            panic!("the worktree lost its open details");
+        };
+        assert_eq!(lines.contains(&DetailLine::MissingFolder), missing);
+        let action = if missing {
+            DetailAction::RemoveWorktree {
+                path: path.clone(),
+                branch: Some("feature".to_owned()),
+            }
+        } else {
+            DetailAction::OpenInNewTab(path.clone())
+        };
+        assert_eq!(lines.last(), Some(&DetailLine::Actions(vec![action])));
+    }
 }
