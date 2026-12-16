@@ -109,7 +109,9 @@ see the full date and time.
 When you open a linked worktree in a new tab, the Git log takes keyboard
 focus and scrolls to the worktree’s uncommitted changes. For a clean
 worktree it shows the checked-out commit. Lane highlighting follows the
-same selection. Scrolling by hand cancels the jump if Git is still loading.
+same selection. If the branch focus or history mode hides the checked-out
+commit, GitComet clears the focus or widens the view. Scrolling by hand
+or selecting another row cancels a jump while Git is still loading.
 
 ### Rows in a narrow sidebar
 

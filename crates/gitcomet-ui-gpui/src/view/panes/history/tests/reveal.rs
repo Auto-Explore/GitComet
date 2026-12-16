@@ -10,13 +10,11 @@ fn a_worktree_click_focuses_its_changes_or_the_commit_it_sits_on() {
         worktree_reveal_target(true, true, Some(false), Some(head.clone())),
         WorktreeRevealTarget::WorkingTreeSummaryRow
     );
-    // Clean, so there is no row -- land on what it is checked out at. No
-    // fallback scope: the current worktree's HEAD is in scope by definition.
     assert_eq!(
         worktree_reveal_target(true, false, Some(false), Some(head.clone())),
         WorktreeRevealTarget::Commit {
             head: head.clone(),
-            fallback_scope: None,
+            fallback_scope: Some(LogScope::FullReachable),
         }
     );
     // A linked worktree's changes live in a row of their own.

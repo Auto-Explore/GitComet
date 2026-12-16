@@ -779,6 +779,157 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
 }
 
 #[gpui::test]
+fn revealing_the_current_worktrees_changes_cancels_an_older_branch_jump(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(100), Some("c99"))));
+    state.repos[0].status = other_tab(&state).status;
+    state.repos[0].status_rev += 1;
+    let id = state.repos[0].id;
+    let path = state.repos[0].spec.workdir.clone();
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    cx.update(|_, app| {
+        history.update(app, |h, cx| {
+            h.request_reveal_commit(id, CommitId("c180".into()), None, cx);
+            assert!(h.pending_history_reveal.is_some());
+            h.reveal_worktree(id, path, true, Some(CommitId("c0".into())), cx);
+        });
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    let mut next = (*store.snapshot()).clone();
+    let log = &mut next.repos[0].history_state;
+    log.log = Loadable::Ready(Arc::new(log_page(commits(200), None)));
+    log.log_rev += 1;
+    store.replace_snapshot_for_test(Arc::new(next.clone()));
+    draw_first_frame_of_tab(cx, &view, &next);
+    wait_until(cx, "delayed branch tip", |cx| {
+        cx.update(|_, app| {
+            history
+                .read(app)
+                .history_cache
+                .as_ref()
+                .is_some_and(|cache| cache.page.commits.len() == 200)
+        })
+    });
+    crate::view::test_support::redraw(cx);
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(
+        history_primary_selection(&store.snapshot().repos[0]),
+        Some(HistoryPrimarySelection::WorkingTree)
+    );
+    cx.update(|_, app| assert_eq!(history.read(app).history_scroll_position(), 0.0));
+}
+
+#[gpui::test]
+fn revealing_a_clean_worktree_clears_a_history_focus_hiding_its_head(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(15), None)));
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![branch("main", "c40"), branch("other", "c0")]));
+    repo.branches_rev += 1;
+    repo.status = Loadable::Ready(Default::default());
+    repo.status_rev += 1;
+    repo.history_state.history_focus =
+        HistoryFocusSet::from_iter([HistoryFocus::local_branch("other")]);
+    repo.history_state.selected_commit = Some(CommitId("c0".into()));
+    repo.history_state.selected_commit_rev += 1;
+    repo.history_state.log_rev += 1;
+    let id = repo.id;
+    let path = repo.spec.workdir.clone();
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    cx.update(|_, app| {
+        history.update(app, |h, cx| {
+            h.reveal_worktree(id, path, true, Some(CommitId("c40".into())), cx);
+        });
+    });
+    wait_until(
+        cx,
+        "history focus obstructing the requested commit clears",
+        |_| {
+            store.snapshot().repos[0]
+                .history_state
+                .history_focus
+                .is_empty()
+        },
+    );
+    let log = &mut state.repos[0].history_state;
+    log.history_focus = Default::default();
+    log.log = Loadable::Ready(Arc::new(log_page(commits(60), None)));
+    log.log_rev += 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    wait_until(cx, "the current worktree's tip", |cx| {
+        store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .as_ref()
+            .is_some_and(|id| id.as_ref() == "c40")
+            && cx.update(|_, app| history.read(app).pending_history_reveal.is_none())
+    });
+    crate::view::test_support::redraw(cx);
+    cx.update(|_, app| assert_tip_visible(history.read(app), 40));
+}
+
+#[gpui::test]
+fn opening_a_worktree_waits_for_the_branch_tip_even_if_the_filtered_log_starts_empty(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(10), None)));
+    let mut tab = linked_tab(&mut state, "c40");
+    let id = tab.id;
+    tab.history_state.history_scope = LogScope::MergesOnly;
+    tab.history_state.log = Loadable::Ready(Arc::new(log_page(vec![], None)));
+    tab.history_state.log_rev += 1;
+    tab.branches = Loadable::Loading;
+    state.repos.push(tab);
+    state.active_repo = Some(id);
+    let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        draw_first_frame_of_tab(cx, &view, state);
+    };
+    push(cx, &state);
+    crate::view::test_support::redraw(cx);
+    let repo = &mut state.repos[1];
+    repo.branches = Loadable::Ready(Arc::new(vec![branch("older", "c40")]));
+    repo.branches_rev += 1;
+    push(cx, &state);
+    wait_until(cx, "a scope showing the checked-out commit", |_| {
+        store.snapshot().repos[1].history_state.history_scope == LogScope::FullReachable
+    });
+    let log = &mut state.repos[1].history_state;
+    log.history_scope = LogScope::FullReachable;
+    log.log = Loadable::Ready(Arc::new(log_page(commits(60), None)));
+    log.log_rev += 1;
+    push(cx, &state);
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    wait_until(cx, "the current worktree's full log", |cx| {
+        cx.update(|_, app| {
+            history
+                .read(app)
+                .history_cache
+                .as_ref()
+                .is_some_and(|cache| cache.page.commits.len() == 60)
+        })
+    });
+    crate::view::test_support::redraw(cx);
+    cx.update(|_, app| assert_tip_visible(history.read(app), 40));
+}
+
+#[gpui::test]
 fn an_opening_worktrees_pending_jump_yields_to_a_manual_selection(cx: &mut gpui::TestAppContext) {
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits(100), Some("c99"))));
     let other = linked_tab(&mut state, "c180");

@@ -2807,6 +2807,25 @@ fn indexed_history_find_enter_retries_a_transient_failure(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn a_sidebar_reveal_wins_over_late_log_search_results(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
+    open_and_find(cx, &view, &store, "fix");
+    cx.simulate_keystrokes("enter");
+    let id = indexed_find_id(8);
+    cx.update(|window, app| {
+        history_view(&view, app).update(app, |history, cx| {
+            window.focus(&history.history_panel_focus_handle, cx);
+            let repo_id = history.active_repo_id().unwrap();
+            history.request_reveal_commit(repo_id, CommitId(id.clone().into()), None, cx);
+        });
+    });
+    wait_for_selection(cx, &view, &store, &id);
+    report_matches(cx, &view, &store, &[0, 5], true);
+    assert_selection_settles_on(cx, &view, &store, Some(&id), "the sidebar selection wins");
+    assert!(find_is_open(cx, &view));
+}
+
+#[gpui::test]
 fn indexed_history_find_click_cancels_a_pending_jump_and_step(cx: &mut gpui::TestAppContext) {
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     open_and_find(cx, &view, &store, "fix");

@@ -423,12 +423,11 @@ fn worktree_reveal_target(
     let Some(head) = head else {
         return WorktreeRevealTarget::Nothing;
     };
-    // A linked worktree's branch need not be in the current scope -- the same
-    // reason a non-HEAD branch row falls back to all branches. It applies to the
-    // row as much as to the commit: the row is anchored to the same commit, and
-    // without the fallback a dirty worktree on an out-of-scope branch had
-    // nothing to scroll to.
-    let fallback_scope = (!is_current).then_some(LogScope::AllBranches);
+    let fallback_scope = Some(if is_current {
+        LogScope::FullReachable
+    } else {
+        LogScope::AllBranches
+    });
     if !is_current && worktree_is_dirty != Some(false) {
         return WorktreeRevealTarget::WorktreeRow {
             head,
@@ -1470,6 +1469,7 @@ impl HistoryView {
         target: HistoryRevealTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.cancel_history_find_navigation();
         self.opening_tab = None;
         let next = PendingHistoryReveal {
             repo_id,

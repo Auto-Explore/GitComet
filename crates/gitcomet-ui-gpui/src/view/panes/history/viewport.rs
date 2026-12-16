@@ -85,15 +85,21 @@ impl HistoryView {
             self.pending_history_reveal = Some(PendingHistoryReveal {
                 repo_id: repo.id,
                 commit_id,
-                fallback_scope: None,
+                fallback_scope: Some(LogScope::FullReachable),
                 target: HistoryRevealTarget::OpeningTip,
             });
         } else if !matches!(&repo.history_state.log, Loadable::Error(_))
-            && !repo
-                .history_state
-                .log
-                .ready()
-                .is_some_and(|page| page.commits.is_empty() && page.next_cursor.is_none())
+            && (!status_known
+                || match &repo.head_branch {
+                    Loadable::Loading | Loadable::NotLoaded => true,
+                    Loadable::Ready(name) if name == "HEAD" => {
+                        matches!(repo.worktrees, Loadable::Loading | Loadable::NotLoaded)
+                    }
+                    Loadable::Ready(_) => {
+                        matches!(repo.branches, Loadable::Loading | Loadable::NotLoaded)
+                    }
+                    Loadable::Error(_) => false,
+                })
         {
             self.opening_tab = Some(OpeningTab::Worktree);
         }
