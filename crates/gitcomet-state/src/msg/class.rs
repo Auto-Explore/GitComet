@@ -468,6 +468,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ConflictClearManualAlignments { .. } => PLAIN,
         Msg::ConflictJoinRegions { .. } => PLAIN,
         Msg::Stash { .. } => GIT,
+        Msg::StashSelection { .. } => GIT,
         Msg::ApplyStash { .. } => GIT,
         Msg::PopStash { .. } => GIT,
         Msg::DropStash { .. } => GIT,

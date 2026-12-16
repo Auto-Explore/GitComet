@@ -2624,53 +2624,33 @@ pub(super) fn schedule(
                 command,
                 None,
                 move |repo, _command| {
-                    let gate = super::super::mutation_gate::for_repo(repo.as_ref());
-                    let _mutation = match gate.try_write() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => {
-                            return Err(Error::new(ErrorKind::Backend(
-                                "Another write is in progress. Prepare the patch again when it finishes."
-                                    .into(),
-                            )));
-                        }
-                    };
-                    let _operation = repo.acquire_operation_lease()?;
-                    super::super::repository_requirement::check(
+                    super::super::mutation_gate::with_exclusive_worktree(
                         repo.as_ref(),
-                        gitcomet_core::domain::RepositoryRequirement::WorkingTree,
-                    )?;
-                    let _filesystem = match filesystem.try_lock() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => {
-                            return Err(Error::new(ErrorKind::Backend(
-                                "A filesystem operation is in progress. Prepare the patch again when it finishes."
-                                    .into(),
-                            )));
-                        }
-                    };
-                    let current = thread_state
-                        .read()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .repos
-                        .iter()
-                        .find(|repo| repo.id == repo_id)
-                        .is_some_and(|repo| {
-                            repo.matches_diff_origin(
-                                lifetime,
-                                view,
-                                file_rev,
-                                generation,
-                                prepared.target(),
-                            )
-                        });
-                    if !current {
-                        return Err(Error::new(ErrorKind::Backend(
-                            PatchActionError::Stale.to_string(),
-                        )));
-                    }
-                    repo.apply_prepared_diff_patch(&prepared)
+                        filesystem,
+                        || {
+                            let current = thread_state
+                                .read()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .repos
+                                .iter()
+                                .find(|repo| repo.id == repo_id)
+                                .is_some_and(|repo| {
+                                    repo.matches_diff_origin(
+                                        lifetime,
+                                        view,
+                                        file_rev,
+                                        generation,
+                                        prepared.target(),
+                                    )
+                                });
+                            if !current {
+                                return Err(Error::new(ErrorKind::Backend(
+                                    PatchActionError::Stale.to_string(),
+                                )));
+                            }
+                            repo.apply_prepared_diff_patch(&prepared)
+                        },
+                    )
                 },
             );
         }

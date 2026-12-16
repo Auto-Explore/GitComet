@@ -534,6 +534,15 @@ pub(super) fn send_unavailable_git_effect_result(
             runtime,
             &send,
         ),
+        Effect::StashSelection {
+            repo_id,
+            submission,
+        } => {
+            let _ = submission
+                .completion
+                .try_send(Err(git_unavailable_error(runtime)));
+            send_repo_action_unavailable(repo_id, RepoActionKind::Stash, runtime, &send)
+        }
         Effect::Stash { repo_id, .. } => {
             send_repo_action_unavailable(repo_id, RepoActionKind::Stash, runtime, &send)
         }

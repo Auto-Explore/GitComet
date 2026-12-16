@@ -1042,6 +1042,19 @@ impl GitRepository for RecordingCheckoutRepo {
         &self.spec
     }
 
+    fn stash_create_selected(
+        &self,
+        request: &gitcomet_core::stash::StashRequest,
+    ) -> Result<gitcomet_core::stash::StashOutcome> {
+        assert!(super::mutation_gate::for_repo(self).try_read().is_err());
+        self.record(format!(
+            "{} {:?}",
+            request.message,
+            request.selected.keys().collect::<Vec<_>>()
+        ));
+        Ok(gitcomet_core::stash::StashOutcome::Created)
+    }
+
     fn apply_prepared_diff_patch(
         &self,
         _prepared: &gitcomet_core::patch_action::PreparedDiffPatch,

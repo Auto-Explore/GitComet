@@ -1395,6 +1395,10 @@ pub enum Msg {
         message: String,
         include_untracked: bool,
     },
+    StashSelection {
+        repo_id: RepoId,
+        submission: super::StashSubmission,
+    },
     ApplyStash {
         repo_id: RepoId,
         index: usize,

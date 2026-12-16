@@ -2241,6 +2241,32 @@ fn reduce_inner(
             }
             effects
         }
+        Msg::StashSelection {
+            repo_id,
+            submission,
+        } => {
+            if !state.repos.iter().any(|repo| {
+                repo.id == repo_id
+                    && repo.lifetime() == submission.lifetime
+                    && repo.local_actions_in_flight == 0
+                    && !repo.git_operation_in_flight()
+            }) {
+                let _ = submission
+                    .completion
+                    .try_send(Err(gitcomet_core::error::Error::new(
+                        gitcomet_core::error::ErrorKind::Backend(
+                            "The repository changed or is busy. Review the changes and try again."
+                                .into(),
+                        ),
+                    )));
+                return Vec::new();
+            }
+            begin_local_action(state, repo_id);
+            vec![Effect::StashSelection {
+                repo_id,
+                submission,
+            }]
+        }
         Msg::Stash {
             repo_id,
             message,

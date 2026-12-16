@@ -372,6 +372,10 @@ pub enum Effect {
         message: String,
         include_untracked: bool,
     },
+    StashSelection {
+        repo_id: RepoId,
+        submission: super::StashSubmission,
+    },
     ApplyStash {
         repo_id: RepoId,
         index: usize,
@@ -464,6 +468,7 @@ impl Effect {
             | Self::LoadInteractiveRebaseSetup { .. }
             | Self::LoadInteractiveCherryPickMessages { .. }
             | Self::Stash { .. }
+            | Self::StashSelection { .. }
             | Self::ApplyStash { .. }
             | Self::PopStash { .. }
             | Self::DropStash { .. }

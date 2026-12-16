@@ -1035,6 +1035,17 @@ pub(super) fn schedule_effect(
                 executor, repos, msg_tx, repo_id, ids,
             );
         }
+        Effect::StashSelection {
+            repo_id,
+            submission,
+        } => repo_actions::schedule_stash_selection(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            submission,
+            Arc::clone(thread_state),
+        ),
         Effect::Stash {
             repo_id,
             message,

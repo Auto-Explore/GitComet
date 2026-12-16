@@ -18,6 +18,14 @@ mod stage;
 mod status;
 mod store_event;
 
+#[derive(Clone, Debug)]
+pub struct StashSubmission {
+    pub lifetime: u64,
+    pub request: std::sync::Arc<gitcomet_core::stash::StashRequest>,
+    pub completion:
+        smol::channel::Sender<gitcomet_core::services::Result<gitcomet_core::stash::StashOutcome>>,
+}
+
 pub(crate) use class::ViewNavigation;
 pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
