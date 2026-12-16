@@ -1636,24 +1636,23 @@ impl HistoryView {
             .and_then(|row| shown.graph.projection.visible_position(row))
         {
             let row = pending
-                .worktree_path
-                .as_ref()
+                .worktree_path()
                 .and_then(|path| {
                     self.indexed
                         .worktrees
                         .iter()
-                        .position(|summary| &summary.path == path)
+                        .position(|summary| summary.path == path)
                 })
                 .and_then(|ix| self.indexed.plan.list_ix_for_worktree(ix))
                 .unwrap_or_else(|| self.indexed.plan.list_ix_for_visible(visible));
             let resolved_id = shown.graph.projection.commit_id(visible).unwrap();
-            if let Some(path) = &pending.worktree_path {
+            if let HistoryRevealTarget::LinkedWorktree(path) = &pending.target {
                 self.store.dispatch(Msg::SelectWorktreeUncommitted {
                     request_id: None,
                     repo_id: pending.repo_id,
                     path: path.clone(),
                 });
-            } else {
+            } else if pending.target != HistoryRevealTarget::OpeningTip {
                 self.select_indexed_commit(
                     pending.repo_id,
                     resolved_id,
@@ -1690,7 +1689,7 @@ impl HistoryView {
                     })
                 }
                 IndexedRevealMiss::NotFound => {
-                    if let Some(tag) = &pending.missing_tag {
+                    if let HistoryRevealTarget::Tag(tag) = &pending.target {
                         self.note_tag_not_in_log(tag, cx);
                     }
                     self.cancel_history_scroll_reveal();

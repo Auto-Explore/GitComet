@@ -129,13 +129,30 @@ struct PendingHistoryReveal {
     repo_id: RepoId,
     commit_id: CommitId,
     fallback_scope: Option<LogScope>,
-    /// Set when the reveal is aimed at a linked worktree's row rather than the
-    /// commit itself. The commit is still what gets located — the row sits
-    /// directly above it — but the selection and the scroll land on the row.
-    worktree_path: Option<PathBuf>,
-    /// The tag the reveal is for. The log leaves tags out, so a tag on no
-    /// branch is in no scope; the reveal then says so rather than nothing.
-    missing_tag: Option<SharedString>,
+    target: HistoryRevealTarget,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HistoryRevealTarget {
+    Commit,
+    Tag(SharedString),
+    LinkedWorktree(PathBuf),
+    OpeningTip,
+}
+
+impl PendingHistoryReveal {
+    fn worktree_path(&self) -> Option<&std::path::Path> {
+        match &self.target {
+            HistoryRevealTarget::LinkedWorktree(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+enum OpeningTab {
+    New,
+    Loading(Option<FocusHandle>),
+    Worktree,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -634,6 +651,7 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    opening_tab: Option<OpeningTab>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
@@ -895,7 +913,28 @@ impl HistoryView {
         let selection_ack = next_repo.and_then(|repo| repo.history_state.selection_ack);
         let selection_ack_changed =
             previous_repo.and_then(|repo| repo.history_state.selection_ack) != selection_ack;
+        if changed && self.opening_tip_pending() {
+            self.pending_history_reveal = None;
+            self.opening_tab = Some(OpeningTab::Worktree);
+        }
         if switched_repo {
+            if self
+                .pending_history_reveal
+                .as_ref()
+                .is_some_and(|reveal| Some(reveal.repo_id) != next.active_repo)
+            {
+                self.retire_history_reveal();
+            }
+            self.opening_tab = next_repo
+                .filter(|repo| {
+                    self.state.active_repo.is_some()
+                        && self
+                            .state
+                            .repos
+                            .iter()
+                            .all(|previous| previous.id != repo.id)
+                })
+                .map(|_| OpeningTab::New);
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
         } else if selection_ack_changed
@@ -1058,6 +1097,7 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            opening_tab: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
             worktree_summary_cache: WorktreeSummaryCache::default(),
@@ -1301,7 +1341,13 @@ impl HistoryView {
         fallback_scope: Option<LogScope>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.request_reveal_commit_inner(repo_id, commit_id, fallback_scope, None, None, cx);
+        self.request_reveal_commit_inner(
+            repo_id,
+            commit_id,
+            fallback_scope,
+            HistoryRevealTarget::Commit,
+            cx,
+        );
     }
 
     /// Reveal tag `name`'s commit in any branch's history, and say so when no
@@ -1317,8 +1363,7 @@ impl HistoryView {
             repo_id,
             commit_id,
             Some(LogScope::AllBranches),
-            None,
-            Some(name),
+            HistoryRevealTarget::Tag(name),
             cx,
         );
     }
@@ -1412,8 +1457,7 @@ impl HistoryView {
             repo_id,
             commit_id,
             fallback_scope,
-            Some(worktree_path),
-            None,
+            HistoryRevealTarget::LinkedWorktree(worktree_path),
             cx,
         );
     }
@@ -1423,16 +1467,15 @@ impl HistoryView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
-        worktree_path: Option<PathBuf>,
-        missing_tag: Option<SharedString>,
+        target: HistoryRevealTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.opening_tab = None;
         let next = PendingHistoryReveal {
             repo_id,
             commit_id,
             fallback_scope,
-            worktree_path,
-            missing_tag,
+            target,
         };
         if self.pending_history_reveal.as_ref() != Some(&next) {
             self.pending_history_reveal = Some(next);
@@ -1916,18 +1959,18 @@ impl HistoryView {
             return;
         }
         if decision.not_found
-            && let Some(tag) = &pending.missing_tag
+            && let HistoryRevealTarget::Tag(tag) = &pending.target
         {
             self.note_tag_not_in_log(tag, cx);
         }
 
-        match (&pending.worktree_path, decision.select_commit) {
+        match (&pending.target, decision.select_commit) {
             // A reveal aimed at a worktree row selects the row, not the commit
             // that located it -- and only when the row is not already selected.
             // This runs on every render of the history panel and the reveal
             // stays pending for as long as pagination takes, so dispatching
             // unconditionally would ask for the same selection every frame.
-            (Some(path), _) => {
+            (HistoryRevealTarget::LinkedWorktree(path), _) => {
                 let already_selected = self.active_repo().is_some_and(|repo| {
                     repo.history_state.worktree_selection.as_deref() == Some(path.as_path())
                 });
@@ -1939,12 +1982,13 @@ impl HistoryView {
                     });
                 }
             }
-            (None, Some(commit_id)) => self.store.dispatch(Msg::SelectCommit {
+            (HistoryRevealTarget::OpeningTip, _) => {}
+            (_, Some(commit_id)) => self.store.dispatch(Msg::SelectCommit {
                 request_id: None,
                 repo_id: pending.repo_id,
                 commit_id,
             }),
-            (None, None) => {}
+            (_, None) => {}
         }
 
         // The worktree row sits one line above the commit that located it, so
@@ -1954,8 +1998,7 @@ impl HistoryView {
         // line above it.
         let reveal_rows = decision.scroll_to_list_ix.map(|commit_list_ix| {
             let scroll_to = pending
-                .worktree_path
-                .as_deref()
+                .worktree_path()
                 .and_then(|path| worktree_row_list_ix(plan, self.active_repo(), path))
                 .unwrap_or(commit_list_ix);
             (commit_list_ix, scroll_to)
@@ -1996,11 +2039,8 @@ impl HistoryView {
         }
 
         if decision.clear_pending {
-            self.pending_history_reveal = None;
             // The target no longer needs shielding from page reconciliation.
-            self.store.dispatch(Msg::FinishCommitReveal {
-                repo_id: pending.repo_id,
-            });
+            self.retire_history_reveal();
             cx.notify();
         }
     }

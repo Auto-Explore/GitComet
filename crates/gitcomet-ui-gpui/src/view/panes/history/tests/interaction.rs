@@ -285,11 +285,10 @@ fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::
             );
 
             history.pending_history_reveal = Some(PendingHistoryReveal {
-                worktree_path: Some(worktree_path.clone()),
+                target: HistoryRevealTarget::LinkedWorktree(worktree_path.clone()),
                 repo_id,
                 commit_id: CommitId("tip".into()),
                 fallback_scope: None,
-                missing_tag: None,
             });
             history.drive_pending_history_reveal(cx);
 

@@ -17,6 +17,88 @@ pub(super) struct PresentedHistory {
 }
 
 impl HistoryView {
+    pub(super) fn opening_tip_pending(&self) -> bool {
+        self.pending_history_reveal
+            .as_ref()
+            .is_some_and(|reveal| reveal.target == HistoryRevealTarget::OpeningTip)
+    }
+
+    pub(super) fn reveal_opening_worktree(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(opening) = self.opening_tab.take() else {
+            return;
+        };
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if repo.is_bare()
+            || repo.history_state.selected_commit.is_some()
+            || repo.history_state.worktree_selection.is_some()
+            || !self.pending_history_selections.is_empty()
+            || self.pending_history_reveal.is_some()
+            || repo.browsing_commit().is_some()
+        {
+            return;
+        }
+        if !matches!(opening, OpeningTab::Worktree) {
+            match &repo.open {
+                Loadable::Loading | Loadable::NotLoaded => {
+                    self.opening_tab = Some(match opening {
+                        OpeningTab::New => OpeningTab::Loading(window.focused(cx)),
+                        waiting => waiting,
+                    });
+                    return;
+                }
+                Loadable::Error(_) => return,
+                Loadable::Ready(()) => {}
+            }
+            if !self.state.repos.iter().any(|other| {
+                other.id != repo.id
+                    && ((repo.common_dir.is_some() && other.common_dir == repo.common_dir)
+                        || other.worktrees.ready().is_some_and(|trees| {
+                            trees.iter().any(|tree| tree.path == repo.spec.workdir)
+                        }))
+            }) {
+                return;
+            }
+            if !matches!(&opening, OpeningTab::Loading(previous) if window.focused(cx) != *previous)
+            {
+                window.focus(&self.history_panel_focus_handle, cx);
+            }
+        }
+        if repo.shows_uncommitted_changes_row() {
+            if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
+                logical.set_position(0.0);
+            } else {
+                self.history_scroll
+                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            }
+            return;
+        }
+        let status_known = (repo.worktree_status_entries().is_some()
+            && repo.staged_status_entries().is_some())
+            || matches!(repo.status, Loadable::Error(_));
+        if status_known && let Some(commit_id) = history_head(repo) {
+            self.pending_history_reveal = Some(PendingHistoryReveal {
+                repo_id: repo.id,
+                commit_id,
+                fallback_scope: None,
+                target: HistoryRevealTarget::OpeningTip,
+            });
+        } else if !matches!(&repo.history_state.log, Loadable::Error(_))
+            && !repo
+                .history_state
+                .log
+                .ready()
+                .is_some_and(|page| page.commits.is_empty() && page.next_cursor.is_none())
+        {
+            self.opening_tab = Some(OpeningTab::Worktree);
+        }
+    }
+
     pub(super) fn next_history_page(&self) -> Option<(RepoId, &Arc<LogPage>)> {
         let repo = self.active_repo()?;
         let history = &repo.history_state;

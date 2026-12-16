@@ -70,10 +70,11 @@ impl HistoryView {
             self.ensure_history_cache(cx);
         }
         self.sync_indexed_plan(cx);
+        self.reveal_opening_worktree(window, cx);
+        self.drive_pending_history_reveal(cx);
         self.prepare_indexed_window(cx);
         self.sync_history_loading(cx);
         self.ensure_relative_time_tick(cx);
-        self.drive_pending_history_reveal(cx);
         if self.sync_history_find(cx) {
             // The jump happens after preparing this frame's text window.
             // Notify during drawing cannot invalidate the next frame.
@@ -669,6 +670,10 @@ impl HistoryView {
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.active_repo_id() == Some(repo_id) {
+            self.opening_tab = None;
+            if self.opening_tip_pending() {
+                self.pending_history_reveal = None;
+            }
             self.pending_history_selections
                 .push_back(super::PendingHistorySelection {
                     request_id,

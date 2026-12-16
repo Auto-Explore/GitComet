@@ -106,6 +106,11 @@ push and pull arrows and the time since the worktree was last used. Open the
 worktree's details to move these below its name. Hover **Last activity** to
 see the full date and time.
 
+When you open a linked worktree in a new tab, the Git log takes keyboard
+focus and scrolls to the worktree’s uncommitted changes. For a clean
+worktree it shows the checked-out commit. Lane highlighting follows the
+same selection. Scrolling by hand cancels the jump if Git is still loading.
+
 ### Rows in a narrow sidebar
 
 Items in the Branches tab stay on one line. As you narrow the sidebar,

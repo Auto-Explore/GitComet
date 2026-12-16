@@ -147,8 +147,15 @@ impl ScrollbarDriver for HistoryScrollDriver {
 
 impl HistoryView {
     pub(super) fn cancel_history_scroll_reveal(&mut self) {
+        self.opening_tab = None;
         self.history_scroll.0.borrow_mut().deferred_scroll_to_item = None;
-        if let Some(pending) = self.pending_history_reveal.take() {
+        self.retire_history_reveal();
+    }
+
+    pub(super) fn retire_history_reveal(&mut self) {
+        if let Some(pending) = self.pending_history_reveal.take()
+            && pending.target != HistoryRevealTarget::OpeningTip
+        {
             self.store.dispatch(Msg::FinishCommitReveal {
                 repo_id: pending.repo_id,
             });
