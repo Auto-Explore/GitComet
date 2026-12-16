@@ -149,8 +149,6 @@ pub(super) fn paint_history_graph(
         return;
     }
 
-    let lane = |point| lane_segment_color(theme, point, selected_lane);
-
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
 
@@ -158,6 +156,7 @@ pub(super) fn paint_history_graph(
 
     // Columns past the edge all land on the edge x, icons included.
     let columns = grid.columns(bounds.size.width);
+    let lane = |segment| lane_segment_color(theme, segment, columns.merge_gaps, selected_lane);
     let edge_x = columns.edge;
     let left = grid.snap(bounds.left());
 
@@ -168,9 +167,9 @@ pub(super) fn paint_history_graph(
     let radius = node_bounds.size.width * 0.5;
     let pinned_behind =
         |col| node_col >= columns.pin_col && col >= columns.pin_col && col != node_col;
-    let paints_last = |col: usize, point| {
+    let paints_last = |col: usize, segment| {
         edge_paint_last(col >= columns.pin_col, || {
-            selected_lane.is_some_and(|lane| lane.contains_point(point))
+            selected_lane.is_some_and(|lane| lane.contains_segment(segment, columns.merge_gaps))
         })
     };
     let pin_col = columns.pin_col;
@@ -206,7 +205,7 @@ pub(super) fn paint_history_graph(
         &row.lanes_now,
         pin_col,
         selected_lane.and_then(|lane| {
-            lane.column_in(layout, pin_col, &row.lanes_now, |col, color| {
+            lane.column_in(layout, columns, &row.lanes_now, |col, color| {
                 layout.incoming(col, color)
             })
         }),
@@ -230,13 +229,14 @@ pub(super) fn paint_history_graph(
         let from = usize::from(edge.from_col);
         let x = columns.x(from);
         if has_incoming_vertical(from) && !same_x(x, node_x) {
-            let mut point = layout.incoming(from, edge.color_ix);
-            point.col = join_col(row, usize::from(point.col), point.color) as u16;
+            let mut segment = layout.incoming(from, edge.color_ix);
+            segment.point.col =
+                join_col(row, usize::from(segment.point.col), segment.point.color) as u16;
             above.turn(
                 left + x,
-                lane(point),
+                lane(segment),
                 row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
-                paints_last(from, point),
+                paints_last(from, segment),
             );
         }
     }
@@ -260,7 +260,7 @@ pub(super) fn paint_history_graph(
         same_x(node_x, edge_x),
         draw_reserved,
         selected_lane.and_then(|lane| {
-            lane.column_in(layout, pin_col, &row.lanes_next, |col, color| {
+            lane.column_in(layout, columns, &row.lanes_next, |col, color| {
                 layout.outgoing(col, color)
             })
         }),
@@ -268,11 +268,11 @@ pub(super) fn paint_history_graph(
     );
     for (out_col, lane_paint) in continuing {
         let x_out = columns.x(out_col);
-        let point = layout.outgoing(out_col, lane_paint.color_ix);
-        let color = lane(point);
+        let segment = layout.outgoing(out_col, lane_paint.color_ix);
+        let color = lane(segment);
         let dotted = lane_paint.dotted() || lane_paint.reserved();
         if lane_paint.starts_at_node() {
-            below.turn(left + x_out, color, dotted, paints_last(out_col, point));
+            below.turn(left + x_out, color, dotted, paints_last(out_col, segment));
         } else if pinned_behind(out_col)
             && !joins_node(out_col)
             && !row
@@ -288,7 +288,7 @@ pub(super) fn paint_history_graph(
     let mut separated = SmallVec::<[u16; 2]>::new();
     for link in layout.merge_lanes(columns.merge_gaps) {
         let x = left + grid.gap_x(link.gap);
-        let color = lane(link.parent);
+        let color = lane(link.segment);
         if link.starts {
             separated.push(link.target);
             below.turn(x, color, link.dotted, false);
@@ -494,13 +494,14 @@ fn lane_wash_color(
 
 fn lane_segment_color(
     theme: AppTheme,
-    point: history_graph::LanePoint,
+    segment: history_graph::LaneSegment,
+    gaps: usize,
     selected: Option<&SelectedLane>,
 ) -> gpui::Rgba {
     lane_wash_color(
         theme,
-        point.color,
-        selected.map(|lane| lane.contains_point(point)),
+        segment.point.color,
+        selected.map(|lane| lane.contains_segment(segment, gaps)),
     )
 }
 
@@ -526,6 +527,18 @@ pub(in crate::view) struct BandNode {
 impl BandNode {
     pub(super) fn lane_col(self, row: &history_graph::GraphRow) -> usize {
         join_col(row, usize::from(self.exit_col), self.color_ix)
+    }
+
+    pub(super) fn lane_color(
+        self,
+        theme: AppTheme,
+        row: &history_graph::GraphRow,
+        row_ix: usize,
+        selected: Option<&SelectedLane>,
+    ) -> (gpui::Rgba, Option<bool>) {
+        let related =
+            selected.map(|lane| lane.on_primary(row_ix, self.lane_col(row), self.color_ix));
+        (lane_wash_color(theme, self.color_ix, related), related)
     }
 }
 
@@ -705,7 +718,7 @@ pub(super) fn paint_history_graph_band(
         lanes,
         columns.pin_col,
         selected_lane.and_then(|selected| {
-            selected.column_in(layout, columns.pin_col, lanes, |col, color| {
+            selected.column_in(layout, columns, lanes, |col, color| {
                 layout.incoming(col, color)
             })
         }),
@@ -719,7 +732,12 @@ pub(super) fn paint_history_graph_band(
     for (col, lane) in winners {
         through(
             left + columns.x(col),
-            lane_segment_color(theme, layout.incoming(col, lane.color_ix), selected_lane),
+            lane_segment_color(
+                theme,
+                layout.incoming(col, lane.color_ix),
+                columns.merge_gaps,
+                selected_lane,
+            ),
             lane.dotted() || lane.reserved() || !lane.incoming(),
         );
     }
@@ -727,7 +745,7 @@ pub(super) fn paint_history_graph_band(
         if !link.starts {
             through(
                 left + grid.gap_x(link.gap),
-                lane_segment_color(theme, link.parent, selected_lane),
+                lane_segment_color(theme, link.segment, columns.merge_gaps, selected_lane),
                 link.dotted,
             );
         }

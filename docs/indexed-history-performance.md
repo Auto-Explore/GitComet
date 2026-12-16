@@ -104,9 +104,13 @@ separate line. When no such gap is available, the curve joins the existing
 line directly. The saved checkpoints, selection spans and branch labels
 keep the original lane identities.
 
-Selecting a merge also highlights each direct parent's lane. Selecting a
-parent keeps its line to the merge bright. This lookup stops after one
-generation, so a merge on a parent lane does not light its other branches.
+Selecting a merge highlights its own lane, its direct parents and the lines
+connecting them. On a side branch the highlight stops at the parent node.
+Selecting that parent directly highlights its lane back to the merge.
+The graph resolves a full lane only for the selection. For each additional
+parent it keeps the endpoint and the route from the selected merge. When
+merges share a parent, only the selected connection lights up, including
+where it joins a shared line in a narrow graph.
 The sidebar still follows the selected commit's branch. For narrow columns,
 the graph indexes merge lines that change columns at the parent, so the
 painter can keep a selected line at the edge without scanning hidden lanes.

@@ -906,13 +906,8 @@ fn worktree_uncommitted_history_row(
         graph_row,
         summary.branch.is_some() && !summary.detached,
     );
-    let (node_color, on_selected_lane) = super::history_graph_paint::node_lane(
-        theme,
-        band_node.lane_col(graph_row),
-        band_node.color_ix,
-        visible_ix,
-        selected_lane.as_ref(),
-    );
+    let (node_color, on_selected_lane) =
+        band_node.lane_color(theme, graph_row, visible_ix, selected_lane.as_ref());
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
     // Only the commit's lanes cross into the band; everything else about its row

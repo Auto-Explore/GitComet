@@ -80,6 +80,35 @@ fn a_merge_selects_its_parents_across_windows_and_stops_before_the_next_side_lan
 }
 
 #[test]
+fn selecting_a_merge_stops_at_the_direct_parent_on_a_long_side_branch() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[3], &[4], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    assert_eq!(rows[1].node_col, rows[3].node_col);
+    let page = paint::selected_lane_at(&rows, &graph.routes, 0, None).unwrap();
+    assert_eq!(page, graph.lane_for_row(0, &rows[0], None));
+    for (ix, row) in rows.iter().enumerate().take(5) {
+        let col = usize::from(row.node_col);
+        let expected = ix != 3;
+        assert_eq!(
+            page.covers(ix, col, row.node_color_ix),
+            expected,
+            "row {ix}"
+        );
+        let window = graph
+            .selected_lane(0, None, ix, &cancellation)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            window.covers(0, col, row.node_color_ix),
+            expected,
+            "window {ix}"
+        );
+    }
+}
+
+#[test]
 fn a_side_lane_reused_by_the_next_merge_starts_a_new_selection() {
     use crate::view::rows::history_graph_paint as paint;
     let cancellation = CancellationToken::new();

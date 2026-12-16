@@ -689,12 +689,14 @@ fn a_merge_uses_its_parents_colors_only_on_the_paths_to_those_commits() {
         routes
             .row(row)
             .outgoing(col, rows[row].lanes_next[col].color_ix)
+            .point
             .color
     };
     let arriving = |row: usize, col: usize| {
         routes
             .row(row)
             .incoming(col, rows[row].lanes_now[col].color_ix)
+            .point
             .color
     };
     for row in 0..3 {
@@ -734,6 +736,7 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
     assert_eq!(
         layout
             .outgoing(reused, merge.lanes_next[reused].color_ix)
+            .point
             .color,
         rows[6].node_color_ix,
     );
@@ -741,7 +744,10 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
     let mut shared = merge.shared_parent_edges();
     let edge = shared.next().unwrap();
     assert_eq!(edge.to_col, rows[8].node_col);
-    assert_eq!(layout.shared_parent(edge).color, rows[8].node_color_ix);
+    assert_eq!(
+        layout.shared_parent(edge).point.color,
+        rows[8].node_color_ix
+    );
     assert!(shared.next().is_none());
     for row in 4..=8 {
         let layout = routes.row(row);
@@ -786,7 +792,7 @@ fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
             assert_eq!(lane.gap, gap);
             assert_eq!(lane.starts, ix == gap + 1);
             assert_eq!(lane.ends, ix == 5);
-            assert_eq!(lane.parent.color, rows[5].node_color_ix);
+            assert_eq!(lane.segment.point.color, rows[5].node_color_ix);
             assert_eq!(lane.dotted, gap == 0);
         }
     }
@@ -829,9 +835,9 @@ fn a_merge_into_an_occupied_lane_does_not_recolor_the_line_it_passes() {
     let color = rows[1].node_color_ix;
     assert_ne!(color, rows[4].node_color_ix);
     let layout = routes.row(2);
-    assert_eq!(layout.incoming(1, color).color, color);
-    assert_eq!(layout.outgoing(1, color).color, color);
-    assert_eq!(layout.merge_lanes(2).next().unwrap().parent.color, 6);
+    assert_eq!(layout.incoming(1, color).point.color, color);
+    assert_eq!(layout.outgoing(1, color).point.color, color);
+    assert_eq!(layout.merge_lanes(2).next().unwrap().segment.point.color, 6);
 }
 
 #[test]

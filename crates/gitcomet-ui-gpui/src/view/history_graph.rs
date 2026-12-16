@@ -7,7 +7,9 @@ use smallvec::SmallVec;
 use std::sync::Arc;
 
 mod merge_routes;
-pub(in crate::view) use merge_routes::{LanePoint, MergeRouteBuilder, MergeRoutes, RowLayout};
+pub(in crate::view) use merge_routes::{
+    LanePoint, LaneSegment, MergeParent, MergeRouteBuilder, MergeRoutes, RowLayout,
+};
 
 const LANE_COLOR_PALETTE_SIZE: usize = GRAPH_LANE_PALETTE_SIZE;
 /// `LanePaint` is two bytes, so eight columns fit in the same 24-byte `SmallVec`

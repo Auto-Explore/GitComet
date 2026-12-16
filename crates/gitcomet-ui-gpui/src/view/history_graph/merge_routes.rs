@@ -9,6 +9,48 @@ pub(in crate::view) struct LanePoint {
     pub color: LaneColorIx,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::view) struct LaneSegment {
+    pub point: LanePoint,
+    path: SegmentPath,
+}
+
+#[derive(Clone, Copy)]
+enum SegmentPath {
+    Lane { via: u16, boundary: u32 },
+    Shared { start: u32 },
+}
+
+impl LaneSegment {
+    pub fn follows(self, col: u16) -> bool {
+        matches!(self.path, SegmentPath::Lane { via, .. } if via == col)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) struct MergeParent {
+    pub point: LanePoint,
+    pub via: u16,
+    start: u32,
+    gap: Option<u16>,
+}
+
+impl MergeParent {
+    pub fn contains(&self, segment: LaneSegment, available_gaps: usize) -> bool {
+        match segment.path {
+            SegmentPath::Lane { via, boundary } => {
+                self.via == via
+                    && self.start < boundary
+                    && boundary <= self.point.row
+                    && self
+                        .gap
+                        .is_none_or(|gap| usize::from(gap) >= available_gaps)
+            }
+            SegmentPath::Shared { start } => self.start == start && self.point == segment.point,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct MergeSpan {
     start: u32,
@@ -46,7 +88,7 @@ struct SharedEdge {
 pub(in crate::view) struct MergeLane {
     pub gap: usize,
     pub target: u16,
-    pub parent: LanePoint,
+    pub segment: LaneSegment,
     pub dotted: bool,
     pub starts: bool,
     pub ends: bool,
@@ -63,22 +105,37 @@ impl MergeRoutes {
         &'a self,
         row: usize,
         graph: &'a GraphRow,
-    ) -> impl Iterator<Item = LanePoint> + 'a {
+    ) -> impl Iterator<Item = MergeParent> + 'a {
+        let start = row as u32;
         let new_lanes = graph
             .from_node_cols
             .iter()
             .copied()
             .filter(|&col| col != graph.node_col);
         let reused = graph.joins_in.iter().map(|edge| edge.from_col);
-        let shared = graph.shared_parent_edges().map(|edge| edge.to_col);
-        std::iter::once(graph.node_col)
+        let direct = std::iter::once(graph.node_col)
             .chain(new_lanes)
             .chain(reused)
-            .chain(shared)
-            .filter_map(move |col| {
-                self.span(usize::from(col), row as u32 + 1)
-                    .map(MergeSpan::parent)
-            })
+            .map(|col| (col, None));
+        let shared = graph.shared_parent_edges().map(move |edge| {
+            let col = edge.to_col;
+            let gap = self.gaps.iter().position(|links| {
+                let first = links.partition_point(|edge| edge.start < start);
+                links
+                    .get(first)
+                    .is_some_and(|edge| edge.start == start && edge.target == col)
+            });
+            (col, gap.map(|gap| gap as u16))
+        });
+        direct.chain(shared).filter_map(move |(via, gap)| {
+            self.span(usize::from(via), start + 1)
+                .map(|span| MergeParent {
+                    point: span.parent(),
+                    start,
+                    via,
+                    gap,
+                })
+        })
     }
 
     pub fn row(self: &Arc<Self>, row: usize) -> RowLayout {
@@ -120,11 +177,14 @@ impl RowLayout {
                     .map(move |edge| MergeLane {
                         gap,
                         target: edge.target,
-                        parent: self
-                            .routes
-                            .span(usize::from(edge.target), edge.end)
-                            .expect("a separated merge ends at its parent")
-                            .parent(),
+                        segment: LaneSegment {
+                            path: SegmentPath::Shared { start: edge.start },
+                            point: self
+                                .routes
+                                .span(usize::from(edge.target), edge.end)
+                                .expect("a separated merge ends at its parent")
+                                .parent(),
+                        },
                         dotted: edge.dotted,
                         starts: edge.start == row,
                         ends: edge.end == row,
@@ -132,8 +192,9 @@ impl RowLayout {
             })
     }
 
-    fn lane(&self, col: usize, color: LaneColorIx, boundary: u32) -> LanePoint {
-        self.routes
+    fn lane(&self, col: usize, color: LaneColorIx, boundary: u32) -> LaneSegment {
+        let point = self
+            .routes
             .span(col, boundary)
             .filter(|span| !span.shared_only)
             .map_or(
@@ -143,19 +204,27 @@ impl RowLayout {
                     color,
                 },
                 MergeSpan::parent,
-            )
+            );
+        LaneSegment {
+            point,
+            path: SegmentPath::Lane {
+                via: col as u16,
+                boundary,
+            },
+        }
     }
 
-    pub fn incoming(&self, col: usize, color: LaneColorIx) -> LanePoint {
+    pub fn incoming(&self, col: usize, color: LaneColorIx) -> LaneSegment {
         self.lane(col, color, self.row)
     }
 
-    pub fn outgoing(&self, col: usize, color: LaneColorIx) -> LanePoint {
+    pub fn outgoing(&self, col: usize, color: LaneColorIx) -> LaneSegment {
         self.lane(col, color, self.row + 1)
     }
 
-    pub fn shared_parent(&self, edge: &GraphEdge) -> LanePoint {
-        self.routes
+    pub fn shared_parent(&self, edge: &GraphEdge) -> LaneSegment {
+        let point = self
+            .routes
             .span(usize::from(edge.to_col), self.row + 1)
             .map_or(
                 LanePoint {
@@ -164,7 +233,11 @@ impl RowLayout {
                     color: edge.color_ix,
                 },
                 MergeSpan::parent,
-            )
+            );
+        LaneSegment {
+            point,
+            path: SegmentPath::Shared { start: self.row },
+        }
     }
 }
 

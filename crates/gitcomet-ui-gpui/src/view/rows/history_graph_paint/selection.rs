@@ -1,4 +1,4 @@
-use super::{band_node_for, history_graph};
+use super::{LaneColumns, band_node_for, history_graph};
 use smallvec::SmallVec;
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ impl LaneRun {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) struct SelectedLane {
     pub primary: LaneRun,
-    parents: Option<Arc<[LaneRun]>>,
+    parents: Option<Arc<[history_graph::MergeParent]>>,
     window_start: usize,
 }
 
@@ -35,7 +35,7 @@ impl SelectedLane {
         routes: &history_graph::MergeRoutes,
         anchor: usize,
         on_branch: Option<bool>,
-        resolve: impl Fn(usize, usize, history_graph::LaneColorIx) -> LaneRun,
+        resolve: impl FnOnce(usize, usize, history_graph::LaneColorIx) -> LaneRun,
     ) -> Self {
         let primary = if let Some(on_branch) = on_branch {
             let band = band_node_for(graph, on_branch);
@@ -43,27 +43,15 @@ impl SelectedLane {
         } else {
             resolve(anchor, usize::from(graph.node_col), graph.node_color_ix)
         };
-        let mut selected = Self {
+        let parents = (graph.is_merge && on_branch.is_none()).then(|| {
+            let parents: SmallVec<[_; 2]> = routes.parents(anchor, graph).collect();
+            Arc::from(parents.as_slice())
+        });
+        Self {
             primary,
-            parents: None,
+            parents,
             window_start: 0,
-        };
-        if graph.is_merge && on_branch.is_none() {
-            let mut parents = SmallVec::<[LaneRun; 2]>::new();
-            for point in routes.parents(anchor, graph) {
-                if !primary.contains_point(point) {
-                    parents.push(resolve(
-                        point.row as usize,
-                        usize::from(point.col),
-                        point.color,
-                    ));
-                }
-            }
-            if !parents.is_empty() {
-                selected.parents = Some(Arc::from(parents.as_slice()));
-            }
         }
-        selected
     }
 
     pub fn relative_to(self, window_start: usize) -> Self {
@@ -93,40 +81,75 @@ impl SelectedLane {
         }
     }
 
-    fn runs(&self) -> impl Iterator<Item = &LaneRun> {
-        std::iter::once(&self.primary).chain(self.parents.as_deref().unwrap_or_default())
-    }
-
-    pub(super) fn contains_point(&self, point: history_graph::LanePoint) -> bool {
-        self.runs().any(|lane| lane.contains_point(point))
+    pub(super) fn contains_segment(
+        &self,
+        segment: history_graph::LaneSegment,
+        gaps: usize,
+    ) -> bool {
+        let primary = self.primary.contains_point(segment.point);
+        let Some(parents) = &self.parents else {
+            return primary;
+        };
+        (primary && segment.follows(self.primary.col))
+            || parents.iter().any(|parent| parent.contains(segment, gaps))
     }
 
     pub(super) fn column_in(
         &self,
         layout: &history_graph::RowLayout,
-        pin_col: usize,
+        columns: LaneColumns,
         lanes: &[history_graph::LanePaint],
-        point: impl Fn(usize, u8) -> history_graph::LanePoint,
+        segment: impl Fn(usize, u8) -> history_graph::LaneSegment,
     ) -> Option<usize> {
-        if pin_col >= lanes.len() {
+        if columns.pin_col >= lanes.len() {
             return None;
         }
-        self.runs().find_map(|run| {
-            std::iter::once(usize::from(run.col))
-                .chain(layout.rejoining_columns(run.col))
-                .find(|&col| {
-                    col >= pin_col
-                        && lanes.get(col).is_some_and(|lane| {
-                            lane.is_active() && run.contains_point(point(col, lane.color_ix))
-                        })
-                })
-        })
+        let pinned = |col: usize| {
+            let lane = lanes.get(col)?;
+            (col >= columns.pin_col && lane.is_active()).then(|| segment(col, lane.color_ix))
+        };
+        let primary = |col| pinned(col).is_some_and(|s| self.primary.contains_point(s.point));
+        let col = usize::from(self.primary.col);
+        if primary(col) {
+            return Some(col);
+        }
+        if let Some(parents) = &self.parents {
+            parents.iter().find_map(|parent| {
+                let col = usize::from(parent.via);
+                parent
+                    .contains(pinned(col)?, columns.merge_gaps)
+                    .then_some(col)
+            })
+        } else {
+            layout
+                .rejoining_columns(self.primary.col)
+                .find(|&col| primary(col))
+        }
+    }
+
+    pub(super) fn on_primary(
+        &self,
+        row_ix: usize,
+        col: usize,
+        color: history_graph::LaneColorIx,
+    ) -> bool {
+        self.primary
+            .contains(self.window_start + row_ix, col as u16, color)
     }
 
     pub fn covers(&self, row_ix: usize, col: usize, color_ix: history_graph::LaneColorIx) -> bool {
-        let row = self.window_start + row_ix;
-        self.runs()
-            .any(|lane| lane.contains(row, col as u16, color_ix))
+        self.on_primary(row_ix, col, color_ix)
+            || self
+                .parents
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|parent| {
+                    let point = parent.point;
+                    point.row as usize == self.window_start + row_ix
+                        && usize::from(point.col) == col
+                        && point.color == color_ix
+                })
     }
 }
 
