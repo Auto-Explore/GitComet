@@ -245,6 +245,7 @@ impl PopoverHost {
         }
 
         self.change_tracking_view = next;
+        self.sync_stash_sections(cx);
         if matches!(self.popover, Some(PopoverKind::ChangeTrackingSettings)) {
             cx.notify();
         }

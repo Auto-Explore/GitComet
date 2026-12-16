@@ -875,6 +875,42 @@ fn stash_prompt_inherits_status_grouping_and_sort_without_changing_the_panel(
 }
 
 #[gpui::test]
+fn stash_prompt_keeps_line_choices_when_the_tracking_setting_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::ChangeTrackingView;
+
+    let (_dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_check_1");
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    click_debug_selector(cx, "stash_patch_7");
+    for mode in [
+        ChangeTrackingView::SplitUntracked,
+        ChangeTrackingView::Combined,
+    ] {
+        cx.update(|_, app| view.update(app, |view, cx| view.set_change_tracking_view(mode, cx)));
+        cx.run_until_parked();
+        refresh_and_draw(cx);
+        assert_eq!(
+            cx.debug_bounds("stash_untracked_all").is_some(),
+            mode == ChangeTrackingView::SplitUntracked
+        );
+        assert!(cx.debug_bounds("stash_patch_7").is_some());
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            assert_eq!(host.stash_file_state("a.txt"), CheckState::Mixed);
+            assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+            assert_eq!(host.stash_message_input.read(app).text(), "part");
+            assert!(host.can_submit_stash(app));
+        });
+    }
+}
+
+#[gpui::test]
 fn stash_prompt_follows_the_split_panel_and_stashes_only_the_untracked_selection(
     cx: &mut gpui::TestAppContext,
 ) {

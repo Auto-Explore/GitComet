@@ -34,11 +34,11 @@ pub(super) struct Section {
 impl Section {
     fn new(
         kind: StatusSection,
-        host: &PopoverHost,
+        details_pane: &Entity<DetailsPaneView>,
         repo_id: RepoId,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
-        let details = host.details_pane.read(cx);
+        let details = details_pane.read(cx);
         let id = rows::FileListId::Status(kind);
         let controller = BuiltinFileList::default().controller;
         {
@@ -347,6 +347,23 @@ impl Section {
 }
 
 impl PopoverHost {
+    pub(in super::super) fn sync_stash_sections(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(state) = self.stash_prompt.as_mut() else {
+            return;
+        };
+        let Loadable::Ready(draft) = &mut state.draft else {
+            return;
+        };
+        draft.set_sections(
+            self.change_tracking_view,
+            &self.details_pane,
+            state.repo_id,
+            cx,
+        );
+        super::super::picker_row_menu::close(self, cx);
+        cx.notify();
+    }
+
     fn set_stash_area(
         &mut self,
         paths: &[std::path::PathBuf],
@@ -385,28 +402,44 @@ impl Draft {
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
-        use StatusSection::{CombinedUnstaged, Staged, Unstaged, Untracked};
-        let order: &[StatusSection] = match host.change_tracking_view {
-            ChangeTrackingView::Combined => &[CombinedUnstaged, Staged],
-            ChangeTrackingView::SplitUntracked => &[Untracked, Unstaged, Staged],
-        };
-        let sections = order
-            .iter()
-            .map(|&section| Section::new(section, host, repo_id, cx))
-            .collect();
         let mut draft = Self {
             snapshot: Arc::new(snapshot),
             watch: super::changes::Watch::new(revision),
             selection,
-            sections,
+            sections: Box::default(),
             checking: false,
             active: None,
             view_mode: host.primary_diff_renderer.read(cx).diff_view,
             preview: Loadable::NotLoaded,
             preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
         };
-        draft.populate_sections();
+        draft.set_sections(host.change_tracking_view, &host.details_pane, repo_id, cx);
         draft
+    }
+
+    fn set_sections(
+        &mut self,
+        view: ChangeTrackingView,
+        details_pane: &Entity<DetailsPaneView>,
+        repo_id: RepoId,
+        cx: &mut gpui::Context<PopoverHost>,
+    ) {
+        use StatusSection::{CombinedUnstaged, Staged, Unstaged, Untracked};
+        let order: &[StatusSection] = match view {
+            ChangeTrackingView::Combined => &[CombinedUnstaged, Staged],
+            ChangeTrackingView::SplitUntracked => &[Untracked, Unstaged, Staged],
+        };
+        let mut previous = std::mem::take(&mut self.sections).into_vec();
+        self.sections = order
+            .iter()
+            .map(
+                |&kind| match previous.iter().position(|section| section.kind == kind) {
+                    Some(i) => previous.remove(i),
+                    None => Section::new(kind, details_pane, repo_id, cx),
+                },
+            )
+            .collect();
+        self.populate_sections();
     }
 
     pub(super) fn populate_sections(&mut self) {
