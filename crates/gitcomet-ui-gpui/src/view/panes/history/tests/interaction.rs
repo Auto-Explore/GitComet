@@ -1539,6 +1539,16 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
             app
         ));
     });
+
+    open_refs_hover(cx);
+    assert!(cx.debug_bounds("history_refs_hover_panel").is_some());
+    let source = refs_column_point(cx, 0);
+    let forward = gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward);
+    cx.simulate_mouse_down(source, forward, gpui::Modifiers::default());
+    cx.simulate_mouse_up(source, forward, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
 }
 
 #[gpui::test]

@@ -108,7 +108,7 @@ impl SidebarPaneView {
                         .absolute()
                         .inset_0()
                         .debug_selector(move || format!("sidebar_keyboard_focus_{ix}"))
-                        .shadow(vec![controls::interaction_outline(
+                        .shadow(vec![controls::focus_outline(
                             AppTheme::current(cx).colors.interaction.focus_ring,
                         )]),
                 )

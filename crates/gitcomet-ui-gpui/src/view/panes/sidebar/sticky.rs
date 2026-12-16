@@ -1032,6 +1032,12 @@ impl StickyRows {
         );
         let mut rendered = rendered.into_iter();
         let background = AppTheme::current(cx).colors.surface.chrome;
+        let sticky_surface = |row: gpui::Stateful<gpui::Div>| {
+            GitCometView::with_mouse_navigation(
+                row.block_mouse_except_scroll(),
+                this.root_view.clone(),
+            )
+        };
         layout
             .slots
             .iter()
@@ -1071,7 +1077,7 @@ impl StickyRows {
                         .w(bounds.size.width)
                         .h(row_height)
                         .bg(background)
-                        .block_mouse_except_scroll()
+                        .map(sticky_surface)
                         .flex()
                         .items_center()
                         .px(content_inset)
@@ -1129,7 +1135,7 @@ impl StickyRows {
                     .w(bounds.size.width)
                     .h(row_height)
                     .bg(background)
-                    .block_mouse_except_scroll()
+                    .map(sticky_surface)
                     .child(element);
                 if compact
                     && let BranchSidebarRow::SectionHeader { section, .. } = &presentation.rows[ix]
