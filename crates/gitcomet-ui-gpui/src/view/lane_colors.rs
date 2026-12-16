@@ -435,9 +435,8 @@ impl ChipColors {
     }
 }
 
-/// The colours of a chip or badge that belongs to a lane, in the log, the
-/// sidebar and the commit card alike: one solid surface, the lane on its
-/// border and icon.
+/// A lane chip in the log or sidebar uses a solid surface with the lane
+/// colour on its border and icon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::view) struct LaneChipColors {
     pub(in crate::view) bg: Rgba,

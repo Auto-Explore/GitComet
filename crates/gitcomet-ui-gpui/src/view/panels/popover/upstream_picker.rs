@@ -1,5 +1,4 @@
-//! Picker opened by the action bar's upstream badge for the checked-out
-//! branch, and by the commit card's "No upstream" chip for any local branch.
+//! Picker opened by the action bar's upstream badge for the checked-out branch.
 
 use super::*;
 use gitcomet_core::domain::Upstream;

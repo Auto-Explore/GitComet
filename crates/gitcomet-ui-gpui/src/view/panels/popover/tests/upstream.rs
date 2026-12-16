@@ -285,9 +285,8 @@ fn set_only_prompt_builds_a_config_action_without_a_push() {
     ));
 }
 
-/// `feature/current` checked out, and `topic`, with no upstream, beside it:
-/// the picker opened for `topic` from the commit card, with the store
-/// holding the same state and running its commands on `tracking`.
+/// Open the picker for the untracked branch `topic` with `feature/current`
+/// checked out. The store runs its commands on `tracking`.
 fn open_picker_for_a_branch_not_checked_out(
     cx: &mut gpui::TestAppContext,
 ) -> (

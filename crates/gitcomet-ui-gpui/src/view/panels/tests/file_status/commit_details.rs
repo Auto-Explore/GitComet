@@ -2579,10 +2579,10 @@ fn commit_card_badges_wrap_below_the_author_when_narrow(cx: &mut gpui::TestAppCo
     );
 }
 
-/// A branch badge's chevron opens the sidebar's menu for that branch; a tag
-/// badge has no menu.
+/// A local branch, its remote and a tag can have the same display name.
+/// Only the clicked badge owns the menu, and the tag has none.
 #[gpui::test]
-fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestAppContext) {
+fn commit_card_same_named_badges_open_independent_branch_menus(cx: &mut gpui::TestAppContext) {
     use crate::test_support::painted_control_quads as paint;
 
     let (view, cx) = commit_card_chip_fixture(cx);
@@ -2597,9 +2597,12 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
                 .find(|repo| repo.id == repo_id)
                 .expect("fixture repo");
             repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
-                name: "feature".into(),
+                name: "origin/feature".into(),
                 target: target.clone(),
-                upstream: None,
+                upstream: Some(gitcomet_core::domain::Upstream {
+                    remote: "origin".into(),
+                    branch: "feature".into(),
+                }),
                 divergence: None,
                 publication: Default::default(),
                 committed_at: None,
@@ -2611,7 +2614,7 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
                     target: target.clone(),
                 }]));
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
-                name: "v1.0".into(),
+                name: "origin/feature".into(),
                 target: target.clone(),
                 created: None,
             }]));
@@ -2620,19 +2623,37 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
     });
     draw_and_drain_test_window(cx);
 
-    for (menu, badge, expected) in [
+    let local = "commit_card_ref_badge_local:origin/feature";
+    let remote = "commit_card_ref_badge_remote:origin/feature";
+    assert!(
+        cx.debug_bounds("commit_card_ref_badge_tag:origin/feature")
+            .is_some()
+    );
+    for (menu, badge, sibling, expected) in [
         (
-            "commit_card_ref_menu_feature",
-            "commit_card_ref_badge_feature",
-            crate::view::branch_sidebar::BranchMenuTarget::local("feature"),
+            "commit_card_ref_menu_local:origin/feature",
+            local,
+            remote,
+            crate::view::branch_sidebar::BranchMenuTarget::local("origin/feature"),
         ),
         (
-            "commit_card_ref_menu_origin/feature",
-            "commit_card_ref_badge_origin/feature",
+            "commit_card_ref_menu_remote:origin/feature",
+            remote,
+            local,
             crate::view::branch_sidebar::BranchMenuTarget::remote("origin", "feature"),
         ),
     ] {
+        let theme = cx.update(|_, app| AppTheme::current(app));
         let resting = paint(cx, badge);
+        let other = paint(cx, sibling);
+        let surface = crate::view::lane_colors::chip_surface(theme);
+        assert!(
+            resting.iter().any(|(fill, _)| *fill == surface.into())
+                && resting
+                    .iter()
+                    .any(|(_, border)| *border == theme.colors.stroke.default.into()),
+            "{badge} uses the neutral card surface and border, got {resting:?}"
+        );
         let bounds = cx.debug_bounds(menu).expect(menu);
         simulate_counted_click(cx, bounds.center(), 1);
         draw_and_drain_test_window(cx);
@@ -2646,7 +2667,16 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
             }),
             "{menu}"
         );
-        assert_ne!(paint(cx, badge), resting, "{badge} owns the open menu");
+        let open = paint(cx, badge);
+        assert_eq!(paint(cx, sibling), other, "{sibling} stayed closed");
+        let active = crate::theme::composite_over(surface, theme.active_overlay());
+        assert!(
+            open.iter().any(|(fill, _)| *fill == active.into())
+                && open
+                    .iter()
+                    .any(|(_, border)| *border == theme.colors.stroke.default.into()),
+            "{badge} stays neutral while its menu is open, got {open:?}"
+        );
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| host.close_popover(cx));
@@ -2655,16 +2685,16 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
         assert_eq!(paint(cx, badge), resting, "{badge} after dismissal");
     }
     assert!(
-        cx.debug_bounds("commit_card_ref_menu_v1.0").is_none(),
+        cx.debug_bounds("commit_card_ref_menu_tag:origin/feature")
+            .is_none(),
         "a tag badge has no branch menu"
     );
 }
 
-/// Four local branches on the commit no longer push the checked-out
-/// branch's upstream, the remote's default branch, behind "+N": it follows
-/// the checked-out branch, and a later local branch hides instead.
 #[gpui::test]
-fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpui::TestAppContext) {
+fn commit_card_lists_four_refs_with_head_and_the_default_branch_first(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = commit_card_chip_fixture(cx);
     let repo_id = gitcomet_state::model::RepoId(41);
     let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
@@ -2700,115 +2730,76 @@ fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpu
                     name: "main".into(),
                     target: target.clone(),
                 }]));
+            repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: Some("main".into()),
+            }]));
             push_test_state(this, Arc::new(state), cx);
         });
     });
     draw_and_drain_test_window(cx);
 
-    let (main_left, main_right, main_top) = branch_badge_bounds(cx, "main");
-    let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, "main:upstream");
-    let (alpha_left, _, alpha_top) = branch_badge_bounds(cx, "alpha");
-    assert!(
-        (main_top - upstream_top).abs() < px(1.0) && upstream_left >= main_right,
-        "origin/main follows main, main {main_left:?}..{main_right:?}, \
-         origin/main at {upstream_left:?}"
-    );
-    assert!(
-        alpha_top > main_top || alpha_left > upstream_left,
-        "the other local branches come after the pair"
-    );
-    assert!(
-        cx.debug_bounds("commit_card_ref_badge_feature").is_none(),
-        "the last local branch is the one behind \"+1\""
-    );
-}
-
-/// A branch and the badge after it wrap together at every pane width: the
-/// pair never ends one line and starts the next.
-#[gpui::test]
-fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = commit_card_chip_fixture(cx);
-    let repo_id = gitcomet_state::model::RepoId(41);
-    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
-    let branch = |name: &str, upstream: Option<&str>| gitcomet_core::domain::Branch {
-        name: name.into(),
-        target: target.clone(),
-        upstream: upstream.map(|branch| gitcomet_core::domain::Upstream {
-            remote: "origin".into(),
-            branch: branch.into(),
-        }),
-        divergence: None,
-        publication: Default::default(),
-        committed_at: None,
-    };
-    let branches = vec![branch("feature", None), branch("main", Some("main"))];
-    let (mut beside_parents, mut starting_a_line) = (0, 0);
-    let mut no_upstream_widths = Vec::new();
-    for width in (280..=460).step_by(10) {
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.details_width = px(width as f32);
-                let mut state = (*this.state).clone();
-                let repo = state
-                    .repos
-                    .iter_mut()
-                    .find(|repo| repo.id == repo_id)
-                    .expect("fixture repo");
-                repo.branches = Loadable::Ready(Arc::new(branches.clone()));
-                repo.remote_branches =
-                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
-                        remote: "origin".into(),
-                        name: "main".into(),
-                        target: target.clone(),
-                    }]));
-                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
-                    name: "origin".into(),
-                    url: None,
-                    default_branch: None,
-                }]));
-                push_test_state(this, Arc::new(state), cx);
-            });
-        });
-        draw_and_drain_test_window(cx);
-
-        for (first, second) in [
-            ("main", "main:upstream"),
-            ("feature", "feature:no-upstream"),
-        ] {
-            let (_, first_right, first_top) = branch_badge_bounds(cx, first);
-            let (second_left, _, second_top) = branch_badge_bounds(cx, second);
+    let mut previous = None;
+    for name in [
+        "commit_card_ref_badge_local:main",
+        "commit_card_ref_badge_remote:origin/main",
+        "commit_card_ref_badge_local:alpha",
+        "commit_card_ref_badge_local:beta",
+    ] {
+        let bounds = cx.debug_bounds(name).expect(name);
+        let (left, right, top) = (bounds.left(), bounds.right(), bounds.top());
+        if let Some((prev_right, prev_top)) = previous {
             assert!(
-                (first_top - second_top).abs() < px(1.0) && second_left >= first_right,
-                "{width}px pane: {second} follows {first} on its line, \
-                 {first} at {first_top:?}, {second} at {second_top:?}"
+                top > prev_top || left >= prev_right,
+                "{name} follows the preceding ref"
             );
         }
-
-        // Cut to "No upst…" the chip says nothing, so it keeps its whole
-        // width and its pair moves to the next line instead.
-        // Alone on a line too narrow for both, the branch gives way.
-        let (left, right, _) = branch_badge_bounds(cx, "feature:no-upstream");
-        no_upstream_widths.push((width, right - left));
-        let row_right = cx
-            .debug_bounds("commit_card_ref_row")
-            .expect("ref row")
-            .right();
+        previous = Some((right, top));
+    }
+    for selector in [
+        "commit_card_ref_badge_alpha:no-upstream",
+        "commit_card_upstream_menu_alpha",
+        "commit_card_upstream_arrow_main",
+        "commit_card_ref_badge_main:upstream",
+    ] {
         assert!(
-            right <= row_right + px(0.5),
-            "{width}px pane: No upstream ends at {right:?}, inside the row ending at {row_right:?}"
+            cx.debug_bounds(selector).is_none(),
+            "{selector} must be absent"
         );
+    }
+    let toggle = |cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds("commit_card_refs_toggle")
+            .expect("the +N toggle");
+        simulate_counted_click(cx, bounds.center(), 1);
+        draw_and_drain_test_window(cx);
+    };
 
-        // The rule before the refs sits in the gap between the parents and
-        // the first group when they share a line; when the group starts a
-        // line, it falls outside the ref row, which clips it, so no rule
-        // ends or starts a line.
+    let last = "commit_card_ref_badge_local:feature";
+    assert!(cx.debug_bounds(last).is_none(), "the fifth ref is folded");
+    toggle(cx);
+    assert!(cx.debug_bounds(last).is_some(), "+1 shows the fifth ref");
+    toggle(cx);
+    assert!(cx.debug_bounds(last).is_none(), "Show less folds it back");
+}
+
+#[gpui::test]
+fn commit_card_divider_only_shows_when_refs_share_a_line_with_parents(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) =
+        commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
+    let (mut beside_parents, mut starting_a_line) = (0, 0);
+    for width in (300..=520).step_by(10) {
+        show_card_branches(cx, &view, &["main", "feature"], width as f32);
         let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
             cx.debug_bounds(selector).expect(selector)
         };
         let row = bounds(cx, "commit_card_ref_row");
-        let parent = bounds(cx, "commit_card_parent");
+        let parent = bounds(cx, "commit_card_parent_2");
         let divider = bounds(cx, "commit_card_refs_divider");
-        let main = bounds(cx, "commit_card_ref_badge_main");
+        let main = bounds(cx, "commit_card_ref_badge_local:main");
         if (main.center().y - parent.center().y).abs() < px(1.0) {
             beside_parents += 1;
             assert!(
@@ -2830,23 +2821,12 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
         "the widths cover both layouts: {beside_parents} beside the parent, \
          {starting_a_line} starting a line"
     );
-    let whole = no_upstream_widths
-        .iter()
-        .map(|(_, width)| *width)
-        .fold(px(0.0), Pixels::max);
-    assert!(
-        no_upstream_widths
-            .iter()
-            .all(|(_, width)| (*width - whole).abs() < px(1.0)),
-        "No upstream keeps its whole width in every pane: {no_upstream_widths:?}"
-    );
 }
 
-/// An arrow points from each branch to its upstream. Branches that share one
-/// each get their own badge for it, and an upstream on another commit says
-/// how far the branch is ahead of and behind it.
 #[gpui::test]
-fn commit_card_points_each_branch_at_its_upstream(cx: &mut gpui::TestAppContext) {
+fn commit_card_shows_a_shared_remote_once_and_omits_off_commit_tracking(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = commit_card_chip_fixture(cx);
     let repo_id = gitcomet_state::model::RepoId(41);
     let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
@@ -2861,181 +2841,12 @@ fn commit_card_points_each_branch_at_its_upstream(cx: &mut gpui::TestAppContext)
         publication: Default::default(),
         committed_at: None,
     };
-    let show = |cx: &mut gpui::VisualTestContext, branches: Vec<gitcomet_core::domain::Branch>| {
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.details_width = px(700.0);
-                let mut state = (*this.state).clone();
-                let repo = state
-                    .repos
-                    .iter_mut()
-                    .find(|repo| repo.id == repo_id)
-                    .expect("fixture repo");
-                repo.branches = Loadable::Ready(Arc::new(branches));
-                repo.remote_branches = Loadable::Ready(Arc::new(vec![
-                    gitcomet_core::domain::RemoteBranch {
-                        remote: "origin".into(),
-                        name: "ahead".into(),
-                        target: gitcomet_core::domain::CommitId("e".repeat(40).into()),
-                    },
-                    gitcomet_core::domain::RemoteBranch {
-                        remote: "origin".into(),
-                        name: "dev".into(),
-                        target: target.clone(),
-                    },
-                ]));
-                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
-                    name: "origin".into(),
-                    url: None,
-                    default_branch: None,
-                }]));
-                push_test_state(this, Arc::new(state), cx);
-            });
-        });
-        draw_and_drain_test_window(cx);
-    };
-
-    show(cx, vec![branch("dev", "dev"), branch("work", "dev")]);
-    for name in ["dev", "work"] {
-        let (_, branch_right, branch_top) = branch_badge_bounds(cx, name);
-        let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, &format!("{name}:upstream"));
-        let arrow: &'static str =
-            Box::leak(format!("commit_card_upstream_arrow_{name}").into_boxed_str());
-        let arrow = cx.debug_bounds(arrow).expect("arrow");
-        assert!(
-            (branch_top - upstream_top).abs() < px(1.0)
-                && arrow.left() >= branch_right
-                && arrow.right() <= upstream_left,
-            "the arrow sits between {name} and its upstream: \
-             {name} ends {branch_right:?}, arrow {arrow:?}, upstream starts {upstream_left:?}"
-        );
-    }
-    assert!(
-        cx.debug_bounds("commit_card_ref_badge_origin/dev")
-            .is_none(),
-        "origin/dev follows the branches that track it and does not stand alone as well"
-    );
-
     let mut ahead = branch("ahead", "ahead");
     ahead.divergence = Some(gitcomet_core::domain::UpstreamDivergence {
         ahead: 2,
         behind: 1,
     });
-    show(cx, vec![ahead]);
-    // The counts say how far the local branch is from its upstream, so
-    // they sit on the branch's badge, as on its log chip.
-    let (_, branch_right, _) = branch_badge_bounds(cx, "ahead");
-    let name = cx
-        .debug_bounds("commit_card_ref_label_ahead")
-        .map(|bounds| bounds.right());
-    for icon in ["icons/arrow_up.svg", "icons/arrow_down.svg"] {
-        let selector: &'static str =
-            Box::leak(format!("commit_card_ref_divergence_ahead_{icon}").into_boxed_str());
-        let count = cx.debug_bounds(selector).expect(selector);
-        assert!(
-            count.right() <= branch_right && name.is_none_or(|name| count.left() >= name),
-            "{icon} count sits inside the branch's badge after its name: {count:?}"
-        );
-        let on_upstream: &'static str =
-            Box::leak(format!("commit_card_ref_divergence_ahead:upstream_{icon}").into_boxed_str());
-        assert!(cx.debug_bounds(on_upstream).is_none());
-    }
-}
-
-/// A pair takes a line of its own before either name is cut, and on a line
-/// too narrow for it both names give way together, each by its share, so a
-/// long upstream never leaves its branch without a name.
-#[gpui::test]
-fn commit_card_pair_wraps_before_its_names_are_cut(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = commit_card_chip_fixture(cx);
-    let repo_id = gitcomet_state::model::RepoId(41);
-    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
-    let widths = |cx: &mut gpui::VisualTestContext, pane: f32| {
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.details_width = px(pane);
-                let mut state = (*this.state).clone();
-                let repo = state
-                    .repos
-                    .iter_mut()
-                    .find(|repo| repo.id == repo_id)
-                    .expect("fixture repo");
-                repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
-                    name: "fix/edit-keeps-scroll".into(),
-                    target: target.clone(),
-                    upstream: Some(gitcomet_core::domain::Upstream {
-                        remote: "origin".into(),
-                        branch: "release/long-lived-maintenance".into(),
-                    }),
-                    divergence: None,
-                    publication: Default::default(),
-                    committed_at: None,
-                }]));
-                repo.remote_branches =
-                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
-                        remote: "origin".into(),
-                        name: "release/long-lived-maintenance".into(),
-                        target: target.clone(),
-                    }]));
-                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
-                    name: "origin".into(),
-                    url: None,
-                    default_branch: None,
-                }]));
-                push_test_state(this, Arc::new(state), cx);
-            });
-        });
-        draw_and_drain_test_window(cx);
-        let (left, right, _) = branch_badge_bounds(cx, "fix/edit-keeps-scroll");
-        let (upstream_left, upstream_right, _) =
-            branch_badge_bounds(cx, "fix/edit-keeps-scroll:upstream");
-        let row = cx.debug_bounds("commit_card_ref_row").expect("ref row");
-        (
-            right - left,
-            upstream_right - upstream_left,
-            left - row.left(),
-        )
-    };
-    let (whole_branch, whole_upstream, _) = widths(cx, 1200.0);
-    let whole_share = whole_branch / whole_upstream;
-    let (mut beside_parent, mut cut) = (0, 0);
-    for pane in (200..=1000).step_by(10) {
-        let (branch, upstream, indent) = widths(cx, pane as f32);
-        let branch_is_cut = branch < whole_branch - px(1.0);
-        let upstream_is_cut = upstream < whole_upstream - px(1.0);
-        beside_parent += usize::from(indent > px(1.0));
-        assert!(
-            !branch_is_cut || indent <= px(1.0),
-            "{pane}px pane: the branch is cut to {branch:?} of {whole_branch:?} \
-             only on a line of its own, not {indent:?} into one"
-        );
-        assert_eq!(
-            branch_is_cut, upstream_is_cut,
-            "{pane}px pane: both give way or neither, branch {branch:?}, upstream {upstream:?}"
-        );
-        if branch_is_cut {
-            cut += 1;
-            let share = branch / upstream;
-            assert!(
-                (share - whole_share).abs() < 0.1,
-                "{pane}px pane: the branch keeps its share of the line, {branch:?} beside \
-                 {upstream:?} is {share} of the upstream, whole {whole_share}"
-            );
-        }
-    }
-    assert!(
-        beside_parent > 0 && cut > 0,
-        "the panes cover a pair beside the parent ({beside_parent}) and a cut pair ({cut})"
-    );
-}
-
-/// "+N" lists every ref past the cap with what follows it, and "Show less"
-/// folds them back.
-#[gpui::test]
-fn commit_card_plus_n_lists_every_ref_and_folds_back(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = commit_card_chip_fixture(cx);
-    let repo_id = gitcomet_state::model::RepoId(41);
-    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    let branches = vec![branch("dev", "dev"), branch("work", "dev"), ahead];
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.details_width = px(700.0);
@@ -3045,102 +2856,19 @@ fn commit_card_plus_n_lists_every_ref_and_folds_back(cx: &mut gpui::TestAppConte
                 .iter_mut()
                 .find(|repo| repo.id == repo_id)
                 .expect("fixture repo");
-            repo.branches = Loadable::Ready(Arc::new(
-                ["alpha", "beta", "feature", "main"]
-                    .into_iter()
-                    .map(|name| gitcomet_core::domain::Branch {
-                        name: name.into(),
-                        target: target.clone(),
-                        upstream: (name == "main").then(|| gitcomet_core::domain::Upstream {
-                            remote: "origin".into(),
-                            branch: "main".into(),
-                        }),
-                        divergence: None,
-                        publication: Default::default(),
-                        committed_at: None,
-                    })
-                    .collect(),
-            ));
-            repo.remote_branches =
-                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+            repo.branches = Loadable::Ready(Arc::new(branches));
+            repo.remote_branches = Loadable::Ready(Arc::new(vec![
+                gitcomet_core::domain::RemoteBranch {
                     remote: "origin".into(),
-                    name: "main".into(),
+                    name: "ahead".into(),
+                    target: gitcomet_core::domain::CommitId("e".repeat(40).into()),
+                },
+                gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "dev".into(),
                     target: target.clone(),
-                }]));
-            repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
-                name: "origin".into(),
-                url: None,
-                default_branch: Some("main".into()),
-            }]));
-            push_test_state(this, Arc::new(state), cx);
-        });
-    });
-    draw_and_drain_test_window(cx);
-
-    let past_the_cap = [
-        "commit_card_ref_badge_beta",
-        "commit_card_ref_badge_beta:no-upstream",
-        "commit_card_ref_badge_feature",
-        "commit_card_ref_badge_feature:no-upstream",
-    ];
-    let shown = |cx: &mut gpui::VisualTestContext| {
-        past_the_cap.map(|selector| cx.debug_bounds(selector).is_some())
-    };
-    let toggle = |cx: &mut gpui::VisualTestContext| {
-        let bounds = cx
-            .debug_bounds("commit_card_refs_toggle")
-            .expect("the +N toggle");
-        simulate_counted_click(cx, bounds.center(), 1);
-        draw_and_drain_test_window(cx);
-    };
-
-    assert_eq!(
-        shown(cx),
-        [false; 4],
-        "folded: beta and feature are past the cap"
-    );
-    toggle(cx);
-    assert_eq!(
-        shown(cx),
-        [true; 4],
-        "+2 lists them with their No upstream chips"
-    );
-    toggle(cx);
-    assert_eq!(shown(cx), [false; 4], "Show less folds them back");
-}
-
-/// A local branch with no upstream is followed by a "No upstream" chip whose
-/// chevron opens the action bar's upstream picker for that branch, checked
-/// out or not.
-#[gpui::test]
-fn commit_card_no_upstream_chip_opens_the_upstream_picker_for_its_branch(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (view, cx) = commit_card_chip_fixture(cx);
-    let repo_id = gitcomet_state::model::RepoId(41);
-    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.details_width = px(700.0);
-            let mut state = (*this.state).clone();
-            let repo = state
-                .repos
-                .iter_mut()
-                .find(|repo| repo.id == repo_id)
-                .expect("fixture repo");
-            repo.branches = Loadable::Ready(Arc::new(
-                ["feature", "main"]
-                    .into_iter()
-                    .map(|name| gitcomet_core::domain::Branch {
-                        name: name.into(),
-                        target: target.clone(),
-                        upstream: None,
-                        divergence: None,
-                        publication: Default::default(),
-                        committed_at: None,
-                    })
-                    .collect(),
-            ));
+                },
+            ]));
             repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
                 name: "origin".into(),
                 url: None,
@@ -3151,31 +2879,29 @@ fn commit_card_no_upstream_chip_opens_the_upstream_picker_for_its_branch(
     });
     draw_and_drain_test_window(cx);
 
-    let (_, feature_right, feature_top) = branch_badge_bounds(cx, "feature");
-    let (chip_left, _, chip_top) = branch_badge_bounds(cx, "feature:no-upstream");
-    assert!(
-        (feature_top - chip_top).abs() < px(1.0) && chip_left >= feature_right,
-        "the chip follows its branch"
-    );
-    for branch in ["feature", "main"] {
-        let menu: &'static str =
-            Box::leak(format!("commit_card_upstream_menu_{branch}").into_boxed_str());
-        let bounds = cx.debug_bounds(menu).expect(menu);
-        simulate_counted_click(cx, bounds.center(), 1);
-        draw_and_drain_test_window(cx);
-        assert_eq!(
-            cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
-            Some(PopoverKind::UpstreamPicker {
-                repo_id,
-                branch: branch.into(),
-            }),
-            "{menu}"
+    for badge in [
+        "commit_card_ref_badge_local:dev",
+        "commit_card_ref_badge_local:work",
+        "commit_card_ref_badge_local:ahead",
+        "commit_card_ref_badge_remote:origin/dev",
+    ] {
+        assert!(
+            cx.debug_bounds(badge).is_some(),
+            "{badge} points at this commit"
         );
-        cx.update(|_window, app| {
-            let host = view.read(app).popover_host.clone();
-            host.update(app, |host, cx| host.close_popover(cx));
-        });
-        draw_and_drain_test_window(cx);
+    }
+    for selector in [
+        "commit_card_ref_badge_remote:origin/ahead",
+        "commit_card_ref_badge_ahead:upstream",
+        "commit_card_upstream_arrow_ahead",
+        "commit_card_ref_divergence_ahead_icons/arrow_up.svg",
+        "commit_card_ref_divergence_ahead_icons/arrow_down.svg",
+        "commit_card_refs_toggle",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_none(),
+            "{selector} is not a ref on this commit"
+        );
     }
 }
 
@@ -3219,9 +2945,11 @@ fn commit_card_long_branch_badges_truncate_inside_the_card(cx: &mut gpui::TestAp
     let card = cx
         .debug_bounds("commit_details_card")
         .expect("expected the commit card");
-    for name in [branch, remote.as_str()] {
-        let label: &'static str = Box::leak(format!("commit_card_ref_{name}").into_boxed_str());
-        let menu: &'static str = Box::leak(format!("commit_card_ref_menu_{name}").into_boxed_str());
+    for (kind, name) in [("local", branch), ("remote", remote.as_str())] {
+        let label: &'static str =
+            Box::leak(format!("commit_card_ref_{kind}:{name}").into_boxed_str());
+        let menu: &'static str =
+            Box::leak(format!("commit_card_ref_menu_{kind}:{name}").into_boxed_str());
         let label_bounds = cx.debug_bounds(label).expect(label);
         let menu_bounds = cx.debug_bounds(menu).expect(menu);
         assert!(
@@ -3284,9 +3012,75 @@ fn show_card_branches(
 
 /// A branch badge's left and right edges and its top.
 fn branch_badge_bounds(cx: &mut gpui::VisualTestContext, name: &str) -> (Pixels, Pixels, Pixels) {
-    let badge: &'static str = Box::leak(format!("commit_card_ref_badge_{name}").into_boxed_str());
+    let badge: &'static str =
+        Box::leak(format!("commit_card_ref_badge_local:{name}").into_boxed_str());
     let badge = cx.debug_bounds(badge).expect(badge);
     (badge.left(), badge.right(), badge.top())
+}
+
+#[gpui::test]
+fn commit_card_moves_refs_below_merge_parents_before_shortening_their_names(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) =
+        commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
+    let names = ["cleanup-project-workflows", "cleanup-old-project-workflows"];
+    let widths = |cx: &mut gpui::VisualTestContext, width| {
+        show_card_branches(cx, &view, &names, width);
+        names.map(|name| {
+            let (left, right, _) = branch_badge_bounds(cx, name);
+            right - left
+        })
+    };
+    let whole = widths(cx, 1000.0);
+    let after_wrap = widths(cx, 605.0);
+    let parent = cx.debug_bounds("commit_card_parent_2").unwrap();
+    let (_, _, first) = branch_badge_bounds(cx, names[0]);
+    let (_, _, second) = branch_badge_bounds(cx, names[1]);
+    assert!(
+        first >= parent.bottom() && first == second,
+        "both refs fit together below the parents"
+    );
+    for (width, full) in after_wrap.into_iter().zip(whole) {
+        assert!(
+            (width - full).abs() < px(1.0),
+            "the whole name fits on the next line"
+        );
+    }
+}
+
+#[gpui::test]
+fn commit_card_keeps_the_toggle_with_refs_that_fit_together_on_a_fresh_line(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let names = ["main", "one", "two", "fix", "dev"];
+    for (expanded, widths) in [(false, 500..=650), (true, 620..=810)] {
+        let mut beside_parent = false;
+        let mut below_parent = false;
+        for width in widths.step_by(12) {
+            show_card_branches(cx, &view, &names, width as f32);
+            let parent = cx.debug_bounds("commit_card_parent").unwrap();
+            let first = branch_badge_bounds(cx, "main").2;
+            let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
+            assert!(
+                (first - toggle.top()).abs() < px(1.0),
+                "toggle left alone at {width}px, expanded={expanded}"
+            );
+            beside_parent |= first < parent.bottom();
+            below_parent |= first >= parent.bottom();
+        }
+        assert!(
+            beside_parent && below_parent,
+            "cover both layouts, expanded={expanded}"
+        );
+        if !expanded {
+            let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
+            simulate_counted_click(cx, toggle.center(), 1);
+            draw_and_drain_test_window(cx);
+            assert!(cx.debug_bounds("commit_card_ref_badge_local:dev").is_some());
+        }
+    }
 }
 
 /// Long names pack as many badges onto a line as fit at the narrowest
@@ -3371,7 +3165,7 @@ fn commit_card_branch_badge_shows_its_whole_name_when_the_line_has_room(
     let name = "feature/ref-badges-grow";
     show_card_branches(cx, &view, &[name], 420.0);
 
-    let label: &'static str = Box::leak(format!("commit_card_ref_{name}").into_boxed_str());
+    let label: &'static str = Box::leak(format!("commit_card_ref_local:{name}").into_boxed_str());
     let bounds = cx.debug_bounds(label).expect(label);
     cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
     crate::view::test_support::wait_for_native_tooltip(cx);
@@ -3449,7 +3243,7 @@ fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppCont
         close_details_tooltip(&view, cx),
         Some("Close commit details".into())
     );
-    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_none());
+    assert!(cx.debug_bounds("commit_card_ref_badge_stash:1").is_none());
     assert!(cx.debug_bounds("commit_card_stash_menu_0").is_none());
 
     list_chip_commit_as_stash(&view, cx, 1);
@@ -3457,7 +3251,7 @@ fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppCont
         close_details_tooltip(&view, cx),
         Some("Close stash details".into())
     );
-    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_some());
+    assert!(cx.debug_bounds("commit_card_ref_badge_stash:1").is_some());
 
     let chevron = cx
         .debug_bounds("commit_card_stash_menu_1")

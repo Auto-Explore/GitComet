@@ -159,6 +159,16 @@ sidebar shows its branch's arrows too.
 In the sidebar, a branch with no upstream whose commits are all on a remote
 shows a struck-through cloud where the ↑ would be.
 
+### Badges in Commit details
+
+The Commit details panel uses neutral badges for branches, tags and stashes
+on the displayed commit. A remote branch appears once if it points to that
+commit, even if several local branches track it. Use the sidebar or the
+toolbar to check upstream status.
+
+The card shows up to four refs at first. Select **+N** to see the rest.
+The arrow on a branch or stash badge opens its actions.
+
 ## History context menu
 
 Right-click anywhere on a history row, including its branch and tag badges, to
