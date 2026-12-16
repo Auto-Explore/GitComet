@@ -1,6 +1,6 @@
-use super::super::{checkbox_mark, popover_detail, popover_rule};
-use super::selection::selectable_rows;
-use super::{DiffArea, DiffRenderer, Draft, PopoverHost, components};
+use super::super::{checkbox_mark, popover_detail};
+use super::selection::{Patch, selectable_rows};
+use super::{DiffArea, DiffRenderer, Draft, PopoverHost};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::theme::AppTheme;
 use crate::view::documents::buffers::DocumentOwner;
@@ -8,11 +8,11 @@ use crate::view::pane_store::PaneStore;
 use crate::view::panes::diff::DiffRendererInit;
 use crate::view::panes::diff::input::DiffPaneInput;
 use crate::view::panes::diff::services::DiffServices;
-use crate::view::{DiffContentMode, DiffViewMode, GitCometViewMode, TooltipHost, UiPreferences};
+use crate::view::{DiffContentMode, GitCometViewMode, TooltipHost, UiPreferences};
 use gitcomet_core::diff::{AnnotatedDiffLine, annotate_unified};
 use gitcomet_core::diff_engine::DiffEngine;
+use gitcomet_core::domain::{DiffTarget, FileDiffText};
 use gitcomet_core::services::CancellationToken;
-use gitcomet_core::stash::{StashDiff, StashLines, StashSelection};
 use gitcomet_extension_api::{DiffPaneOptions, DiffPanePolicy};
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::Loadable;
@@ -21,10 +21,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+enum Source {
+    Selectable(Patch),
+    Whole(Arc<FileDiffText>),
+}
+
 pub(super) struct Preview {
-    diff: Arc<StashDiff>,
-    all: StashLines,
-    area: DiffArea,
+    pub patch: Option<Patch>,
     rows: Vec<AnnotatedDiffLine>,
     renderer: Entity<DiffRenderer>,
 }
@@ -33,6 +36,7 @@ impl PopoverHost {
     pub(super) fn open_stash_file(
         &mut self,
         path: PathBuf,
+        area: DiffArea,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -46,28 +50,28 @@ impl PopoverHost {
             return;
         };
         draft.preview_cancel.cancel();
+        if let Some(preview) = draft.preview.ready() {
+            draft.view_mode = preview.renderer.read(cx).diff_view;
+        }
+        let cached = draft.selection.patch(&path).cloned().or_else(|| {
+            draft
+                .active
+                .as_ref()
+                .filter(|(active, _)| *active == path)?;
+            draft.preview.ready()?.patch.clone()
+        });
         draft.preview = Loadable::NotLoaded;
         cx.notify();
-        if draft.active.as_ref() == Some(&path) {
+        if draft
+            .active
+            .as_ref()
+            .is_some_and(|(active, side)| *active == path && *side == area)
+        {
             draft.active = None;
             return;
         }
-        draft.active = Some(path.clone());
+        draft.active = Some((path.clone(), area));
         let file = draft.snapshot.files[&path].clone();
-        if !file.supports_lines() {
-            let explanation =
-                if file.unstaged == Some(gitcomet_core::domain::FileStatusKind::Untracked) {
-                    "Untracked files are stashed whole. Use the file checkbox to include this file."
-                } else {
-                    "Use the file checkbox to stash this change as a whole."
-                };
-            draft.preview = Loadable::Error(explanation.into());
-            return;
-        }
-        let cached = match draft.selection.files.get(&path) {
-            Some(StashSelection::Partial { diff, .. }) => Some(Arc::clone(diff)),
-            _ => None,
-        };
         draft.preview_cancel = CancellationToken::new().with_parent(state.cancellation.clone());
         let cancellation = draft.preview_cancel.clone();
         draft.preview = Loadable::Loading;
@@ -75,18 +79,19 @@ impl PopoverHost {
         cx.spawn_in(window, async move |host, cx| {
             let token = cancellation.clone();
             let result = crate::ui_runtime::background_compute(move || {
-                let diff = match cached {
-                    Some(diff) => diff,
-                    None => {
-                        let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
-                        Arc::new(
-                            StashDiff::load(repo.as_ref(), &path, &file, &token)
-                                .map_err(|error| error.to_string())?,
-                        )
-                    }
-                };
-                let lines = diff.all_lines().map_err(|error| error.to_string())?;
-                Ok::<_, String>((diff, lines))
+                if let Some(patch) = cached {
+                    return Ok(Source::Selectable(patch));
+                }
+                let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
+                if !file.supports_lines() {
+                    let target = DiffTarget::working_tree(path, area);
+                    return repo
+                        .diff_file_text(&target, None, &token)
+                        .map_err(|error| error.to_string())?
+                        .map(|file| Source::Whole(Arc::new(file)))
+                        .ok_or_else(|| "No text preview available.".to_string());
+                }
+                Patch::load(repo.as_ref(), &path, &file, &token).map(Source::Selectable)
             })
             .await;
             let _ = host.update_in(cx, |host, window, cx| {
@@ -94,21 +99,27 @@ impl PopoverHost {
                     return;
                 }
                 let tooltip = host.tooltip_host.clone();
+                let mut preferences = host
+                    .root_view
+                    .upgrade()
+                    .map(|view| view.read(cx).ui_model.read(cx).preferences.clone())
+                    .unwrap_or_default();
                 let Some(state) = host.stash_prompt.as_mut() else {
                     return;
                 };
                 let Loadable::Ready(draft) = &mut state.draft else {
                     return;
                 };
+                preferences.diff.view_mode = draft.view_mode;
                 draft.preview = match result {
-                    Ok((diff, all)) => {
-                        let area = if diff.unstaged.is_some() {
-                            DiffArea::Unstaged
-                        } else {
-                            DiffArea::Staged
-                        };
-                        Loadable::Ready(Preview::new(diff, all, area, tooltip, window, cx))
-                    }
+                    Ok(source) => Loadable::Ready(Preview::new(
+                        source,
+                        area,
+                        preferences,
+                        tooltip,
+                        window,
+                        cx,
+                    )),
                     Err(error) => Loadable::Error(format!(
                         "{error} Use the file checkbox to stash the entire file."
                     )),
@@ -119,43 +130,16 @@ impl PopoverHost {
         .detach();
     }
 
-    fn switch_stash_area(
-        &mut self,
-        area: DiffArea,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let tooltip = self.tooltip_host.clone();
-        let Some(draft) = self.editing_stash() else {
-            return;
-        };
-        let Loadable::Ready(preview) = &mut draft.preview else {
-            return;
-        };
-        if preview.area == area || preview.diff.area(area).is_none() {
-            return;
-        }
-        *preview = Preview::new(
-            Arc::clone(&preview.diff),
-            std::mem::take(&mut preview.all),
-            area,
-            tooltip,
-            window,
-            cx,
-        );
-        cx.notify();
-    }
-
     fn stash_patch_control(
         &self,
         source: usize,
         cx: &mut gpui::Context<Self>,
     ) -> Option<Stateful<Div>> {
         let draft = self.stash_prompt.as_ref()?.draft.ready()?;
-        let path = draft.active.as_ref()?;
+        let (path, area) = draft.active.as_ref()?;
         let preview = draft.preview.ready()?;
         let rows = selectable_rows(&preview.rows, source)?;
-        let mark = draft.selection.row_state(path, preview.area, rows);
+        let mark = draft.selection.row_state(path, *area, rows);
         let renderer = preview.renderer.entity_id();
         Some(
             div()
@@ -181,19 +165,16 @@ impl PopoverHost {
                         else {
                             return;
                         };
-                        let Some(path) = draft.active.as_ref() else {
+                        let Some((path, area)) = draft.active.as_ref() else {
+                            return;
+                        };
+                        let Some(patch) = preview.patch.as_ref() else {
                             return;
                         };
                         let Some(rows) = selectable_rows(&preview.rows, source) else {
                             return;
                         };
-                        draft.selection.toggle_rows(
-                            path,
-                            &preview.diff,
-                            &preview.all,
-                            preview.area,
-                            rows,
-                        );
+                        draft.selection.toggle_rows(path, patch, *area, rows);
                         draft.notify_preview(cx);
                         cx.notify();
                     }),
@@ -204,26 +185,40 @@ impl PopoverHost {
 
 impl Preview {
     fn new(
-        diff: Arc<StashDiff>,
-        all: StashLines,
+        source: Source,
         area: DiffArea,
+        mut preferences: UiPreferences,
         tooltip: WeakEntity<TooltipHost>,
         window: &mut Window,
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
-        let patch = &diff.area(area).expect("selected stash comparison").diff;
-        let rows = annotate_unified(patch);
-        let path = patch
-            .target
-            .file_path()
-            .expect("working tree path")
-            .to_owned();
-        let input = DiffPaneInput::snapshot(path, Some(Arc::new(patch.clone())), None, 1);
-        let mut preferences = UiPreferences::default();
-        preferences.diff.content_mode = DiffContentMode::Collapsed;
-        preferences.diff.view_mode = DiffViewMode::Inline;
+        let (input, patch, rows) = match source {
+            Source::Selectable(patch) => {
+                let diff = &patch
+                    .diff
+                    .area(area)
+                    .expect("selected stash comparison")
+                    .diff;
+                let rows = annotate_unified(diff);
+                let path = diff
+                    .target
+                    .file_path()
+                    .expect("working tree path")
+                    .to_owned();
+                let input = DiffPaneInput::snapshot(path, Some(Arc::new(diff.clone())), None, 1);
+                preferences.diff.content_mode = DiffContentMode::Collapsed;
+                (input, Some(patch), rows)
+            }
+            Source::Whole(file) => {
+                preferences.diff.content_mode = DiffContentMode::Full;
+                let input = DiffPaneInput::snapshot(file.path.clone(), None, Some(file), 1);
+                (input, None, Vec::new())
+            }
+        };
         preferences.diff.engine = DiffEngine::LineByLine;
-        preferences.diff.word_wrap = true;
+        preferences.diff.whitespace_mode = Default::default();
+        preferences.diff.case_mode = Default::default();
+        preferences.diff.annotate_enabled = false;
         let services = DiffServices {
             store: PaneStore::read_only(),
             commands: Default::default(),
@@ -247,6 +242,9 @@ impl Preview {
             );
             let mut policy = DiffPanePolicy::read_only();
             policy.engine_label = false;
+            policy.line_numbers = preferences.diff.show_line_numbers;
+            policy.search = true;
+            policy.select_lines = true;
             pane.set_hosted_decor(
                 DiffViewId::next().0,
                 DiffPaneOptions {
@@ -257,20 +255,22 @@ impl Preview {
                 Arc::from([]),
                 Arc::from([]),
             );
-            pane.hosted_decor.as_mut().unwrap().patch_control =
-                Some(Rc::new(move |source, app| {
-                    owner
-                        .update(app, |host, cx| host.stash_patch_control(source, cx))
-                        .ok()
-                        .flatten()
-                }));
+            if patch.is_some() {
+                pane.hosted_decor.as_mut().unwrap().patch_control =
+                    Some(Rc::new(move |source, app| {
+                        owner
+                            .update(app, |host, cx| host.stash_patch_control(source, cx))
+                            .ok()
+                            .flatten()
+                    }));
+            } else {
+                pane.ensure_file_diff_cache(cx);
+            }
             pane.diff_autoscroll_pending = false;
             pane
         });
         Self {
-            diff,
-            all,
-            area,
+            patch,
             rows,
             renderer,
         }
@@ -279,7 +279,9 @@ impl Preview {
 
 impl Draft {
     pub(super) fn notify_preview(&self, cx: &mut gpui::Context<PopoverHost>) {
-        self.list.update(cx, |_, cx| cx.notify());
+        for section in &self.sections {
+            section.list.update(cx, |_, cx| cx.notify());
+        }
         if let Some(preview) = self.preview.ready() {
             preview.renderer.update(cx, |_, cx| cx.notify());
         }
@@ -307,28 +309,13 @@ impl Draft {
                 preview
                     .renderer
                     .update(cx, |pane, _| pane.hosted_content_width = Some(width));
-                let mut tabs = div().flex().items_center().gap_1().p_1();
-                for (area, id, label) in [
-                    (DiffArea::Staged, "stash_staged", "Staged"),
-                    (DiffArea::Unstaged, "stash_unstaged", "Unstaged"),
-                ] {
-                    if preview.diff.area(area).is_none() {
-                        continue;
-                    }
-                    let style = if area == preview.area {
-                        components::ButtonStyle::Filled
-                    } else {
-                        components::ButtonStyle::Subtle
-                    };
-                    tabs = tabs.child(components::Button::new(id, label).style(style).on_click(
-                        theme,
-                        cx,
-                        move |host, _, window, cx| host.switch_stash_area(area, window, cx),
-                    ));
-                }
                 panel
-                    .child(tabs)
-                    .child(popover_rule(theme))
+                    .when(preview.patch.is_none(), |panel| {
+                        panel.child(popover_detail(
+                            theme,
+                            "Use the file checkbox to stash this file as a whole.",
+                        ))
+                    })
                     .child(preview.renderer.clone())
             }
             Loadable::Error(error) => panel.child(popover_detail(theme, error.clone())),

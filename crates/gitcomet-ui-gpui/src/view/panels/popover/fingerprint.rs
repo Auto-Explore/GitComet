@@ -375,6 +375,8 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.ops_rev.hash(hasher);
             repo.stashes_rev.hash(hasher);
             repo.status_cache_rev().hash(hasher);
+            repo.staged_line_stats_rev.hash(hasher);
+            repo.unstaged_line_stats_rev.hash(hasher);
         }
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::StashPickerPrompt { .. }

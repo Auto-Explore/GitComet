@@ -6,12 +6,10 @@ use super::{
     AppTheme, CheckState, DiffArea, DiffRenderer, Entity, Loadable, Msg, PopoverHost, StashSeed,
     Window, cancel_button, components, div, popover_title, px,
 };
-use crate::view::changed_file_list::ChangedFileListView;
-use crate::view::rows;
-use crate::view::{GitCometTooltipExt as _, svg_icon};
-use gitcomet_core::domain::{CommitFileChange, DiffTarget};
+use crate::view::{DiffViewMode, GitCometTooltipExt as _, svg_icon};
+use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::services::CancellationToken;
-use gitcomet_core::stash::{StashOutcome, StashRequest, StashSelection, StashSnapshot};
+use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::StashSubmission;
 use gpui::prelude::*;
@@ -38,10 +36,10 @@ impl Drop for StashPromptState {
 struct Draft {
     snapshot: Arc<StashSnapshot>,
     selection: Selection,
-    rows: Vec<CommitFileChange>,
-    presentations: Arc<[rows::CommitFileRowPresentation]>,
-    list: Entity<ChangedFileListView>,
-    active: Option<PathBuf>,
+    sections: Vec<files::Section>,
+    checking: bool,
+    active: Option<(PathBuf, DiffArea)>,
+    view_mode: DiffViewMode,
     preview: Loadable<Preview>,
     preview_cancel: CancellationToken,
 }
@@ -109,15 +107,22 @@ impl PopoverHost {
                 if cancellation.is_cancelled() {
                     return;
                 }
+                let draft = match result {
+                    Ok(snapshot) => Loadable::Ready(Draft::new(
+                        host,
+                        repo_id,
+                        seed,
+                        snapshot,
+                        &cancellation,
+                        cx,
+                    )),
+                    Err(error) => Loadable::Error(error),
+                };
                 let Some(state) = host.stash_prompt.as_mut() else {
                     return;
                 };
-                state.draft = match result {
-                    Ok(snapshot) => {
-                        Loadable::Ready(Draft::new(seed, snapshot, &state.cancellation, cx))
-                    }
-                    Err(error) => Loadable::Error(error),
-                };
+                state.draft = draft;
+                host.check_stash_sides(cx);
                 cx.notify();
             });
         })
@@ -144,8 +149,7 @@ impl PopoverHost {
             return false;
         };
         !state.submitting
-            && !draft.selection.files.is_empty()
-            && draft.selection.errors.is_empty()
+            && draft.selection.ready()
             && self.active_repo().is_some_and(|repo| {
                 repo.id == state.repo_id
                     && repo.lifetime() == state.lifetime
@@ -161,6 +165,7 @@ impl PopoverHost {
         };
         let Some(DiffTarget::WorkingTree {
             path,
+            area,
             worktree: None,
             ..
         }) = &repo.diff_state.diff_target
@@ -174,7 +179,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if matches!(draft.selection.files.get(path), Some(StashSelection::Whole)) {
+        if draft.selection.area_state(path, *area) == CheckState::Checked {
             self.store.dispatch(Msg::ClearDiffSelection { repo_id });
         }
     }
@@ -196,8 +201,8 @@ impl PopoverHost {
             .unsaved_file_edit_paths(repo_id)
             .into_iter()
             .find(|path| {
-                draft.selection.files.contains_key(path)
-                    || draft.selection.files.keys().any(|selected| {
+                draft.selection.file_state(path) != CheckState::Clear
+                    || draft.selection.paths().any(|selected| {
                         draft.snapshot.files[selected].rename_from.as_ref() == Some(path)
                     })
             })
@@ -209,10 +214,13 @@ impl PopoverHost {
             cx.notify();
             return;
         }
+        let Some(selected) = draft.selection.selected() else {
+            return;
+        };
         let request = Arc::new(StashRequest {
             message: self.stash_message_input.read(cx).text().trim().to_owned(),
             snapshot: Arc::clone(&draft.snapshot),
-            selected: draft.selection.files.clone(),
+            selected,
         });
         let (completion, result) = smol::channel::bounded(1);
         let cancellation = state.cancellation.clone();
@@ -275,6 +283,11 @@ impl PopoverHost {
         draft.selection.file_state(std::path::Path::new(path))
     }
 
+    pub(super) fn stash_area_state(&self, path: &str, area: DiffArea) -> CheckState {
+        let draft = self.stash_prompt.as_ref().unwrap().draft.ready().unwrap();
+        draft.selection.area_state(std::path::Path::new(path), area)
+    }
+
     pub(super) fn stash_draft_error(&self) -> Option<&str> {
         let state = self.stash_prompt.as_ref()?;
         state.error.as_deref().or_else(|| {
@@ -306,10 +319,20 @@ pub(super) fn panel(
     let (width, height) = SIZE.resolve(window, cx);
     let state = this.stash_prompt.as_deref();
     let submitting = state.is_some_and(|state| state.submitting);
-    let body = match state.map(|state| &state.draft) {
-        Some(Loadable::Ready(draft)) => draft.body(theme, width, cx),
-        Some(Loadable::Error(error)) => super::popover_detail(theme, error.clone()),
-        Some(Loadable::Loading) => super::popover_detail(theme, "Loading changes…"),
+    let body = match state.map(|state| (state, &state.draft)) {
+        Some((state, Loadable::Ready(draft))) => {
+            if let Some(repo) = this
+                .state
+                .repos
+                .iter()
+                .find(|repo| state.repo_id == repo.id && state.lifetime == repo.lifetime())
+            {
+                draft.fill_line_stats(repo);
+            }
+            draft.body(theme, width, cx)
+        }
+        Some((_, Loadable::Error(error))) => super::popover_detail(theme, error.clone()),
+        Some((_, Loadable::Loading)) => super::popover_detail(theme, "Loading changes…"),
         _ => super::popover_detail(theme, "No repository selected."),
     };
 

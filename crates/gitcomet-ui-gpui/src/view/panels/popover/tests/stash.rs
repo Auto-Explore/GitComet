@@ -419,17 +419,26 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
         cx,
         StashSeed::Selected {
             repo_id,
+            area: DiffArea::Unstaged,
             paths: vec!["a.txt".into()].into(),
         },
     );
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.stash_file_state("a.txt"), CheckState::Checked);
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Mixed);
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Staged),
+            CheckState::Clear
+        );
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Unstaged),
+            CheckState::Checked
+        );
         assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
     });
     click_debug_selector(cx, "stash_check_0");
     refresh_and_draw(cx);
-    assert!(cx.debug_bounds("stash_unstaged").is_none());
+    assert!(cx.debug_bounds("stash_patch_4").is_none());
     cx.update(|_, app| {
         assert_eq!(
             view.read(app)
@@ -447,8 +456,9 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
             None
         )
     });
-    wait_for_stash_control(cx, "stash_unstaged");
     wait_for_stash_control(cx, "stash_patch_7");
+    assert!(cx.debug_bounds("diff_view_toggle").is_some());
+    assert!(cx.debug_bounds("diff_search_toggle").is_some());
     click_debug_selector(cx, "stash_patch_7");
     cx.update(|_, app| {
         assert_eq!(
@@ -459,11 +469,22 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
             CheckState::Mixed
         )
     });
-    click_debug_selector(cx, "stash_staged");
+    click_debug_selector(cx, "stash_file_2");
     wait_for_stash_control(cx, "stash_patch_4");
     click_debug_selector(cx, "stash_patch_4");
-    click_debug_selector(cx, "stash_unstaged");
+    click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Staged),
+            CheckState::Checked
+        );
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Unstaged),
+            CheckState::Mixed
+        );
+    });
     click_debug_selector(cx, "stash_check_1");
     click_debug_selector(cx, "stash_go");
     wait_for_stash_close(&view, cx);
@@ -497,7 +518,7 @@ fn stash_prompt_keeps_the_draft_after_a_stale_file_and_retries_without_it(
     click_debug_selector(cx, "stash_select_all");
     click_debug_selector(cx, "stash_file_1");
     refresh_and_draw(cx);
-    assert!(cx.debug_bounds("stash_unstaged").is_none());
+    assert!(cx.debug_bounds("stash_patch_4").is_none());
     let root = dir.path();
     fs::write(root.join("new.txt"), "newer\n").unwrap();
     click_debug_selector(cx, "stash_go");
@@ -525,18 +546,12 @@ fn stash_prompt_keeps_the_draft_after_a_stale_file_and_retries_without_it(
 
 #[gpui::test]
 fn stash_prompt_blocks_overlapping_edits_until_both_are_selected(cx: &mut gpui::TestAppContext) {
-    let (dir, store, events, repo_id) = stash_store();
+    let (dir, store, events, _) = stash_store();
     fs::write(dir.path().join("a.txt"), "base\nreplaced\n").unwrap();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    open_named_stash(
-        &view,
-        cx,
-        StashSeed::Selected {
-            repo_id,
-            paths: vec!["a.txt".into()].into(),
-        },
-    );
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_check_1");
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_4");
     click_debug_selector(cx, "stash_patch_4");

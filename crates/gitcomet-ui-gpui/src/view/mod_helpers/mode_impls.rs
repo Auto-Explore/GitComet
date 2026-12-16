@@ -108,6 +108,7 @@ pub(crate) enum StashSeed {
     All,
     Selected {
         repo_id: RepoId,
+        area: DiffArea,
         paths: gitcomet_state::msg::RepoPathList,
     },
 }

@@ -230,7 +230,7 @@ pub(super) fn model(
         };
     }
 
-    if area == DiffArea::Unstaged && !is_conflicted {
+    if !is_conflicted {
         let (paths, _) = this.status_paths_for_action(repo_id, area, &path.to_owned(), cx);
         items.push(ContextMenuItem::Entry {
             label: format!("Stash selected changes ({})", paths.len()).into(),
@@ -240,6 +240,7 @@ pub(super) fn model(
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashPrompt(StashSeed::Selected {
                     repo_id,
+                    area,
                     paths: paths.into(),
                 }),
             }),
