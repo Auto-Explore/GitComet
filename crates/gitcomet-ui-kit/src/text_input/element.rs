@@ -44,6 +44,27 @@ fn caret_metrics(line_height: Pixels) -> (Pixels, Pixels) {
     (height, top_inset)
 }
 
+fn caret_quad(origin: Point<Pixels>, line_height: Pixels, color: Rgba) -> PaintQuad {
+    let (height, inset) = caret_metrics(line_height);
+    PaintQuad::new(Bounds::new(
+        point(origin.x, origin.y + inset),
+        size(px(1.0), height),
+    ))
+    .background(color)
+}
+
+fn wrapped_height_rows(input: &TextInput) -> Option<usize> {
+    if input.multiline && input.soft_wrap {
+        input
+            .wrap
+            .cache
+            .map(|cache| cache.rows)
+            .or(input.wrap.last_rows)
+    } else {
+        None
+    }
+}
+
 /// Rows shaped past the viewport. During a drag the text can scroll by one
 /// autoscroll step before the next paint, and the head must still land on a
 /// shaped row there.
@@ -251,13 +272,8 @@ impl Element for TextElement {
                     );
                     let (cursor_quad, selections) = if selected_range.is_empty() {
                         let x = truncated_line_x_for_source_offset(&truncated_line, cursor);
-                        let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                        let top = bounds.top() + caret_top_inset;
-                        let caret = PaintQuad::new(Bounds::new(
-                            point(bounds.left() + x, top),
-                            size(px(1.0), caret_h),
-                        ))
-                        .background(style_colors.cursor);
+                        let origin = point(bounds.left() + x, bounds.top());
+                        let caret = caret_quad(origin, line_height, style_colors.cursor);
                         (Some(caret), Vec::new())
                     } else {
                         let mut selections = Vec::with_capacity(4);
@@ -409,13 +425,11 @@ impl Element for TextElement {
                         .map(|line| line.x_for_index(local_ix))
                         .unwrap_or(px(0.0))
                         - scroll_x;
-                    let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                    let top = bounds.top() + line_height * line_ix as f32 + caret_top_inset;
-                    let caret = PaintQuad::new(Bounds::new(
-                        point(bounds.left() + x, top),
-                        size(px(1.0), caret_h),
-                    ))
-                    .background(style_colors.cursor);
+                    let origin = point(
+                        bounds.left() + x,
+                        bounds.top() + line_height * line_ix as f32,
+                    );
+                    let caret = caret_quad(origin, line_height, style_colors.cursor);
                     (Some(caret), Vec::new())
                 } else {
                     let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -615,16 +629,14 @@ impl Element for TextElement {
                 let line_ix = line_index_for_offset(&line_starts, cursor, line_count);
                 let start = line_starts.line_start(line_ix).unwrap_or(0);
                 let local = cursor.saturating_sub(start).min(lines[line_ix].len());
-                let (caret_h, caret_top_inset) = caret_metrics(line_height);
                 let pos = lines[line_ix]
                     .position_for_index(local, line_height)
                     .unwrap_or(point(Pixels::ZERO, Pixels::ZERO));
-                let top = bounds.top() + y_offsets[line_ix] + pos.y + caret_top_inset;
-                let caret = PaintQuad::new(Bounds::new(
-                    point(bounds.left() + pos.x, top),
-                    size(px(1.0), caret_h),
-                ))
-                .background(style_colors.cursor);
+                let origin = point(
+                    bounds.left() + pos.x,
+                    bounds.top() + y_offsets[line_ix] + pos.y,
+                );
+                let caret = caret_quad(origin, line_height, style_colors.cursor);
                 (Some(caret), Vec::new())
             } else {
                 let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -858,18 +870,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let height_rows = |input: &TextInput| {
-                if input.multiline && input.soft_wrap {
-                    input
-                        .wrap
-                        .cache
-                        .map(|cache| cache.rows)
-                        .or(input.wrap.last_rows)
-                } else {
-                    None
-                }
-            };
-            let prev_height_rows = height_rows(input);
+            let prev_height_rows = wrapped_height_rows(input);
             let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
             input.layout.last = prepaint.layout.take();
             input.layout.line_starts = prepaint.line_starts.clone();
@@ -893,7 +894,7 @@ impl Element for TextElement {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != height_rows(input);
+                || prev_height_rows != wrapped_height_rows(input);
             if rows_changed {
                 // Re-render ancestors with the measured rows next frame.
                 cx.notify();

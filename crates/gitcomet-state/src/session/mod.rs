@@ -67,6 +67,8 @@ pub struct UiSession {
     pub file_list_sort: Option<String>,
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
+    /// Whether the diff shows every file of its list as one stream.
+    pub diff_stream: Option<bool>,
     pub diff_whitespace_mode: Option<String>,
     pub diff_case_mode: Option<String>,
     pub diff_engine: Option<String>,
@@ -267,6 +269,8 @@ pub(crate) struct UiSessionFile {
     diff_scroll_sync: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_content_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    diff_stream: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_whitespace_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -573,6 +577,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         file_list_sort: file.file_list_sort,
         diff_scroll_sync: file.diff_scroll_sync,
         diff_content_mode: file.diff_content_mode,
+        diff_stream: file.diff_stream,
         diff_whitespace_mode: file.diff_whitespace_mode,
         diff_case_mode: file.diff_case_mode,
         diff_engine: file.diff_engine,

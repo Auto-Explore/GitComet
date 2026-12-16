@@ -58,7 +58,7 @@ pub struct DiffPanePolicy {
     pub select_lines: bool,
     pub search: bool,
     pub line_numbers: bool,
-    /// Loads blame for the target's newer side and shows it in the gutter.
+    /// Shows blame for the newer side, or the previous revision of a deleted file.
     pub blame: bool,
     /// Names the diff engine above the diff. Off, the name alone is not
     /// shown; a notice that explains a fallback or offers an action still is.

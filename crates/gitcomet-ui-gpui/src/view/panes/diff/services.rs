@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub(in crate::view) enum DiffPreference {
     Content(DiffContentMode),
+    Stream(bool),
     Whitespace(DiffWhitespaceMode),
     Case(DiffCaseMode),
     RevealWhitespace(bool),
@@ -42,7 +43,20 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         multi_only: bool,
     },
+    ToggleStageFile {
+        repo: RepoId,
+        area: DiffArea,
+        path: PathBuf,
+        anchor: Point<Pixels>,
+    },
     RevealStatus {
+        section: StatusSection,
+        path: PathBuf,
+    },
+    /// The stream moved the selection to `path`: the file list shows it,
+    /// and a single selected row gives way to it.
+    FollowStreamFile {
+        repo: RepoId,
         section: StatusSection,
         path: PathBuf,
     },

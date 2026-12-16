@@ -346,6 +346,7 @@ impl PopoverHost {
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
+            | ContextMenuAction::SetDiffStream { .. }
             | ContextMenuAction::SetDiffPlacement { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
             | ContextMenuAction::SetDiffCaseMode { .. }

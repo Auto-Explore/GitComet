@@ -1,6 +1,18 @@
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 
+/// The header title while the stream is the body: its list and file count.
+pub(super) fn stream_panel_title(text: SharedString, theme: AppTheme) -> AnyElement {
+    div()
+        .debug_selector(|| "diff_stream_title".to_string())
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(14.0))
+        .font_weight(FontWeight::BOLD)
+        .truncate()
+        .child(text)
+        .into_any_element()
+}
+
 impl DiffRenderer {
     /// The worktree chip for the diff currently on screen, when that diff comes
     /// from a linked worktree rather than this tab. `None` for everything else,
@@ -373,15 +385,15 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn collapsed_diff_total_file_stat(&self) -> Option<(usize, usize)> {
-        let (added, removed) = self.diff_file_stats.iter().filter_map(|stat| *stat).fold(
-            (0usize, 0usize),
-            |(added, removed), (next_added, next_removed)| {
-                (
-                    added.saturating_add(next_added),
-                    removed.saturating_add(next_removed),
-                )
-            },
-        );
+        let (added, removed) =
+            self.diff_file_stats
+                .iter()
+                .fold((0usize, 0usize), |(added, removed), file| {
+                    (
+                        added.saturating_add(file.added),
+                        removed.saturating_add(file.removed),
+                    )
+                });
 
         (added > 0 || removed > 0).then_some((added, removed))
     }

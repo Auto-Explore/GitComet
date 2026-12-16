@@ -301,14 +301,6 @@ fn context_menu_entry_tooltip(action: &ContextMenuAction) -> Option<SharedString
     }
 }
 
-/// Keep labels aligned when only some entries have icons, such as a check mark.
-pub(super) fn reserve_icon_column(model: &ContextMenuModel) -> bool {
-    model
-        .items
-        .iter()
-        .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
-}
-
 pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
@@ -350,9 +342,10 @@ impl DiffMenu {
     fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
-            Self::ContentMode => {
-                diff_content_mode_settings::model(host.diff_renderer.read(cx).diff_content_mode)
-            }
+            Self::ContentMode => diff_content_mode_settings::model(
+                host.diff_renderer.read(cx).diff_content_mode,
+                host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream,
+            ),
             Self::Placement => diff_placement::model(host, cx),
         }
     }
@@ -1418,7 +1411,7 @@ impl PopoverHost {
         let current_selected = self.context_menu_selected_ix;
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
-        let reserve_icon_column = reserve_icon_column(&model);
+        let reserve_icon_column = model.has_icons();
         let generation = self.menu_generation;
         let menu_model = Rc::new(model);
         let model_for_keys = Rc::clone(&menu_model);

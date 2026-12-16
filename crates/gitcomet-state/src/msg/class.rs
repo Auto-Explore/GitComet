@@ -2,6 +2,7 @@
 //! before reducing it, and how the reducer admits it.
 
 use super::{CommitSelectMode, FetchMsg, InternalMsg, Msg, NavigationMsg};
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
@@ -223,6 +224,22 @@ fn navigation(message: &NavigationMsg) -> MsgClass<'_> {
     }
 }
 
+fn diff_session(message: &DiffSessionMsg) -> MsgClass<'_> {
+    let DiffSessionMsg::Stream(stream) = message else {
+        return PLAIN;
+    };
+    match stream {
+        DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Stream,
+        } => GIT,
+        DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Single,
+        }
+        | DiffStreamMsg::Viewed { .. } => GIT.prepares(QUERIES),
+        DiffStreamMsg::Window { .. } | DiffStreamMsg::Empty { .. } => PLAIN,
+    }
+}
+
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
 fn msg_class(message: &Msg) -> MsgClass<'_> {
@@ -240,7 +257,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SelectAllExplorerPaths { .. } => PLAIN,
         Msg::SetExplorerVisibility { .. } => PLAIN,
         Msg::IndexedHistory(message) => indexed_history(message),
-        Msg::DiffSession(..) => PLAIN,
+        Msg::DiffSession(message) => diff_session(message),
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),

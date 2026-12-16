@@ -1883,7 +1883,7 @@ pub(super) fn history_commit_row_canvas(
             let date_bounds = column_layout.date;
             let sha_bounds = column_layout.sha;
             let selection = if visible.graph {
-                super::history_node::selection_progress(element_id, selected, window, cx)
+                super::selection_progress(element_id, selected, window, cx)
             } else {
                 0.0
             };

@@ -6,6 +6,7 @@ use super::*;
 use crate::model::{AppNotificationKind, DiagnosticKind};
 use crate::msg::RepoCommandKind;
 use gitcomet_core::auth::SSH_PASSPHRASE_PROMPT_MARKER;
+use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, RepoSpec};
 use gitcomet_core::error::{GitFailure, GitFailureId};
 use gitcomet_core::services::{MergeFastForward, PullMode, RemoteUrlKind, ResetMode};

@@ -846,7 +846,7 @@ impl DiffPaneView {
         let renderer = self.renderer.as_ref()?.read(cx);
         Some((
             renderer.diff_stage_gutter_area().is_some(),
-            renderer.editable_path_for_current_target().is_some(),
+            renderer.editable_path_for_current_target(cx).is_some(),
         ))
     }
     #[cfg(test)]

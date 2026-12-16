@@ -1,0 +1,175 @@
+use super::previews::load_section;
+use super::{
+    AppStore, DiffContentMode, GitCometView, Loadable, TestBackend, apply_state,
+    draw_and_drain_test_window, scroll_stream_to, stream_scroll, stream_state, wait_until,
+};
+use gitcomet_core::domain::FileDiffText;
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use std::rc::Rc;
+use std::sync::Arc;
+
+fn files(cx: &mut TestAppContext, count: usize) -> (Entity<GitCometView>, &mut VisualTestContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths = (0..count)
+        .map(|ix| format!("dir/{ix:04}.txt"))
+        .collect::<Vec<_>>();
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx);
+            root.set_diff_word_wrap(false, cx);
+        })
+    });
+    draw_and_drain_test_window(cx);
+    (view, cx)
+}
+
+fn tall_file(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
+    let body = "unchanged line\n".repeat(900);
+    load_section(cx, view, path, |diff| {
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            path.into(),
+            Some(format!("{body}old\n")),
+            Some(format!("{body}new\n")),
+        ))));
+    });
+}
+
+#[gpui::test]
+fn end_follows_the_last_file_as_it_loads_until_the_next_scroll(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 40);
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |stream, cx| assert!(stream.scroll_key("end", cx)));
+    });
+    draw_and_drain_test_window(cx);
+    tall_file(cx, &view, "dir/0039.txt");
+    wait_until(cx, "height of the last file", |cx| {
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[40] - tops[39] > px(10000.0)
+    });
+    let (top, tops) = stream_scroll(cx, &view);
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    assert!((top + viewport - tops[40]).abs() <= px(1.0));
+    scroll_stream_to(cx, &view, top - px(200.0));
+    assert_eq!(stream_scroll(cx, &view).0, top - px(200.0));
+}
+
+#[gpui::test]
+fn an_empty_result_replaces_the_old_files_height(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 6);
+    tall_file(cx, &view, "dir/0000.txt");
+    wait_until(cx, "height of the old text", |cx| {
+        stream_scroll(cx, &view).1[1] > px(10000.0)
+    });
+    let previous = stream_scroll(cx, &view).1[1];
+    load_section(cx, &view, "dir/0000.txt", |diff| {
+        diff.diff_file = Loadable::Loading;
+    });
+    assert_eq!(stream_scroll(cx, &view).1[1], previous);
+    load_section(cx, &view, "dir/0000.txt", |diff| {
+        diff.diff_file = Loadable::Ready(None);
+    });
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    assert!(stream_scroll(cx, &view).1[1] < viewport);
+}
+
+#[gpui::test]
+fn wrapping_remeasures_lines_before_the_end_of_the_section(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 6);
+    let line = "long line ".repeat(45);
+    let body = format!("{line}\n").repeat(35);
+    load_section(cx, &view, "dir/0000.txt", |diff| {
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            "dir/0000.txt".into(),
+            Some(format!("{body}old\n")),
+            Some(format!("{body}new\n")),
+        ))));
+    });
+    wait_until(cx, "unwrapped text", |cx| {
+        stream_scroll(cx, &view).1[1] > px(650.0)
+    });
+    let height = stream_scroll(cx, &view).1[1];
+    let pitch = cx.update(|window, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let renderer = stream.loaded_renderers()[0].clone();
+        renderer.update(app, |pane, cx| pane.stream_section_row_pitch(window, cx))
+    });
+    let before = pitch * 10.0 + px(3.0);
+    scroll_stream_to(cx, &view, before);
+    assert_eq!(stream_scroll(cx, &view).0, before);
+    cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
+    draw_and_drain_test_window(cx);
+    let (wrapped_top, tops) = stream_scroll(cx, &view);
+    assert!(tops[1] > height * 2.0);
+    assert!(wrapped_top > before * 2.0);
+    let row = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.loaded_renderers()[0]
+            .read(app)
+            .diff_visual_ix_for_source_visible_ix(10)
+    });
+    assert_eq!(wrapped_top, pitch * row as f32 + px(3.0));
+    cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(false, cx)));
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, before);
+}
+
+#[gpui::test]
+fn scrolling_a_large_list_reuses_unchanged_section_positions(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 813);
+    let (_, positions) = stream_scroll(cx, &view);
+    let target = positions[670] + px(42.0);
+    scroll_stream_to(cx, &view, target);
+    let (top, after) = stream_scroll(cx, &view);
+    assert_eq!(top, target);
+    assert!(Rc::ptr_eq(&positions, &after));
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let loaded = stream.loaded_sections();
+        let first = loaded.iter().min_by_key(|(_, view)| view.0).unwrap();
+        assert_eq!(first.0, 670, "load the visible file before the margins");
+        assert!(loaded.iter().all(|(ix, _)| ix.abs_diff(670) < 10));
+    });
+}
+
+#[gpui::test]
+fn dragging_across_many_files_loads_only_on_pause_or_release(cx: &mut TestAppContext) {
+    let (view, cx) = files(cx, 817);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let start = point(bar.center().x, bar.top() + px(8.0));
+    let middle = bar.center();
+    let end = point(middle.x, bar.bottom() - px(8.0));
+    let loaded = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            view.read(app)
+                .main_pane
+                .read(app)
+                .diff_stream
+                .read(app)
+                .loaded_sections()
+        })
+    };
+    let initial = loaded(cx);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(middle, Some(MouseButton::Left), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    let (top, heights) = stream_scroll(cx, &view);
+    assert!(top > heights[380] && top < heights[440]);
+    assert_eq!(loaded(cx), initial, "a passing file should start no reads");
+
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(180));
+    cx.update(|window, app| window.simulate_next_frame(app));
+    draw_and_drain_test_window(cx);
+    let paused = loaded(cx);
+    assert!(paused.iter().any(|(ix, _)| (380..440).contains(ix)));
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(loaded(cx), paused);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(loaded(cx).iter().any(|(ix, _)| *ix == 816));
+}

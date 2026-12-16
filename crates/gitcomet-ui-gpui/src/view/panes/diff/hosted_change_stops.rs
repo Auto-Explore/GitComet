@@ -83,7 +83,7 @@ impl DiffRenderer {
     }
 
     /// Whether the body on screen has what its stops are counted from.
-    fn change_stops_ready(&self) -> bool {
+    pub(in crate::view) fn change_stops_ready(&self) -> bool {
         if self.review_diff_is_loading() {
             return false;
         }
@@ -120,7 +120,8 @@ impl DiffRenderer {
             DiffBody::SubmoduleSummary
             | DiffBody::DirectoryNotice
             | DiffBody::FileEditor
-            | DiffBody::Conflict => true,
+            | DiffBody::Conflict
+            | DiffBody::Stream => true,
         }
     }
 }

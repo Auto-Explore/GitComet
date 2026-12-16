@@ -406,21 +406,29 @@ fn markdown_preview_row_background_change_hints_override_alert_and_fallback_stat
     let mut added_row = markdown_row(MarkdownPreviewRowKind::Paragraph);
     added_row.change_hint = MarkdownChangeHint::Added;
 
+    assert_eq!(
+        markdown_preview_row_background(theme, &added_row, false),
+        None
+    );
     let mut added_alert_row = added_row.clone();
     added_alert_row.alert_kind = Some(super::MarkdownAlertKind::Warning);
     assert_eq!(
-        markdown_preview_row_background(theme, &added_alert_row),
-        markdown_preview_row_background(theme, &added_row)
+        markdown_preview_row_background(theme, &added_alert_row, true),
+        markdown_preview_row_background(theme, &added_row, true)
     );
 
     let mut removed_row = markdown_row(MarkdownPreviewRowKind::Paragraph);
     removed_row.change_hint = MarkdownChangeHint::Removed;
 
+    assert_eq!(
+        markdown_preview_row_background(theme, &removed_row, false),
+        None
+    );
     let mut removed_fallback_row = removed_row.clone();
     removed_fallback_row.kind = MarkdownPreviewRowKind::PlainFallback;
     assert_eq!(
-        markdown_preview_row_background(theme, &removed_fallback_row),
-        markdown_preview_row_background(theme, &removed_row)
+        markdown_preview_row_background(theme, &removed_fallback_row, true),
+        markdown_preview_row_background(theme, &removed_row, true)
     );
 }
 
@@ -429,14 +437,17 @@ fn markdown_preview_row_background_uses_alert_and_fallback_only_when_unchanged()
     let theme = AppTheme::gitcomet_dark();
 
     let plain_row = markdown_row(MarkdownPreviewRowKind::Paragraph);
-    assert_eq!(markdown_preview_row_background(theme, &plain_row), None);
+    assert_eq!(
+        markdown_preview_row_background(theme, &plain_row, true),
+        None
+    );
 
     let mut alert_row = plain_row.clone();
     alert_row.alert_kind = Some(super::MarkdownAlertKind::Tip);
 
     let fallback_row = markdown_row(MarkdownPreviewRowKind::PlainFallback);
-    let alert_bg = markdown_preview_row_background(theme, &alert_row);
-    let fallback_bg = markdown_preview_row_background(theme, &fallback_row);
+    let alert_bg = markdown_preview_row_background(theme, &alert_row, true);
+    let fallback_bg = markdown_preview_row_background(theme, &fallback_row, true);
 
     assert!(alert_bg.is_some());
     assert!(fallback_bg.is_some());
@@ -824,7 +835,7 @@ fn markdown_preview_spacer_rows_have_no_background_or_marker() {
     let theme = AppTheme::gitcomet_light();
     let row = markdown_row(MarkdownPreviewRowKind::Spacer);
 
-    assert_eq!(markdown_preview_row_background(theme, &row), None);
+    assert_eq!(markdown_preview_row_background(theme, &row, true), None);
     assert_eq!(markdown_preview_row_marker(&row), None);
 }
 

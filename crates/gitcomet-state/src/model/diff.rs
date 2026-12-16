@@ -20,6 +20,15 @@ pub struct DiffState {
     /// the annotation column does not blank out on every refresh.
     pub retained_blame_while_loading: Option<Shared<Vec<BlameLine>>>,
     pub diff_target: Option<DiffTarget>,
+    /// The stream showing the selection, set when a selection is admitted in
+    /// stream mode. While set, the stream loads the content and the selection
+    /// loads none. Staging or discarding the viewed file clears the selection
+    /// and keeps it; everything else that closes the diff drops it.
+    pub stream_scope: Option<super::StreamScope>,
+    pub stream_text_overrides: Option<Arc<rustc_hash::FxHashMap<PathBuf, TextOverride>>>,
+    /// Bumped by each selection the user asked for, never by the stream
+    /// reporting its viewed file, so the stream scrolls only on a request.
+    pub selection_request_rev: u64,
     /// When true, the selected `diff_target` is rendered as a full-content file
     /// preview (the same renderer used for added/removed files — syntax
     /// highlighted, no green/red) rather than a diff. Set by `OpenFileContent`.
@@ -80,6 +89,44 @@ pub struct OpenFileTextOverride {
 }
 
 impl DiffState {
+    pub(crate) fn set_stream_scope(&mut self, scope: Option<super::StreamScope>) {
+        if self.stream_scope != scope {
+            self.stream_scope = scope;
+            self.diff_state_rev = self.diff_state_rev.wrapping_add(1);
+            self.stream_text_overrides = None;
+            if let Some(open) = self.text_override.clone() {
+                self.remember_stream_override(&open.path, open.value);
+            }
+        }
+    }
+
+    pub(crate) fn remember_stream_override(&mut self, path: &std::path::Path, value: TextOverride) {
+        if self.stream_scope.is_none() {
+            return;
+        }
+        if value.is_empty() {
+            if let Some(overrides) = &mut self.stream_text_overrides {
+                Arc::make_mut(overrides).remove(path);
+            }
+        } else {
+            let overrides = self
+                .stream_text_overrides
+                .get_or_insert_with(Default::default);
+            Arc::make_mut(overrides).insert(path.to_path_buf(), value);
+        }
+    }
+
+    pub(crate) fn stream_override_for(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<OpenFileTextOverride> {
+        let value = self.stream_text_overrides.as_ref()?.get(path)?;
+        Some(OpenFileTextOverride {
+            path: path.to_path_buf(),
+            value: *value,
+        })
+    }
+
     /// The override for `path` when it is the open file.
     pub fn text_override_for(&self, path: &std::path::Path) -> Option<TextOverride> {
         self.text_override
@@ -110,6 +157,23 @@ impl DiffState {
         self.submodule_summary = Loadable::NotLoaded;
         self.diff_file_image = Loadable::NotLoaded;
     }
+
+    /// Whether a read of `target` is the selection's to keep: it is the
+    /// selected target and no stream owns it. A read started before a stream
+    /// took the selection over completes into nothing.
+    pub(crate) fn loads_selected(&self, target: &DiffTarget) -> bool {
+        self.stream_scope.is_none() && self.diff_target.as_ref() == Some(target)
+    }
+
+    /// Drops the selection's content and what was loading for it: a stream
+    /// owns the selection and its sections load their own.
+    pub(crate) fn release_selected_content(&mut self) {
+        self.clear_loads();
+        self.diff_reload_in_flight = false;
+        if matches!(self.text_attributes, Loadable::Loading) {
+            self.text_attributes = Loadable::NotLoaded;
+        }
+    }
 }
 
 impl Default for DiffState {
@@ -120,6 +184,9 @@ impl Default for DiffState {
             blame: Loadable::NotLoaded,
             retained_blame_while_loading: None,
             diff_target: None,
+            stream_scope: None,
+            stream_text_overrides: None,
+            selection_request_rev: 0,
             content_preview: false,
             edit_mode: false,
             edit_return_view: None,
@@ -632,7 +699,7 @@ impl RepoState {
             DiffTarget::Commit { .. } | DiffTarget::CommitRange { .. } => self
                 .history_state
                 .committed_file_change(target)
-                .filter(|file| !file.is_submodule)
+                .filter(|file| !file.is_submodule && file.old_path.is_none())
                 .and_then(|file| side(file.kind)),
         }
     }
@@ -665,14 +732,44 @@ impl RepoState {
             self.diff_state.text_attributes_rev =
                 self.diff_state.text_attributes_rev.wrapping_add(1);
         }
+        // No selection, no stream: a commit, a reset or a reopen ends it.
+        // Only `close_diff_keeping_stream` empties the pane under one.
+        if target.is_none() {
+            self.diff_state.set_stream_scope(None);
+        }
         self.diff_state.diff_target = target;
+    }
+
+    pub(crate) fn record_file_text_override(
+        &mut self,
+        path: &std::path::Path,
+        value: TextOverride,
+    ) {
+        self.diff_state.remember_stream_override(path, value);
+        if self
+            .diff_state
+            .diff_target
+            .as_ref()
+            .and_then(DiffTarget::file_path)
+            != Some(path)
+            || self.diff_state.text_override_for(path).unwrap_or_default() == value
+        {
+            return;
+        }
+        self.diff_state.text_override = (!value.is_empty()).then(|| OpenFileTextOverride {
+            path: path.to_owned(),
+            value,
+        });
+        self.bump_text_override_rev();
+        self.bump_diff_state_rev();
     }
 
     pub(crate) fn bump_text_override_rev(&mut self) {
         self.diff_state.text_override_rev = self.diff_state.text_override_rev.wrapping_add(1);
     }
 
-    /// Empty the diff pane: no target, no loads, no inline submodule or editor.
+    /// Empty the diff pane: no target, no loads, no inline submodule or
+    /// editor, and no stream.
     pub(crate) fn close_diff(&mut self) {
         self.diff_state.inline_submodule_diff = None;
         self.diff_state.content_preview = false;
@@ -681,6 +778,14 @@ impl RepoState {
         self.set_diff_target(None);
         self.diff_state.clear_loads();
         self.bump_diff_state_rev();
+    }
+
+    /// Empties the pane for a file that left the stream's list, or that the
+    /// stream shows as a card: the stream stays and has no selected file.
+    pub(crate) fn close_diff_keeping_stream(&mut self) {
+        let scope = self.diff_state.stream_scope.take();
+        self.close_diff();
+        self.diff_state.stream_scope = scope;
     }
 
     pub(crate) fn bump_diff_state_rev(&mut self) {

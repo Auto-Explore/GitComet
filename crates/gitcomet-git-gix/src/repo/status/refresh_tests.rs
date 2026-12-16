@@ -592,13 +592,15 @@ fn cached_tree_says_nothing_is_staged(root: &Path) -> bool {
     let index = repo.index_or_empty().unwrap();
     let mut compared = Vec::new();
     super::compare_tree_with_index(&repo, &tree, &index, "test", |change| {
-        super::collect_tree_index_change(change, &mut compared).unwrap();
+        super::collect_tree_index_change(change, &mut compared, &mut Default::default()).unwrap();
         Ok(std::ops::ControlFlow::Continue(()))
     })
     .unwrap();
     let says = super::index_is_tree(&index, &tree);
     assert!(!says || compared.is_empty(), "{compared:?}");
-    let mut staged = super::collect_staged_status_from_tree_index(&repo, &tree).unwrap();
+    let mut staged =
+        super::collect_staged_status_from_tree_index(&repo, &tree, &mut Default::default())
+            .unwrap();
     staged.sort_by(|a, b| a.path.cmp(&b.path));
     compared.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(staged, compared);

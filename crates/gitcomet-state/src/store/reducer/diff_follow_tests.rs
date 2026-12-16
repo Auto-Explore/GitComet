@@ -150,6 +150,41 @@ fn the_open_diff_follows_to_the_same_file_in_the_next_commit() {
     assert_eq!(repo(&state).history_state.pending_diff_follow, None);
 }
 
+#[test]
+fn a_stale_stream_report_cannot_cancel_following_a_rename_to_another_commit() {
+    use crate::diff_session::DiffStreamMsg;
+    use crate::model::{DiffSelectionMode, StreamScope};
+
+    let mut state = available_state_with_repo();
+    state.diff_selection_mode = DiffSelectionMode::Stream;
+    let (a, b) = (id("a"), id("b"));
+    select(&mut state, &a);
+    details_loaded(&mut state, &a, vec![change("first.rs"), change("old.rs")]);
+    open_diff(&mut state, commit_diff(&a, "first.rs"));
+    let late_report = DiffStreamMsg::Viewed {
+        repo_id: REPO,
+        lifetime: repo(&state).lifetime(),
+        target: commit_diff(&a, "first.rs"),
+        request: repo(&state).diff_state.selection_request_rev,
+    };
+    open_diff(&mut state, commit_diff(&a, "old.rs"));
+    select(&mut state, &b);
+    dispatch(&mut state, late_report.into());
+    let effects = details_loaded(&mut state, &b, vec![renamed("old.rs", "new.rs")]);
+    assert_eq!(
+        shown(&state),
+        Some(&commit_diff(&b, "new.rs").with_old_path(Some("old.rs".into())))
+    );
+    assert_eq!(
+        repo(&state).diff_state.stream_scope,
+        Some(StreamScope::Commit { commit_id: b })
+    );
+    assert!(
+        !loads_selected_diff(&effects),
+        "the stream loads its own files"
+    );
+}
+
 fn old_path(target: Option<&DiffTarget>) -> Option<&std::path::Path> {
     match target {
         Some(DiffTarget::Commit { old_path, .. }) => old_path.as_deref(),

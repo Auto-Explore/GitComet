@@ -1029,6 +1029,18 @@ pub(in crate::view) struct FileRowInteraction {
     surface: gpui::Rgba,
 }
 
+/// A selected file row's fill over `surface`; the stream's heading for the
+/// selected file wears it too.
+pub(in crate::view) fn selected_file_row_bg(theme: AppTheme, surface: gpui::Rgba) -> gpui::Rgba {
+    crate::theme::composite_over(
+        surface,
+        crate::theme::with_alpha(
+            theme.colors.accent.foreground,
+            if theme.is_dark { 0.16 } else { 0.10 },
+        ),
+    )
+}
+
 impl FileRowInteraction {
     pub(in crate::view) fn new(
         theme: AppTheme,
@@ -1052,16 +1064,7 @@ impl FileRowInteraction {
         Self {
             style: crate::kit::interaction::InteractionStyle::new(theme).on_surface(surface),
             state: crate::kit::interaction::InteractionState::default()
-                .selected(
-                    selected,
-                    crate::theme::composite_over(
-                        surface,
-                        crate::theme::with_alpha(
-                            theme.colors.accent.foreground,
-                            if theme.is_dark { 0.16 } else { 0.10 },
-                        ),
-                    ),
-                )
+                .selected(selected, selected_file_row_bg(theme, surface))
                 .open(open),
             surface,
         }
@@ -1156,6 +1159,7 @@ mod conflict_canvas;
 mod conflict_resolver;
 mod diff;
 pub(in crate::view) use diff::blame_presentation::BlameLabelCache;
+pub(in crate::view) use diff::whole_file_bar_color;
 
 /// A comparison/multi-selection card's per-commit strings, prepared once.
 pub(in crate::view) struct CommitCard {
@@ -1225,6 +1229,8 @@ pub(in crate::view) mod history_node;
 mod history_shapes;
 mod markdown_document;
 mod markdown_flow_text;
+mod selection;
+pub(in crate::view) use selection::selection_progress;
 pub(in crate::view) mod sidebar;
 pub(in crate::view) mod status;
 pub(in crate::view) use status::apply_file_list_selection_click;

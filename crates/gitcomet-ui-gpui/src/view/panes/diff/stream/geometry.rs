@@ -1,0 +1,206 @@
+//! Row counts for a stream file that has not loaded, so the stream's length
+//! and its scrollbar hold still while files load.
+
+use super::{MeasuredBody, StreamSection};
+use crate::view::DiffContentMode;
+use gitcomet_core::domain::LineStats;
+use gpui::{App, Pixels, px};
+use std::path::PathBuf;
+
+pub(super) struct Anchor {
+    pub(super) key: PathBuf,
+    offset: Pixels,
+    line: Option<LineAnchor>,
+}
+
+struct LineAnchor {
+    source: usize,
+    segment: usize,
+    within: Pixels,
+}
+
+impl Anchor {
+    pub(super) fn heading(key: PathBuf) -> Self {
+        Self {
+            key,
+            offset: px(0.0),
+            line: None,
+        }
+    }
+
+    pub(super) fn at(section: &StreamSection, offset: Pixels, pitch: Pixels, cx: &App) -> Self {
+        let line = (|| {
+            if offset <= px(0.0)
+                || pitch <= px(0.0)
+                || !matches!(section.measured, Some(MeasuredBody::Rows(_)))
+            {
+                return None;
+            }
+            let pane = section.renderer()?.read(cx);
+            let visual = (offset / pitch).floor() as usize;
+            if visual >= pane.diff_visible_len() || pane.is_markdown_preview_active() {
+                return None;
+            }
+            let source = pane.diff_source_visible_ix_for_visible_ix(visual)?;
+            let first = pane.diff_visual_ix_for_source_visible_ix(source);
+            Some(LineAnchor {
+                source,
+                segment: visual.saturating_sub(first),
+                within: offset - pitch * visual as f32,
+            })
+        })();
+        Self {
+            key: section.entry.key.clone(),
+            offset,
+            line,
+        }
+    }
+
+    pub(super) fn offset(&self, section: &StreamSection, pitch: Pixels, cx: &App) -> Pixels {
+        let (Some(line), Some(renderer), Some(MeasuredBody::Rows(_))) =
+            (&self.line, section.renderer(), section.measured)
+        else {
+            return self.offset;
+        };
+        let pane = renderer.read(cx);
+        if line.source >= pane.diff_source_visible_len() || pane.is_markdown_preview_active() {
+            return self.offset;
+        }
+        let first = pane.diff_visual_ix_for_source_visible_ix(line.source);
+        let visual = if line.segment > 0 && pane.diff_wrap_projection_active() {
+            let next = if line.source + 1 == pane.diff_source_visible_len() {
+                pane.diff_visible_len()
+            } else {
+                pane.diff_visual_ix_for_source_visible_ix(line.source + 1)
+            };
+            (first + line.segment).min(next.saturating_sub(1))
+        } else {
+            first
+        };
+        pitch * visual as f32 + line.within.min(pitch)
+    }
+}
+
+/// Context lines a collapsed hunk keeps on each side of its changes.
+const CONTEXT_LINES: usize = 3;
+/// Changed lines a hunk holds. Over this repository's last 400 commits of
+/// Rust the zero-context median was 2 and the 75th percentile 8; hunks merge
+/// once context joins them, so the upper figure fits better.
+const CHANGED_LINES_PER_HUNK: usize = 8;
+/// Rows for a file whose line counts are unknown (a binary, or stats still
+/// loading): room for a short diff or a notice. A guess, not a measurement;
+/// the file's real rows replace it once it loads.
+const UNKNOWN_FILE_ROWS: usize = 12;
+const DEFAULT_UNCHANGED_ROWS: usize = 120;
+
+pub(super) fn estimated_rows(
+    stats: Option<&LineStats>,
+    mode: DiffContentMode,
+    split: bool,
+    one_sided: bool,
+) -> usize {
+    if one_sided && let Some(stats) = stats {
+        let rows = stats.additions.max(stats.deletions).unwrap_or_default();
+        return if rows == 0 {
+            UNKNOWN_FILE_ROWS
+        } else {
+            rows as usize
+        };
+    }
+    let Some((added, removed)) =
+        stats.and_then(|stats| Some((stats.additions? as usize, stats.deletions? as usize)))
+    else {
+        return UNKNOWN_FILE_ROWS;
+    };
+    // Split pairs a removed line with an added one on the same row.
+    let changed = if split {
+        added.max(removed)
+    } else {
+        added + removed
+    };
+    match mode {
+        DiffContentMode::Collapsed => {
+            let hunks = (added + removed).div_ceil(CHANGED_LINES_PER_HUNK).max(1);
+            // A heading and two runs of context per hunk, and the expander
+            // under the last one.
+            changed + hunks * (1 + 2 * CONTEXT_LINES) + 1
+        }
+        DiffContentMode::Full => changed + DEFAULT_UNCHANGED_ROWS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stats(additions: u32, deletions: u32) -> LineStats {
+        LineStats {
+            additions: Some(additions),
+            deletions: Some(deletions),
+            edit: None,
+        }
+    }
+
+    #[test]
+    fn a_collapsed_file_is_its_changes_and_each_hunks_heading_and_context() {
+        // 6 changed lines: one hunk of 7 extra rows, and the expander.
+        assert_eq!(
+            estimated_rows(Some(&stats(3, 3)), DiffContentMode::Collapsed, false, false),
+            6 + 7 + 1
+        );
+        // 20 changed lines make three hunks.
+        assert_eq!(
+            estimated_rows(
+                Some(&stats(12, 8)),
+                DiffContentMode::Collapsed,
+                false,
+                false
+            ),
+            20 + 3 * 7 + 1
+        );
+    }
+
+    #[test]
+    fn split_pairs_removed_and_added_lines() {
+        assert_eq!(
+            estimated_rows(Some(&stats(12, 8)), DiffContentMode::Collapsed, true, false),
+            12 + 3 * 7 + 1
+        );
+    }
+
+    #[test]
+    fn a_full_file_includes_an_allowance_for_unchanged_rows() {
+        assert_eq!(
+            estimated_rows(Some(&stats(3, 3)), DiffContentMode::Full, false, false),
+            6 + DEFAULT_UNCHANGED_ROWS
+        );
+    }
+
+    #[test]
+    fn one_sided_changes_have_no_context_to_add() {
+        for mode in [DiffContentMode::Full, DiffContentMode::Collapsed] {
+            assert_eq!(
+                estimated_rows(Some(&stats(1500, 0)), mode, true, true),
+                1500
+            );
+            assert_eq!(estimated_rows(Some(&stats(0, 700)), mode, false, true), 700);
+        }
+    }
+
+    #[test]
+    fn unknown_counts_get_a_short_fixed_height() {
+        assert_eq!(
+            estimated_rows(None, DiffContentMode::Collapsed, false, false),
+            UNKNOWN_FILE_ROWS
+        );
+        let unknown = LineStats {
+            additions: None,
+            deletions: None,
+            edit: None,
+        };
+        assert_eq!(
+            estimated_rows(Some(&unknown), DiffContentMode::Full, true, true),
+            UNKNOWN_FILE_ROWS
+        );
+    }
+}

@@ -1,6 +1,15 @@
 use super::preference_change::PreferenceChange;
 use super::*;
 
+/// The store's selection mode for the stream toggle being `on`.
+pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
+    if on {
+        gitcomet_state::model::DiffSelectionMode::Stream
+    } else {
+        gitcomet_state::model::DiffSelectionMode::Single
+    }
+}
+
 pub(in crate::view) fn update_italic_comments(
     cx: &mut App,
     change: impl FnOnce(bool) -> bool + 'static,
@@ -587,6 +596,19 @@ impl GitCometView {
         });
         self.schedule_ui_settings_persist(cx);
         true
+    }
+
+    /// Shows every file of the list as one stream, or one at a time, and
+    /// remembers the choice.
+    pub(in crate::view) fn set_diff_stream(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.stream = on;
+        });
+        self.schedule_ui_settings_persist(cx);
+        self.store
+            .dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: diff_selection_mode(on),
+            });
     }
 
     // DiffRenderer sometimes owns the active GPUI update when the diff-header

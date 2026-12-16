@@ -628,6 +628,19 @@ fn render_status_rows_for_section(
         .collect()
 }
 
+pub(in crate::view) fn status_file_menu(
+    repo_id: RepoId,
+    section: StatusSection,
+    path: &std::path::Path,
+) -> PopoverRequest {
+    PopoverKind::StatusFileMenu {
+        repo_id,
+        area: section.diff_area(),
+        path: path.to_path_buf(),
+    }
+    .invoked_by(status_file_menu_invoker(repo_id, section, path))
+}
+
 fn status_file_menu_invoker(
     repo_id: RepoId,
     section: StatusSection,
@@ -934,16 +947,7 @@ fn status_row(
                 // right-clicked row is marked separately via the context menu invoker.
 
                 this.open_popover_at(
-                    (PopoverKind::StatusFileMenu {
-                        repo_id,
-                        area,
-                        path: (*path_for_menu).clone(),
-                    })
-                    .invoked_by(status_file_menu_invoker(
-                        repo_id,
-                        section,
-                        &path_for_menu,
-                    )),
+                    status_file_menu(repo_id, section, &path_for_menu),
                     e.position,
                     window,
                     cx,

@@ -875,6 +875,7 @@ impl DetailsPaneView {
         self.change_tracking_view = next;
         self.status_section_resize = None;
         self.status_multi_selection.clear();
+        self.notify_commit_file_projection_dependents(cx);
         cx.notify();
     }
 

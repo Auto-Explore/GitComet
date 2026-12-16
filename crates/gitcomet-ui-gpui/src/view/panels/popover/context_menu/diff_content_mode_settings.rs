@@ -1,6 +1,6 @@
 use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffContentMode};
 
-pub(super) fn model(mode: DiffContentMode) -> ContextMenuModel {
+pub(super) fn model(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());
 
     ContextMenuModel::new(vec![
@@ -27,6 +27,14 @@ pub(super) fn model(mode: DiffContentMode) -> ContextMenuModel {
                 mode: DiffContentMode::Full,
             }),
         },
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
+            label: "Scroll through all files".into(),
+            icon: check(stream),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffStream { on: !stream }),
+        },
     ])
 }
 
@@ -36,7 +44,7 @@ mod tests {
 
     #[test]
     fn model_marks_current_mode() {
-        let model = super::model(DiffContentMode::Collapsed);
+        let model = super::model(DiffContentMode::Collapsed, false);
 
         assert!(model.items.iter().any(|item| {
             matches!(

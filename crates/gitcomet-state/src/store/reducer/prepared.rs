@@ -7,6 +7,7 @@
 )]
 
 use super::{diff_selection, util};
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::model::{
     AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, NavigationTarget,
     RepoId, RepoLifetime, RepoState, ViewNavDir,
@@ -108,6 +109,17 @@ struct HeadQuery {
 }
 
 impl InputQueries {
+    fn leave_stream(&mut self, state: &AppState, repos: &RepositoryRuntimes) {
+        if let Some(repo) = state
+            .active_repo
+            .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+            && repo.diff_state.stream_scope.is_some()
+            && let Some(target) = &repo.diff_state.diff_target
+        {
+            self.selection(state, repos, repo.id, target, false);
+        }
+    }
+
     fn resolve(self, now: SystemTime) -> ReducerInputs {
         let cancelled = || {
             self.cancellation
@@ -750,11 +762,17 @@ fn capture_queries(
                 inputs.activation(state, repos, next);
             }
         }
-        Msg::SelectDiff { repo_id, target } => {
+        Msg::SelectDiff { repo_id, target }
+        | Msg::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
+            repo_id, target, ..
+        })) => {
             if target.worktree().is_none() {
                 inputs.selection(state, repos, *repo_id, target, false);
             }
         }
+        Msg::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::SetMode {
+            mode: crate::model::DiffSelectionMode::Single,
+        })) => inputs.leave_stream(state, repos),
         Msg::OpenFileContent {
             repo_id,
             source,

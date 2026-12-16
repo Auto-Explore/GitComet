@@ -5,6 +5,7 @@ use super::*;
 
 mod annotations;
 mod side_panels;
+mod stream_search;
 mod worktrees;
 use gitcomet_extension_api::{
     ChangeSource, DiffLineSide, DiffPane, DiffPaneOptions, DiffPanePolicy, DiffRowDecor,

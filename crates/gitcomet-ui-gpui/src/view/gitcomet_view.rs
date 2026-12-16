@@ -633,6 +633,25 @@ impl GitCometView {
         Self::new_with_bootstrap(store, events, bootstrap, window, cx)
     }
 
+    fn diff_environment(
+        store: &Arc<AppStore>,
+        model: &Entity<AppUiModel>,
+        tooltip_host: &Entity<TooltipHost>,
+        window: &Window,
+        cx: &gpui::Context<Self>,
+    ) -> super::hosted::environment::DiffPaneEnvironment {
+        super::hosted::environment::DiffPaneEnvironment {
+            services: super::panes::diff::services::DiffServices {
+                store: store.clone().into(),
+                commands: super::diff_commands::for_window(cx.weak_entity()),
+                documents: model.read(cx).documents.clone(),
+                tooltip: tooltip_host.downgrade(),
+            },
+            preferences: super::hosted::environment::DiffPreferences::Window(model.downgrade()),
+            window: window.window_handle(),
+        }
+    }
+
     pub(crate) fn new_with_bootstrap(
         store: AppStore,
         events: smol::channel::Receiver<StoreEvent>,
@@ -750,17 +769,14 @@ impl GitCometView {
                 cx,
             )
         });
+        // The stream toggle is remembered; the store starts in single-file mode.
+        if ui_preferences.diff.stream {
+            store.dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: super::preference_sync::diff_selection_mode(true),
+            });
+        }
         let tooltip_host = cx.new(|_cx| TooltipHost::default());
-        let diff_environment = super::hosted::environment::DiffPaneEnvironment {
-            services: super::panes::diff::services::DiffServices {
-                store: store.clone().into(),
-                commands: super::diff_commands::for_window(cx.weak_entity()),
-                documents: ui_model.read(cx).documents.clone(),
-                tooltip: tooltip_host.downgrade(),
-            },
-            preferences: super::hosted::environment::DiffPreferences::Window(ui_model.downgrade()),
-            window: window.window_handle(),
-        };
+        let diff_environment = Self::diff_environment(&store, &ui_model, &tooltip_host, window, cx);
         let history_visits =
             super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
         let side_panels = cx.new(|_| super::side_panels::SidePanels::new(ui_session.side_panels));
@@ -884,6 +900,7 @@ impl GitCometView {
                 store.clone(),
                 ui_model.clone(),
                 diff_renderer.clone(),
+                diff_environment.clone(),
                 weak_view.clone(),
                 tooltip_host.downgrade(),
                 window,

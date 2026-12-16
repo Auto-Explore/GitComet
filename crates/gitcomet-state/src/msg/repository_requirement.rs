@@ -1,14 +1,16 @@
 use super::Msg;
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::model::RepoId;
 use gitcomet_core::domain::{BlameSource, DiffTarget, FileSource, RepositoryRequirement};
 use gitcomet_core::services::ResetMode;
 
-fn diff_target_requirement(target: &DiffTarget) -> RepositoryRequirement {
+fn diff_requirement(target: &DiffTarget) -> RepositoryRequirement {
+    use RepositoryRequirement::{Repository, WorkingTree};
     match target {
         DiffTarget::WorkingTree { worktree: None, .. }
         | DiffTarget::CommitRange {
             to_commit_id: None, ..
-        } => RepositoryRequirement::WorkingTree,
+        } => WorkingTree,
         DiffTarget::WorkingTree {
             worktree: Some(_), ..
         }
@@ -16,7 +18,7 @@ fn diff_target_requirement(target: &DiffTarget) -> RepositoryRequirement {
         | DiffTarget::CommitRange {
             to_commit_id: Some(_),
             ..
-        } => RepositoryRequirement::Repository,
+        } => Repository,
     }
 }
 
@@ -218,9 +220,12 @@ impl Msg {
                     WorkingTree
                 },
             )),
-            Self::SelectDiff { repo_id, target } => {
-                Some((*repo_id, diff_target_requirement(target)))
-            }
+            Self::SelectDiff { repo_id, target }
+            | Self::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
+                repo_id,
+                target,
+                ..
+            })) => Some((*repo_id, diff_requirement(target))),
             Self::LoadBlame {
                 repo_id, source, ..
             } => Some((

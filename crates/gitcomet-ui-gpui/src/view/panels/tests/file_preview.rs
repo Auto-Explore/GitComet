@@ -3953,3 +3953,53 @@ fn preview_recovers_a_document_dropped_by_the_shared_caches(cx: &mut gpui::TestA
     }
     std::fs::remove_dir_all(&workdir).expect("cleanup preview workdir");
 }
+
+#[gpui::test]
+fn an_added_files_header_keeps_the_diff_mode_menu_and_the_layout_toggle(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(393);
+    let workdir = preview_fixture_workdir("preview_header_keeps_diff_controls");
+    let file = Path::new("added.ts");
+    let text = "export const added = 1;\n";
+    std::fs::write(workdir.join(file), text).expect("write the fixture file");
+
+    select_with_ready_untracked_preview(cx, &view, repo_id, &workdir, file, text);
+    draw_and_drain_test_window(cx);
+
+    // The stream's toggle lives in the mode menu, and the layout toggle sets
+    // the window's layout; the added file itself stays one canvas.
+    for control in ["diff_content_mode_header", "diff_inline", "diff_split"] {
+        assert!(
+            cx.debug_bounds(control).is_some(),
+            "{control} is in an added file's header"
+        );
+    }
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        window.focus(&renderer.read(app).diff_panel_focus_handle.clone(), app);
+    });
+    for (key, mode) in [
+        ("alt-s", DiffViewMode::Split),
+        ("alt-i", DiffViewMode::Inline),
+    ] {
+        cx.simulate_keystrokes(key);
+        draw_and_drain_test_window(cx);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert_eq!(pane.diff_view, mode, "{key}");
+            assert!(pane.is_file_preview_active());
+        });
+    }
+    let before = cx.update(|_, app| renderer.read(app).annotate_enabled);
+    cx.simulate_keystrokes("alt-b");
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).annotate_enabled),
+        !before
+    );
+}

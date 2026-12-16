@@ -20,6 +20,7 @@ pub(in crate::view) enum MainPaneContent {
 
 pub(crate) struct MainPaneView {
     pub(in crate::view) diff_renderer: Entity<DiffRenderer>,
+    pub(in crate::view) diff_stream: Entity<super::diff::stream::DiffStreamView>,
     pub(in crate::view) history_view: Entity<HistoryView>,
     pub(in crate::view) canvas_width: Option<Pixels>,
     state: Arc<AppState>,
@@ -42,6 +43,7 @@ impl MainPaneView {
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
         diff_renderer: Entity<DiffRenderer>,
+        diff_environment: crate::view::hosted::environment::DiffPaneEnvironment,
         root_view: WeakEntity<GitCometView>,
         tooltip_host: WeakEntity<TooltipHost>,
         window: &mut Window,
@@ -96,14 +98,39 @@ impl MainPaneView {
                     cx,
                 )
             });
+            this.diff_stream
+                .update(cx, |stream, cx| stream.set_state(next.clone(), cx));
             this.state = next;
             this.sync_interactive_commit_editor_states();
             if changed || diff_changed {
                 cx.notify();
             }
         });
+        let theme = diff_renderer.read(cx).theme;
+        let diff_stream = cx.new(|_| {
+            super::diff::stream::DiffStreamView::new(
+                store.clone(),
+                diff_environment,
+                state.clone(),
+                theme,
+                view_mode,
+            )
+        });
+        diff_renderer.update(cx, |pane, cx| {
+            cx.subscribe(
+                &diff_stream,
+                |pane, _, _: &super::diff::stream::StreamBarChanged, cx| {
+                    if pane.stream_body().is_some() {
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
+            pane.stream.view = Some(diff_stream.clone());
+        });
         let mut pane = Self {
             diff_renderer,
+            diff_stream,
             history_view,
             canvas_width: None,
             state,
@@ -141,7 +168,9 @@ impl MainPaneView {
         use std::hash::{Hash, Hasher};
         let mut hasher = rustc_hash::FxHasher::default();
         state.active_repo.hash(&mut hasher);
+        state.diff_selection_mode.hash(&mut hasher);
         if let Some(repo) = repo {
+            repo.diff_state.stream_scope.hash(&mut hasher);
             match &repo.interactive_rebase_setup {
                 Some(setup) => {
                     1u8.hash(&mut hasher);
@@ -210,7 +239,7 @@ impl MainPaneView {
             DiffPlacement::SplitAbove | DiffPlacement::SplitBelow | DiffPlacement::Side(_)
         ) {
             MainPaneContent::Split
-        } else if placement == DiffPlacement::FullScreen && diff.rendered_diff_target().is_some() {
+        } else if placement == DiffPlacement::FullScreen && diff.has_open_diff() {
             MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()

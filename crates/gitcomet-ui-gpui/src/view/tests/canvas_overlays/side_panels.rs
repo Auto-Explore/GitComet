@@ -247,8 +247,10 @@ fn escape_in_a_snapshot_panel_leaves_history_and_its_diff_alone(cx: &mut gpui::T
     let opened = open(cx, state(vec![repo], RepoId(1)));
     let pane = opened.cx.update(|_, app| {
         crate::app::bind_app_keys_for_test(app);
-        let mut options = DiffPaneOptions::default();
-        options.policy = gitcomet_extension_api::DiffPanePolicy::read_only();
+        let options = DiffPaneOptions {
+            policy: gitcomet_extension_api::DiffPanePolicy::read_only(),
+            ..DiffPaneOptions::default()
+        };
         let pane = opened
             .host
             .create_snapshot_pane(DiffSnapshot::new("notes.txt", "a\n", "b\n"), options, app)

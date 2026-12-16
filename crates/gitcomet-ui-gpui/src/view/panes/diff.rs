@@ -24,7 +24,9 @@ mod media;
 pub(in crate::view) use media::image_menu_request;
 mod preview;
 mod review_navigation;
+mod scroll;
 pub(in crate::view) mod services;
+pub(in crate::view) mod stream;
 pub(in crate::view) use preview::{
     TextDecodeRequest, preflight_worktree_file_for_editing, read_worktree_file_for_editing,
     read_worktree_file_version_for_editing,
@@ -141,7 +143,8 @@ impl Render for DiffRenderer {
             )
             .debug_selector(|| "bare_mode_diff".to_owned())
             .into_any_element()
-        } else if self.rendered_diff_target().is_some() {
+        // The stream outlives a cleared selection, as after staging its file.
+        } else if self.rendered_diff_target().is_some() || self.stream_body().is_some() {
             let body = self.diff_view(window, cx).into_any_element();
             self.report_hosted_change_stops(cx);
             body
@@ -155,7 +158,17 @@ impl Render for DiffRenderer {
                 "revision":self.diff_search_debounce_seq, "matches":self.diff_search_matches.len()
             })
         });
-        div().size_full().relative().child(inner)
+        div()
+            .relative()
+            .w_full()
+            .map(|d| {
+                if self.is_stream_section() && self.is_markdown_preview_active() {
+                    d.flex_none()
+                } else {
+                    d.h_full()
+                }
+            })
+            .child(inner)
     }
 }
 

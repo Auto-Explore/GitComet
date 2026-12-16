@@ -32,6 +32,11 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
                     })
                     .collect();
                 assert_eq!(checked, [DiffContentMode::Full.label()]);
+                assert!(menu.items.iter().any(|item| matches!(
+                    item,
+                    ContextMenuItem::Entry { icon: None, action, disabled: false, .. }
+                        if matches!(action.as_ref(), ContextMenuAction::SetDiffStream { on: true })
+                )));
 
                 let actions = host
                     .context_menu_model(&PopoverKind::DiffMenu(DiffMenu::Actions), cx)

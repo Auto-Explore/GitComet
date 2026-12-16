@@ -1,5 +1,47 @@
 use super::*;
 
+#[test]
+fn whole_file_colors_only_mark_the_present_sides_border() {
+    use DiffPreviewTextSide::{New, Old};
+    use PatchSplitColumn::{Left, Right};
+
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        let neutral = diff_line_colors(theme, DiffLineKind::Context);
+        for (side, kind, present, missing, color) in [
+            (
+                New,
+                DiffLineKind::Add,
+                Right,
+                Left,
+                theme.colors.status.success.foreground,
+            ),
+            (
+                Old,
+                DiffLineKind::Remove,
+                Left,
+                Right,
+                theme.colors.status.danger.foreground,
+            ),
+        ] {
+            let style = ChangeHighlight::Gutter(side);
+            for column in [None, Some(present)] {
+                let colors = style.colors(theme, kind, column, false, None);
+                assert_eq!((colors.bg, colors.fg, colors.gutter), neutral);
+                assert_eq!(colors.bar, Some(color));
+                let focused = style.colors(theme, kind, column, true, None);
+                assert_eq!(
+                    focused.bg,
+                    focused_diff_line_bg(theme, DiffLineKind::Context)
+                );
+                assert_eq!(focused.bar, Some(color));
+            }
+            let empty = style.colors(theme, kind, Some(missing), false, None);
+            assert_eq!(empty.bg, neutral.0);
+            assert!(empty.bar.is_none());
+        }
+    }
+}
+
 /// Collapsed hunk headers and split meta rows are painted with the editor
 /// font, so their boxes have to follow it or the text clips.
 #[test]
