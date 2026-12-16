@@ -37,17 +37,7 @@ impl SteppedMatch {
             return true;
         }
         let key = &self.row_keys[self.index];
-        let earlier = self.row_keys[..self.index]
-            .iter()
-            .filter(|row| *row == key)
-            .count();
-        let Some((index, _)) = list
-            .row_keys
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| *row == key)
-            .nth(earlier)
-        else {
+        let Some(index) = list.row_keys.iter().position(|row| row == key) else {
             return false;
         };
         self.index = index;
@@ -803,9 +793,10 @@ impl SidebarPaneView {
                 let Loadable::Ready(stashes) = &repo.stashes else {
                     return None;
                 };
-                stashes.iter().any(|stash| &stash.id == selected).then(|| {
-                    sticky::NavigationTarget::RowKey(format!("tree:stash:{}", selected.0).into())
-                })
+                let key = branch_sidebar::StashRowKey::newest(stashes, selected)?.row_key();
+                Some(sticky::NavigationTarget::RowKey(
+                    format!("tree:{key}").into(),
+                ))
             }
             CollapsedSidebarSection::Annex
             | CollapsedSidebarSection::Tags
@@ -1668,7 +1659,7 @@ mod tests {
                     .map(|(index, id)| gitcomet_core::domain::StashEntry {
                         index,
                         id: CommitId((*id).into()),
-                        message: format!("stash {index}").into(),
+                        message: "shared stash".into(),
                         created_at: None,
                     })
                     .collect(),

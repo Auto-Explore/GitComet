@@ -205,12 +205,15 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
         details(
             &repo,
             &BranchSidebarRow::StashItem {
-                id: CommitId("5a5".into()),
+                key: crate::view::branch_sidebar::StashRowKey {
+                    id: CommitId("5a5".into()),
+                    message: "On main: wip".into(),
+                    created_at: Some(made),
+                    older_copies: 0,
+                },
                 index: 2,
-                message: "On main: wip".into(),
                 title: "wip".into(),
                 branch: None,
-                created_at: Some(made),
             }
         ),
         [
@@ -311,7 +314,13 @@ fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
     let workdir = PathBuf::from(WORKDIR);
     let mut open = OpenDetails::default();
     for (key, owner) in [
-        ("tree:stash", DetailsOwner::Stash(CommitId("5a5".into()))),
+        (
+            "tree:stash",
+            DetailsOwner::Stash(branch_sidebar::StashRowKey::new(
+                &repo.stashes.ready().unwrap()[0],
+                0,
+            )),
+        ),
         ("tree:tag", DetailsOwner::Tag("v1".into())),
         (
             "tree:remote",

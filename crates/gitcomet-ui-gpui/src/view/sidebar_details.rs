@@ -17,7 +17,7 @@ use std::rc::Rc;
 pub(in crate::view) enum DetailsOwner {
     Worktree(PathBuf),
     Branch(BranchMenuTarget),
-    Stash(CommitId),
+    Stash(branch_sidebar::StashRowKey),
     Submodule(PathBuf),
     Tag(SharedString),
 }
@@ -38,7 +38,10 @@ impl DetailsOwner {
                     candidate.remote == *remote && candidate.name == *branch
                 })
             }
-            Self::Stash(id) => listed(&repo.stashes, |stash| stash.id == *id),
+            Self::Stash(key) => repo
+                .stashes
+                .ready()
+                .is_none_or(|entries| key.exists(entries)),
             Self::Submodule(path) => listed(&repo.submodules, |module| module.path == *path),
             Self::Tag(name) => listed(&repo.tags, |tag| tag.name == name.as_ref()),
         }
@@ -452,17 +455,13 @@ pub(in crate::view) fn item_details(
             }]));
         }
         BranchSidebarRow::StashItem {
-            id,
-            index,
-            branch,
-            created_at,
-            ..
+            key, index, branch, ..
         } => {
             lines.push(DetailLine::Stash {
                 index: *index,
-                id: id.clone(),
+                id: key.id.clone(),
             });
-            lines.extend(created_at.map(DetailLine::Date));
+            lines.extend(key.created_at.map(DetailLine::Date));
             lines.push(DetailLine::MadeOn(branch.clone()));
             lines.push(DetailLine::Actions(vec![
                 DetailAction::ApplyStash(*index),

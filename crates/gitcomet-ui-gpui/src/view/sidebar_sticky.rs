@@ -325,7 +325,7 @@ pub(super) fn row_key(row: &BranchSidebarRow) -> SharedString {
             format!("submodule:{}", path.display()).into()
         }
         BranchSidebarRow::AnnexRepositoryItem { uuid, .. } => format!("annex:{uuid}").into(),
-        BranchSidebarRow::StashItem { id, .. } => format!("stash:{}", id.0).into(),
+        BranchSidebarRow::StashItem { key, .. } => key.row_key().into(),
         BranchSidebarRow::TagItem { name, .. } => format!("tag:{name}").into(),
         // The list keys a details row by its item's key; this is a fallback.
         BranchSidebarRow::ItemDetails { .. } => "details".into(),
@@ -495,9 +495,10 @@ pub(super) fn same_row(a: &BranchSidebarRow, b: &BranchSidebarRow) -> bool {
             BranchSidebarRow::SubmoduleItem { path: a, .. },
             BranchSidebarRow::SubmoduleItem { path: b, .. },
         ) => a == b,
-        (BranchSidebarRow::StashItem { id: a, .. }, BranchSidebarRow::StashItem { id: b, .. }) => {
-            a == b
-        }
+        (
+            BranchSidebarRow::StashItem { key: a, .. },
+            BranchSidebarRow::StashItem { key: b, .. },
+        ) => a == b,
         (BranchSidebarRow::TagItem { name: a, .. }, BranchSidebarRow::TagItem { name: b, .. }) => {
             a == b
         }

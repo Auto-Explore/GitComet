@@ -1838,6 +1838,46 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
 }
 
 #[test]
+fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
+    use gitcomet_core::domain::StashEntry;
+    let mut state = long_list_tests::fixture(2, CollapsedSidebarSection::Stashes);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let entry = |index, seconds| StashEntry {
+        index,
+        id: CommitId("aaa".into()),
+        message: "On main: save".into(),
+        created_at: Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+    };
+    let keys = |repo: &RepoState| {
+        branch_sidebar::expanded_sidebar_rows(
+            repo,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            "",
+            &mut Default::default(),
+        )
+        .into_iter()
+        .filter_map(|row| match row {
+            BranchSidebarRow::StashItem { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20), entry(1, 10)]));
+    let before = keys(repo);
+    let first =
+        branch_sidebar::StashRowKey::newest(repo.stashes.ready().unwrap(), &before[0].id).unwrap();
+    assert_eq!(first, before[0]);
+    repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20)]));
+    let after = keys(repo);
+    assert_eq!(after[0].row_key(), before[0].row_key());
+    assert_ne!(after[0].row_key(), before[1].row_key());
+    let remaining = repo.stashes.ready().unwrap();
+    assert!(before[0].exists(remaining));
+    assert!(!before[1].exists(remaining));
+}
+
+#[test]
 fn sticky_sidebar_stash_identity_survives_reindexing_and_invalidates_cached_rows() {
     let mut state = long_list_tests::fixture(2, CollapsedSidebarSection::Stashes);
     let mut cache = SidebarPresentationCache::default();

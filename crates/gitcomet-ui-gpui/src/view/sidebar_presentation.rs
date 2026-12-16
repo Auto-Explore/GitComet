@@ -148,7 +148,7 @@ struct ContributedSplice {
 pub(in crate::view) fn builtin_row_key(row: &BranchSidebarRow) -> Option<BuiltinRowKey> {
     Some(match row {
         BranchSidebarRow::WorktreeItem { path, .. } => BuiltinRowKey::Worktree(path.clone()),
-        BranchSidebarRow::StashItem { id, .. } => BuiltinRowKey::Stash(id.clone()),
+        BranchSidebarRow::StashItem { key, .. } => BuiltinRowKey::Stash(key.id.clone()),
         BranchSidebarRow::TagItem { name, .. } => BuiltinRowKey::Tag(name.to_string()),
         BranchSidebarRow::SubmoduleItem { path, .. } => BuiltinRowKey::Submodule(path.clone()),
         BranchSidebarRow::AnnexRepositoryItem { uuid, .. } => {

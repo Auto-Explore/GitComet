@@ -606,17 +606,11 @@ fn opening_a_row_cut_by_the_top_edge_keeps_that_row_in_place(cx: &mut gpui::Test
     };
     assert_eq!(drawn_y(cx), -2.0);
 
-    let key = rows(&pane, cx).row_keys[ix].clone();
+    let list = rows(&pane, cx);
+    let toggle = DetailsToggle::for_row(ix, &list.row_keys[ix], &list.rows[ix]).unwrap();
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
-            pane.click_row_details(
-                &DetailsToggle {
-                    ix,
-                    key,
-                    owner: crate::view::sidebar_details::DetailsOwner::Stash(stash_id(30)),
-                },
-                cx,
-            );
+            pane.click_row_details(&toggle, cx);
         })
     });
     test_support::redraw(cx);

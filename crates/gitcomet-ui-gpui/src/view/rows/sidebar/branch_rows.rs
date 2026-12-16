@@ -1501,7 +1501,9 @@ impl SidebarPaneView {
                     .and_then(|tree| tree.head.as_ref()),
                 branch.as_deref().filter(|_| !detached),
             ),
-            BranchSidebarRow::StashItem { id, .. } => ctx.selected_commit.as_ref() == Some(id),
+            BranchSidebarRow::StashItem { key, .. } => {
+                ctx.selected_commit.as_ref() == Some(&key.id)
+            }
             _ => false,
         }
     }
@@ -1605,23 +1607,21 @@ impl SidebarPaneView {
                 ctx.placeholder_row("stash_placeholder", slot.ix, message)
             }
             BranchSidebarRow::StashItem {
-                id,
+                key,
                 index,
-                message,
                 title,
                 branch,
-                created_at,
             } => Self::sidebar_stash_item_row(
                 this,
                 ctx,
                 slot,
                 stash::StashRowData {
-                    id,
+                    id: key.id,
                     index,
-                    message,
+                    message: key.message,
                     title,
                     branch,
-                    created_at,
+                    created_at: key.created_at,
                 },
                 cx,
             ),

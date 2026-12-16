@@ -24,7 +24,7 @@ impl DetailsToggle {
             BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
             BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
             BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
-            BranchSidebarRow::StashItem { id, .. } => DetailsOwner::Stash(id.clone()),
+            BranchSidebarRow::StashItem { key, .. } => DetailsOwner::Stash(key.clone()),
             BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
             _ => return None,
         };
@@ -79,8 +79,8 @@ impl SidebarPaneView {
                 self.reveal_worktree_in_history(repo_id, path.clone(), *is_active, cx);
                 cx.notify();
             }
-            BranchSidebarRow::StashItem { id, .. } => {
-                self.reveal_ref_commit(repo_id, id.clone(), cx);
+            BranchSidebarRow::StashItem { key, .. } => {
+                self.reveal_ref_commit(repo_id, key.id.clone(), cx);
             }
             BranchSidebarRow::TagItem { name, target, .. } => {
                 self.reveal_tag_commit(repo_id, name.clone(), target.clone(), cx);

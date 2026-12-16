@@ -147,6 +147,94 @@ fn space_toggles_sections_and_folders_and_arrows_skip_details_and_closed_childre
 }
 
 #[gpui::test]
+fn space_and_focus_stay_on_one_stash_when_two_reference_the_same_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = keyboard_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let entries = |labels: &[&str]| {
+        Loadable::Ready(Arc::new(
+            labels
+                .iter()
+                .enumerate()
+                .map(|(index, label)| gitcomet_core::domain::StashEntry {
+                    index,
+                    id: CommitId("abc123".into()),
+                    message: (*label).into(),
+                    created_at: None,
+                })
+                .collect::<Vec<_>>(),
+        ))
+    };
+    repo.stashes = entries(&["first", "second", "second"]);
+    let (store, view, pane, cx) = open_with_state(cx, state.clone());
+    let first = stash_row(cx, 0);
+    click(cx, first.center(), 1);
+    press(cx, "space down");
+    let list = rows(&pane, cx);
+    let second_ix = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::StashItem { index: 1, .. }))
+        .unwrap();
+    focus_rect(cx, second_ix);
+    press(cx, "space");
+    assert!(!has_details(&pane, cx, second_ix - 1));
+    assert!(has_details(&pane, cx, second_ix));
+    assert!(!has_details(&pane, cx, second_ix + 2));
+    focus_rect(cx, second_ix);
+    let key = &list.row_keys[second_ix];
+    for query in ["first", "second", ""] {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| pane.set_branch_filter_query_for_test(query))
+        });
+        let filtered = rows(&pane, cx);
+        assert_eq!(
+            filtered
+                .rows
+                .iter()
+                .filter(|row| matches!(row, BranchSidebarRow::ItemDetails { .. }))
+                .count(),
+            usize::from(query != "first")
+        );
+        if query != "first" {
+            let at = filtered
+                .row_keys
+                .iter()
+                .position(|item| item == key)
+                .unwrap();
+            assert!(has_details(&pane, cx, at));
+        }
+    }
+    let workdir = state.repos[0].spec.workdir.clone();
+    for (labels, at) in [
+        (&["second", "second"][..], Some(second_ix - 1)),
+        (&["second", "second", "second"][..], Some(second_ix)),
+        (&["first"][..], None),
+    ] {
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.stashes = entries(labels);
+        repo.stashes_rev += 1;
+        repo.branch_sidebar_rev += 1;
+        store.replace_snapshot_for_test(state.clone());
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                test_support::push_test_state(view, state.clone(), cx)
+            })
+        });
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            assert_eq!(
+                pane.read(app).open_details.is_open(&workdir, key),
+                at.is_some()
+            )
+        });
+        let current = rows(&pane, cx);
+        assert_eq!(current.row_keys.iter().position(|row| row == key), at);
+    }
+}
+
+#[gpui::test]
 fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
     cx: &mut gpui::TestAppContext,
 ) {
