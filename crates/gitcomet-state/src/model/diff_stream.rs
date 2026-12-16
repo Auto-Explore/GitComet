@@ -1,5 +1,5 @@
 use super::RepoState;
-use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus};
 use std::path::Path;
 
 /// How the window shows History's selected diff.
@@ -15,7 +15,7 @@ pub enum DiffSelectionMode {
 
 /// The list a diff stream walks: one status area, a commit's files, or a
 /// comparison's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum StreamScope {
     Worktree {
         area: DiffArea,
@@ -72,27 +72,8 @@ impl RepoState {
         }
     }
 
-    /// Whether `target` is a submodule the single-file view summarizes, as
-    /// far as the loaded state says: the stream shows it as a card. One only
-    /// its `.git` marker reveals is classified when it is selected.
-    pub fn shows_submodule_summary(&self, target: &DiffTarget) -> bool {
-        match target {
-            DiffTarget::WorkingTree {
-                path,
-                area,
-                worktree: None,
-                ..
-            } => {
-                self.known_worktree_gitlink(path, self.status_entry_for_path(*area, path))
-                    == Some(true)
-            }
-            DiffTarget::Commit { .. } => self
-                .history_state
-                .committed_file_change(target)
-                .is_some_and(|file| file.is_submodule),
-            // A comparison has no submodule summary.
-            DiffTarget::WorkingTree { .. } | DiffTarget::CommitRange { .. } => false,
-        }
+    pub fn status_shows_submodule_summary(&self, entry: &FileStatus) -> bool {
+        self.known_worktree_gitlink(&entry.path, Some(entry)) == Some(true)
     }
 
     fn lists_file(&self, target: &DiffTarget, path: &Path) -> bool {

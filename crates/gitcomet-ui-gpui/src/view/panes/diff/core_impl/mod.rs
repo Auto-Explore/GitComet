@@ -1,7 +1,7 @@
 use super::helpers::*;
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
-use gitcomet_core::domain::{Diff, FileDiffImage, FileDiffText};
+use gitcomet_core::domain::{BlameSource, Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
 };
@@ -16,46 +16,6 @@ pub(in crate::view) use diff_wrap::LineNumberCells;
 pub(in crate::view) use engine::EngineNotice;
 pub(in crate::view) use init::DiffRendererInit;
 pub(in crate::view) use zero_row_notice::ZeroRowNotice;
-
-/// Resolve the file path and blame source for a diff target, or `None` for
-/// targets that do not support blame annotation (e.g. whole-commit diffs with no
-/// selected path).
-///
-/// Committed-file diffs blame the committed revision shown on the new side.
-/// Working-tree diffs blame the displayed new-side content for their area (see
-/// [`gitcomet_core::services::Repo::blame_worktree_file`]); lines not yet
-/// committed are surfaced as "Not Committed Yet". In both cases blame is
-/// computed against the exact content rendered on the new side, so the 1:1
-/// `new_line` mapping in the annotation column stays correct.
-fn blame_path_rev_for_target(
-    target: &DiffTarget,
-) -> Option<(std::path::PathBuf, gitcomet_core::domain::BlameSource)> {
-    use gitcomet_core::domain::BlameSource;
-    match target {
-        DiffTarget::WorkingTree { path, area, .. } => {
-            Some((path.clone(), BlameSource::WorkingTree(*area)))
-        }
-        DiffTarget::Commit {
-            commit_id, path, ..
-        } => Some((
-            path.clone(),
-            BlameSource::Revision(Some(commit_id.0.to_string())),
-        )),
-        DiffTarget::CommitRange {
-            to_commit_id,
-            path: Some(path),
-            ..
-        } => Some((
-            path.clone(),
-            match to_commit_id {
-                Some(to_commit_id) => BlameSource::Revision(Some(to_commit_id.0.to_string())),
-                // Working-tree tip: the new side is the worktree file.
-                None => BlameSource::WorkingTree(gitcomet_core::domain::DiffArea::Unstaged),
-            },
-        )),
-        _ => None,
-    }
-}
 
 pub(super) fn uniform_list_base_handle(handle: &UniformListScrollHandle) -> ScrollHandle {
     handle.0.borrow().base_handle.clone()
@@ -796,12 +756,11 @@ impl DiffRenderer {
 
 impl DiffRenderer {
     pub(in crate::view) fn clear_diff_text_query_overlay_cache(&mut self) {
-        self.diff_text_query_segments_cache.clear();
-        self.diff_text_query_cache_query = SharedString::default();
-        self.diff_text_query_cache_options = Default::default();
-        self.diff_text_query_cache_matcher_shared = None;
-        self.diff_text_query_cache_generation =
-            self.diff_text_query_cache_generation.wrapping_add(1);
+        self.query_overlay.segments.clear();
+        self.query_overlay.query = SharedString::default();
+        self.query_overlay.options = Default::default();
+        self.query_overlay.matcher = None;
+        self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
     }
 
     pub(in crate::view) fn invalidate_diff_text_query_overlay_cache(
@@ -809,15 +768,12 @@ impl DiffRenderer {
         query: &str,
         options: super::diff_search::DiffSearchOptions,
     ) {
-        if self.diff_text_query_cache_query.as_ref() != query
-            || self.diff_text_query_cache_options != options
-        {
-            self.diff_text_query_cache_query = query.to_string().into();
-            self.diff_text_query_cache_options = options;
-            self.diff_text_query_cache_matcher_shared =
+        if self.query_overlay.query.as_ref() != query || self.query_overlay.options != options {
+            self.query_overlay.query = query.to_string().into();
+            self.query_overlay.options = options;
+            self.query_overlay.matcher =
                 super::diff_search::diff_search_query_matcher(query, options).map(Arc::new);
-            self.diff_text_query_cache_generation =
-                self.diff_text_query_cache_generation.wrapping_add(1);
+            self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
         }
     }
 
@@ -982,20 +938,56 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// Scaled pixel width of the annotation column at the current ui scale.
-    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
-        crate::ui_scale::design_px_from_percent(self.annotate_column_width, ui_scale_percent)
+    pub(in crate::view) fn annotate_column_limits(&self, ui_scale_percent: u32) -> (f32, f32) {
+        let scale = crate::ui_scale::UiScale::from_percent(ui_scale_percent)
+            .with_appearance(self.theme.metrics);
+        let surface = self.diff_surface();
+        let single = surface.file_preview || surface.file_editor;
+        let mode = if single {
+            DiffViewMode::Inline
+        } else {
+            self.diff_view
+        };
+        let available = (self.diff_columns_for(mode).row_widths()[0]
+            - self.hosted_people_column_width(scale))
+        .max(px(0.0));
+        let cells = if single || mode == DiffViewMode::Split {
+            LineNumberCells::One
+        } else {
+            LineNumberCells::Both
+        };
+        let text = cells.text_start(self.diff_show_line_numbers, scale)
+            + self.theme.editor_font_size(ui_scale_percent) * 2.0;
+        let maximum = (available - text).max(available * 0.5);
+        let unit = scale.scale_f32(1.0);
+        (
+            (f32::from(available * 0.4) / unit).min(rows::DIFF_ANNOTATION_MIN_WIDTH_PX),
+            (f32::from(maximum) / unit).min(rows::DIFF_ANNOTATION_MAX_WIDTH_PX),
+        )
     }
 
-    /// Whether the annotation column should be shown for the currently rendered
-    /// diff target. Requires the user toggle to be on AND the target to support
-    /// blame (committed-file and working-tree views — see
-    /// [`blame_path_rev_for_target`]).
+    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
+        let (min, max) = self.annotate_column_limits(ui_scale_percent);
+        crate::ui_scale::design_px_from_percent(
+            self.annotate_column_width.clamp(min, max),
+            ui_scale_percent,
+        )
+    }
+
+    pub(in crate::view) fn blame_side(&self) -> DiffPreviewTextSide {
+        self.one_sided_change_side()
+            .unwrap_or(DiffPreviewTextSide::New)
+    }
+
+    fn rendered_blame_target(&self) -> Option<(std::path::PathBuf, BlameSource)> {
+        self.rendered_diff_target()?.blame_target(self.blame_side())
+    }
+
     pub(in crate::view) fn annotation_active(&self) -> bool {
         self.annotate_enabled
             && self
                 .rendered_diff_target()
-                .and_then(blame_path_rev_for_target)
+                .and_then(DiffTarget::file_path)
                 .is_some()
             // Blame annotates stored lines, not the rows of a converted view.
             && !self.displays_converted_payload()
@@ -1007,10 +999,7 @@ impl DiffRenderer {
     /// they still name the previous file — its annotations must not be painted
     /// over the new one's rows.
     pub(in crate::view) fn blame_matches_rendered_target(&self) -> bool {
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return false;
         };
         self.active_repo().is_some_and(|repo| {
@@ -1039,10 +1028,7 @@ impl DiffRenderer {
         if self.displays_converted_payload() {
             return;
         }
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return;
         };
 
@@ -1211,6 +1197,9 @@ impl DiffRenderer {
             return;
         }
         self.remote_markdown_images.policy = next;
+        if let Some(stream) = &self.stream.view {
+            stream.update(cx, |stream, cx| stream.set_image_policy(next, cx));
+        }
         self.remote_markdown_images.approved_urls = Arc::default();
         self.remote_markdown_images.approval_revision = self
             .remote_markdown_images
@@ -2119,6 +2108,9 @@ impl DiffRenderer {
         );
 
         self.sync_conflict_resolver(cx);
+        if self.is_stream_section() {
+            self.sync_hosted_layout(None, cx);
+        }
         self.ensure_file_image_diff_cache(cx);
         if self.current_main_diff_supports_diff_content_toggle() {
             self.ensure_file_diff_cache(cx);
@@ -2232,8 +2224,8 @@ impl DiffRenderer {
             query_generation: 0,
             styled: value,
         });
-        if self.diff_text_query_segments_cache.len() > key {
-            self.diff_text_query_segments_cache[key] = None;
+        if self.query_overlay.segments.len() > key {
+            self.query_overlay.segments[key] = None;
         }
         self.diff_text_segments_cache[key]
             .as_ref()

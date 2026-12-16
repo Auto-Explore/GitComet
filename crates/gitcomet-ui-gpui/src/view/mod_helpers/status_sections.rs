@@ -9,6 +9,28 @@ pub(crate) enum StatusSection {
 }
 
 impl StatusSection {
+    pub(crate) fn for_path(
+        repo: &RepoState,
+        path: &std::path::Path,
+        area: DiffArea,
+        change_tracking_view: ChangeTrackingView,
+    ) -> Option<Self> {
+        Some(match area {
+            DiffArea::Staged => Self::Staged,
+            DiffArea::Unstaged => match change_tracking_view {
+                ChangeTrackingView::Combined => Self::CombinedUnstaged,
+                ChangeTrackingView::SplitUntracked => {
+                    let entry = repo.status_entry_for_path(DiffArea::Unstaged, path)?;
+                    if entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
+                        Self::Untracked
+                    } else {
+                        Self::Unstaged
+                    }
+                }
+            },
+        })
+    }
+
     pub(crate) const fn diff_area(self) -> DiffArea {
         match self {
             Self::CombinedUnstaged | Self::Untracked | Self::Unstaged => DiffArea::Unstaged,

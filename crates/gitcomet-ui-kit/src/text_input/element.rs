@@ -44,6 +44,27 @@ fn caret_metrics(line_height: Pixels) -> (Pixels, Pixels) {
     (height, top_inset)
 }
 
+fn caret_quad(origin: Point<Pixels>, line_height: Pixels, color: Rgba) -> PaintQuad {
+    let (height, inset) = caret_metrics(line_height);
+    PaintQuad::new(Bounds::new(
+        point(origin.x, origin.y + inset),
+        size(px(1.0), height),
+    ))
+    .background(color)
+}
+
+fn wrapped_height_rows(input: &TextInput) -> Option<usize> {
+    if input.multiline && input.soft_wrap {
+        input
+            .wrap
+            .cache
+            .map(|cache| cache.rows)
+            .or(input.wrap.last_rows)
+    } else {
+        None
+    }
+}
+
 /// Rows shaped past the viewport. During a drag the text can scroll by one
 /// autoscroll step before the next paint, and the head must still land on a
 /// shaped row there.
@@ -153,15 +174,12 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        // gpui has applied (and clamped) the offset before laying out children.
-        let scroll_offset = self
-            .input
-            .read(cx)
-            .interaction
-            .vertical_scroll_handle
-            .as_ref()
-            .map(ScrollHandle::offset);
         self.input.update(cx, |input, cx| {
+            let scroll_offset = input
+                .interaction
+                .vertical_scroll_handle
+                .as_ref()
+                .map(ScrollHandle::offset);
             let content = input.content.snapshot();
             let selected_range = input.selection.range.clone();
             let cursor = input.cursor_offset();
@@ -253,13 +271,8 @@ impl Element for TextElement {
                     );
                     let (cursor_quad, selections) = if selected_range.is_empty() {
                         let x = truncated_line_x_for_source_offset(&truncated_line, cursor);
-                        let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                        let top = bounds.top() + caret_top_inset;
-                        let caret = PaintQuad::new(Bounds::new(
-                            point(bounds.left() + x, top),
-                            size(px(1.0), caret_h),
-                        ))
-                        .background(style_colors.cursor);
+                        let origin = point(bounds.left() + x, bounds.top());
+                        let caret = caret_quad(origin, line_height, style_colors.cursor);
                         (Some(caret), Vec::new())
                     } else {
                         let mut selections = Vec::with_capacity(4);
@@ -411,13 +424,11 @@ impl Element for TextElement {
                         .map(|line| line.x_for_index(local_ix))
                         .unwrap_or(px(0.0))
                         - scroll_x;
-                    let (caret_h, caret_top_inset) = caret_metrics(line_height);
-                    let top = bounds.top() + line_height * line_ix as f32 + caret_top_inset;
-                    let caret = PaintQuad::new(Bounds::new(
-                        point(bounds.left() + x, top),
-                        size(px(1.0), caret_h),
-                    ))
-                    .background(style_colors.cursor);
+                    let origin = point(
+                        bounds.left() + x,
+                        bounds.top() + line_height * line_ix as f32,
+                    );
+                    let caret = caret_quad(origin, line_height, style_colors.cursor);
                     (Some(caret), Vec::new())
                 } else {
                     let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -617,16 +628,14 @@ impl Element for TextElement {
                 let line_ix = line_index_for_offset(&line_starts, cursor, line_count);
                 let start = line_starts.line_start(line_ix).unwrap_or(0);
                 let local = cursor.saturating_sub(start).min(lines[line_ix].len());
-                let (caret_h, caret_top_inset) = caret_metrics(line_height);
                 let pos = lines[line_ix]
                     .position_for_index(local, line_height)
                     .unwrap_or(point(Pixels::ZERO, Pixels::ZERO));
-                let top = bounds.top() + y_offsets[line_ix] + pos.y + caret_top_inset;
-                let caret = PaintQuad::new(Bounds::new(
-                    point(bounds.left() + pos.x, top),
-                    size(px(1.0), caret_h),
-                ))
-                .background(style_colors.cursor);
+                let origin = point(
+                    bounds.left() + pos.x,
+                    bounds.top() + y_offsets[line_ix] + pos.y,
+                );
+                let caret = caret_quad(origin, line_height, style_colors.cursor);
                 (Some(caret), Vec::new())
             } else {
                 let mut selections = Vec::with_capacity(visible_line_range.len().max(1));
@@ -860,15 +869,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
+            let prev_height_rows = wrapped_height_rows(input);
             let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
             input.layout.last = prepaint.layout.take();
             input.layout.line_starts = prepaint.line_starts.clone();
@@ -891,15 +892,7 @@ impl Element for TextElement {
             } else {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
-            let next_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
+            let next_height_rows = wrapped_height_rows(input);
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
                 || prev_height_rows != next_height_rows;
             if rows_changed {

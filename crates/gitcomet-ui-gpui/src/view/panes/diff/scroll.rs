@@ -2,7 +2,8 @@
 //! `diff_split_right_scroll`), so a host that owns the vertical scroll can take
 //! them over. `render_guards` lists every other use of the two handles and why.
 
-use super::*;
+use super::{DiffRenderer, DiffViewMode};
+use gpui::{Pixels, Point, ScrollHandle, point, px};
 
 /// The share of the list's height that PageUp and PageDown move.
 const PAGE_FRACTION: f32 = 0.9;
@@ -31,7 +32,7 @@ pub(in crate::view) enum StreamScrollRequest {
 impl DiffRenderer {
     /// The move this section asked its stream for since the stream last took one.
     pub(in crate::view) fn take_stream_scroll_request(&mut self) -> Option<StreamScrollRequest> {
-        self.stream_scroll_request.take()
+        self.stream.scroll_request.take()
     }
 
     /// Scrolls list row `row` into view.
@@ -42,7 +43,7 @@ impl DiffRenderer {
         columns: RevealColumns,
     ) {
         if self.is_stream_section() {
-            self.stream_scroll_request = Some(StreamScrollRequest::Reveal { row, strategy });
+            self.stream.scroll_request = Some(StreamScrollRequest::Reveal { row, strategy });
             return;
         }
         self.diff_scroll.scroll_to_item_strict(row, strategy);
@@ -71,7 +72,7 @@ impl DiffRenderer {
     /// Moves both columns a page up or down; each keeps its sideways offset.
     pub(in crate::view) fn page_diff_list(&mut self, up: bool) {
         if self.is_stream_section() {
-            self.stream_scroll_request = Some(StreamScrollRequest::Page { up });
+            self.stream.scroll_request = Some(StreamScrollRequest::Page { up });
             return;
         }
         let primary = self.diff_scroll.0.borrow().base_handle.clone();
@@ -85,8 +86,12 @@ impl DiffRenderer {
 
 /// `scroll`'s vertical offset one page up or down, kept in range.
 pub(super) fn paged_offset_y(scroll: &ScrollHandle, up: bool) -> Pixels {
-    let direction = if up { 1.0 } else { -1.0 };
-    (scroll.offset().y + scroll.bounds().size.height * PAGE_FRACTION * direction)
+    page_destination(scroll, up)
         .max(-scroll.max_offset().y)
         .min(px(0.0))
+}
+
+pub(super) fn page_destination(scroll: &ScrollHandle, up: bool) -> Pixels {
+    let direction = if up { 1.0 } else { -1.0 };
+    scroll.offset().y + scroll.bounds().size.height * PAGE_FRACTION * direction
 }

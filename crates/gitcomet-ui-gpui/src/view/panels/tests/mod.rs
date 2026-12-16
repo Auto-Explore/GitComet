@@ -1523,6 +1523,39 @@ pub(super) fn set_ui_scale_percent_for_test(
     });
 }
 
+/// Press the handle and drag it `dx` to the right. Two moves: gpui starts the
+/// drag on the first button-held move and only delivers `DragMoveEvent` on the
+/// ones after it.
+fn drag_annotate_handle(cx: &mut gpui::VisualTestContext, dx: f32) {
+    let start = cx
+        .debug_bounds("annotate_resize_handle")
+        .expect("expected the annotate resize handle")
+        .center();
+    cx.simulate_mouse_move(start, None, Modifiers::default());
+    cx.simulate_event(MouseDownEvent {
+        position: start,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_move(
+        point(start.x + px(dx.signum() * 8.0), start.y),
+        Some(MouseButton::Left),
+        Modifiers::default(),
+    );
+    draw_and_drain_test_window(cx);
+    let end = point(start.x + px(dx), start.y);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    cx.simulate_event(MouseUpEvent {
+        position: end,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    draw_and_drain_test_window(cx);
+}
+
 mod commit_file_selection;
 mod comparison;
 mod conflict;

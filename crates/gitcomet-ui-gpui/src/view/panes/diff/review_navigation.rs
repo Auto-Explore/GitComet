@@ -1,4 +1,7 @@
-use super::*;
+use super::DiffRenderer;
+use gitcomet_core::domain::DiffTarget;
+use gitcomet_state::model::{Loadable, RepoId};
+use gpui::{Pixels, Point, Window, point};
 
 /// A file boundary is asynchronous. Keep its destination until the new diff
 /// has been laid out, so repeated keys cannot navigate the previous file twice.
@@ -88,6 +91,7 @@ impl DiffRenderer {
         matches!(self.rendered_patch_diff_loadable(), Some(Loadable::Loading))
             || matches!(self.rendered_file_diff_loadable(), Some(Loadable::Loading))
             || self.file_diff_cache_inflight.is_some()
+            || self.file_diff_cache_retry_pending
     }
 
     pub(in crate::view) fn consume_pending_review_jump(&mut self) -> bool {
@@ -192,6 +196,9 @@ impl DiffRenderer {
         ) || matches!(
             self.rendered_file_diff_loadable(),
             Some(Loadable::Ready(_) | Loadable::Error(_))
+        ) || matches!(
+            self.rendered_file_image_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
         );
         answered && !self.review_diff_is_loading()
     }
@@ -220,7 +227,11 @@ impl DiffRenderer {
             self.rendered_file_image_diff_loadable(),
             Some(Loadable::Ready(_) | Loadable::Error(_))
         );
-        if failed || pictured {
+        let preview_failed =
+            self.is_file_preview_active() && matches!(self.worktree_preview, Loadable::Error(_));
+        let cache_failed =
+            self.rendered_file_diff_cache_is_current() && self.file_diff_cache_error.is_some();
+        if failed || pictured || preview_failed || cache_failed {
             StreamFileSearch::NoText
         } else if self.change_stops_ready() {
             StreamFileSearch::Rows
@@ -236,8 +247,10 @@ impl DiffRenderer {
         previous: bool,
         from_edge: bool,
     ) -> StreamStep {
-        if !self.stream_file_loaded() {
-            return StreamStep::Loading;
+        match self.stream_file_search() {
+            StreamFileSearch::Loading => return StreamStep::Loading,
+            StreamFileSearch::NoText => return StreamStep::AtEdge,
+            StreamFileSearch::Rows => {}
         }
         let entries = self.diff_nav_entries();
         let target = if from_edge || self.diff_focus_visible_range().is_none() {

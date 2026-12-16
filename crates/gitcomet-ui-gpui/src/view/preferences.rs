@@ -93,6 +93,52 @@ pub(super) struct DiffPreferences {
     pub(super) show_line_numbers: bool,
 }
 
+impl DiffPreferences {
+    fn from_session(session: &session::UiSession) -> Self {
+        Self {
+            scroll_sync: session
+                .diff_scroll_sync
+                .as_deref()
+                .and_then(DiffScrollSync::from_key)
+                .unwrap_or_default(),
+            content_mode: session
+                .diff_content_mode
+                .as_deref()
+                .and_then(DiffContentMode::from_key)
+                .unwrap_or_default(),
+            stream: session.diff_stream.unwrap_or(false),
+            whitespace_mode: session
+                .diff_whitespace_mode
+                .as_deref()
+                .and_then(DiffWhitespaceMode::from_key)
+                .unwrap_or_default(),
+            case_mode: session
+                .diff_case_mode
+                .as_deref()
+                .and_then(DiffCaseMode::from_key)
+                .unwrap_or_default(),
+            engine: session
+                .diff_engine
+                .as_deref()
+                .and_then(DiffEngine::from_key)
+                .unwrap_or_default(),
+            view_mode: session
+                .diff_view_mode
+                .as_deref()
+                .and_then(DiffViewMode::from_key)
+                .unwrap_or(DiffViewMode::Split),
+            annotate_enabled: session.annotate_enabled.unwrap_or(false),
+            reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
+            word_wrap: session.diff_word_wrap.unwrap_or(false),
+            tab_size: session
+                .diff_tab_size
+                .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
+                .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
+            show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
+        }
+    }
+}
+
 impl Default for DiffPreferences {
     fn default() -> Self {
         Self {
@@ -423,47 +469,7 @@ impl UiPreferences {
                     .and_then(crate::view::rows::CommitFileSort::from_key)
                     .unwrap_or_default(),
             },
-            diff: DiffPreferences {
-                scroll_sync: session
-                    .diff_scroll_sync
-                    .as_deref()
-                    .and_then(DiffScrollSync::from_key)
-                    .unwrap_or_default(),
-                content_mode: session
-                    .diff_content_mode
-                    .as_deref()
-                    .and_then(DiffContentMode::from_key)
-                    .unwrap_or_default(),
-                stream: session.diff_stream.unwrap_or(false),
-                whitespace_mode: session
-                    .diff_whitespace_mode
-                    .as_deref()
-                    .and_then(DiffWhitespaceMode::from_key)
-                    .unwrap_or_default(),
-                case_mode: session
-                    .diff_case_mode
-                    .as_deref()
-                    .and_then(DiffCaseMode::from_key)
-                    .unwrap_or_default(),
-                engine: session
-                    .diff_engine
-                    .as_deref()
-                    .and_then(DiffEngine::from_key)
-                    .unwrap_or_default(),
-                view_mode: session
-                    .diff_view_mode
-                    .as_deref()
-                    .and_then(DiffViewMode::from_key)
-                    .unwrap_or(DiffViewMode::Split),
-                annotate_enabled: session.annotate_enabled.unwrap_or(false),
-                reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
-                word_wrap: session.diff_word_wrap.unwrap_or(false),
-                tab_size: session
-                    .diff_tab_size
-                    .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
-                    .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
-                show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
-            },
+            diff: DiffPreferences::from_session(session),
             security: SecurityPreferences {
                 remote_markdown_images: session
                     .remote_markdown_image_policy

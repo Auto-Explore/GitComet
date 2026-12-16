@@ -106,7 +106,7 @@ impl MainPaneView {
                 view_mode,
             )
         });
-        diff_renderer.update(cx, |pane, _| pane.stream = Some(diff_stream.clone()));
+        diff_renderer.update(cx, |pane, _| pane.stream.view = Some(diff_stream.clone()));
         Self {
             diff_renderer,
             diff_stream,

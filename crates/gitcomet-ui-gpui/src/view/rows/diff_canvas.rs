@@ -12,11 +12,8 @@ use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::helpers::state::DiffChangeSide;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use crate::view::panes::diff::helpers::state::FocusedChangeBlockRow;
-use annotation::AnnotHitboxes;
-use annotation::build_annot_hitboxes;
-use annotation::line_metrics_annot_when;
+use annotation::BlameColumn;
 use annotation::mix_blame_revision;
-use annotation::render_blame_column;
 use gitcomet_core::domain::DiffArea;
 use gitcomet_core::domain::DiffLineKind;
 use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
@@ -93,14 +90,10 @@ const FOCUSED_CHANGE_BLOCK_OUTLINE_WIDTH_PX: f32 = 1.0;
 
 const DIFF_ROW_BACKGROUND_OVERDRAW_PX: f32 = 1.0;
 
-/// Per-row blame data prepared for painting in the annotation column.
-#[derive(Clone)]
-pub(in crate::view) struct RowBlamePaint {
-    /// Recency "heat" color for the left border bar (older → newer).
-    pub(in crate::view) border: gpui::Rgba,
-    /// Whether to paint the textual annotation + action icons. `false` on
-    /// interior lines of a same-commit run (only the border bar is painted).
-    pub(in crate::view) show_text: bool,
+#[derive(Default)]
+pub(super) struct BlameLabel {
+    pub(super) stream_top: Option<Pixels>,
+    pub(super) paint_row: std::cell::Cell<Option<Pixels>>,
     /// Relative time ("3 days ago").
     pub(in crate::view) when: SharedString,
     /// Author initials.
@@ -109,6 +102,14 @@ pub(in crate::view) struct RowBlamePaint {
     pub(in crate::view) summary: SharedString,
     /// Commit message body (everything after the first line), used for tooltips.
     pub(in crate::view) body: Option<SharedString>,
+}
+
+/// Per-row blame data prepared for painting in the annotation column.
+#[derive(Clone)]
+pub(in crate::view) struct RowBlamePaint {
+    /// Recency "heat" color for the left border bar (older → newer).
+    pub(in crate::view) border: gpui::Rgba,
+    pub(super) label: std::rc::Rc<BlameLabel>,
     /// Commit attributed to this line, used for click handling.
     pub(in crate::view) commit_id: gitcomet_core::domain::CommitId,
     /// File path of the annotated view, used by the "view prior change" action.
@@ -132,17 +133,6 @@ pub(in crate::view) struct RowBlamePaint {
     /// `true`, the "view file at this commit" icon is hidden and non-interactive
     /// (navigating there would be a no-op).
     pub(in crate::view) is_viewed_commit: bool,
-}
-
-/// Fixed sub-column geometry for the annotation column, shared by painting and
-/// hit-testing so they stay in sync.
-pub(in crate::view) struct BlameColumnLayout {
-    pub(in crate::view) border: Bounds<Pixels>,
-    pub(in crate::view) when_x: Pixels,
-    pub(in crate::view) initials: Bounds<Pixels>,
-    pub(in crate::view) message: Bounds<Pixels>,
-    pub(in crate::view) prior_icon: Bounds<Pixels>,
-    pub(in crate::view) browse_icon: Bounds<Pixels>,
 }
 
 /// Paint `path` as a square icon of `glyph` size, centered in `cell` and clamped
@@ -322,43 +312,6 @@ fn row_bg_fill_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     )
 }
 
-/// Paint the neutral sidebar quad behind the annotation column (width `annot_w`)
-/// so selection tint does not bleed into it.
-fn paint_annotation_sidebar(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    annot_w: Pixels,
-    sidebar_bg: gpui::Rgba,
-) {
-    window.paint_quad(
-        PaintQuad::new(row_bg_fill_bounds(Bounds::new(
-            bounds.origin,
-            size(annot_w, bounds.size.height),
-        )))
-        .background(sidebar_bg),
-    );
-}
-
-/// Fill a single-content-area row background, reserving a neutral annotation
-/// sidebar (width `annot_w`) at the left. With `annot_w == 0` this simply fills
-/// `bounds` with `bg`.
-fn paint_row_bg_with_annotation(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    annot_w: Pixels,
-    bg: gpui::Rgba,
-    sidebar_bg: gpui::Rgba,
-) {
-    if annot_w > px(0.0) {
-        paint_annotation_sidebar(window, bounds, annot_w, sidebar_bg);
-        window.paint_quad(
-            PaintQuad::new(row_bg_fill_bounds(inset_left(bounds, annot_w))).background(bg),
-        );
-    } else {
-        window.paint_quad(PaintQuad::new(row_bg_fill_bounds(bounds)).background(bg));
-    }
-}
-
 /// One integer id per (row, revision) instead of a `NamedChild` carrying a
 /// freshly formatted hex `String` (an allocation plus an `Arc` per visible
 /// row per frame). The identity still changes exactly when the revision does.
@@ -369,21 +322,53 @@ fn diff_row_canvas_id(name: &'static str, visible_ix: usize, revision: u64) -> g
     (name, hasher.finish()).into()
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct DiffRowColors {
+    pub(super) bg: gpui::Rgba,
+    pub(super) fg: gpui::Rgba,
+    pub(super) gutter: gpui::Rgba,
+    pub(super) bar: Option<gpui::Rgba>,
+}
+
+impl DiffRowColors {
+    fn hash_into(self, hasher: &mut FxHasher) {
+        hash_rgba(hasher, self.bg);
+        hash_rgba(hasher, self.fg);
+        hash_rgba(hasher, self.gutter);
+        if let Some(color) = self.bar {
+            hash_rgba(hasher, color);
+        }
+    }
+}
+
+fn paint_row_background(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    background: gpui::Rgba,
+    bar: Option<gpui::Rgba>,
+    scale: u32,
+) {
+    window.paint_quad(PaintQuad::new(row_bg_fill_bounds(bounds)).background(background));
+    if let Some(color) = bar {
+        let bar = Bounds::new(
+            bounds.origin,
+            size(diff_change_bar_width(scale), bounds.size.height),
+        );
+        window.paint_quad(PaintQuad::new(bar).background(color));
+    }
+}
+
 fn inline_row_canvas_revision_key(
     old: &SharedString,
     new: &SharedString,
-    bg: gpui::Rgba,
-    fg: gpui::Rgba,
-    gutter_fg: gpui::Rgba,
+    colors: DiffRowColors,
     text_hash: u64,
     highlights_hash: u64,
 ) -> u64 {
     let mut hasher = FxHasher::default();
     hash_shared_string(&mut hasher, old);
     hash_shared_string(&mut hasher, new);
-    hash_rgba(&mut hasher, bg);
-    hash_rgba(&mut hasher, fg);
-    hash_rgba(&mut hasher, gutter_fg);
+    colors.hash_into(&mut hasher);
     text_hash.hash(&mut hasher);
     highlights_hash.hash(&mut hasher);
     hasher.finish()
@@ -393,12 +378,8 @@ fn inline_row_canvas_revision_key(
 fn split_row_canvas_revision_key(
     old: &SharedString,
     new: &SharedString,
-    left_bg: gpui::Rgba,
-    left_fg: gpui::Rgba,
-    left_gutter: gpui::Rgba,
-    right_bg: gpui::Rgba,
-    right_fg: gpui::Rgba,
-    right_gutter: gpui::Rgba,
+    left_colors: DiffRowColors,
+    right_colors: DiffRowColors,
     left_text_hash: u64,
     left_highlights_hash: u64,
     right_text_hash: u64,
@@ -407,12 +388,8 @@ fn split_row_canvas_revision_key(
     let mut hasher = FxHasher::default();
     hash_shared_string(&mut hasher, old);
     hash_shared_string(&mut hasher, new);
-    hash_rgba(&mut hasher, left_bg);
-    hash_rgba(&mut hasher, left_fg);
-    hash_rgba(&mut hasher, left_gutter);
-    hash_rgba(&mut hasher, right_bg);
-    hash_rgba(&mut hasher, right_fg);
-    hash_rgba(&mut hasher, right_gutter);
+    left_colors.hash_into(&mut hasher);
+    right_colors.hash_into(&mut hasher);
     left_text_hash.hash(&mut hasher);
     left_highlights_hash.hash(&mut hasher);
     right_text_hash.hash(&mut hasher);
@@ -422,17 +399,13 @@ fn split_row_canvas_revision_key(
 
 fn patch_split_row_canvas_revision_key(
     line_no: &SharedString,
-    bg: gpui::Rgba,
-    fg: gpui::Rgba,
-    gutter_fg: gpui::Rgba,
+    colors: DiffRowColors,
     text_hash: u64,
     highlights_hash: u64,
 ) -> u64 {
     let mut hasher = FxHasher::default();
     hash_shared_string(&mut hasher, line_no);
-    hash_rgba(&mut hasher, bg);
-    hash_rgba(&mut hasher, fg);
-    hash_rgba(&mut hasher, gutter_fg);
+    colors.hash_into(&mut hasher);
     text_hash.hash(&mut hasher);
     highlights_hash.hash(&mut hasher);
     hasher.finish()
@@ -730,9 +703,7 @@ pub(super) fn inline_diff_line_row_canvas(
     selected: bool,
     old: SharedString,
     new: SharedString,
-    bg: gpui::Rgba,
-    fg: gpui::Rgba,
-    gutter_fg: gpui::Rgba,
+    colors: DiffRowColors,
     styled: Option<&CachedDiffStyledText>,
     streamed_spec: Option<StreamedDiffTextPaintSpec>,
     raw_text: Option<DiffRowText<'_>>,
@@ -758,9 +729,7 @@ pub(super) fn inline_diff_line_row_canvas(
     let revision = inline_row_canvas_revision_key(
         &old,
         &new,
-        bg,
-        fg,
-        gutter_fg,
+        colors,
         paint_payload.text_hash,
         paint_payload.highlights_hash,
     );
@@ -773,7 +742,7 @@ pub(super) fn inline_diff_line_row_canvas(
     let text_hash = paint_payload.text_hash;
     let offset_map = paint_payload.offset_map;
     let canvas_id = diff_row_canvas_id("diff_row_canvas_inline", visible_ix, revision);
-    let test_row_bg = semantic_diff_row_bg(theme, bg);
+    let test_row_bg = semantic_diff_row_bg(theme, colors.bg);
     let text_end = line_end_views.then(|| {
         RowTextEnd::new(
             &view,
@@ -785,7 +754,7 @@ pub(super) fn inline_diff_line_row_canvas(
             streamed_spec.as_ref(),
             reveal_whitespace_chars,
             wrap,
-            fg,
+            colors.fg,
             show_line_numbers,
             ui_scale_percent,
             theme,
@@ -813,8 +782,6 @@ pub(super) fn inline_diff_line_row_canvas(
             // Everything but the annotation column, which owns its own clicks.
             let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
             let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
-            let annot_hitboxes =
-                build_annot_hitboxes(window, bounds, annotation_width, ui_scale_percent);
             let stage_gutter = build_stage_gutter(
                 window,
                 stage,
@@ -831,46 +798,30 @@ pub(super) fn inline_diff_line_row_canvas(
                 text_bounds,
                 row_hitbox,
                 text_hitbox,
-                annot_hitboxes,
+                blame: BlameColumn::prepaint(
+                    window,
+                    bounds,
+                    annotation_width,
+                    ui_scale_percent,
+                    blame,
+                ),
                 stage_gutter,
             }
         },
         move |bounds, prepaint, window, cx| {
             let gutter_style = diff_text_style(window);
             let line_metrics = line_metrics(window, theme);
-            let when_metrics = line_metrics_annot_when(window, theme);
             let y = center_text_y(bounds, line_metrics.line_height);
 
             window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
 
-            // Selection must not tint the annotation sidebar: fill it with a
-            // neutral panel color and fill the content area with the row bg.
-            paint_row_bg_with_annotation(
+            paint_row_background(
                 window,
-                prepaint.bounds,
-                prepaint.annot_w,
-                bg,
-                theme.colors.surface.panel,
+                inset_left(bounds, prepaint.annot_w),
+                colors.bg,
+                colors.bar,
+                ui_scale_percent,
             );
-
-            if let Some(blame) = &blame {
-                render_blame_column(
-                    blame,
-                    prepaint.bounds,
-                    prepaint.annot_w,
-                    y,
-                    theme,
-                    line_metrics,
-                    when_metrics,
-                    ui_scale_percent,
-                    visible_ix,
-                    prepaint.annot_hitboxes.as_ref(),
-                    &view,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
 
             if let Some(row) = view
                 .read(cx)
@@ -902,7 +853,7 @@ pub(super) fn inline_diff_line_row_canvas(
                     prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total
                         - prepaint.pad,
                     y,
-                    gutter_fg,
+                    colors.gutter,
                     line_metrics,
                     &gutter_style,
                     window,
@@ -913,7 +864,7 @@ pub(super) fn inline_diff_line_row_canvas(
                     prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total * 2.0
                         - prepaint.pad,
                     y,
-                    gutter_fg,
+                    colors.gutter,
                     line_metrics,
                     &gutter_style,
                     window,
@@ -937,7 +888,7 @@ pub(super) fn inline_diff_line_row_canvas(
                     offset_map.as_ref(),
                     reveal_whitespace_chars,
                     y,
-                    fg,
+                    colors.fg,
                     line_metrics,
                     ui_scale_percent,
                     show_line_numbers,
@@ -952,7 +903,7 @@ pub(super) fn inline_diff_line_row_canvas(
                 prepaint.stage_gutter.as_ref(),
                 visible_ix,
                 theme,
-                bg,
+                colors.bg,
                 ui_scale_percent,
                 &prepaint.row_hitbox,
                 None,
@@ -987,15 +938,18 @@ pub(super) fn inline_diff_line_row_canvas(
                 window.paint_quad(
                     gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
                         .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, bg)),
+                        .border_color(focused_row_outline_color(theme, colors.bg)),
                 );
+            }
+            if let Some(column) = prepaint.blame {
+                column.paint(theme, visible_ix, &view, window, cx);
             }
         },
     )
     .h(theme.editor_row_height(ui_scale_percent))
     .min_w(min_width)
     .w_full()
-    .bg(bg)
+    .bg(colors.bg)
     .text_size(theme.editor_font_size(ui_scale_percent))
     .whitespace_nowrap()
     .into_any_element()
@@ -1012,12 +966,8 @@ pub(super) fn split_diff_line_row_canvas(
     selected: bool,
     old: SharedString,
     new: SharedString,
-    left_bg: gpui::Rgba,
-    left_fg: gpui::Rgba,
-    left_gutter: gpui::Rgba,
-    right_bg: gpui::Rgba,
-    right_fg: gpui::Rgba,
-    right_gutter: gpui::Rgba,
+    left_colors: DiffRowColors,
+    right_colors: DiffRowColors,
     left_styled: Option<&CachedDiffStyledText>,
     right_styled: Option<&CachedDiffStyledText>,
     left_streamed_spec: Option<StreamedDiffTextPaintSpec>,
@@ -1055,12 +1005,8 @@ pub(super) fn split_diff_line_row_canvas(
     let revision = split_row_canvas_revision_key(
         &old,
         &new,
-        left_bg,
-        left_fg,
-        left_gutter,
-        right_bg,
-        right_fg,
-        right_gutter,
+        left_colors,
+        right_colors,
         left_payload.text_hash,
         left_payload.highlights_hash,
         right_payload.text_hash,
@@ -1085,8 +1031,8 @@ pub(super) fn split_diff_line_row_canvas(
     let right_text_hash = right_payload.text_hash;
     let right_offset_map = right_payload.offset_map;
     let canvas_id = diff_row_canvas_id("diff_row_canvas_split", visible_ix, revision);
-    let left_test_row_bg = semantic_diff_row_bg(theme, left_bg);
-    let right_test_row_bg = semantic_diff_row_bg(theme, right_bg);
+    let left_test_row_bg = semantic_diff_row_bg(theme, left_colors.bg);
+    let right_test_row_bg = semantic_diff_row_bg(theme, right_colors.bg);
 
     keyed_canvas(
         canvas_id,
@@ -1110,8 +1056,6 @@ pub(super) fn split_diff_line_row_canvas(
             let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
             let left_hitbox = window.insert_hitbox(left_text_bounds, HitboxBehavior::Normal);
             let right_hitbox = window.insert_hitbox(right_text_bounds, HitboxBehavior::Normal);
-            let annot_hitboxes =
-                build_annot_hitboxes(window, bounds, annotation_width, ui_scale_percent);
             let left_stage_gutter = build_stage_gutter(
                 window,
                 stage_left,
@@ -1139,7 +1083,13 @@ pub(super) fn split_diff_line_row_canvas(
                 row_hitbox,
                 left_hitbox,
                 right_hitbox,
-                annot_hitboxes,
+                blame: BlameColumn::prepaint(
+                    window,
+                    bounds,
+                    annotation_width,
+                    ui_scale_percent,
+                    blame,
+                ),
                 left_stage_gutter,
                 right_stage_gutter,
             }
@@ -1147,51 +1097,29 @@ pub(super) fn split_diff_line_row_canvas(
         move |bounds, prepaint, window, cx| {
             let gutter_style = diff_text_style(window);
             let line_metrics = line_metrics(window, theme);
-            let when_metrics = line_metrics_annot_when(window, theme);
             let y = center_text_y(bounds, line_metrics.line_height);
 
             window.set_cursor_style(CursorStyle::IBeam, &prepaint.left_hitbox);
             window.set_cursor_style(CursorStyle::IBeam, &prepaint.right_hitbox);
 
-            // Neutral panel bg under the annotation column so selection does
-            // not tint it.
-            if prepaint.annot_w > px(0.0) {
-                paint_annotation_sidebar(
-                    window,
-                    prepaint.bounds,
-                    prepaint.annot_w,
-                    theme.colors.surface.panel,
-                );
-            }
-            window.paint_quad(
-                PaintQuad::new(row_bg_fill_bounds(prepaint.left_col)).background(left_bg),
+            paint_row_background(
+                window,
+                prepaint.left_col,
+                left_colors.bg,
+                left_colors.bar,
+                ui_scale_percent,
             );
             window.paint_quad(
                 PaintQuad::new(row_bg_fill_bounds(prepaint.sep_bounds))
                     .background(theme.colors.stroke.default),
             );
-            window.paint_quad(
-                PaintQuad::new(row_bg_fill_bounds(prepaint.right_col)).background(right_bg),
+            paint_row_background(
+                window,
+                prepaint.right_col,
+                right_colors.bg,
+                right_colors.bar,
+                ui_scale_percent,
             );
-
-            if let Some(blame) = &blame {
-                render_blame_column(
-                    blame,
-                    prepaint.bounds,
-                    prepaint.annot_w,
-                    y,
-                    theme,
-                    line_metrics,
-                    when_metrics,
-                    ui_scale_percent,
-                    visible_ix,
-                    prepaint.annot_hitboxes.as_ref(),
-                    &view,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
 
             if let Some(row) = view
                 .read(cx)
@@ -1233,7 +1161,7 @@ pub(super) fn split_diff_line_row_canvas(
                     &old,
                     prepaint.left_col.left() + gutter_total - prepaint.pad,
                     y,
-                    left_gutter,
+                    left_colors.gutter,
                     line_metrics,
                     &gutter_style,
                     window,
@@ -1243,7 +1171,7 @@ pub(super) fn split_diff_line_row_canvas(
                     &new,
                     prepaint.right_col.left() + gutter_total - prepaint.pad,
                     y,
-                    right_gutter,
+                    right_colors.gutter,
                     line_metrics,
                     &gutter_style,
                     window,
@@ -1267,7 +1195,7 @@ pub(super) fn split_diff_line_row_canvas(
                     left_offset_map.as_ref(),
                     reveal_whitespace_chars,
                     y,
-                    left_fg,
+                    left_colors.fg,
                     line_metrics,
                     ui_scale_percent,
                     show_line_numbers,
@@ -1294,7 +1222,7 @@ pub(super) fn split_diff_line_row_canvas(
                     right_offset_map.as_ref(),
                     reveal_whitespace_chars,
                     y,
-                    right_fg,
+                    right_colors.fg,
                     line_metrics,
                     ui_scale_percent,
                     show_line_numbers,
@@ -1309,7 +1237,7 @@ pub(super) fn split_diff_line_row_canvas(
                 prepaint.left_stage_gutter.as_ref(),
                 visible_ix,
                 theme,
-                left_bg,
+                left_colors.bg,
                 ui_scale_percent,
                 &prepaint.row_hitbox,
                 Some(prepaint.left_col),
@@ -1322,7 +1250,7 @@ pub(super) fn split_diff_line_row_canvas(
                 prepaint.right_stage_gutter.as_ref(),
                 visible_ix,
                 theme,
-                right_bg,
+                right_colors.bg,
                 ui_scale_percent,
                 &prepaint.row_hitbox,
                 Some(prepaint.right_col),
@@ -1358,8 +1286,11 @@ pub(super) fn split_diff_line_row_canvas(
                 window.paint_quad(
                     gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
                         .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, left_bg)),
+                        .border_color(focused_row_outline_color(theme, left_colors.bg)),
                 );
+            }
+            if let Some(column) = prepaint.blame {
+                column.paint(theme, visible_ix, &view, window, cx);
             }
         },
     )
@@ -1381,9 +1312,7 @@ pub(super) fn patch_split_column_row_canvas(
     visible_ix: usize,
     min_width: Pixels,
     selected: bool,
-    bg: gpui::Rgba,
-    fg: gpui::Rgba,
-    gutter_fg: gpui::Rgba,
+    colors: DiffRowColors,
     line_no: SharedString,
     styled: Option<&CachedDiffStyledText>,
     streamed_spec: Option<StreamedDiffTextPaintSpec>,
@@ -1416,14 +1345,8 @@ pub(super) fn patch_split_column_row_canvas(
     let highlights_hash = paint_payload.highlights_hash;
     let text_hash = paint_payload.text_hash;
     let offset_map = paint_payload.offset_map;
-    let revision = patch_split_row_canvas_revision_key(
-        &line_no,
-        bg,
-        fg,
-        gutter_fg,
-        text_hash,
-        highlights_hash,
-    );
+    let revision =
+        patch_split_row_canvas_revision_key(&line_no, colors, text_hash, highlights_hash);
     let row_hover = annot_hover.and_then(|(ix, area)| (ix == visible_ix).then_some(area));
     let revision = mix_blame_revision(revision, annotation_width, row_hover, blame.as_ref());
     let revision = mix_stage_gutter_revision(revision, &[stage], stage_hover, visible_ix);
@@ -1435,7 +1358,7 @@ pub(super) fn patch_split_column_row_canvas(
         visible_ix,
         revision,
     );
-    let test_row_bg = semantic_diff_row_bg(theme, bg);
+    let test_row_bg = semantic_diff_row_bg(theme, colors.bg);
     let text_end = line_end_views.then(|| {
         RowTextEnd::new(
             &view,
@@ -1447,7 +1370,7 @@ pub(super) fn patch_split_column_row_canvas(
             streamed_spec.as_ref(),
             reveal_whitespace_chars,
             wrap,
-            fg,
+            colors.fg,
             show_line_numbers,
             ui_scale_percent,
             theme,
@@ -1475,8 +1398,6 @@ pub(super) fn patch_split_column_row_canvas(
             // Everything but the annotation column, which owns its own clicks.
             let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
             let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
-            let annot_hitboxes =
-                build_annot_hitboxes(window, bounds, annotation_width, ui_scale_percent);
             let stage_gutter = build_stage_gutter(
                 window,
                 stage,
@@ -1491,46 +1412,30 @@ pub(super) fn patch_split_column_row_canvas(
                 text_bounds,
                 row_hitbox,
                 text_hitbox,
-                annot_hitboxes,
+                blame: BlameColumn::prepaint(
+                    window,
+                    bounds,
+                    annotation_width,
+                    ui_scale_percent,
+                    blame,
+                ),
                 stage_gutter,
             }
         },
         move |bounds, prepaint, window, cx| {
             let gutter_style = diff_text_style(window);
             let line_metrics = line_metrics(window, theme);
-            let when_metrics = line_metrics_annot_when(window, theme);
             let y = center_text_y(bounds, line_metrics.line_height);
 
             window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
 
-            // Selection must not tint the annotation sidebar: fill it with a
-            // neutral panel color and fill the content area with the row bg.
-            paint_row_bg_with_annotation(
+            paint_row_background(
                 window,
-                prepaint.bounds,
-                prepaint.annot_w,
-                bg,
-                theme.colors.surface.panel,
+                inset_left(bounds, prepaint.annot_w),
+                colors.bg,
+                colors.bar,
+                ui_scale_percent,
             );
-
-            if let Some(blame) = &blame {
-                render_blame_column(
-                    blame,
-                    prepaint.bounds,
-                    prepaint.annot_w,
-                    y,
-                    theme,
-                    line_metrics,
-                    when_metrics,
-                    ui_scale_percent,
-                    visible_ix,
-                    prepaint.annot_hitboxes.as_ref(),
-                    &view,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
 
             if let Some(row) = view
                 .read(cx)
@@ -1561,7 +1466,7 @@ pub(super) fn patch_split_column_row_canvas(
                     &line_no,
                     prepaint.bounds.left() + prepaint.annot_w + gutter_total - prepaint.pad,
                     y,
-                    gutter_fg,
+                    colors.gutter,
                     line_metrics,
                     &gutter_style,
                     window,
@@ -1585,7 +1490,7 @@ pub(super) fn patch_split_column_row_canvas(
                     offset_map.as_ref(),
                     reveal_whitespace_chars,
                     y,
-                    fg,
+                    colors.fg,
                     line_metrics,
                     ui_scale_percent,
                     show_line_numbers,
@@ -1600,7 +1505,7 @@ pub(super) fn patch_split_column_row_canvas(
                 prepaint.stage_gutter.as_ref(),
                 visible_ix,
                 theme,
-                bg,
+                colors.bg,
                 ui_scale_percent,
                 &prepaint.row_hitbox,
                 None,
@@ -1632,8 +1537,11 @@ pub(super) fn patch_split_column_row_canvas(
                 window.paint_quad(
                     gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
                         .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, bg)),
+                        .border_color(focused_row_outline_color(theme, colors.bg)),
                 );
+            }
+            if let Some(column) = prepaint.blame {
+                column.paint(theme, visible_ix, &view, window, cx);
             }
         },
     )
@@ -1646,18 +1554,6 @@ pub(super) fn patch_split_column_row_canvas(
 }
 
 /// The blame column for one row of the file editor's gutter.
-///
-/// The editor's gutter is otherwise plain divs, but blame is not a label — it
-/// has a hover highlight, a tooltip carrying the commit body, and three click
-/// targets (the message opens commit details, the two icons walk to the file at
-/// that commit and at its parent). All of that lives in [`render_blame_column`],
-/// so the gutter hands it a canvas sized to exactly the annotation column and
-/// gets the same behaviour the diff and preview have.
-///
-/// A row whose `blame.show_text` is false paints only its recency bar and
-/// installs no handlers — which is how the editor represents blame it cannot
-/// stand behind, on the interior lines of a same-commit run and over a buffer
-/// with unsaved edits.
 pub(in crate::view) fn blame_gutter_row_canvas(
     theme: AppTheme,
     view: Entity<DiffRenderer>,
@@ -1676,36 +1572,11 @@ pub(in crate::view) fn blame_gutter_row_canvas(
     keyed_canvas(
         diff_row_canvas_id("file_editor_blame_row_canvas", visual_ix, revision),
         move |bounds, window, _cx| {
-            build_annot_hitboxes(window, bounds, annotation_width, ui_scale_percent)
+            BlameColumn::prepaint(window, bounds, annotation_width, ui_scale_percent, blame)
         },
-        move |bounds, annot_hitboxes, window, cx| {
-            let gutter_style = diff_text_style(window);
-            let line_metrics = line_metrics(window, theme);
-            let y = center_text_y(bounds, line_metrics.line_height);
-
-            // The whole canvas *is* the annotation column, so it takes the
-            // sidebar colour the diff and preview rows give theirs — not the
-            // editor canvas, which left the strip with no edge at all.
-            window.paint_quad(PaintQuad::new(bounds).background(theme.colors.surface.panel));
-
-            if let Some(blame) = &blame {
-                let when_metrics = line_metrics_annot_when(window, theme);
-                render_blame_column(
-                    blame,
-                    bounds,
-                    annotation_width,
-                    y,
-                    theme,
-                    line_metrics,
-                    when_metrics,
-                    ui_scale_percent,
-                    visual_ix,
-                    annot_hitboxes.as_ref(),
-                    &view,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
+        move |_, column, window, cx| {
+            if let Some(column) = column {
+                column.paint(theme, visual_ix, &view, window, cx);
             }
         },
     )
@@ -1756,7 +1627,7 @@ pub(super) fn worktree_preview_row_canvas(
                 ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
             );
             let bar_w = if bar_color.is_some() {
-                diff_scaled_px(DIFF_CHANGE_BAR_WIDTH_PX, ui_scale_percent)
+                diff_change_bar_width(ui_scale_percent)
             } else {
                 px(0.0)
             };
@@ -1772,16 +1643,19 @@ pub(super) fn worktree_preview_row_canvas(
             );
             let text_bounds = single_column_text_bounds(inner, gutter_total, pad);
             let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
-            let annot_hitboxes =
-                build_annot_hitboxes(window, bounds, annotation_width, ui_scale_percent);
             WorktreePreviewRowPrepaintState {
                 inner,
                 pad,
-                bar_w,
                 text_bounds,
                 text_hitbox,
                 annot_w: annotation_width,
-                annot_hitboxes,
+                blame: BlameColumn::prepaint(
+                    window,
+                    bounds,
+                    annotation_width,
+                    ui_scale_percent,
+                    blame,
+                ),
             }
         },
         move |bounds, prepaint, window, cx| {
@@ -1789,47 +1663,13 @@ pub(super) fn worktree_preview_row_canvas(
             let line_metrics = line_metrics(window, theme);
             let y = center_text_y(bounds, line_metrics.line_height);
 
-            // Reserve the annotation sidebar with the neutral panel color (matching
-            // the diff renderers) so the blame column background is consistent with
-            // the diff view; fill the content area with the row background.
-            paint_row_bg_with_annotation(
+            paint_row_background(
                 window,
-                bounds,
-                prepaint.annot_w,
+                inset_left(bounds, prepaint.annot_w),
                 theme.colors.surface.canvas,
-                theme.colors.surface.panel,
+                bar_color,
+                ui_scale_percent,
             );
-            if let Some(color) = bar_color
-                && prepaint.bar_w > px(0.0)
-            {
-                window.paint_quad(
-                    PaintQuad::new(Bounds::new(
-                        point(bounds.left() + prepaint.annot_w, bounds.top()),
-                        size(prepaint.bar_w, bounds.size.height),
-                    ))
-                    .background(color),
-                );
-            }
-
-            if let Some(blame) = &blame {
-                let when_metrics = line_metrics_annot_when(window, theme);
-                render_blame_column(
-                    blame,
-                    bounds,
-                    prepaint.annot_w,
-                    y,
-                    theme,
-                    line_metrics,
-                    when_metrics,
-                    ui_scale_percent,
-                    ix,
-                    prepaint.annot_hitboxes.as_ref(),
-                    &view,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
 
             window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
 
@@ -1907,6 +1747,9 @@ pub(super) fn worktree_preview_row_canvas(
                     }
                 }
             });
+            if let Some(column) = prepaint.blame {
+                column.paint(theme, ix, &view, window, cx);
+            }
             let target = diff_canvas_click_target(&view, ix, "preview-context", cx);
             let view = view.clone();
             crate::kit::click::on_canvas_click(
@@ -1938,7 +1781,6 @@ pub(super) fn worktree_preview_row_canvas(
     .into_any_element()
 }
 
-#[derive(Clone, Debug)]
 struct InlineRowPrepaintState {
     bounds: Bounds<Pixels>,
     pad: Pixels,
@@ -1947,11 +1789,10 @@ struct InlineRowPrepaintState {
     text_bounds: Bounds<Pixels>,
     row_hitbox: Hitbox,
     text_hitbox: Hitbox,
-    annot_hitboxes: Option<AnnotHitboxes>,
+    blame: Option<BlameColumn>,
     stage_gutter: Option<StageGutterPrepaint>,
 }
 
-#[derive(Clone, Debug)]
 struct SplitRowPrepaintState {
     bounds: Bounds<Pixels>,
     pad: Pixels,
@@ -1964,12 +1805,11 @@ struct SplitRowPrepaintState {
     row_hitbox: Hitbox,
     left_hitbox: Hitbox,
     right_hitbox: Hitbox,
-    annot_hitboxes: Option<AnnotHitboxes>,
+    blame: Option<BlameColumn>,
     left_stage_gutter: Option<StageGutterPrepaint>,
     right_stage_gutter: Option<StageGutterPrepaint>,
 }
 
-#[derive(Clone, Debug)]
 struct SingleColumnRowPrepaintState {
     bounds: Bounds<Pixels>,
     pad: Pixels,
@@ -1977,19 +1817,17 @@ struct SingleColumnRowPrepaintState {
     text_bounds: Bounds<Pixels>,
     row_hitbox: Hitbox,
     text_hitbox: Hitbox,
-    annot_hitboxes: Option<AnnotHitboxes>,
+    blame: Option<BlameColumn>,
     stage_gutter: Option<StageGutterPrepaint>,
 }
 
-#[derive(Clone, Debug)]
 struct WorktreePreviewRowPrepaintState {
     inner: Bounds<Pixels>,
     pad: Pixels,
-    bar_w: Pixels,
     text_bounds: Bounds<Pixels>,
     text_hitbox: Hitbox,
     annot_w: Pixels,
-    annot_hitboxes: Option<AnnotHitboxes>,
+    blame: Option<BlameColumn>,
 }
 
 /// Width of one wrapped diff-text column, measured in `editor_font_family`.
@@ -2135,30 +1973,6 @@ fn paint_gutter_text_right_aligned(
     let shaped = shaped_gutter_line(text, color, metrics, style, window);
     let _ = shaped.paint(
         point(right - shaped.width, y),
-        metrics.line_height,
-        gpui::TextAlign::Left,
-        None,
-        window,
-        cx,
-    );
-}
-
-fn paint_gutter_text(
-    text: &SharedString,
-    x: Pixels,
-    y: Pixels,
-    color: gpui::Rgba,
-    metrics: LineMetrics,
-    style: &TextStyle,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    if text.is_empty() {
-        return;
-    }
-    let shaped = shaped_gutter_line(text, color, metrics, style, window);
-    let _ = shaped.paint(
-        point(x, y),
         metrics.line_height,
         gpui::TextAlign::Left,
         None,

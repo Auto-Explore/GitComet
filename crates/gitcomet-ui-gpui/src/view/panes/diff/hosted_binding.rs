@@ -16,22 +16,11 @@ enum DisplayRow {
     View { view: usize, row: usize },
 }
 
-/// How a hosted renderer lays itself out.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::view) enum HostedLayout {
-    /// A pane of its own: header, bars, and its own vertical scroll.
-    #[default]
-    Pane,
-    /// One file of the diff stream: its rows alone, at their full height,
-    /// scrolled by the stream.
-    StreamSection,
-}
-
 #[derive(Default)]
 pub(in crate::view) struct HostedDiffDecor {
     pub view_id: u64,
     pub options: DiffPaneOptions,
-    pub layout: HostedLayout,
+    pub(super) stream_scroll: Option<gpui::ScrollHandle>,
     layout_before_one_sided: Option<DiffViewMode>,
     pub annotations: Arc<DiffAnnotations>,
     /// The most people one annotation names, which the rows make room for.
@@ -64,9 +53,11 @@ impl HostedDiffDecor {
 
 impl DiffRenderer {
     pub(in crate::view) fn is_stream_section(&self) -> bool {
-        self.hosted_decor
-            .as_ref()
-            .is_some_and(|decor| decor.layout == HostedLayout::StreamSection)
+        self.stream_scroll().is_some()
+    }
+
+    pub(in crate::view) fn stream_scroll(&self) -> Option<&gpui::ScrollHandle> {
+        self.hosted_decor.as_ref()?.stream_scroll.as_ref()
     }
 
     /// The height a stream section lays each row out at: the editor row

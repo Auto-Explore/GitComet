@@ -96,7 +96,7 @@ impl DiffRenderer {
 
     /// The stream, while it stands in for this pane's body.
     pub(in crate::view) fn stream_body(&self) -> Option<&Entity<stream::DiffStreamView>> {
-        let stream = self.stream.as_ref()?;
+        let stream = self.stream.view.as_ref()?;
         self.input
             .repository_state()
             .is_some_and(|state| stream::DiffStreamView::shows(state))

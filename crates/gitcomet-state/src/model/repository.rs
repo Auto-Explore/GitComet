@@ -250,11 +250,9 @@ pub struct RepoState {
     /// worktree files completes. Not `ops_rev`: that one also moves when a
     /// command *starts*, which would spend the signal before the disk changed.
     pub local_worktree_write_rev: u64,
-    /// Bumped when the watcher reports a change to the index or to other
-    /// git state. No path comes with it: any staged or unstaged diff may
-    /// read differently, even one whose status entry and line counts kept
-    /// their values.
-    pub index_change_rev: u64,
+    /// Index, HEAD or attribute changes can alter a diff without naming
+    /// the file or changing its status and line counts.
+    pub diff_base_rev: u64,
     pub last_active_at: Option<SystemTime>,
     /// A document, hosted pane or reload used the tab without activating it.
     pub(crate) last_background_use_at: Option<SystemTime>,
@@ -501,7 +499,7 @@ impl RepoState {
             diff_sessions: Arc::default(),
             change_lists: Arc::default(),
             local_worktree_write_rev: 0,
-            index_change_rev: 0,
+            diff_base_rev: 0,
             last_active_at: None,
             last_background_use_at: None,
             left_mid_refresh: false,
@@ -1322,8 +1320,13 @@ impl RepoState {
         }
     }
 
-    pub(crate) fn record_index_change(&mut self) {
-        self.index_change_rev = self.index_change_rev.wrapping_add(1);
+    pub(crate) fn record_external_diff_change(&mut self, change: &crate::msg::RepoExternalChange) {
+        if change.worktree {
+            self.record_worktree_change(change.paths.clone());
+        }
+        if change.index || change.git_state || change.text_attributes {
+            self.diff_base_rev = self.diff_base_rev.wrapping_add(1);
+        }
     }
 
     pub(crate) fn bump_local_worktree_write_rev(&mut self) {

@@ -88,7 +88,12 @@ impl GixRepo {
         // Only a path with a textconv pays to learn what its diff shows.
         if let Some(conversion) = self.text_attributes_impl(path)?.textconv
             && self
-                .diff_file_text_impl_cancellable(target, [Some(&conversion); 2], cancellation)?
+                .diff_file_text_impl_cancellable(
+                    target,
+                    None,
+                    [Some(&conversion); 2],
+                    cancellation,
+                )?
                 .is_some_and(|shown| shown.displays_converted_payload())
         {
             return Err(Error::new(ErrorKind::Unsupported(
@@ -96,7 +101,7 @@ impl GixRepo {
             )));
         }
         let source = self
-            .diff_file_text_impl_cancellable(target, [None, None], cancellation)?
+            .diff_file_text_impl_cancellable(target, None, [None, None], cancellation)?
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unsupported(
                     "partial patches require complete text sources",

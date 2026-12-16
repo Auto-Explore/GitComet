@@ -610,9 +610,10 @@ impl GitCometView {
             preferences.diff.stream = on;
         });
         self.schedule_ui_settings_persist(cx);
-        self.store.dispatch(Msg::SetDiffSelectionMode {
-            mode: diff_selection_mode(on),
-        });
+        self.store
+            .dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: diff_selection_mode(on),
+            });
     }
 
     // DiffRenderer sometimes owns the active GPUI update when the diff-header

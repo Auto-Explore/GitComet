@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange, CommitId};
+use std::path::PathBuf;
 
 /// `paths` as modified unstaged files, `special` with its own kind.
 fn unstaged_with(
@@ -77,6 +78,44 @@ pub(super) fn commit_stream_state(paths: &[String], selected: &str) -> Arc<AppSt
     let mut state = (*app_state_with_active_repo(repo)).clone();
     state.diff_selection_mode = DiffSelectionMode::Stream;
     Arc::new(state)
+}
+
+#[gpui::test]
+fn filtering_commit_files_updates_the_stream_without_a_store_change(cx: &mut gpui::TestAppContext) {
+    use crate::view::rows::CommitFileFilter;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths = ["a.rs".to_string(), "b.rs".to_string()];
+    let mut state = commit_stream_state(&paths, "a.rs");
+    let Loadable::Ready(details) = &mut Arc::make_mut(&mut state).repos[0]
+        .history_state
+        .commit_details
+    else {
+        unreachable!();
+    };
+    Arc::make_mut(details).files[1].kind = FileStatusKind::Added;
+    apply_state(cx, &view, state);
+    draw_and_drain_test_window(cx);
+    for (filter, expected) in [
+        (CommitFileFilter::Added, vec!["b.rs"]),
+        (CommitFileFilter::Removed, vec![]),
+        (CommitFileFilter::All, vec!["a.rs", "b.rs"]),
+    ] {
+        cx.update(|_, app| {
+            let details = view.read(app).details_pane.clone();
+            details.update(app, |pane, cx| pane.set_commit_file_filter(filter, cx));
+        });
+        draw_and_drain_test_window(cx);
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            assert_eq!(
+                stream.section_keys(),
+                expected.into_iter().map(PathBuf::from).collect::<Vec<_>>()
+            );
+        });
+    }
 }
 
 /// Scrolling onto a conflict's card must not leave the file viewed before it

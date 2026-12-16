@@ -10,8 +10,8 @@ use gitcomet_core::file_diff::FileDiffRowKind;
 use super::DiffRowsRenderPass;
 use super::PatchSplitColumn;
 use super::SplitDiffRowsRenderPass;
-use super::blame_presentation::BlamePrev;
-use super::blame_presentation::build_row_blame_paint_tracked;
+use super::blame_presentation::build_row_blame_paint;
+use super::patch_rows::ChangeHighlight;
 use super::patch_rows::CollapsedHunkHeader;
 use super::patch_rows::DiffRowDecor;
 use super::patch_rows::DiffRowStyle;
@@ -232,7 +232,7 @@ pub(super) fn render_collapsed_diff_rows(
 ) -> Vec<AnyElement> {
     this.ensure_file_diff_side_syntax(DiffTextRegion::SplitLeft, cx);
     this.ensure_file_diff_side_syntax(DiffTextRegion::SplitRight, cx);
-    let mark_lines = !this.structural_diff_active();
+    let highlight = ChangeHighlight::file(this);
     let DiffRowsRenderPass {
         tab_width,
         annot_hover,
@@ -245,7 +245,7 @@ pub(super) fn render_collapsed_diff_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = pass;
 
@@ -262,7 +262,6 @@ pub(super) fn render_collapsed_diff_rows(
     let pinned_hunk_shell_width = collapsed_hunk_shell_width(&this.diff_scroll, min_width);
     let pinned_hunk_shell_scroll = this.diff_scroll.clone();
 
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -447,7 +446,7 @@ pub(super) fn render_collapsed_diff_rows(
                             tint: row_tint,
                             selected,
                             visual_kind,
-                            mark_lines,
+                            highlight,
                             file_stat: None,
                             header_display: None,
                             styled,
@@ -455,14 +454,12 @@ pub(super) fn render_collapsed_diff_rows(
                             raw_text: Some(diff_canvas::DiffRowText::Line(&row.text)),
                             context_menu_active: false,
                             wrap,
-                            row_blame: blame_ctx.as_ref().and_then(|ctx| {
-                                build_row_blame_paint_tracked(
+                            row_blame: blame_ctx.as_mut().and_then(|ctx| {
+                                build_row_blame_paint(
                                     ctx,
                                     matches!(visual_kind, DiffLineKind::Context),
                                     line.old_line,
                                     line.new_line,
-                                    &blame_prev_nl,
-                                    wrap,
                                     theme,
                                 )
                             }),
@@ -486,7 +483,7 @@ pub(super) fn render_file_diff_rows(
 ) -> Vec<AnyElement> {
     this.ensure_file_diff_side_syntax(DiffTextRegion::SplitLeft, cx);
     this.ensure_file_diff_side_syntax(DiffTextRegion::SplitRight, cx);
-    let mark_lines = !this.structural_diff_active();
+    let highlight = ChangeHighlight::file(this);
     let DiffRowsRenderPass {
         tab_width,
         annot_hover,
@@ -499,7 +496,7 @@ pub(super) fn render_file_diff_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = pass;
 
@@ -604,7 +601,6 @@ pub(super) fn render_file_diff_rows(
         }
     }
 
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -798,7 +794,7 @@ pub(super) fn render_file_diff_rows(
                     tint: row_tint,
                     selected,
                     visual_kind,
-                    mark_lines,
+                    highlight,
                     file_stat: None,
                     header_display: None,
                     styled,
@@ -809,14 +805,12 @@ pub(super) fn render_file_diff_rows(
                         .or_else(|| Some(diff_canvas::DiffRowText::Str(diff_content_text(&line)))),
                     context_menu_active: false,
                     wrap,
-                    row_blame: blame_ctx.as_ref().and_then(|ctx| {
-                        build_row_blame_paint_tracked(
+                    row_blame: blame_ctx.as_mut().and_then(|ctx| {
+                        build_row_blame_paint(
                             ctx,
                             matches!(visual_kind, DiffLineKind::Context),
                             line.old_line,
                             line.new_line,
-                            &blame_prev_nl,
-                            wrap,
                             theme,
                         )
                     }),
@@ -836,7 +830,7 @@ pub(super) fn render_collapsed_diff_split_rows(
     pass: SplitDiffRowsRenderPass,
     cx: &mut gpui::Context<DiffRenderer>,
 ) -> Vec<AnyElement> {
-    let mark_lines = !this.structural_diff_active();
+    let highlight = ChangeHighlight::file(this);
     let SplitDiffRowsRenderPass {
         common,
         column,
@@ -858,7 +852,7 @@ pub(super) fn render_collapsed_diff_split_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = common;
 
@@ -891,7 +885,6 @@ pub(super) fn render_collapsed_diff_split_rows(
         this.diff_split_right_scroll.clone()
     };
 
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -1027,7 +1020,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                         min_width,
                         &row,
                         visual_kind,
-                        mark_lines,
+                        highlight,
                         styled,
                         streamed_spec,
                         reveal_whitespace_chars,
@@ -1035,21 +1028,15 @@ pub(super) fn render_collapsed_diff_split_rows(
                         wrap,
                         annotation_width,
                         line_end_views,
-                        if is_left {
-                            blame_ctx.as_ref().and_then(|ctx| {
-                                build_row_blame_paint_tracked(
-                                    ctx,
-                                    matches!(visual_kind, FileDiffRowKind::Context),
-                                    row.old_line,
-                                    row.new_line,
-                                    &blame_prev_nl,
-                                    wrap,
-                                    theme,
-                                )
-                            })
-                        } else {
-                            None
-                        },
+                        blame_ctx.as_mut().and_then(|ctx| {
+                            build_row_blame_paint(
+                                ctx,
+                                matches!(visual_kind, FileDiffRowKind::Context),
+                                row.old_line,
+                                row.new_line,
+                                theme,
+                            )
+                        }),
                         annot_hover,
                         stage_area,
                         stage_hover,
@@ -1068,7 +1055,7 @@ pub(super) fn render_file_diff_split_rows(
     pass: SplitDiffRowsRenderPass,
     cx: &mut gpui::Context<DiffRenderer>,
 ) -> Vec<AnyElement> {
-    let mark_lines = !this.structural_diff_active();
+    let highlight = ChangeHighlight::file(this);
     let SplitDiffRowsRenderPass {
         common,
         column,
@@ -1090,7 +1077,7 @@ pub(super) fn render_file_diff_split_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = common;
 
@@ -1113,7 +1100,6 @@ pub(super) fn render_file_diff_split_rows(
         Arc::clone(&this.file_diff_new_line_starts)
     };
 
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -1221,7 +1207,7 @@ pub(super) fn render_file_diff_split_rows(
                 min_width,
                 &row,
                 visual_kind,
-                mark_lines,
+                highlight,
                 styled,
                 streamed_spec,
                 reveal_whitespace_chars,
@@ -1229,21 +1215,15 @@ pub(super) fn render_file_diff_split_rows(
                 wrap,
                 annotation_width,
                 line_end_views,
-                if is_left {
-                    blame_ctx.as_ref().and_then(|ctx| {
-                        build_row_blame_paint_tracked(
-                            ctx,
-                            matches!(visual_kind, FileDiffRowKind::Context),
-                            row.old_line,
-                            row.new_line,
-                            &blame_prev_nl,
-                            wrap,
-                            theme,
-                        )
-                    })
-                } else {
-                    None
-                },
+                blame_ctx.as_mut().and_then(|ctx| {
+                    build_row_blame_paint(
+                        ctx,
+                        matches!(visual_kind, FileDiffRowKind::Context),
+                        row.old_line,
+                        row.new_line,
+                        theme,
+                    )
+                }),
                 annot_hover,
                 stage_area,
                 stage_hover,

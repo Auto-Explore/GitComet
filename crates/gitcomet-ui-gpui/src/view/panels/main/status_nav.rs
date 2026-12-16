@@ -209,7 +209,7 @@ pub(super) fn status_navigation_context<'a>(
 
 /// Which section a working-tree diff target belongs to. Shared so the order
 /// looked up for navigation is the order navigation then walks.
-pub(in crate::view) fn status_navigation_section(
+fn status_navigation_section(
     repo: &RepoState,
     path: &std::path::Path,
     area: DiffArea,
@@ -217,20 +217,7 @@ pub(in crate::view) fn status_navigation_section(
 ) -> Option<StatusSection> {
     #[cfg(test)]
     DetailsPaneView::record_status_footer_work(|work| work.section_resolutions += 1);
-    Some(match area {
-        DiffArea::Staged => StatusSection::Staged,
-        DiffArea::Unstaged => match change_tracking_view {
-            ChangeTrackingView::Combined => StatusSection::CombinedUnstaged,
-            ChangeTrackingView::SplitUntracked => {
-                let entry = repo.status_entry_for_path(DiffArea::Unstaged, path)?;
-                if entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
-                    StatusSection::Untracked
-                } else {
-                    StatusSection::Unstaged
-                }
-            }
-        },
-    })
+    StatusSection::for_path(repo, path, area, change_tracking_view)
 }
 
 /// The section F1/F4 step through: the open file's, or once its last change

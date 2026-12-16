@@ -951,6 +951,7 @@ fn staged_cache_invalidates_on_index_content_change_with_matching_len_and_mtime(
             head_oid,
             index_stamp: stale_stamp,
             staged: vec![file_status("tracked.txt", FileStatusKind::Modified)],
+            rename_sources: Default::default(),
         });
 
     // The content fingerprint differs, so the stale entry is rejected and the staged lane is
@@ -974,6 +975,7 @@ fn staged_cache_invalidates_on_index_content_change_with_matching_len_and_mtime(
             head_oid,
             index_stamp: clean_stamp,
             staged: vec![file_status("sentinel.txt", FileStatusKind::Added)],
+            rename_sources: Default::default(),
         });
     assert_eq!(
         gix_repo

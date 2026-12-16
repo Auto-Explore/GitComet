@@ -5,16 +5,16 @@
 use super::*;
 use crate::diff_session::{
     ChangeListSession, DiffSession, DiffSessionContent, DiffSessionEffect, DiffSessionLoads,
-    DiffSessionMsg as Event, DiffSessionWork, DiffViewId, Refreshable,
+    DiffSessionMsg as Event, DiffSessionWork, DiffStreamMsg, DiffViewId, Refreshable,
 };
 use crate::model::RepoState;
-use gitcomet_core::domain::{Diff, DiffTarget};
+use gitcomet_core::domain::{Diff, DiffTarget, FileDiffImage};
 use gitcomet_core::error::{Error, ErrorKind};
 use std::sync::Arc;
 
 /// Closes `close`, then opens or retargets each of `open` in order, so their
 /// loads queue in screen order.
-pub(super) fn reduce_window(
+fn reduce_window(
     inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -48,7 +48,56 @@ pub(super) fn reduce(
     state: &mut AppState,
     event: Event,
 ) -> Vec<Effect> {
-    reduce_from(inputs, repos, state, event, false)
+    let Event::Stream(command) = event else {
+        return reduce_from(inputs, repos, state, event, false);
+    };
+    match command {
+        DiffStreamMsg::SetMode { mode } => {
+            diff_selection::set_diff_selection_mode(inputs, state, mode)
+        }
+        DiffStreamMsg::Window {
+            repo_id,
+            lifetime,
+            open,
+            close,
+        } => reduce_window(inputs, repos, state, repo_id, lifetime, open, close),
+        DiffStreamMsg::Viewed {
+            repo_id,
+            lifetime,
+            target,
+            request,
+        } => {
+            if !state
+                .repos
+                .iter()
+                .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            {
+                return Vec::new();
+            }
+            diff_selection::stream_viewed_changed(inputs, state, repo_id, target, request)
+        }
+        DiffStreamMsg::Empty {
+            repo_id,
+            lifetime,
+            request,
+            status_rev,
+        } => {
+            if state.diff_selection_mode == crate::model::DiffSelectionMode::Stream
+                && state.active_repo == Some(repo_id)
+                && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
+                && repo.lifetime() == lifetime
+                && repo.status_rev == status_rev
+                && repo.diff_state.selection_request_rev == request
+                && matches!(
+                    repo.diff_state.stream_scope,
+                    Some(crate::model::StreamScope::Worktree { .. })
+                )
+            {
+                repo.close_diff();
+            }
+            Vec::new()
+        }
+    }
 }
 
 /// `in_stream`: an `Open` comes from the diff stream's window.
@@ -111,7 +160,8 @@ fn reduce_from(
             view,
             ..
         } => Some((*repo_id, *lifetime, *view, true)),
-        Event::Clear { .. }
+        Event::Stream(_)
+        | Event::Clear { .. }
         | Event::Close { .. }
         | Event::CloseChanges { .. }
         | Event::Loaded { .. }
@@ -308,7 +358,8 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
                 | crate::diff_session::ChangeSource::Comparison { to: None, .. }
         )
         .then_some(*repo_id),
-        Event::SetEncoding { .. }
+        Event::Stream(_)
+        | Event::SetEncoding { .. }
         | Event::SetTextOverride { .. }
         | Event::SetContentMode { edit: false, .. }
         | Event::Clear { .. }
@@ -324,6 +375,7 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
         return Vec::new();
     }
     match event {
+        Event::Stream(_) => unreachable!("stream commands are handled before session events"),
         Event::Open {
             repo_id,
             lifetime,
@@ -346,6 +398,7 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
                         session.text_override_rev = session.text_override_rev.wrapping_add(1);
                     }
                     session.content_preview = false;
+                    session.content_image_target = None;
                     session.edit_mode = false;
                     session.edit_return_view = None;
                     session.target = target.clone();
@@ -591,14 +644,7 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
             lifetime,
             generation,
             content,
-        } => {
-            let Some(repo) = state
-                .repos
-                .iter_mut()
-                .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-            else {
-                return Vec::new();
-            };
+        } => with_repo(state, repo_id, lifetime, |repo| {
             let current = repo
                 .diff_sessions
                 .get(&view)
@@ -609,56 +655,9 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
             let session = Arc::make_mut(&mut repo.diff_sessions)
                 .get_mut(&view)
                 .expect("checked above");
-            let cancelled = match content {
-                DiffSessionContent::Attributes(result) => {
-                    session.pending.attributes = false;
-                    session.text_attributes_rev = session.text_attributes_rev.wrapping_add(1);
-                    settle(&mut session.text_attributes, result.map(Arc::new))
-                }
-                DiffSessionContent::Patch(result) => {
-                    session.pending.patch = false;
-                    session.diff_rev = session.diff_rev.wrapping_add(1);
-                    settle_patch(session, result)
-                }
-                DiffSessionContent::FileText(result) => {
-                    session.pending.file_text = false;
-                    session.diff_file_rev = session.diff_file_rev.wrapping_add(1);
-                    settle(
-                        &mut session.diff_file,
-                        result.map(|text| text.map(|text| Arc::new(*text))),
-                    )
-                }
-                DiffSessionContent::Image(result) => {
-                    session.pending.image = false;
-                    settle(
-                        &mut session.diff_file_image,
-                        result.map(|image| image.map(Arc::new)),
-                    )
-                }
-                DiffSessionContent::PreviewText(result) => {
-                    session.pending.preview_text = false;
-                    session.diff_preview_text_file_rev =
-                        session.diff_preview_text_file_rev.wrapping_add(1);
-                    settle(
-                        &mut session.diff_preview_text_file,
-                        result.map(|file| file.map(Arc::new)),
-                    )
-                }
-                DiffSessionContent::Blame(result) => {
-                    session.pending.blame = false;
-                    settle(&mut session.blame, result.map(Arc::new))
-                }
-            };
-            session.refresh_queued |= cancelled;
-            session.rev = session.rev.wrapping_add(1);
-            session.diff_state.diff_state_rev = session.rev;
-            session.diff_reload_in_flight = session.is_loading();
-            if session.refresh_queued && !session.is_loading() && !cancelled {
-                refresh(repo_id, lifetime, view, session)
-            } else {
-                Vec::new()
-            }
-        }
+            let cancelled = settle_content(session, content);
+            finish_load(repo_id, lifetime, view, session, cancelled)
+        }),
     }
 }
 
@@ -669,10 +668,8 @@ fn stream_file_override(
     target: &DiffTarget,
 ) -> Option<crate::model::OpenFileTextOverride> {
     let scope = repo.diff_state.stream_scope.as_ref()?;
-    let open = repo.diff_state.text_override.as_ref()?;
-    (target.file_path() == Some(open.path.as_path())
-        && repo.stream_scope(target).as_ref() == Some(scope))
-    .then(|| open.clone())
+    let open = repo.diff_state.stream_override_for(target.file_path()?)?;
+    (repo.stream_scope(target).as_ref() == Some(scope)).then_some(open)
 }
 
 /// Passes a new override for the stream's selected file on to the sections
@@ -811,6 +808,33 @@ pub(super) fn reload_worktree_sessions(
     effects
 }
 
+fn finish_load(
+    repo_id: RepoId,
+    lifetime: u64,
+    view: DiffViewId,
+    session: &mut DiffSession,
+    cancelled: bool,
+) -> Vec<Effect> {
+    session.refresh_queued |= cancelled;
+    session.rev = session.rev.wrapping_add(1);
+    session.diff_state.diff_state_rev = session.rev;
+    session.diff_reload_in_flight = session.is_loading();
+    if session.refresh_queued && !session.is_loading() && !cancelled {
+        return refresh(repo_id, lifetime, view, session);
+    }
+    if session.blame_requested
+        && !session.pending.blame
+        && !session.pending.patch
+        && !session.refresh_queued
+        && let Some((_, source)) = session.blame_source()
+        && session.blame_source.as_ref() != Some(&source)
+    {
+        session.blame = Loadable::NotLoaded;
+        return load_blame(repo_id, lifetime, view, session);
+    }
+    Vec::new()
+}
+
 fn load_blame(
     repo_id: RepoId,
     lifetime: u64,
@@ -830,6 +854,7 @@ fn load_blame(
     session.blame_source = Some(source.clone());
     session.blame = Loadable::Loading;
     session.pending.blame = true;
+    session.diff_reload_in_flight = true;
     session.rev = session.rev.wrapping_add(1);
     vec![Effect::DiffSession(DiffSessionEffect {
         repo_id,
@@ -864,6 +889,64 @@ fn load_changes(
         },
         cancellation,
     })]
+}
+
+fn settle_content(session: &mut DiffSession, content: DiffSessionContent) -> bool {
+    match content {
+        DiffSessionContent::Attributes(result) => {
+            session.pending.attributes = false;
+            session.text_attributes_rev = session.text_attributes_rev.wrapping_add(1);
+            settle(&mut session.text_attributes, result.map(Arc::new))
+        }
+        DiffSessionContent::Patch(result) => {
+            session.pending.patch = false;
+            session.diff_rev = session.diff_rev.wrapping_add(1);
+            settle_patch(session, result)
+        }
+        DiffSessionContent::FileText(result) => {
+            session.pending.file_text = false;
+            session.diff_file_rev = session.diff_file_rev.wrapping_add(1);
+            settle(
+                &mut session.diff_file,
+                result.map(|text| text.map(|text| Arc::new(*text))),
+            )
+        }
+        DiffSessionContent::Image(result) => settle_image(session, result),
+        DiffSessionContent::PreviewText(result) => {
+            session.pending.preview_text = false;
+            session.diff_preview_text_file_rev = session.diff_preview_text_file_rev.wrapping_add(1);
+            settle(
+                &mut session.diff_preview_text_file,
+                result.map(|file| file.map(Arc::new)),
+            )
+        }
+        DiffSessionContent::Blame(result) => {
+            session.pending.blame = false;
+            settle(&mut session.blame, result.map(Arc::new))
+        }
+    }
+}
+
+fn settle_image(
+    session: &mut DiffSession,
+    result: gitcomet_core::services::Result<Option<FileDiffImage>>,
+) -> bool {
+    session.pending.image = false;
+    if util::probes_image_content(&session.target) {
+        if matches!(&result, Err(error) if matches!(error.kind(), ErrorKind::Cancelled)) {
+            return true;
+        }
+        if !util::probed_image(&result) {
+            session.content_image_target = None;
+            session.diff_file_image = Loadable::NotLoaded;
+            return false;
+        }
+        session.content_image_target = Some(session.target.clone());
+    }
+    settle(
+        &mut session.diff_file_image,
+        result.map(|image| image.map(Arc::new)),
+    )
 }
 
 fn settle_patch(session: &mut DiffSession, result: gitcomet_core::services::Result<Diff>) -> bool {
@@ -904,6 +987,7 @@ fn refresh(
     view: DiffViewId,
     session: &mut DiffSession,
 ) -> Vec<Effect> {
+    let previous_blame = session.blame_source.clone();
     let previous = (
         session.diff.clone(),
         session.diff_file.clone(),
@@ -915,7 +999,9 @@ fn refresh(
     retain_ready(previous.0, &mut session.diff);
     retain_ready(previous.1, &mut session.diff_file);
     retain_ready(previous.2, &mut session.diff_file_image);
-    retain_ready(previous.3, &mut session.blame);
+    if session.blame_source == previous_blame {
+        retain_ready(previous.3, &mut session.blame);
+    }
     if session.pending.preview_text {
         retain_ready(previous.4, &mut session.diff_preview_text_file);
     }
@@ -1031,7 +1117,8 @@ fn load(
     let cancellation = session.next_generation();
     let preview = util::diff_target_preview_flags(&session.target);
     let has_file = session.target.file_path().is_some();
-    let image = has_file && preview.wants_image;
+    let image =
+        preview.wants_image || (session.in_stream && util::probes_image_content(&session.target));
     let file_text = has_file && preview.reads_text();
     let preview_text_side = session.diff_state.one_sided_side.filter(|_| file_text);
     session.diff_state_rev = session.rev;
@@ -1057,7 +1144,7 @@ fn load(
     } else {
         Loadable::NotLoaded
     };
-    session.diff_file_image = if image {
+    session.diff_file_image = if preview.wants_image {
         Loadable::Loading
     } else {
         Loadable::NotLoaded

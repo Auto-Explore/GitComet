@@ -226,27 +226,22 @@ pub(in crate::view) const FILE_EDITOR_AUTOSAVE_DEBOUNCE_MS: u64 = 800;
 /// The repo-relative path Edit opens for `target`, if it has one on disk
 /// and the pane may edit: the editor always opens the workspace copy, so a
 /// commit's file resolves to the same path in the working tree.
-pub(in crate::view) fn editable_path(allow_edit: bool, target: &DiffTarget) -> Option<&Path> {
-    if !allow_edit {
-        return None;
-    }
-    match target {
-        DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => Some(path),
-        DiffTarget::CommitRange { .. } => None,
-    }
-}
-
-/// Whether Edit is offered for `target` in `repo`: the one rule behind the
-/// single-file Edit control, its shortcut and menu entries, and the Edit on
-/// a stream file's heading. `is_picture` says whether the path draws as a
-/// picture where it is shown.
-pub(in crate::view) fn edit_offered(
+pub(super) fn editable_path<'a>(
     allow_edit: bool,
     repo: &RepoState,
-    target: &DiffTarget,
+    target: &'a DiffTarget,
+    deleted: bool,
     is_picture: impl FnOnce(&Path) -> bool,
-) -> bool {
-    !repo.is_bare() && editable_path(allow_edit, target).is_some_and(|path| !is_picture(path))
+) -> Option<&'a Path> {
+    if !allow_edit || repo.is_bare() {
+        return None;
+    }
+    let path = match target {
+        DiffTarget::WorkingTree { .. } if deleted => return None,
+        DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => path,
+        DiffTarget::CommitRange { .. } => return None,
+    };
+    (!is_picture(path)).then_some(path)
 }
 
 /// The error the user sees for a save that wrote nothing. With `editor`, the
@@ -536,10 +531,27 @@ impl DiffRenderer {
     /// This is what the Edit action needs: the editor always opens the
     /// workspace copy, so a commit's file resolves to the same path in the
     /// working tree.
-    pub(in crate::view) fn editable_path_for_current_target(&self) -> Option<PathBuf> {
+    pub(in crate::view) fn editable_path_for_current_target(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<&Path> {
         let repo = self.active_repo()?;
-        let target = self.bound_diff_state(repo).diff_target.as_ref()?;
-        editable_path(self.store.policy.allow_edit, target).map(Path::to_path_buf)
+        let diff = self.bound_diff_state(repo);
+        let target = diff.diff_target.as_ref()?;
+        if let Some(stream) = self.stream_body() {
+            return target
+                .file_path()
+                .filter(|_| stream.read(cx).target_is_editable(target, cx));
+        }
+        let deleted =
+            self.one_sided_change_side() == Some(gitcomet_core::domain::DiffPreviewTextSide::Old);
+        editable_path(
+            self.store.policy.allow_edit,
+            repo,
+            target,
+            !diff.edit_mode && deleted,
+            |path| !diff.edit_mode && self.preview_is_picture(path),
+        )
     }
 
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {
@@ -2036,7 +2048,7 @@ impl DiffRenderer {
         let row_height = self.theme.editor_row_height(ui_scale_percent);
         // Blame rides in the same gutter as the line numbers rather than in a
         // column of its own, so the editor keeps one scroll-synced strip.
-        let blame_ctx = self.blame_render_ctx();
+        let blame_ctx = self.blame_render_ctx(ui_scale_percent);
         let show_blame = blame_ctx.is_some();
         let blame_width = if show_blame {
             self.annotate_column_width_px(ui_scale_percent)
@@ -2235,7 +2247,7 @@ impl DiffRenderer {
         let row_height = this.file_editor_gutter_row_height;
         let show_line_numbers = this.diff_show_line_numbers;
         let blame_width = this.file_editor_blame_width;
-        let blame_ctx = this.file_editor_blame.clone();
+        let mut blame_ctx = this.file_editor_blame.clone();
         let ui_scale_percent = ui_scale::current(cx).percent;
         let first_dirty_line = this.file_editor_first_dirty_line();
         let annot_hover = this.blame_annot_hover;
@@ -2252,37 +2264,14 @@ impl DiffRenderer {
 
         let elements = range
             .map(|visual_ix| {
-                // Without wrap the two spaces are the same; with it, the first
-                // visual row of a line carries its number and blame, and the
-                // continuations carry neither — which is what makes the block
-                // read as one stretched row.
                 let (ix, is_continuation) =
                     file_editor_line_for_visual_row(&wrap_row_starts, visual_ix);
 
                 let blame_line =
                     file_editor_blame_line_for_editor_line(ix, first_dirty_line, blame_line_delta);
-                let blame = blame_ctx
-                    .as_ref()
-                    .filter(|_| !is_continuation)
-                    .and_then(|ctx| {
-                        rows::build_row_blame_paint(
-                            ctx,
-                            false,
-                            None,
-                            blame_line,
-                            // The previous *rendered* line, mapped the same way,
-                            // so run starts are computed in the blamed
-                            // revision's line space rather than the buffer's.
-                            ix.checked_sub(1).and_then(|prev| {
-                                file_editor_blame_line_for_editor_line(
-                                    prev,
-                                    first_dirty_line,
-                                    blame_line_delta,
-                                )
-                            }),
-                            theme,
-                        )
-                    });
+                let blame = blame_ctx.as_mut().and_then(|ctx| {
+                    rows::build_row_blame_paint(ctx, false, None, blame_line, theme)
+                });
 
                 let row = div().id(("file_editor_gutter_row", visual_ix));
                 #[cfg(test)]

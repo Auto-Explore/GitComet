@@ -12,6 +12,43 @@ use gpui::{
     AnyElement, CursorStyle, MouseButton, MouseDownEvent, Window, div, prelude::*, px, uniform_list,
 };
 
+struct StreamBlameDivider(gpui::Entity<DiffRenderer>);
+
+impl gpui::UniformListDecoration for StreamBlameDivider {
+    fn compute(
+        &self,
+        _: std::ops::Range<usize>,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        scroll_offset: gpui::Point<gpui::Pixels>,
+        _: gpui::Pixels,
+        _: usize,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> AnyElement {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let Some(viewport) = self.0.read(cx).stream_text_viewport(scale) else {
+            return div().into_any_element();
+        };
+        let visible = viewport
+            .intersect(&window.content_mask().bounds)
+            .intersect(&bounds);
+        if visible.size.height <= px(0.0) {
+            return div().into_any_element();
+        }
+        let handle = self.0.update(cx, |pane, cx| {
+            pane.annotate_resize_handle(scale.percent(), pane.theme, cx)
+        });
+        div()
+            .absolute()
+            .top(visible.top() - bounds.top())
+            .left(-scroll_offset.x)
+            .w_full()
+            .h(visible.size.height)
+            .child(handle)
+            .into_any_element()
+    }
+}
+
 impl DiffRenderer {
     pub(super) fn render_selected_patch_diff(
         &mut self,
@@ -147,8 +184,6 @@ impl DiffRenderer {
                 // A stream section's rows at their full height; the stream
                 // scrolls them and shows only those it clips in.
                 DiffViewMode::Inline if self.is_stream_section() => {
-                    let rows = self.diff_list_len();
-                    self.note_diff_list_built(rows, window, cx);
                     let pitch = self.stream_section_row_pitch(window, cx);
                     let list = flow_uniform_list(
                         "diff",
@@ -160,6 +195,9 @@ impl DiffRenderer {
                     .with_decoration(DiffTextEmptySpaceDecoration {
                         view: cx.entity(),
                         region: DiffTextRegion::Inline,
+                    })
+                    .when(self.annotation_active(), |list| {
+                        list.with_decoration(StreamBlameDivider(cx.entity()))
                     })
                     .when(!self.diff_word_wrap, |list| {
                         list.with_horizontal_sizing_behavior(
@@ -240,8 +278,6 @@ impl DiffRenderer {
                 // its inline rows.
                 DiffViewMode::Split if self.is_stream_section() => {
                     self.sync_stream_split_scroll();
-                    let rows = self.diff_list_len();
-                    self.note_diff_list_built(rows, window, cx);
                     let pitch = self.stream_section_row_pitch(window, cx);
                     let [left_w, right_w] = self.diff_columns().widths;
                     let wrap = self.diff_word_wrap;
@@ -267,7 +303,10 @@ impl DiffRenderer {
                             pitch,
                             &self.diff_scroll,
                             cx.processor(Self::render_projected_left),
-                        ),
+                        )
+                        .when(self.annotation_active(), |list| {
+                            list.with_decoration(StreamBlameDivider(cx.entity()))
+                        }),
                         DiffTextRegion::SplitLeft,
                         left_w,
                     );

@@ -700,7 +700,7 @@ fn stream_headings_stage_and_unstage_only_their_own_file(cx: &mut gpui::TestAppC
     std::fs::write(root.join("moved.txt"), &edited).unwrap();
 
     let (store, view, cx) = open_status_window(cx, root);
-    store.dispatch(Msg::SetDiffSelectionMode {
+    store.dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
         mode: DiffSelectionMode::Stream,
     });
     store.dispatch(Msg::SelectDiff {

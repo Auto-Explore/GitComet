@@ -5,7 +5,7 @@ use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 
 /// Opens the pane's search over the stream with `query`.
-fn search_stream(
+pub(super) fn search_stream(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     query: &'static str,
@@ -38,15 +38,80 @@ fn search_reads(
     })
 }
 
-fn wait_for_search(
+pub(super) fn wait_for_search(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,
     files: usize,
-) {
-    wait_until(cx, "the search reads every file", |cx| {
-        sync_store_snapshot(cx, view);
-        search_reads(cx, view).0 == Some((files, true))
+) -> usize {
+    let most_live = std::cell::Cell::new(0);
+    let mut counted = 0;
+    loop {
+        let progress = format!("the search to advance past {counted} of {files} files");
+        wait_until(cx, &progress, |cx| {
+            sync_store_snapshot(cx, view);
+            cx.update(|_, app| {
+                let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+                most_live.set(most_live.get().max(stream.loaded_sections().len()));
+                stream
+                    .search_progress()
+                    .is_some_and(|(n, done)| n > counted || done)
+            })
+        });
+        let (n, done) = search_reads(cx, view).0.expect("the search is active");
+        if done {
+            assert_eq!(n, files);
+            return most_live.get();
+        }
+        assert!(n > counted && n <= files);
+        counted = n;
+    }
+}
+
+#[gpui::test]
+fn search_batches_text_files_and_skips_unopened_pictures(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
     });
+    let mut paths: Vec<String> = (0..48).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let text_files = paths.len();
+    paths.extend(["one.png".to_string(), "two.svg".into(), "three.mmd".into()]);
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    draw_and_drain_test_window(cx);
+    search_stream(cx, &view, "needle", DiffSearchOptions::default());
+    let peak = wait_for_search(cx, &view, text_files);
+    draw_and_drain_test_window(cx);
+    let retained = cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .diff_stream
+            .read(app)
+            .loaded_sections()
+            .len()
+    });
+    assert!(
+        peak > retained + 1 && peak <= retained + 8,
+        "{peak} loaded during search, {retained} retained"
+    );
+    assert_eq!(stream_scroll(cx, &view).0, px(0.0));
+}
+
+#[gpui::test]
+fn search_reads_large_deferred_files_one_at_a_time(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..12).map(|ix| format!("long_{ix:02}.rs")).collect();
+    apply_state(
+        cx,
+        &view,
+        super::previews::counted_stream(&paths, FileStatusKind::Modified, 5_001),
+    );
+    draw_and_drain_test_window(cx);
+    search_stream(cx, &view, "needle", DiffSearchOptions::default());
+    assert_eq!(wait_for_search(cx, &view, paths.len()), 1);
 }
 
 /// Counts were kept by path alone. Another commit holding the same paths
@@ -122,13 +187,11 @@ fn an_index_change_searches_every_file_again(cx: &mut gpui::TestAppContext) {
     let read = search_reads(cx, &view).1;
 
     let mut indexed = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
-    indexed.repos[0].index_change_rev += 1;
+    indexed.repos[0].diff_base_rev += 1;
     apply_state(cx, &view, Arc::new(indexed));
 
-    wait_until(cx, "the search to read every file again", |cx| {
-        sync_store_snapshot(cx, &view);
-        search_reads(cx, &view) == (Some((paths.len(), true)), read + paths.len())
-    });
+    wait_for_search(cx, &view, paths.len());
+    assert_eq!(search_reads(cx, &view).1, read + paths.len());
 }
 
 /// A file whose status changed kind (modified, now deleted) has other
@@ -186,10 +249,8 @@ fn another_layout_is_searched_again(cx: &mut gpui::TestAppContext) {
     };
 
     cx.update(|_, app| view.update(app, |this, cx| this.set_diff_view_mode(other, cx)));
-    wait_until(cx, "the search to read every file again", |cx| {
-        sync_store_snapshot(cx, &view);
-        search_reads(cx, &view) == (Some((paths.len(), true)), read + paths.len())
-    });
+    wait_for_search(cx, &view, paths.len());
+    assert_eq!(search_reads(cx, &view).1, read + paths.len());
 }
 
 /// An expression that does not compile is reported as such, and no file is

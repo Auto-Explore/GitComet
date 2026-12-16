@@ -25,6 +25,7 @@ pub struct DiffState {
     /// loads none. Staging or discarding the viewed file clears the selection
     /// and keeps it; everything else that closes the diff drops it.
     pub stream_scope: Option<super::StreamScope>,
+    pub stream_text_overrides: Option<Arc<rustc_hash::FxHashMap<PathBuf, TextOverride>>>,
     /// Bumped by each selection the user asked for, never by the stream
     /// reporting its viewed file, so the stream scrolls only on a request.
     pub selection_request_rev: u64,
@@ -88,6 +89,43 @@ pub struct OpenFileTextOverride {
 }
 
 impl DiffState {
+    pub(crate) fn set_stream_scope(&mut self, scope: Option<super::StreamScope>) {
+        if self.stream_scope != scope {
+            self.stream_scope = scope;
+            self.stream_text_overrides = None;
+            if let Some(open) = self.text_override.clone() {
+                self.remember_stream_override(&open.path, open.value);
+            }
+        }
+    }
+
+    pub(crate) fn remember_stream_override(&mut self, path: &std::path::Path, value: TextOverride) {
+        if self.stream_scope.is_none() {
+            return;
+        }
+        if value.is_empty() {
+            if let Some(overrides) = &mut self.stream_text_overrides {
+                Arc::make_mut(overrides).remove(path);
+            }
+        } else {
+            let overrides = self
+                .stream_text_overrides
+                .get_or_insert_with(Default::default);
+            Arc::make_mut(overrides).insert(path.to_path_buf(), value);
+        }
+    }
+
+    pub(crate) fn stream_override_for(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<OpenFileTextOverride> {
+        let value = self.stream_text_overrides.as_ref()?.get(path)?;
+        Some(OpenFileTextOverride {
+            path: path.to_path_buf(),
+            value: *value,
+        })
+    }
+
     /// The override for `path` when it is the open file.
     pub fn text_override_for(&self, path: &std::path::Path) -> Option<TextOverride> {
         self.text_override
@@ -146,6 +184,7 @@ impl Default for DiffState {
             retained_blame_while_loading: None,
             diff_target: None,
             stream_scope: None,
+            stream_text_overrides: None,
             selection_request_rev: 0,
             content_preview: false,
             edit_mode: false,
@@ -659,7 +698,7 @@ impl RepoState {
             DiffTarget::Commit { .. } | DiffTarget::CommitRange { .. } => self
                 .history_state
                 .committed_file_change(target)
-                .filter(|file| !file.is_submodule)
+                .filter(|file| !file.is_submodule && file.old_path.is_none())
                 .and_then(|file| side(file.kind)),
         }
     }
@@ -695,7 +734,7 @@ impl RepoState {
         // No selection, no stream: a commit, a reset or a reopen ends it.
         // Only `close_diff_keeping_stream` empties the pane under one.
         if target.is_none() {
-            self.diff_state.stream_scope = None;
+            self.diff_state.set_stream_scope(None);
         }
         self.diff_state.diff_target = target;
     }

@@ -1,6 +1,5 @@
 //! The files a diff stream shows, in the order their list draws them.
 
-use crate::view::panels::status_navigation_section;
 use crate::view::{ChangeTrackingView, StatusSection, StatusSectionEntries};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_state::model::{RepoState, StreamScope};
@@ -9,7 +8,7 @@ use std::sync::Arc;
 
 /// The list a stream walks: one status section, or a commit's or a
 /// comparison's files.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(in crate::view) enum StreamList {
     Status(StatusSection),
     Files { range: bool },
@@ -22,6 +21,7 @@ pub(in crate::view) struct StreamEntry {
     pub target: DiffTarget,
     /// How the file changed, for its heading's icon.
     pub kind: gitcomet_core::domain::FileStatusKind,
+    pub is_submodule: bool,
     /// Its added and removed lines, when its list has them.
     pub stats: Option<gitcomet_core::domain::LineStats>,
     pub body: StreamBody,
@@ -44,6 +44,15 @@ pub(in crate::view) enum StreamBody {
 /// the stream.
 pub(in crate::view) const STREAM_DEFERRED_CHANGED_LINES: u32 = 5_000;
 
+pub(super) fn changed_lines(stats: Option<&gitcomet_core::domain::LineStats>) -> u32 {
+    stats.map_or(0, |stats| {
+        stats
+            .additions
+            .unwrap_or(0)
+            .saturating_add(stats.deletions.unwrap_or(0))
+    })
+}
+
 /// The body for a file of `kind` with `stats`; `submodule` when the store
 /// summarizes it instead of reading a diff.
 pub(in crate::view) fn stream_body(
@@ -57,10 +66,7 @@ pub(in crate::view) fn stream_body(
     if submodule {
         return StreamBody::Submodule;
     }
-    let changed = stats
-        .map(|stats| stats.additions.unwrap_or(0) + stats.deletions.unwrap_or(0))
-        .unwrap_or(0);
-    if changed > STREAM_DEFERRED_CHANGED_LINES {
+    if changed_lines(stats) > STREAM_DEFERRED_CHANGED_LINES {
         StreamBody::Deferred
     } else {
         StreamBody::Diff
@@ -78,7 +84,7 @@ pub(in crate::view) fn stream_list(
     match scope {
         StreamScope::Worktree { area } => {
             let path = selected.file_path()?;
-            status_navigation_section(repo, path, *area, view).map(StreamList::Status)
+            StatusSection::for_path(repo, path, *area, view).map(StreamList::Status)
         }
         StreamScope::Commit { .. } => Some(StreamList::Files { range: false }),
         StreamScope::Range { .. } => Some(StreamList::Files { range: true }),
@@ -131,11 +137,12 @@ pub(in crate::view) fn stream_entries(
                     .map(|entry| {
                         let stats = stats.and_then(|stats| stats.get(&entry.path)).copied();
                         let target = DiffTarget::working_tree(entry.path.clone(), *area);
-                        let submodule = repo.shows_submodule_summary(&target);
+                        let submodule = repo.status_shows_submodule_summary(entry);
                         StreamEntry {
                             key: entry.path.clone(),
                             target,
                             kind: entry.kind,
+                            is_submodule: submodule,
                             stats,
                             body: stream_body(entry.kind, stats.as_ref(), submodule),
                         }
@@ -172,6 +179,7 @@ fn listed_in_order(
         key: change.path.clone(),
         target: target(change),
         kind: change.kind,
+        is_submodule: change.is_submodule,
         stats: Some(change.line_stats),
         body: stream_body(
             change.kind,

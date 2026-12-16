@@ -117,14 +117,15 @@ impl GixRepo {
         cancellation.check_cancelled()?;
 
         let cached_staged =
-            self.with_cached_staged_status(head_oid, &index_stamp, ToOwned::to_owned);
+            self.with_cached_staged_status(head_oid, &index_stamp, |cached| cached.staged.clone());
         let used_cached_staged = cached_staged.is_some();
 
+        let mut rename_sources = FxHashMap::default();
         let staged = if let Some(cached_staged) = cached_staged {
             cached_staged
         } else {
             let tree = crate::refs::head_tree_id_or_empty(&repo)?;
-            collect_staged_status_from_tree_index(&repo, &tree)?
+            collect_staged_status_from_tree_index(&repo, &tree, &mut rename_sources)?
         };
         cancellation.check_cancelled()?;
         #[cfg(feature = "benchmarks")]
@@ -151,14 +152,7 @@ impl GixRepo {
         #[cfg(feature = "benchmarks")]
         let _timing = crate::status_trace::StageTimer::new("finalize-and-gitlink-supplement");
         if !used_cached_staged {
-            *self
-                .tree_index_cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(TreeIndexCacheEntry {
-                head_oid,
-                index_stamp,
-                staged: staged.clone(),
-            });
+            self.store_staged_status_cache(head_oid, index_stamp, &staged, rename_sources);
         }
 
         cancellation.check_cancelled()?;
@@ -225,7 +219,7 @@ impl GixRepo {
         cancellation.check_cancelled()?;
 
         if let Some(cached) =
-            self.with_cached_staged_status(head_oid, &index_stamp, ToOwned::to_owned)
+            self.with_cached_staged_status(head_oid, &index_stamp, |cached| cached.staged.clone())
         {
             return Ok(cached);
         }
@@ -239,7 +233,9 @@ impl GixRepo {
         // `tree_index_status()` diffs a tree against the index, so resolve HEAD to HEAD^{tree}
         // while continuing to cache by commit id.
         let head_tree_id = tree_id_for_commit(&repo, &head_oid)?;
-        let mut staged = collect_staged_status_from_tree_index(&repo, &head_tree_id)?;
+        let mut rename_sources = FxHashMap::default();
+        let mut staged =
+            collect_staged_status_from_tree_index(&repo, &head_tree_id, &mut rename_sources)?;
         cancellation.check_cancelled()?;
         let mut query = gitlink_query(
             &repo,
@@ -258,7 +254,7 @@ impl GixRepo {
                 .into_iter()
                 .map(|(path, _)| path),
         );
-        self.store_staged_status_cache(Some(head_oid), index_stamp, &staged);
+        self.store_staged_status_cache(Some(head_oid), index_stamp, &staged, rename_sources);
         Ok(staged)
     }
 
@@ -300,11 +296,10 @@ impl GixRepo {
     ) -> Result<Vec<PathBuf>> {
         let mut requested: FxHashSet<_> = paths.iter().copied().collect();
         let has_rename =
-            self.with_cached_staged_status(Some(head), &repo_index_stamp(repo), |staged| {
-                staged.iter().any(|entry| {
-                    entry.kind == FileStatusKind::Renamed
-                        && requested.contains(entry.path.as_path())
-                })
+            self.with_cached_staged_status(Some(head), &repo_index_stamp(repo), |cached| {
+                requested
+                    .iter()
+                    .any(|path| cached.rename_sources.contains_key(*path))
             });
         if has_rename == Some(false) {
             return Ok(Vec::new());
@@ -357,11 +352,11 @@ impl GixRepo {
         head_upstream_divergence(&repo, &self.divergence_cache, Some(cancellation))
     }
 
-    fn with_cached_staged_status<T>(
+    pub(super) fn with_cached_staged_status<T>(
         &self,
         head_oid: Option<gix::ObjectId>,
         index_stamp: &RepoFileStamp,
-        read: impl FnOnce(&[FileStatus]) -> T,
+        read: impl FnOnce(&TreeIndexCacheEntry) -> T,
     ) -> Option<T> {
         let guard = self
             .tree_index_cache
@@ -370,7 +365,7 @@ impl GixRepo {
         guard
             .as_ref()
             .filter(|cached| cached.head_oid == head_oid && &cached.index_stamp == index_stamp)
-            .map(|cached| read(&cached.staged))
+            .map(read)
     }
 
     fn store_staged_status_cache(
@@ -378,6 +373,7 @@ impl GixRepo {
         head_oid: Option<gix::ObjectId>,
         index_stamp: RepoFileStamp,
         staged: &[FileStatus],
+        rename_sources: FxHashMap<PathBuf, PathBuf>,
     ) {
         *self
             .tree_index_cache
@@ -386,6 +382,7 @@ impl GixRepo {
             head_oid,
             index_stamp,
             staged: staged.to_vec(),
+            rename_sources,
         });
     }
 }
@@ -560,10 +557,11 @@ fn compare_tree_with_index(
 fn collect_staged_status_from_tree_index(
     repo: &gix::Repository,
     head_oid: &gix::ObjectId,
+    rename_sources: &mut FxHashMap<PathBuf, PathBuf>,
 ) -> Result<Vec<FileStatus>> {
     let mut staged = Vec::new();
     tree_index_changes(repo, head_oid, "gix tree/index status", |change| {
-        collect_tree_index_change(change, &mut staged).or_error()?;
+        collect_tree_index_change(change, &mut staged, rename_sources).or_error()?;
         Ok(std::ops::ControlFlow::Continue(()))
     })?;
     Ok(staged)
@@ -1349,31 +1347,20 @@ enum IndexWorktreeApplyChange {
 fn collect_tree_index_change(
     change: gix::diff::index::ChangeRef<'_, '_>,
     staged: &mut Vec<FileStatus>,
+    rename_sources: &mut FxHashMap<PathBuf, PathBuf>,
 ) -> Result<()> {
     use gix::diff::index::ChangeRef;
 
-    let (path, kind) = match change {
-        ChangeRef::Addition { location, .. } => (
-            path_buf_from_git_bytes(location.as_ref(), "gix status staged addition path")?,
-            FileStatusKind::Added,
-        ),
-        ChangeRef::Deletion { location, .. } => (
-            path_buf_from_git_bytes(location.as_ref(), "gix status staged deletion path")?,
-            FileStatusKind::Deleted,
-        ),
-        ChangeRef::Modification { location, .. } => (
-            path_buf_from_git_bytes(location.as_ref(), "gix status staged modification path")?,
-            FileStatusKind::Modified,
-        ),
-        ChangeRef::Rewrite { location, copy, .. } => (
-            path_buf_from_git_bytes(location.as_ref(), "gix status staged rewrite path")?,
-            if copy {
-                FileStatusKind::Added
-            } else {
-                FileStatusKind::Renamed
-            },
-        ),
+    let kind = match change {
+        ChangeRef::Addition { .. } | ChangeRef::Rewrite { copy: true, .. } => FileStatusKind::Added,
+        ChangeRef::Deletion { .. } => FileStatusKind::Deleted,
+        ChangeRef::Modification { .. } => FileStatusKind::Modified,
+        ChangeRef::Rewrite { copy: false, .. } => FileStatusKind::Renamed,
     };
+    let (path, source) = staged_change_paths(change)?;
+    if let Some(source) = source {
+        rename_sources.insert(path.clone(), source);
+    }
 
     staged.push(FileStatus {
         path,

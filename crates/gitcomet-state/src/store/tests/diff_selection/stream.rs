@@ -1,4 +1,5 @@
 use super::*;
+use crate::diff_session::DiffStreamMsg;
 use crate::model::{DiffSelectionMode, StreamScope};
 use gitcomet_core::domain::RepoStatus;
 
@@ -32,8 +33,13 @@ fn stream_state(mode: DiffSelectionMode) -> AppState {
     state
 }
 
-fn dispatch(state: &mut AppState, msg: Msg) -> Vec<Effect> {
-    reduce(&mut Default::default(), &AtomicU64::new(1), state, msg)
+fn dispatch(state: &mut AppState, msg: impl Into<Msg>) -> Vec<Effect> {
+    reduce(
+        &mut Default::default(),
+        &AtomicU64::new(1),
+        state,
+        msg.into(),
+    )
 }
 
 fn unstaged(path: &str) -> DiffTarget {
@@ -44,11 +50,13 @@ fn unstaged(path: &str) -> DiffTarget {
 /// latest selection request.
 fn report_viewed(state: &mut AppState, target: DiffTarget) -> Vec<Effect> {
     let request = repo(state).diff_state.selection_request_rev;
+    let lifetime = repo(state).lifetime();
     dispatch(
         state,
-        Msg::StreamViewedChanged {
+        DiffStreamMsg::Viewed {
             repo_id: REPO,
             target,
+            lifetime,
             request,
         },
     )
@@ -151,7 +159,7 @@ fn a_selection_replacing_a_loaded_file_leaves_none_of_its_content() {
     }));
     dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -248,20 +256,48 @@ fn a_viewed_report_drawn_before_the_latest_click_is_refused() {
     let mut state = stream_state(DiffSelectionMode::Stream);
     select(&mut state, unstaged("a.rs"));
     let seen = repo(&state).diff_state.selection_request_rev;
+    let lifetime = repo(&state).lifetime();
     select(&mut state, unstaged("b.rs"));
     assert_ne!(repo(&state).diff_state.selection_request_rev, seen);
 
     let effects = dispatch(
         &mut state,
-        Msg::StreamViewedChanged {
+        DiffStreamMsg::Viewed {
             repo_id: REPO,
             target: unstaged("a.rs"),
+            lifetime,
             request: seen,
         },
     );
 
     assert!(effects.is_empty(), "{effects:?}");
     assert_eq!(repo(&state).diff_state.diff_target, Some(unstaged("b.rs")));
+}
+
+#[test]
+fn an_empty_stream_cannot_close_a_new_selection_or_a_reloaded_list() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    let empty = |state: &AppState| DiffStreamMsg::Empty {
+        repo_id: REPO,
+        lifetime: repo(state).lifetime(),
+        request: repo(state).diff_state.selection_request_rev,
+        status_rev: repo(state).status_rev,
+    };
+    let stale = empty(&state);
+    select(&mut state, unstaged("b.rs"));
+    dispatch(&mut state, stale);
+    assert_eq!(repo(&state).diff_state.diff_target, Some(unstaged("b.rs")));
+
+    let stale = empty(&state);
+    state.repos[0].status_rev += 1;
+    dispatch(&mut state, stale);
+    assert_eq!(repo(&state).diff_state.diff_target, Some(unstaged("b.rs")));
+
+    state.repos[0].set_status(Loadable::Ready(RepoStatus::default().into()));
+    let current = empty(&state);
+    dispatch(&mut state, current);
+    assert!(repo(&state).diff_state.stream_scope.is_none());
 }
 
 /// A repo whose unstaged `vendor/lib` is a dirty submodule beside `a.rs`.
@@ -377,7 +413,7 @@ fn entering_stream_mode_leaves_a_marker_submodules_summary_alone() {
 
     dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -402,7 +438,7 @@ fn entering_stream_mode_leaves_a_submodule_summary_alone() {
 
     dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -507,7 +543,7 @@ fn leaving_stream_mode_loads_the_selected_file_once() {
 
     let effects = dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Single,
         },
     );
@@ -532,7 +568,7 @@ fn entering_stream_mode_takes_over_the_selection_and_requests_its_scroll() {
 
     let effects = dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -671,7 +707,7 @@ fn entering_stream_mode_releases_the_selections_content() {
 
     dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -820,7 +856,7 @@ fn open_section(
     let lifetime = repo(state).lifetime();
     let effects = dispatch(
         state,
-        Msg::DiffSessionWindow {
+        DiffStreamMsg::Window {
             repo_id: REPO,
             lifetime,
             open: vec![(view, unstaged(path))],
@@ -846,7 +882,7 @@ fn a_section_opened_for_the_selected_file_reads_it_with_its_encoding_override() 
     );
     dispatch(
         &mut state,
-        Msg::SetDiffSelectionMode {
+        DiffStreamMsg::SetMode {
             mode: DiffSelectionMode::Stream,
         },
     );
@@ -910,6 +946,56 @@ fn reselecting_a_file_takes_back_the_override_its_section_reads_with() {
         repo(&state).diff_state.text_override_for(Path::new("a.rs")),
         Some(koi8())
     );
+}
+
+#[test]
+fn overrides_follow_the_file_across_unloading_and_end_with_the_stream() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    let (a, _) = open_section(&mut state, "a.rs");
+    dispatch(
+        &mut state,
+        Msg::SetTextOverride {
+            repo_id: REPO,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        },
+    );
+    report_viewed(&mut state, unstaged("b.rs"));
+    let lifetime = repo(&state).lifetime();
+    dispatch(
+        &mut state,
+        DiffStreamMsg::Window {
+            repo_id: REPO,
+            lifetime,
+            open: Vec::new(),
+            close: vec![a],
+        },
+    );
+    assert!(!repo(&state).diff_sessions.contains_key(&a));
+    let (reopened, effects) = open_section(&mut state, "a.rs");
+    assert_eq!(session_encodings(&effects, reopened), vec![koi8().encoding]);
+    assert_eq!(repo(&state).diff_state.text_override, None);
+    report_viewed(&mut state, unstaged("a.rs"));
+    assert_eq!(
+        repo(&state).diff_state.text_override_for(Path::new("a.rs")),
+        Some(koi8())
+    );
+    report_viewed(&mut state, unstaged("b.rs"));
+    dispatch(
+        &mut state,
+        DiffStreamMsg::SetMode {
+            mode: DiffSelectionMode::Single,
+        },
+    );
+    dispatch(
+        &mut state,
+        DiffStreamMsg::SetMode {
+            mode: DiffSelectionMode::Stream,
+        },
+    );
+    let (fresh, effects) = open_section(&mut state, "a.rs");
+    assert_eq!(session_encodings(&effects, fresh), vec![None]);
 }
 
 /// An extension-hosted diff pane's session for `path`, as its pane opens it.
@@ -1014,16 +1100,20 @@ fn an_index_or_git_state_change_moves_its_revision_and_a_worktree_edit_does_not(
                 change,
             },
         );
-        repo(state).index_change_rev
+        repo(state).diff_base_rev
     };
     let mut state = stream_state(DiffSelectionMode::Stream);
-    let start = repo(&state).index_change_rev;
+    let start = repo(&state).diff_base_rev;
 
     assert_eq!(changed(&mut state, RepoExternalChange::Worktree), start);
     let after_index = changed(&mut state, RepoExternalChange::Index);
     assert_ne!(after_index, start);
-    assert_ne!(
-        changed(&mut state, RepoExternalChange::GitState),
-        after_index
-    );
+    let after_head = changed(&mut state, RepoExternalChange::GitState);
+    assert_ne!(after_head, after_index);
+    let attributes = RepoExternalChange {
+        text_attributes: true,
+        paths: crate::msg::ChangedPaths::none(),
+        ..RepoExternalChange::worktree()
+    };
+    assert_ne!(changed(&mut state, attributes), after_head);
 }

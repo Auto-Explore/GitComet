@@ -1,26 +1,48 @@
 //! The diff stream: every file of the selection's list stacked in one
 //! scroller, each file a section drawn by its own session-bound renderer.
 
+mod controls;
 mod geometry;
 mod scrollbars;
+mod search;
 pub(in crate::view) mod targets;
 
-use super::diff_search::{DiffSearchMatcher, DiffSearchOptions};
-use super::hosted_binding::HostedLayout;
 use super::input::DiffPaneInput;
 use super::review_navigation::StreamStep;
 use super::scroll::{StreamScrollRequest, paged_offset_y};
-use super::services::DiffNavigation;
-use super::*;
+use super::services::{DiffCommand, DiffNavigation};
+use super::{DiffRenderer, DiffRendererInit, device_snapped};
+use crate::kit::click::{PointerClickExt as _, canvas_target};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
+use crate::theme::AppTheme;
+use crate::ui_scale;
 use crate::view::hosted::environment::DiffPaneEnvironment;
 use crate::view::pane_store::DiffBinding;
+use crate::view::preferences::{DiffPreferences, UiPreferences};
+use crate::view::{
+    DiffContentMode, DiffViewMode, GitCometTooltipExt, GitCometViewMode, RemoteMarkdownImagePolicy,
+    StatusSection, StatusSectionEntries, components,
+};
+use controls::SectionDisplay;
+use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_extension_api::{DiffPaneOptions, DiffPanePolicy};
-use gitcomet_state::diff_session::DiffViewId;
+use gitcomet_state::diff_session::{DiffStreamMsg, DiffViewId};
+use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
 use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+use gitcomet_state::msg::Msg;
+use gitcomet_state::store::AppStore;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Bounds, Context, ElementId, Entity, MouseButton, MouseDownEvent, Pixels,
+    Point, SharedString, WeakEntity, Window, div, point, px,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+use search::StreamSearch;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use targets::{ListInputs, StreamBody, StreamEntry, StreamList, stream_entries, stream_list};
 
 /// Rows for a loaded file whose body is not rows: room for a notice.
@@ -33,7 +55,7 @@ const LOADED_MARGIN: usize = 2;
 
 /// The stream a repository's selection is shown in: its scope, and the list
 /// within it that the sections follow.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 struct StreamKey {
     repo_id: RepoId,
     lifetime: u64,
@@ -41,11 +63,17 @@ struct StreamKey {
     list: StreamList,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum MeasuredBody {
+    Rows(usize),
+    Document(Pixels),
+}
+
 struct StreamSection {
     entry: StreamEntry,
-    /// The rows it last drew, kept after its renderer goes so the stream's
-    /// length does not change as files unload.
-    rows: Option<usize>,
+    display: SectionDisplay,
+    approved_images: Option<Arc<FxHashSet<SharedString>>>,
+    measured: Option<MeasuredBody>,
     /// Kept with the measured rows when the file scrolls out of memory.
     bottom_gutter: Pixels,
     live: Option<LiveSection>,
@@ -69,6 +97,17 @@ impl StreamSection {
     fn view(&self) -> Option<DiffViewId> {
         self.live.as_ref().map(|live| live.view)
     }
+
+    fn unload(&mut self, cx: &App) -> Option<DiffViewId> {
+        let live = self.live.take()?;
+        let pane = live.renderer.read(cx);
+        self.display.annotation_width = Some(pane.annotate_column_width);
+        let urls = &pane.remote_markdown_images.approved_urls;
+        if !urls.is_empty() {
+            self.approved_images = Some(Arc::clone(urls));
+        }
+        Some(live.view)
+    }
 }
 
 pub(crate) struct DiffStreamView {
@@ -77,7 +116,7 @@ pub(crate) struct DiffStreamView {
     theme: AppTheme,
     view_mode: GitCometViewMode,
     state: Arc<AppState>,
-    scroll: UniformListScrollHandle,
+    scroll: scrollbars::StreamScroll,
     key: Option<StreamKey>,
     /// What `sections` were last built from.
     listed: Option<ListInputs>,
@@ -88,17 +127,20 @@ pub(crate) struct DiffStreamView {
     #[cfg(test)]
     search_files_read: usize,
     sections: Vec<StreamSection>,
+    positions: FxHashMap<PathBuf, usize>,
+    live: Vec<usize>,
+    dimensions: Option<(Pixels, Pixels, Pixels)>,
     /// Each section's top as last drawn, and the end of the last one.
     tops: Rc<[Pixels]>,
     /// The repository's selection request the stream last scrolled for.
     seen_request: Option<u64>,
     /// A file to bring to the top once the list has a size.
     reveal: Option<PathBuf>,
-    /// The file at the viewport's top and how far into it the viewport
-    /// starts: the place held while the heights above it change.
-    anchor: Option<(PathBuf, Pixels)>,
+    /// The anchored heading and the viewport's signed offset from it.
+    anchor: Option<geometry::Anchor>,
     /// Where the last frame left the scroll, to tell a scroll from outside.
     placed: Pixels,
+    follow_end: bool,
     /// A revealed file may sit below the top at the list's end; the
     /// selection stays on it until the user scrolls.
     selection_held: bool,
@@ -139,7 +181,7 @@ impl DiffStreamView {
             theme,
             view_mode,
             state,
-            scroll: UniformListScrollHandle::new(),
+            scroll: scrollbars::StreamScroll::new(),
             key: None,
             listed: None,
             #[cfg(test)]
@@ -147,11 +189,15 @@ impl DiffStreamView {
             #[cfg(test)]
             search_files_read: 0,
             sections: Vec::new(),
+            positions: FxHashMap::default(),
+            live: Vec::new(),
+            dimensions: None,
             tops: Rc::from([px(0.0)]),
             seen_request: None,
             reveal: None,
             anchor: None,
             placed: px(0.0),
+            follow_end: false,
             selection_held: false,
             reported: None,
             search: None,
@@ -173,21 +219,14 @@ impl DiffStreamView {
                 .is_some_and(|repo| repo.diff_state.stream_scope.is_some())
     }
 
-    pub(in crate::view) fn set_theme(&mut self, theme: AppTheme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        for renderer in self.sections.iter().filter_map(StreamSection::renderer) {
-            renderer.update(cx, |pane, cx| pane.set_theme(theme, cx));
-        }
-        cx.notify();
-    }
-
     pub(in crate::view) fn set_state(&mut self, state: Arc<AppState>, cx: &mut Context<Self>) {
         self.state = state;
-        // Against the list as drawn, before it changes.
-        self.note_outside_scroll();
-        self.reconcile(cx);
-        self.follow_selection_request();
-        for section in &self.sections {
+        if self.suspend_for_editor(cx) {
+            return;
+        }
+        self.refresh_list(cx);
+        for &ix in &self.live {
+            let section = &self.sections[ix];
             let Some(renderer) = section.renderer() else {
                 continue;
             };
@@ -199,8 +238,44 @@ impl DiffStreamView {
                 pane.apply_input(input, cx);
             });
         }
-        self.apply_display_settings(cx);
+        self.apply_display_settings(self.theme, cx);
+    }
+
+    pub(in crate::view) fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        self.note_outside_scroll(cx);
+        self.reconcile(cx);
+        self.follow_selection_request();
         cx.notify();
+    }
+
+    fn suspend_for_editor(&mut self, cx: &App) -> bool {
+        let Some(key) = &self.key else {
+            return false;
+        };
+        if self.state.diff_selection_mode != DiffSelectionMode::Stream
+            || self.state.active_repo != Some(key.repo_id)
+            || !self
+                .selected_repo()
+                .is_some_and(|repo| repo.lifetime() == key.lifetime && repo.diff_state.edit_mode)
+        {
+            return false;
+        }
+        if self.listed.take().is_some() {
+            self.scroll.clear_drag();
+            let closed = self
+                .live
+                .drain(..)
+                .filter_map(|ix| self.sections[ix].unload(cx))
+                .collect();
+            self.dispatch_window(key, Vec::new(), closed);
+            self.seen_request = None;
+            self.landing = None;
+            self.focus_step = None;
+            if let Some(search) = &mut self.search {
+                search.forget_counts();
+            }
+        }
+        true
     }
 
     /// The header's title: the list the stream walks and how many files it has.
@@ -222,28 +297,86 @@ impl DiffStreamView {
         format!("{list} · {files}").into()
     }
 
+    pub(super) fn set_image_policy(
+        &mut self,
+        policy: RemoteMarkdownImagePolicy,
+        cx: &mut Context<Self>,
+    ) {
+        for section in &mut self.sections {
+            section.approved_images = None;
+            if let Some(renderer) = section.renderer() {
+                renderer.update(cx, |pane, cx| {
+                    pane.set_remote_markdown_image_policy(policy, cx)
+                });
+            }
+        }
+    }
+
     /// Gives every live file the window's display settings. The pane calls
     /// this as it draws: its own setters are what a changed setting notifies.
-    pub(in crate::view) fn apply_display_settings(&mut self, cx: &mut Context<Self>) {
-        let preferences = self.environment.preferences.read(cx).diff;
-        for renderer in self.sections.iter().filter_map(StreamSection::renderer) {
-            renderer.update(cx, |pane, cx| Self::apply_display(pane, &preferences, cx));
+    pub(in crate::view) fn apply_display_settings(
+        &mut self,
+        theme: AppTheme,
+        cx: &mut Context<Self>,
+    ) {
+        let changed_theme = self.theme != theme;
+        if changed_theme {
+            self.theme = theme;
+            cx.notify();
+        }
+        let preferences = self.environment.preferences.read(cx);
+        for &ix in &self.live {
+            let section = &mut self.sections[ix];
+            let Some(live) = &section.live else {
+                continue;
+            };
+            live.renderer.update(cx, |pane, cx| {
+                if changed_theme {
+                    pane.set_theme(theme, cx);
+                }
+                if section.entry.key.extension().is_none()
+                    && let Some(diff) = pane.input.diff()
+                    && !diff.diff_reload_in_flight
+                {
+                    section.display.picture = diff.selected_content_is_image();
+                }
+                Self::apply_display(pane, &preferences, section.display, cx);
+                if section.approved_images.is_some()
+                    && pane.rendered_diff_target() == Some(&section.entry.target)
+                    && let Some(urls) = section.approved_images.take()
+                    && pane.remote_markdown_images.policy
+                        == RemoteMarkdownImagePolicy::AskBeforeLoading
+                {
+                    let images = &mut pane.remote_markdown_images;
+                    images.approved_urls = urls;
+                    images.approval_revision = images.approval_revision.wrapping_add(1);
+                    cx.notify();
+                }
+            });
         }
     }
 
     /// One file's display settings; each setter is a no-op when unchanged.
     fn apply_display(
         pane: &mut DiffRenderer,
-        preferences: &crate::view::preferences::DiffPreferences,
+        preferences: &crate::view::preferences::UiPreferences,
+        display: SectionDisplay,
         cx: &mut Context<DiffRenderer>,
     ) {
-        pane.sync_hosted_layout(Some(preferences.view_mode), cx);
+        pane.set_remote_markdown_image_policy(preferences.security.remote_markdown_images, cx);
+        let preferences = &preferences.diff;
+        pane.sync_hosted_layout(Some(display.layout.unwrap_or(preferences.view_mode)), cx);
         pane.set_diff_scroll_sync(preferences.scroll_sync, cx);
-        pane.set_diff_content_mode(preferences.content_mode, cx);
+        pane.set_diff_content_mode(display.content.unwrap_or(preferences.content_mode), cx);
         pane.set_diff_word_wrap(preferences.word_wrap, cx);
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
-        pane.set_annotate_enabled(preferences.annotate_enabled, cx);
+        pane.set_annotate_enabled(
+            display.annotate
+                && !display.uses_media_viewport()
+                && !pane.is_markdown_preview_active(),
+            cx,
+        );
         pane.set_diff_whitespace_mode(preferences.whitespace_mode, cx);
         pane.set_diff_case_mode(preferences.case_mode, cx);
         pane.set_diff_reveal_whitespace_chars(preferences.reveal_whitespace_chars, cx);
@@ -313,9 +446,11 @@ impl DiffStreamView {
                 self.dispatch_window(&old, Vec::new(), closed);
             }
             self.key = key;
+            self.shown.clear();
             self.listed = None;
             self.seen_request = None;
             self.anchor = None;
+            self.follow_end = false;
             self.reported = None;
             self.active = None;
             self.landing = None;
@@ -369,6 +504,10 @@ impl DiffStreamView {
         }
         // Where the active file sits, for the file that takes its place.
         let active_ix = self.active.as_ref().and_then(|key| self.section_ix(key));
+        self.dimensions = None;
+        self.live.clear();
+        self.positions.clear();
+        self.positions.reserve(entries.len());
         let had_files = !self.sections.is_empty();
         let mut previous: FxHashMap<PathBuf, StreamSection> = self
             .sections
@@ -388,35 +527,40 @@ impl DiffStreamView {
                     if (retargeted || section.entry != entry)
                         && let Some(search) = &mut self.search
                     {
-                        search.counts.remove(&entry.key);
+                        search.forget(&entry.key);
                     }
-                    if retargeted && let Some(view) = section.view() {
-                        open.push((view, entry.target.clone()));
+                    if retargeted {
+                        section.approved_images = None;
+                        if let Some(view) = section.view() {
+                            open.push((view, entry.target.clone()));
+                        }
                     }
                     section.entry = entry;
                     section
                 }
                 None => StreamSection {
+                    display: SectionDisplay::for_path(&entry.key),
+                    approved_images: None,
                     entry,
-                    rows: None,
+                    measured: None,
                     bottom_gutter: px(0.0),
                     live: None,
                 },
             };
+            let ix = self.sections.len();
+            if section.live.is_some() {
+                self.live.push(ix);
+            }
+            self.positions.insert(section.entry.key.clone(), ix);
             self.sections.push(section);
         }
         // The search counts the files the stream shows.
         if let Some(search) = &mut self.search {
-            let listed: FxHashSet<&PathBuf> = self
-                .sections
-                .iter()
-                .map(|section| &section.entry.key)
-                .collect();
-            search.counts.retain(|key, _| listed.contains(key));
+            search.retain(|key| self.positions.contains_key(key));
             if search
                 .landing
                 .as_ref()
-                .is_some_and(|(key, _)| !listed.contains(key))
+                .is_some_and(|(key, _)| !self.positions.contains_key(key))
             {
                 search.landing = None;
             }
@@ -427,20 +571,17 @@ impl DiffStreamView {
                 .get(ix.min(sections.len().saturating_sub(1)))
                 .map(|section| section.entry.key.clone())
         };
-        let present = |sections: &[StreamSection], key: &PathBuf| {
-            sections.iter().any(|section| section.entry.key == *key)
-        };
-        if let Some((gone, _)) = &self.anchor
-            && !present(&self.sections, gone)
+        if let Some(anchor) = &self.anchor
+            && !self.positions.contains_key(&anchor.key)
         {
             let ix = self.top_section(self.placed);
-            self.anchor = key_at(&self.sections, ix).map(|key| (key, px(0.0)));
+            self.anchor = key_at(&self.sections, ix).map(geometry::Anchor::heading);
         }
         if let Some(ix) = active_ix
             && !self
                 .active
                 .as_ref()
-                .is_some_and(|key| present(&self.sections, key))
+                .is_some_and(|key| self.positions.contains_key(key))
         {
             self.active = key_at(&self.sections, ix);
             // The hold kept the selection on the file a request revealed.
@@ -448,9 +589,17 @@ impl DiffStreamView {
             self.selection_held = false;
         }
         // The last file left a status list (staged, say): nothing to stream.
-        if had_files && self.sections.is_empty() && matches!(key.list, StreamList::Status(_)) {
-            self.store.dispatch(Msg::ClearDiffSelection {
+        if had_files
+            && self.sections.is_empty()
+            && let StreamList::Status(section) = key.list
+            && let Some(repo) = self.selected_repo()
+            && StatusSectionEntries::from_repo(repo, section).is_some_and(|files| files.len() == 0)
+        {
+            self.store.dispatch(DiffStreamMsg::Empty {
                 repo_id: key.repo_id,
+                lifetime: key.lifetime,
+                request: repo.diff_state.selection_request_rev,
+                status_rev: repo.status_rev,
             });
         }
         close.extend(previous.values().filter_map(StreamSection::view));
@@ -458,9 +607,13 @@ impl DiffStreamView {
     }
 
     fn section_ix(&self, key: &std::path::Path) -> Option<usize> {
-        self.sections
+        self.positions.get(key).copied()
+    }
+
+    fn live_renderers(&self) -> impl Iterator<Item = &Entity<DiffRenderer>> {
+        self.live
             .iter()
-            .position(|section| section.entry.key == key)
+            .filter_map(|&ix| self.sections[ix].renderer())
     }
 
     fn selected_repo(&self) -> Option<&RepoState> {
@@ -485,6 +638,26 @@ impl DiffStreamView {
             .and_then(DiffTarget::file_path)
             .map(PathBuf::from);
         self.seen_request = Some(request);
+        self.reported = None;
+        self.follow_end = false;
+        if self
+            .landing
+            .as_ref()
+            .is_some_and(|(key, _)| Some(key) != selected.as_ref())
+        {
+            self.landing = None;
+        }
+        if let Some(search) = &mut self.search
+            && search
+                .landing
+                .as_ref()
+                .is_some_and(|(key, _)| Some(key) != selected.as_ref())
+        {
+            search.landing = None;
+        }
+        if self.focus_step != selected {
+            self.focus_step = None;
+        }
         self.reveal = selected;
     }
 
@@ -498,48 +671,66 @@ impl DiffStreamView {
     /// A scroll the stream did not make (wheel, scrollbar, a section's
     /// request) moves the anchor and frees the selection to follow the
     /// viewed file.
-    fn note_outside_scroll(&mut self) {
-        let current = -self.scroll.0.borrow().base_handle.offset().y;
+    fn note_outside_scroll(&mut self, cx: &App) {
+        let scroll = self.scroll.handle();
+        let current = -scroll.offset().y;
         if current == self.placed {
             return;
         }
+        let mut ix = self.top_section(current);
+        let up = current < self.placed;
+        let bottom = current + scroll.bounds().size.height;
+        if up
+            && ix + 1 < self.sections.len()
+            && self.tops.get(ix + 1).is_some_and(|next| *next < bottom)
+            && current > self.tops[ix]
+        {
+            ix += 1;
+        }
         self.placed = current;
+        self.follow_end = false;
+        self.landing = None;
+        self.focus_step = None;
+        if let Some(search) = &mut self.search {
+            search.landing = None;
+        }
         self.selection_held = false;
-        let ix = self.top_section(current);
+        let pitch = self.dimensions.map_or(px(0.0), |dims| dims.0);
         self.anchor = self
             .sections
             .get(ix)
-            .map(|section| (section.entry.key.clone(), current - self.tops[ix]));
+            .map(|section| geometry::Anchor::at(section, current - self.tops[ix], pitch, cx));
     }
 
     /// Where the viewport starts in the new `tops`: a requested file's top,
     /// else the anchor's place.
-    fn place(&mut self, tops: &[Pixels]) -> Pixels {
-        self.note_outside_scroll();
-        let handle = self.scroll.0.borrow().base_handle.clone();
+    fn place(&mut self, tops: &[Pixels], pitch: Pixels, cx: &App) -> Pixels {
+        let handle = self.scroll.handle();
         let viewport = handle.bounds().size.height;
         // Before the first layout there is no end to clamp to.
         if viewport > px(0.0)
             && let Some(key) = self.reveal.take()
-            && self.sections.iter().any(|section| section.entry.key == key)
+            && self.positions.contains_key(&key)
         {
             // The requested file is the one being worked in now.
             self.active = Some(key.clone());
-            self.anchor = Some((key, px(0.0)));
+            self.anchor = Some(geometry::Anchor::heading(key));
             self.selection_held = true;
         }
-        let anchored = self.anchor.as_ref().and_then(|(key, into)| {
-            let ix = self
-                .sections
-                .iter()
-                .position(|section| section.entry.key == *key)?;
-            Some(tops[ix] + *into)
+        let anchored = self.anchor.as_ref().and_then(|anchor| {
+            let ix = self.section_ix(&anchor.key)?;
+            let into = anchor.offset(&self.sections[ix], pitch, cx);
+            let height = tops[ix + 1] - tops[ix];
+            Some(tops[ix] + if into >= height { px(0.0) } else { into })
         });
         let end = tops.last().copied().unwrap_or_default();
-        let top = anchored
-            .unwrap_or(self.placed)
-            .min((end - viewport).max(px(0.0)))
-            .max(px(0.0));
+        let top = if self.follow_end {
+            end
+        } else {
+            anchored.unwrap_or(self.placed)
+        }
+        .min((end - viewport).max(px(0.0)))
+        .max(px(0.0));
         if top != self.placed {
             handle.set_offset(point(handle.offset().x, -top));
             self.placed = top;
@@ -580,7 +771,12 @@ impl DiffStreamView {
         let selected = self
             .selected_repo()
             .and_then(|repo| repo.diff_state.diff_target.as_ref());
-        if selected == Some(target) {
+        if selected == Some(target)
+            && self
+                .reported
+                .as_ref()
+                .is_none_or(|pending| pending == target)
+        {
             self.reported = None;
             return;
         }
@@ -600,8 +796,9 @@ impl DiffStreamView {
         };
         self.follow_in_file_list(viewed, cx);
         self.reported = Some(target.clone());
-        self.store.dispatch(Msg::StreamViewedChanged {
+        self.store.dispatch(DiffStreamMsg::Viewed {
             repo_id: key.repo_id,
+            lifetime: key.lifetime,
             target: target.clone(),
             request,
         });
@@ -611,15 +808,11 @@ impl DiffStreamView {
     /// the file at the top. Change steps start in it and the selection
     /// follows it.
     fn viewed_section(&self) -> usize {
-        let handle = self.scroll.0.borrow().base_handle.clone();
+        let handle = self.scroll.handle();
         let bottom = self.placed + handle.bounds().size.height;
         self.active
             .as_ref()
-            .and_then(|key| {
-                self.sections
-                    .iter()
-                    .position(|section| section.entry.key == *key)
-            })
+            .and_then(|key| self.section_ix(key))
             .filter(|&ix| {
                 self.tops.len() > ix + 1
                     && self.tops[ix + 1] > self.placed
@@ -676,14 +869,17 @@ impl DiffStreamView {
         let Some((key, previous)) = &self.landing else {
             return;
         };
-        let Some(section) = self
-            .sections
-            .iter()
-            .find(|section| section.entry.key == *key)
-        else {
+        let Some(section) = self.section_ix(key).map(|ix| &self.sections[ix]) else {
             self.landing = None;
             return;
         };
+        if self
+            .selected_repo()
+            .and_then(|repo| repo.diff_state.diff_target.as_ref())
+            != Some(&section.entry.target)
+        {
+            return;
+        }
         let Some(renderer) = section.renderer() else {
             return;
         };
@@ -698,29 +894,38 @@ impl DiffStreamView {
         }
     }
 
+    pub(in crate::view) fn viewed_text_renderer(&self) -> Option<Entity<DiffRenderer>> {
+        let section = self.sections.get(self.viewed_section())?;
+        if self.placeholder(section).is_some() || section.display.uses_media_viewport() {
+            return None;
+        }
+        section.renderer().cloned()
+    }
+
     /// Keeps every live file as wide as the list, and at one split ratio: a
     /// file made before the first layout guessed its width, and a resize or
     /// a divider drag moves the split's columns.
     fn sync_section_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        let width = self.scroll.handle().bounds().size.width;
         if width <= px(0.0) {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
             return;
         }
-        let live = || self.sections.iter().filter_map(StreamSection::renderer);
         // A file whose divider was dragged sets the ratio for the rest.
-        let ratio = live()
+        let ratio = self
+            .live_renderers()
             .map(|renderer| renderer.read(cx).diff_split_ratio)
             .find(|ratio| *ratio != self.split_ratio)
             .unwrap_or(self.split_ratio);
-        for renderer in live() {
-            renderer.update(cx, |pane, cx| {
-                if pane.hosted_content_width != Some(width) || pane.diff_split_ratio != ratio {
+        for renderer in self.live_renderers() {
+            let pane = renderer.read(cx);
+            if pane.hosted_content_width != Some(width) || pane.diff_split_ratio != ratio {
+                renderer.update(cx, |pane, cx| {
                     pane.hosted_content_width = Some(width);
                     pane.diff_split_ratio = ratio;
                     cx.notify();
-                }
-            });
+                });
+            }
         }
         self.split_ratio = ratio;
     }
@@ -732,10 +937,8 @@ impl DiffStreamView {
             return;
         };
         if let Some(renderer) = self
-            .sections
-            .iter()
-            .find(|section| section.entry.key == key)
-            .and_then(StreamSection::renderer)
+            .section_ix(&key)
+            .and_then(|ix| self.sections[ix].renderer())
         {
             let focus = renderer.read(cx).diff_panel_focus_handle.clone();
             window.focus(&focus, cx);
@@ -744,7 +947,7 @@ impl DiffStreamView {
 
     /// PageUp/PageDown and Home/End over the whole stream.
     pub(in crate::view) fn scroll_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let handle = self.scroll.0.borrow().base_handle.clone();
+        let handle = self.scroll.handle();
         let y = match key {
             "pageup" => paged_offset_y(&handle, true),
             "pagedown" => paged_offset_y(&handle, false),
@@ -753,11 +956,17 @@ impl DiffStreamView {
             _ => return false,
         };
         handle.set_offset(point(handle.offset().x, y));
+        self.note_outside_scroll(cx);
+        self.follow_end = key == "end";
         cx.notify();
         true
     }
 
     fn close_all(&mut self) -> Vec<DiffViewId> {
+        self.scroll.clear_drag();
+        self.live.clear();
+        self.positions.clear();
+        self.dimensions = None;
         self.sections
             .drain(..)
             .filter_map(|section| section.view())
@@ -775,7 +984,7 @@ impl DiffStreamView {
         if open.is_empty() && close.is_empty() {
             return;
         }
-        self.store.dispatch(Msg::DiffSessionWindow {
+        self.store.dispatch(DiffStreamMsg::Window {
             repo_id: key.repo_id,
             lifetime: key.lifetime,
             open,
@@ -786,6 +995,8 @@ impl DiffStreamView {
     fn section_renderer(
         &self,
         view: DiffViewId,
+        display: SectionDisplay,
+        preferences: &UiPreferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<DiffRenderer>> {
@@ -801,7 +1012,6 @@ impl DiffStreamView {
         };
         let mut services = self.environment.services.clone();
         services.store.bind(binding, policy);
-        let preferences = self.environment.preferences.read(cx);
         let input = DiffPaneInput::session(self.state.clone(), binding);
         let init = DiffRendererInit {
             theme: self.theme,
@@ -810,7 +1020,7 @@ impl DiffStreamView {
             focused_mergetool_exit_code: None,
         };
         // The list's own width: its box already leaves the scrollbar's gutter.
-        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        let width = self.scroll.handle().bounds().size.width;
         let width = if width > px(0.0) {
             width
         } else {
@@ -819,7 +1029,7 @@ impl DiffStreamView {
         // A new file splits where the others do; only a drag differs.
         let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
-            let mut pane = DiffRenderer::new(input, &preferences, services, init, window, cx);
+            let mut pane = DiffRenderer::new(input, preferences, services, init, window, cx);
             pane.set_hosted_decor(
                 view.0,
                 options,
@@ -828,254 +1038,18 @@ impl DiffStreamView {
                 Arc::from([]),
             );
             if let Some(decor) = pane.hosted_decor.as_mut() {
-                decor.layout = HostedLayout::StreamSection;
+                decor.stream_scroll = Some(self.scroll.handle());
             }
-            Self::apply_display(&mut pane, &preferences.diff, cx);
+            pane.rendered_preview_modes = display.preview;
+            if let Some(width) = display.annotation_width {
+                pane.annotate_column_width = width;
+            }
+            Self::apply_display(&mut pane, preferences, display, cx);
             pane.hosted_content_width = Some(width);
             pane.diff_split_ratio = split_ratio;
             pane.ensure_file_diff_cache(cx);
             pane
         }))
-    }
-
-    /// Starts, changes or ends the search the pane's bar asks for.
-    pub(in crate::view) fn set_search(
-        &mut self,
-        search: Option<(SharedString, DiffSearchOptions)>,
-        cx: &mut Context<Self>,
-    ) {
-        let unchanged = match (&self.search, &search) {
-            (None, None) => true,
-            (Some(current), Some((query, options))) => {
-                current.query == *query && current.options == *options
-            }
-            _ => false,
-        };
-        if unchanged {
-            return;
-        }
-        self.search = search.map(|(query, options)| {
-            // Checked once here: an expression that does not compile reads
-            // no file and reports itself, not "no matches" from each file.
-            let invalid = DiffSearchMatcher::new(query.as_ref(), options)
-                .regex_error()
-                .is_some();
-            StreamSearch {
-                query,
-                options,
-                invalid,
-                counts: FxHashMap::default(),
-                counted_under: None,
-                worktree: None,
-                landing: None,
-            }
-        });
-        if self.search.as_ref().is_none_or(|search| search.invalid) {
-            for renderer in self.sections.iter().filter_map(StreamSection::renderer) {
-                renderer.update(cx, |pane, cx| {
-                    pane.stream_search_clear();
-                    cx.notify();
-                });
-            }
-        }
-        cx.notify();
-    }
-
-    /// The first file the search has not read, which is loaded for it.
-    fn search_scan_target(&self) -> Option<usize> {
-        let search = self.search.as_ref().filter(|search| !search.invalid)?;
-        // A long diff behind its card is read too; a conflict is the merge
-        // tool's and a submodule has a summary, not text.
-        self.sections.iter().position(|section| {
-            !matches!(
-                section.entry.body,
-                StreamBody::Conflict | StreamBody::Submodule
-            ) && !search.counts.contains_key(&section.entry.key)
-        })
-    }
-
-    /// Searches every loaded file for the query and records its matches.
-    /// True when a file was read for the first time, so the next one can be.
-    fn search_live_sections(&mut self, cx: &mut Context<Self>) -> bool {
-        let preferences = self.environment.preferences.read(cx).diff;
-        let Some(search) = self.search.as_mut().filter(|search| !search.invalid) else {
-            return false;
-        };
-        // Rows are what is counted, and the display decides the rows.
-        let display = SearchDisplay {
-            view_mode: preferences.view_mode,
-            content_mode: preferences.content_mode,
-            word_wrap: preferences.word_wrap,
-            whitespace_mode: preferences.whitespace_mode,
-            case_mode: preferences.case_mode,
-            engine: preferences.engine,
-        };
-        if search.counted_under.replace(display) != Some(display) {
-            search.forget_counts();
-        }
-        let read_before = search.counts.len();
-        for section in &self.sections {
-            let Some(renderer) = section.renderer() else {
-                continue;
-            };
-            let matches = renderer.update(cx, |pane, cx| {
-                // A file read off screen is never drawn, and drawing is what
-                // builds an added or removed file's rows.
-                pane.ensure_file_diff_cache(cx);
-                pane.stream_search_count(&search.query, search.options, cx)
-            });
-            if let Some(matches) = matches
-                && search
-                    .counts
-                    .insert(section.entry.key.clone(), matches)
-                    .is_none()
-            {
-                #[cfg(test)]
-                {
-                    self.search_files_read += 1;
-                }
-            }
-        }
-        // A file stepped into shows its first or last match once searched.
-        if let Some((key, last)) = search.landing.clone()
-            && let Some(&matches) = search.counts.get(&key)
-        {
-            search.landing = None;
-            if matches > 0
-                && let Some(renderer) = self
-                    .sections
-                    .iter()
-                    .find(|section| section.entry.key == key)
-                    .and_then(StreamSection::renderer)
-            {
-                let ix = if last { matches - 1 } else { 0 };
-                renderer.update(cx, |pane, cx| {
-                    pane.stream_search_select(ix);
-                    cx.notify();
-                });
-            }
-        }
-        search.counts.len() > read_before
-    }
-
-    /// The bar's label: the focused match over all files, how many there
-    /// are, and in how many files.
-    pub(in crate::view) fn search_status(&self, cx: &App) -> components::QuickSearchStatus {
-        use components::QuickSearchStatus;
-        let Some(search) = &self.search else {
-            return QuickSearchStatus::Empty;
-        };
-        if search.invalid {
-            return QuickSearchStatus::InvalidRegex;
-        }
-        let complete = self.search_scan_target().is_none();
-        let total: usize = search.counts.values().sum();
-        if total == 0 {
-            return if complete {
-                QuickSearchStatus::NoMatches
-            } else {
-                QuickSearchStatus::Searching
-            };
-        }
-        // The focused match is the viewed file's; those before it count first.
-        let viewed = self.viewed_section();
-        let current = self
-            .sections
-            .get(viewed)
-            .and_then(StreamSection::renderer)
-            .and_then(|renderer| renderer.read(cx).diff_search_match_ix)
-            .map(|ix| {
-                let before: usize = self.sections[..viewed]
-                    .iter()
-                    .filter_map(|section| search.counts.get(&section.entry.key))
-                    .sum();
-                before + ix
-            });
-        QuickSearchStatus::Stream {
-            current,
-            total,
-            files: search.counts.values().filter(|count| **count > 0).count(),
-            complete,
-        }
-    }
-
-    /// Whether a step has a match to go to: the pane's previous and next
-    /// follow the stream's files, not the pane's own renderer.
-    pub(in crate::view) fn search_can_step(&self) -> bool {
-        self.search
-            .as_ref()
-            .is_some_and(|search| search.counts.values().any(|count| *count > 0))
-    }
-
-    /// Steps to the next or previous match, on into the next file that has
-    /// one, wrapping at the ends.
-    pub(in crate::view) fn step_search(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Some(search) = &self.search else {
-            return;
-        };
-        let viewed = self.viewed_section();
-        let Some(section) = self.sections.get(viewed) else {
-            return;
-        };
-        // Inside the viewed file while it has a match that way.
-        let within = section.renderer().and_then(|renderer| {
-            let pane = renderer.read(cx);
-            let matches = pane.diff_search_matches.len();
-            match pane.diff_search_match_ix {
-                _ if matches == 0 => None,
-                None => Some(if forward { 0 } else { matches - 1 }),
-                Some(ix) if forward => (ix + 1 < matches).then_some(ix + 1),
-                Some(ix) => ix.checked_sub(1),
-            }
-        });
-        if let (Some(ix), Some(renderer)) = (within, section.renderer()) {
-            renderer.update(cx, |pane, cx| {
-                pane.stream_search_select(ix);
-                cx.notify();
-            });
-            self.active = Some(section.entry.key.clone());
-            cx.notify();
-            return;
-        }
-        // The next file with a match, around the ends and back to this one.
-        let files = self.sections.len();
-        let order = (1..=files).map(|step| {
-            if forward {
-                (viewed + step) % files
-            } else {
-                (viewed + files - step) % files
-            }
-        });
-        let Some(next) = order.map(|ix| &self.sections[ix]).find(|section| {
-            search
-                .counts
-                .get(&section.entry.key)
-                .is_some_and(|n| *n > 0)
-        }) else {
-            return;
-        };
-        let (key, target) = (next.entry.key.clone(), next.entry.target.clone());
-        // A match behind a long diff's card: the step asks for the diff.
-        if next.entry.body == StreamBody::Deferred {
-            self.shown.insert(key.clone());
-        }
-        let Some(stream) = &self.key else {
-            return;
-        };
-        self.store.dispatch(Msg::SelectDiff {
-            repo_id: stream.repo_id,
-            target,
-        });
-        if let Some(ix) = self.section_ix(&key) {
-            self.follow_in_file_list(ix, cx);
-        }
-        self.active = Some(key.clone());
-        if let Some(search) = &mut self.search {
-            // The file may have unloaded since it was read: search it again.
-            search.counts.remove(&key);
-            search.landing = Some((key, !forward));
-        }
-        cx.notify();
     }
 
     /// The card a section shows in place of its diff, if it does.
@@ -1094,37 +1068,59 @@ impl DiffStreamView {
     fn plan_loaded_sections(
         &mut self,
         visible: Range<usize>,
+        preferences: &UiPreferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.search.is_none() && self.scroll.skipping_viewports(cx) {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            return;
+        }
         let wanted = visible.start.saturating_sub(LOADED_MARGIN)
             ..(visible.end + LOADED_MARGIN).min(self.sections.len());
         let mut open = Vec::new();
         let mut close = Vec::new();
-        // One file beyond the window at a time, while a search still has
-        // files to read.
-        let scan = self.search_scan_target();
-        for ix in 0..self.sections.len() {
-            let loaded = self.sections[ix].live.is_some();
-            // A card loads nothing, unless the search is reading its file.
-            let wanted = scan == Some(ix)
-                || (wanted.contains(&ix) && self.placeholder(&self.sections[ix]).is_none());
-            if wanted && !loaded {
-                let view = DiffViewId::next();
-                let Some(renderer) = self.section_renderer(view, window, cx) else {
-                    continue;
-                };
-                let _observer = cx.observe(&renderer, |_, _, cx| cx.notify());
-                let section = &mut self.sections[ix];
-                section.live = Some(LiveSection {
-                    view,
-                    renderer,
-                    _observer,
-                });
-                open.push((view, section.entry.target.clone()));
-            } else if !wanted && let Some(live) = self.sections[ix].live.take() {
-                close.push(live.view);
+        let scan = self.search_window();
+        for position in (0..self.live.len()).rev() {
+            let ix = self.live[position];
+            if !scan.contains(&ix)
+                && (!wanted.contains(&ix) || self.placeholder(&self.sections[ix]).is_some())
+            {
+                self.live.remove(position);
+                if let Some(view) = self.sections[ix].unload(cx) {
+                    close.push(view);
+                }
             }
+        }
+        let before = (wanted.start..visible.start).rev();
+        let after = visible.end..wanted.end;
+        for ix in visible
+            .chain(before)
+            .chain(after)
+            .chain(scan.iter().copied())
+        {
+            let section = &self.sections[ix];
+            if section.live.is_some()
+                || (self.placeholder(section).is_some() && !scan.contains(&ix))
+            {
+                continue;
+            }
+            let view = DiffViewId::next();
+            let Some(renderer) =
+                self.section_renderer(view, section.display, preferences, window, cx)
+            else {
+                continue;
+            };
+            let _observer = cx.observe(&renderer, |_, _, cx| cx.notify());
+            let section = &mut self.sections[ix];
+            section.live = Some(LiveSection {
+                view,
+                renderer,
+                _observer,
+            });
+            let position = self.live.partition_point(|&other| other < ix);
+            self.live.insert(position, ix);
+            open.push((view, section.entry.target.clone()));
         }
         if let Some(key) = &self.key {
             self.dispatch_window(key, open, close);
@@ -1133,77 +1129,130 @@ impl DiffStreamView {
 
     /// Records the rows each live section draws, and forgets every count
     /// taken under another layout, content mode or wrap.
-    fn measure_sections(&mut self, cx: &mut Context<Self>) {
-        let preferences = self.environment.preferences.read(cx).diff;
+    fn measure_sections(
+        &mut self,
+        preferences: &DiffPreferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let display = (
             preferences.view_mode,
             preferences.content_mode,
             preferences.word_wrap,
         );
-        if self.measured_under != Some(display) {
-            self.measured_under = Some(display);
+        if let Some(previous) = self.measured_under.replace(display)
+            && previous != display
+        {
+            self.dimensions = None;
+            let (layout, content, wrap) = previous;
             for section in &mut self.sections {
-                section.rows = None;
-                section.bottom_gutter = px(0.0);
+                let changed = (layout != preferences.view_mode && section.display.layout.is_none())
+                    || (content != preferences.content_mode && section.display.content.is_none());
+                if wrap != preferences.word_wrap || (changed && !section.one_sided()) {
+                    section.measured = None;
+                    section.bottom_gutter = px(0.0);
+                }
             }
         }
-        for section in &mut self.sections {
+        for &ix in &self.live {
+            let section = &mut self.sections[ix];
             let Some(renderer) = section.renderer() else {
                 continue;
             };
-            let (loaded, rows, gutter) = renderer.update(cx, |pane, _| {
-                (
-                    pane.stream_file_loaded(),
-                    pane.diff_list_len(),
-                    scrollbars::bottom_gutter(pane),
-                )
-            });
-            section.bottom_gutter = gutter;
-            if rows > 0 {
-                section.rows = Some(rows);
-            } else if loaded && section.rows.is_none() {
-                section.rows = Some(NON_ROW_BODY_ROWS);
+            if section.display.uses_media_viewport() {
+                section.bottom_gutter = px(0.0);
+                continue;
             }
+            let pane = renderer.read(cx);
+            if !pane.stream_file_loaded()
+                || (pane.is_file_preview_active()
+                    && matches!(
+                        pane.worktree_preview,
+                        Loadable::Loading | Loadable::NotLoaded
+                    ))
+                || (matches!(
+                    pane.rendered_file_diff_loadable(),
+                    Some(Loadable::Ready(Some(_)))
+                ) && !pane.rendered_file_diff_cache_is_current()
+                    && pane.file_diff_cache_error.is_none())
+            {
+                continue;
+            }
+            if pane.is_markdown_preview_active() {
+                if !matches!(section.measured, Some(MeasuredBody::Document(_)))
+                    && let Some(height) =
+                        renderer.update(cx, |pane, cx| pane.stream_markdown_height(cx))
+                {
+                    section.measured = Some(MeasuredBody::Document(height));
+                }
+                section.bottom_gutter = px(0.0);
+                continue;
+            }
+            let (rows, gutter) = renderer.update(cx, |pane, cx| {
+                pane.ensure_diff_visible_indices();
+                if pane.diff_word_wrap || pane.diff_wrap_pending_scroll.is_some() {
+                    pane.ensure_diff_wrap_visible_rows(window, cx);
+                }
+                let rows = if pane.is_file_preview_active() {
+                    pane.worktree_preview_visible_len().unwrap_or_default()
+                } else {
+                    pane.diff_list_len()
+                };
+                (rows, scrollbars::bottom_gutter(pane))
+            });
+            section.measured = Some(MeasuredBody::Rows(if rows == 0 {
+                NON_ROW_BODY_ROWS
+            } else {
+                rows
+            }));
+            section.bottom_gutter = gutter;
         }
     }
 
-    /// Each section's height: its heading and the rows it drew last, or is
-    /// expected to draw.
-    fn section_heights(&self, pitch: Pixels, header: Pixels, cx: &App) -> Vec<Pixels> {
-        let preferences = self.environment.preferences.read(cx).diff;
-        let changed = |section: &StreamSection| {
-            let stats = section.entry.stats?;
-            Some((stats.additions? + stats.deletions?) as usize)
+    fn section_positions(
+        &mut self,
+        pitch: Pixels,
+        header: Pixels,
+        preferences: &DiffPreferences,
+    ) -> Rc<[Pixels]> {
+        let viewport = self.scroll.handle().bounds().size.height;
+        let dimensions = (pitch, header, viewport);
+        let height = |section: &StreamSection| {
+            if self.placeholder(section).is_some() {
+                return header + pitch * PLACEHOLDER_ROWS as f32;
+            }
+            if section.display.uses_media_viewport() {
+                return viewport.max(header + pitch * NON_ROW_BODY_ROWS as f32);
+            }
+            let rows = match section.measured {
+                Some(MeasuredBody::Document(height)) => return header + height,
+                Some(MeasuredBody::Rows(rows)) => rows,
+                None => geometry::estimated_rows(
+                    section.entry.stats.as_ref(),
+                    section.display.content.unwrap_or(preferences.content_mode),
+                    section.display.layout.unwrap_or(preferences.view_mode) == DiffViewMode::Split,
+                    section.one_sided(),
+                ),
+            };
+            header + pitch * rows as f32 + section.bottom_gutter
         };
-        // What a Full diff draws beyond its changes, from the files seen.
-        let (measured, unchanged) = self
-            .sections
-            .iter()
-            .filter_map(|section| Some(section.rows?.saturating_sub(changed(section)?)))
-            .fold((0usize, 0usize), |(count, sum), rows| {
-                (count + 1, sum + rows)
-            });
-        let unchanged_rows = unchanged
-            .checked_div(measured)
-            .unwrap_or(geometry::DEFAULT_UNCHANGED_ROWS);
-        let split = preferences.view_mode == DiffViewMode::Split;
-        self.sections
-            .iter()
-            .map(|section| {
-                if self.placeholder(section).is_some() {
-                    return header + pitch * PLACEHOLDER_ROWS as f32;
-                }
-                let rows = section.rows.unwrap_or_else(|| {
-                    geometry::estimated_rows(
-                        section.entry.stats.as_ref(),
-                        preferences.content_mode,
-                        split,
-                        unchanged_rows,
-                    )
-                });
-                header + pitch * rows as f32 + section.bottom_gutter
-            })
-            .collect()
+        if self.dimensions == Some(dimensions)
+            && self
+                .live
+                .iter()
+                .all(|&ix| self.tops[ix] + height(&self.sections[ix]) == self.tops[ix + 1])
+        {
+            return self.tops.clone();
+        }
+        let mut tops = Vec::with_capacity(self.sections.len() + 1);
+        let mut top = px(0.0);
+        tops.push(top);
+        for section in &self.sections {
+            top += height(section);
+            tops.push(top);
+        }
+        self.dimensions = Some(dimensions);
+        tops.into()
     }
 
     /// Makes the moves the sections asked for since the last frame.
@@ -1214,8 +1263,11 @@ impl DiffStreamView {
         pitch: Pixels,
         cx: &mut Context<Self>,
     ) {
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        for (ix, section) in self.sections.iter().enumerate() {
+        let handle = self.scroll.handle();
+        let max =
+            (tops.last().copied().unwrap_or_default() - handle.bounds().size.height).max(px(0.0));
+        for &ix in &self.live {
+            let section = &self.sections[ix];
             let Some(renderer) = section.renderer() else {
                 continue;
             };
@@ -1237,83 +1289,10 @@ impl DiffStreamView {
                         _ => -(row_top - viewport / 2.0),
                     }
                 }
-                StreamScrollRequest::Page { up } => paged_offset_y(&handle, up),
+                StreamScrollRequest::Page { up } => super::scroll::page_destination(&handle, up),
             };
-            let max = handle.max_offset().y;
             handle.set_offset(point(handle.offset().x, y.max(-max).min(px(0.0))));
             cx.notify();
-        }
-    }
-}
-
-/// A query over every file of the stream.
-struct StreamSearch {
-    query: SharedString,
-    options: DiffSearchOptions,
-    /// The query is a regular expression that does not compile.
-    invalid: bool,
-    /// Matches per file, for each file searched so far. A count stands for
-    /// the content and display it was taken under: `forget_counts` and
-    /// `follow_worktree` drop the ones a change made stale.
-    counts: FxHashMap<PathBuf, usize>,
-    counted_under: Option<SearchDisplay>,
-    /// The repository's worktree-change, local-write and index-change
-    /// revisions at the last look.
-    worktree: Option<[u64; 3]>,
-    /// A file stepped into for its first match, or its last, once it has
-    /// loaded and been searched.
-    landing: Option<(PathBuf, bool)>,
-}
-
-/// The settings that decide which rows a file draws, and so what a search
-/// of it counts.
-#[derive(Clone, Copy, PartialEq)]
-struct SearchDisplay {
-    view_mode: DiffViewMode,
-    content_mode: DiffContentMode,
-    word_wrap: bool,
-    whitespace_mode: DiffWhitespaceMode,
-    case_mode: DiffCaseMode,
-    engine: DiffEngine,
-}
-
-impl StreamSearch {
-    /// Every file is read again.
-    fn forget_counts(&mut self) {
-        self.counts.clear();
-        self.landing = None;
-    }
-
-    /// Drops the counts of the files the working tree or the index changed
-    /// since the last look, when `scope` reads either.
-    fn follow_worktree(&mut self, repo: &RepoState, scope: &StreamScope) {
-        let follows = matches!(
-            scope,
-            StreamScope::Worktree { .. } | StreamScope::Range { to: None, .. }
-        );
-        if !follows {
-            return;
-        }
-        let now = [
-            repo.worktree_change_rev,
-            repo.local_worktree_write_rev,
-            repo.index_change_rev,
-        ];
-        let Some(seen) = self.worktree.replace(now) else {
-            return;
-        };
-        if seen == now {
-            return;
-        }
-        // Our own write and an index change name no path; neither does a
-        // worktree change too broad or too far back to list.
-        match repo.worktree_paths_changed_since(seen[0]).paths() {
-            Some(paths) if seen[1..] == now[1..] => {
-                let changed = gitcomet_state::msg::ChangedPaths::Known(paths.into());
-                self.counts
-                    .retain(|path, _| !changed.may_have_changed(path));
-            }
-            _ => self.forget_counts(),
         }
     }
 }
@@ -1332,6 +1311,10 @@ enum Placeholder {
     Deferred,
 }
 
+fn heading_height(scale: ui_scale::UiScale) -> Pixels {
+    components::in_row_control_height(scale) + components::control_pad_y(scale) * 2.0
+}
+
 /// The heading of the file at the viewport's top, held there until the next
 /// file's heading pushes it out.
 struct PinnedHeading {
@@ -1348,7 +1331,7 @@ impl VariableHeightListDecoration for PinnedHeading {
         _visible_range: Range<usize>,
         _bounds: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let scrolled = -scroll_offset.y;
@@ -1366,6 +1349,7 @@ impl VariableHeightListDecoration for PinnedHeading {
                     "diff_stream_pinned",
                     self.selected == Some(first),
                     self.height,
+                    window,
                     cx,
                 )
             })
@@ -1382,7 +1366,7 @@ impl VariableHeightListDecoration for PinnedHeading {
             .top(top)
             .left_0()
             .right_0()
-            .occlude()
+            .block_mouse_except_scroll()
             .debug_selector(|| "diff_stream_pinned_heading".to_string())
             .child(heading)
             .into_any_element()
@@ -1396,20 +1380,29 @@ impl DiffStreamView {
         id: &'static str,
         selected: bool,
         height: Pixels,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
         let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+        let layout = controls::HeadingLayout {
+            scale,
+            width: self.scroll.handle().bounds().size.width,
+        };
         let section = &self.sections[ix];
         let entry = &section.entry;
-        // The chrome band, so a pinned heading stands apart from the rows
-        // sliding under it; the selected file's wears the file list's
-        // selected-row fill.
-        let background = if selected {
-            crate::view::rows::selected_file_row_bg(theme, theme.colors.surface.canvas)
-        } else {
-            theme.colors.surface.chrome
-        };
+        let text: SharedString = entry.key.display().to_string().into();
+        let file = (&self.key, &entry.key);
+        let selection_id = canvas_target("diff_stream_selection", file);
+        let progress = window.with_global_id(selection_id, |key, window| {
+            crate::view::rows::selection_progress(key, selected, window, cx)
+        });
+        let canvas = theme.colors.surface.canvas;
+        let background = crate::theme::mix_rgba(
+            canvas,
+            crate::view::rows::selected_file_row_bg(theme, canvas),
+            progress,
+        );
         let (icon, color) = crate::view::rows::file_row_icon(&entry.key, entry.kind, &theme);
         let icon = crate::view::rows::file_row_icon_slot(
             icon,
@@ -1420,29 +1413,7 @@ impl DiffStreamView {
             14.0,
             16.0,
             scale.percent(),
-        )
-        .h(scale.px(20.0))
-        // Centre the glyph against the path text, as the pane's title does.
-        .pt(scale.px(4.0));
-        // The folder in grey, the name in full contrast and kept in view
-        // when the path is cut short.
-        let text: SharedString = entry.key.display().to_string().into();
-        let name_start = text.rfind(['/', '\\']).map_or(0, |at| at + 1);
-        let folder = gpui::HighlightStyle {
-            color: Some(palette::IntoColor::into_color(
-                theme.colors.foreground.secondary,
-            )),
-            font_weight: Some(FontWeight::NORMAL),
-            ..gpui::HighlightStyle::default()
-        };
-        let name = (name_start < text.len()).then(|| name_start..text.len());
-        let path = components::TruncatedText::path(text, theme.ui_text(14.0))
-            .text_color(theme.colors.foreground.primary)
-            .highlights((name_start > 0).then_some((0..name_start, folder)))
-            .focus_range(name)
-            .id((id, ix))
-            .full_text_tooltip(self.environment.services.tooltip.clone())
-            .render(cx);
+        );
         // Edit opens the working-tree file alone; the stream returns when
         // the editor closes.
         let edit = self
@@ -1453,10 +1424,18 @@ impl DiffStreamView {
                 let store = self.store.clone();
                 let repo_id = key.repo_id;
                 let (target, file) = (entry.target.clone(), entry.key.clone());
-                components::Button::new(format!("{id}_edit_{ix}"), "Edit")
-                    .borderless()
-                    .style(components::ButtonStyle::Subtle)
-                    .on_click_handler(theme, scale, move |_, _, _| {
+                let name = format!("{id}_edit_{ix}");
+                let button = if layout.compact() {
+                    self.heading_icon(name, "icons/pencil.svg", scale)
+                } else {
+                    let button = components::Button::new(name, "Edit")
+                        .borderless()
+                        .render(theme, scale);
+                    controls::heading_button(button, scale)
+                };
+                button
+                    .debug_selector(|| "diff_stream_file_edit".to_string())
+                    .on_activate(false, ControlActivation::Nested, move |_, _, _| {
                         store.dispatch(Msg::SelectDiff {
                             repo_id,
                             target: target.clone(),
@@ -1466,30 +1445,38 @@ impl DiffStreamView {
                             path: file.clone(),
                         });
                     })
-                    .flex_none()
-                    .debug_selector(|| "diff_stream_file_edit".to_string())
+                    .gitcomet_tooltip(theme, "Edit file".into())
             });
         div()
+            .id(canvas_target(id, file))
             .h(height)
+            .flex_none()
             .w_full()
             .flex()
             .items_center()
             .gap_2()
+            .when(layout.compact(), |heading| heading.gap_1())
             .px_2()
             .bg(background)
+            .border_y_1()
+            .border_color(theme.colors.stroke.subtle)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_pointer_click(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.copy_filename(ix, cx)),
+            )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_file_menu(ix, event.position, window, cx)
+                }),
+            )
             .when(selected, |heading| {
                 heading.debug_selector(|| "diff_stream_selected_heading".to_string())
             })
-            .border_b_1()
-            .border_color(theme.colors.stroke.default)
             .child(icon)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(path),
-            )
+            .child(self.section_path(text, ix, id, scale, cx))
+            .children(self.section_controls(ix, id, layout, cx))
             .children(edit)
             .children(self.section_stage_button(entry, id, ix, scale))
             .into_any_element()
@@ -1527,11 +1514,12 @@ impl DiffStreamView {
         let button_id = format!("{id}_{action}_{}_{path:?}", repo.lifetime());
         let (repo, area, path) = (repo.id, *area, path.clone());
         let commands = self.environment.services.commands.clone();
+        let button = components::Button::new(button_id, label)
+            .borderless()
+            .style(components::ButtonStyle::Subtle)
+            .render(self.theme, scale);
         Some(
-            components::Button::new(button_id, label)
-                .style(components::ButtonStyle::Outlined)
-                .render(self.theme, scale)
-                .flex_none()
+            controls::heading_button(button, scale)
                 .debug_selector(move || format!("{id}_{action}_{ix}"))
                 .on_activate(false, ControlActivation::Nested, move |event, _, cx| {
                     commands.defer(
@@ -1549,6 +1537,16 @@ impl DiffStreamView {
         )
     }
 
+    pub(in crate::view) fn target_is_editable(&self, target: &DiffTarget, cx: &App) -> bool {
+        target
+            .file_path()
+            .and_then(|path| self.section_ix(path))
+            .is_some_and(|ix| {
+                let section = &self.sections[ix];
+                section.entry.target == *target && self.section_is_editable(section, cx)
+            })
+    }
+
     /// Whether the section's heading offers Edit: by the single-file Edit
     /// control's rule, and never on a card, whose file has its own action.
     /// A file not loaded yet is a picture as a renderer would first show it.
@@ -1558,19 +1556,17 @@ impl DiffStreamView {
         };
         let entry = &section.entry;
         !matches!(entry.body, StreamBody::Conflict | StreamBody::Submodule)
-            && super::file_editor::edit_offered(
+            && super::file_editor::editable_path(
                 self.environment.services.store.policy.allow_edit,
                 repo,
                 &entry.target,
+                entry.kind == gitcomet_core::domain::FileStatusKind::Deleted,
                 |path| match section.renderer() {
                     Some(renderer) => renderer.read(cx).preview_is_picture(path),
-                    None => super::preview::shows_as_picture(
-                        path,
-                        false,
-                        RenderedPreviewModes::default(),
-                    ),
+                    None => super::preview::shows_as_picture(path, false, section.display.preview),
                 },
             )
+            .is_some()
     }
 
     /// Section `ix`: its heading over its diff, its card, or the space its
@@ -1581,6 +1577,7 @@ impl DiffStreamView {
         height: Pixels,
         header: Pixels,
         selected: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.theme;
@@ -1639,6 +1636,7 @@ impl DiffStreamView {
                                 Rc::new(move |cx: &mut App| {
                                     let _ = this.update(cx, |this, cx| {
                                         this.shown.insert(file.clone());
+                                        this.dimensions = None;
                                         cx.notify();
                                     });
                                 }),
@@ -1679,6 +1677,11 @@ impl DiffStreamView {
             .flex_col()
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 let _ = pressed.update(cx, |this, cx| {
+                    this.landing = None;
+                    this.focus_step = None;
+                    if let Some(search) = &mut this.search {
+                        search.landing = None;
+                    }
                     this.active = this
                         .sections
                         .get(ix)
@@ -1688,33 +1691,81 @@ impl DiffStreamView {
                     cx.notify();
                 });
             })
-            .child(self.section_heading(ix, "diff_stream_section", selected, header, cx))
-            .child(body)
+            .child(self.section_heading(ix, "diff_stream_section", selected, header, window, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .map(|body| self.measure_document(ix, body, cx))
+                    .child(body),
+            )
             .into_any_element()
+    }
+
+    fn measure_document(&self, ix: usize, body: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let section = &self.sections[ix];
+        let Some(live) = section.live.as_ref() else {
+            return body;
+        };
+        let pane = live.renderer.read(cx);
+        if !pane.is_markdown_preview_active() || self.placeholder(section).is_some() {
+            return body;
+        }
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.key != section.entry.key)
+        {
+            pane.worktree_markdown.layout.clear_anchor();
+            for layout in &pane.diff_markdown.layouts {
+                layout.clear_anchor();
+            }
+        }
+        let stream = cx.entity().downgrade();
+        let measured = section.measured;
+        body.on_children_prepainted(move |children, window, cx| {
+            let Some(child) = children.first() else {
+                return;
+            };
+            let height = child.size.height;
+            let next = Some(MeasuredBody::Document(height));
+            if height > px(0.0) && measured != next {
+                let _ = stream.update(cx, |stream, cx| {
+                    if let Some(section) = stream.sections.get_mut(ix)
+                        && section.renderer().is_some_and(|r| {
+                            r.read(cx)
+                                .markdown_preview_row_count()
+                                .is_some_and(|count| count > 0)
+                        })
+                    {
+                        section.measured = next;
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                });
+            }
+        })
     }
 }
 
 impl Render for DiffStreamView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scale = ui_scale::UiScale::current(cx);
-        let header = components::content_header_height(scale.with_appearance(self.theme.metrics));
+        let header = heading_height(scale.with_appearance(self.theme.metrics));
         let pitch = device_snapped(
             self.theme.editor_row_height(scale.percent()),
             window.scale_factor(),
         );
-        self.measure_sections(cx);
-        let heights = self.section_heights(pitch, header, cx);
-        let mut tops = Vec::with_capacity(heights.len() + 1);
-        let mut top = px(0.0);
-        tops.push(top);
-        for height in &heights {
-            top += *height;
-            tops.push(top);
-        }
-        let tops: Rc<[Pixels]> = tops.into();
-        let view_top = self.place(&tops);
+        self.note_outside_scroll(cx);
+        self.sync_section_width(window, cx);
+        let preferences = self.environment.preferences.read(cx);
+        self.measure_sections(&preferences.diff, window, cx);
+        let tops = self.section_positions(pitch, header, &preferences.diff);
+        let view_top = self.place(&tops, pitch, cx);
         self.tops = tops.clone();
-        let handle = self.scroll.0.borrow().base_handle.clone();
+        let handle = self.scroll.handle();
         let view_bottom = view_top
             + handle
                 .bounds()
@@ -1731,14 +1782,13 @@ impl Render for DiffStreamView {
         } else {
             self.report_viewed(self.viewed_section(), cx);
         }
-        self.plan_loaded_sections(first..end.max(first), window, cx);
+        self.plan_loaded_sections(first..end.max(first), &preferences, window, cx);
         self.land_step(cx);
-        if self.search_live_sections(cx) {
+        if self.search_live_sections(&preferences.diff, cx) {
             // Draw again to load the next file the search has not read.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }
         self.focus_stepped_file(window, cx);
-        self.sync_section_width(window, cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
 
         let theme = self.theme;
@@ -1746,9 +1796,8 @@ impl Render for DiffStreamView {
         // The heading of the file the pane's bar and keys act on.
         let selected = self.selected_repo().and_then(|repo| {
             let target = repo.diff_state.diff_target.as_ref()?;
-            self.sections
-                .iter()
-                .position(|section| section.entry.target == *target)
+            self.section_ix(target.file_path()?)
+                .filter(|&ix| self.sections[ix].entry.target == *target)
         });
         let pinned = PinnedHeading {
             stream: this.clone(),
@@ -1757,18 +1806,30 @@ impl Render for DiffStreamView {
             height: header,
         };
         // Built for the rows the list shows, not for every file of it.
-        let heights: Rc<[Pixels]> = heights.into();
-        let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, cx| {
-            this.update(cx, |stream, cx| {
-                range
-                    .filter(|ix| *ix < stream.sections.len())
-                    .map(|ix| {
-                        stream.section_element(ix, heights[ix], header, selected == Some(ix), cx)
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-        })
+        let positions = tops.clone();
+        let list = variable_height_list(
+            "diff_stream",
+            tops,
+            &self.scroll.list,
+            move |range, window, cx| {
+                this.update(cx, |stream, cx| {
+                    range
+                        .filter(|ix| *ix < stream.sections.len())
+                        .map(|ix| {
+                            stream.section_element(
+                                ix,
+                                positions[ix + 1] - positions[ix],
+                                header,
+                                selected == Some(ix),
+                                window,
+                                cx,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+            },
+        )
         .with_decoration(scrollbars::HorizontalScrollbars(cx.entity().downgrade()))
         .with_decoration(pinned)
         .restrict_scroll_to_axis()
@@ -1809,12 +1870,12 @@ impl DiffStreamView {
 
     /// The first pixel shown.
     pub(in crate::view) fn scroll_top(&self) -> Pixels {
-        -self.scroll.0.borrow().base_handle.offset().y
+        -self.scroll.handle().offset().y
     }
 
     /// Scrolls so `top` is the first pixel shown.
     pub(in crate::view) fn scroll_to(&mut self, top: Pixels, cx: &mut Context<Self>) {
-        let handle = self.scroll.0.borrow().base_handle.clone();
+        let handle = self.scroll.handle();
         handle.set_offset(point(handle.offset().x, -top));
         cx.notify();
     }
@@ -1822,7 +1883,7 @@ impl DiffStreamView {
     /// How many files the search has read, and whether it has read them all.
     pub(in crate::view) fn search_progress(&self) -> Option<(usize, bool)> {
         let search = self.search.as_ref()?;
-        Some((search.counts.len(), self.search_scan_target().is_none()))
+        Some((search.counted_files(), self.search_scan_target().is_none()))
     }
 
     /// How many times the sections were rebuilt from the list.

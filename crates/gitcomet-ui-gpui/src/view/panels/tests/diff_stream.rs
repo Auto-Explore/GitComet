@@ -5,9 +5,13 @@ use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
 
+mod annotations;
+mod menus;
 mod ownership;
+mod previews;
 mod search;
 mod sections;
+mod viewport;
 
 /// A repository whose unstaged files are `paths`, shown as a stream from `selected`.
 fn stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
@@ -171,8 +175,20 @@ fn the_stream_scrolls_between_the_panes_header_and_bottom_bar(cx: &mut gpui::Tes
         header.bottom() <= stream.top() && stream.bottom() <= bar.top(),
         "only the content area streams: header {header:?}, stream {stream:?}, bar {bar:?}"
     );
-    for control in ["diff_inline", "diff_split", "diff_action_menu"] {
+    for control in [
+        "diff_content_mode_header",
+        "diff_action_menu",
+        "diff_stream_section_inline_0",
+        "diff_stream_section_split_0",
+        "diff_stream_section_blame_0",
+    ] {
         bounds(cx, control);
+    }
+    for control in ["diff_inline", "diff_split", "diff_annotate"] {
+        assert!(
+            cx.debug_bounds(control).is_none(),
+            "{control} belongs to a file"
+        );
     }
     bounds(cx, "diff_stream_title");
     let scrollbar = bounds(cx, "diff_stream_scrollbar");
@@ -216,6 +232,8 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
         .debug_bounds("diff_stream_pinned_heading")
         .expect("a pinned heading while scrolled into a file");
     assert_eq!(pinned.top(), stream.top());
+    wheel_over_stream(cx, pinned.center());
+    assert!(stream_scroll(cx, &view).0 > px(10.0));
 
     // The second file's heading has arrived: it pushes the first one up.
     let overlap = pinned.size.height / 2.0;
@@ -231,6 +249,16 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
         .debug_bounds("diff_stream_pinned_heading")
         .expect("the next file's heading");
     assert_eq!(next.top(), stream.top());
+}
+
+fn wheel_over_stream(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-48.0))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    draw_and_drain_test_window(cx);
 }
 
 /// The stream's scroll position and section tops.
@@ -338,6 +366,12 @@ fn scrolling_moves_the_selection_to_the_file_at_the_top(cx: &mut gpui::TestAppCo
     assert!(
         !still_selected,
         "the list highlights the file at the top, not the clicked one"
+    );
+    scroll_stream_to(cx, &view, px(0.0));
+    wait_until(
+        cx,
+        "selection returns before the view receives the previous report",
+        |cx| selected_path(cx, &view).as_deref() == Some(Path::new("file_00.rs")),
     );
 }
 
@@ -454,7 +488,7 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_headers_layout_toggle_reaches_every_live_file(cx: &mut gpui::TestAppContext) {
+fn uncustomized_files_follow_the_windows_layout(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::GitCometView::new(store, events, None, window, cx)
@@ -487,7 +521,7 @@ fn the_headers_layout_toggle_reaches_every_live_file(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn edit_is_on_each_files_heading_and_blame_reaches_every_live_file(cx: &mut gpui::TestAppContext) {
+fn edit_is_on_each_files_heading_and_blame_is_opt_in_per_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::GitCometView::new(store, events, None, window, cx)
@@ -510,10 +544,12 @@ fn edit_is_on_each_files_heading_and_blame_reaches_every_live_file(cx: &mut gpui
         })
     });
 
-    // Blame in the header is every live file's annotation column.
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
     cx.update(|_, app| view.update(app, |this, cx| this.set_annotate_enabled(true, cx)));
+    draw_and_drain_test_window(cx);
+    let blame = cx.debug_bounds("diff_stream_section_blame_1").unwrap();
+    cx.simulate_click(blame.center(), Modifiers::default());
     draw_and_drain_test_window(cx);
     let annotated = cx.update(|_, app| {
         let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
@@ -523,10 +559,8 @@ fn edit_is_on_each_files_heading_and_blame_reaches_every_live_file(cx: &mut gpui
             .map(|renderer| renderer.read(app).annotate_enabled)
             .collect::<Vec<_>>()
     });
-    assert!(
-        !annotated.is_empty() && annotated.iter().all(|on| *on),
-        "every live file shows blame: {annotated:?}"
-    );
+    assert!(annotated[1]);
+    assert_eq!(annotated.iter().filter(|on| **on).count(), 1);
 }
 
 #[gpui::test]
@@ -816,32 +850,8 @@ fn search_opens_over_the_stream_and_reads_every_file_a_few_at_a_time(
     let paths: Vec<String> = (0..16).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    // Ctrl/Cmd+F's route: the pane's search, over the stream.
-    let opened = cx.update(|window, app| {
-        let main_pane = view.read(app).main_pane.clone();
-        main_pane.update(app, |pane, cx| pane.open_search_for_active_view(window, cx))
-    });
-    assert!(opened, "the stream can be searched");
-    cx.update(|_, app| {
-        let renderer = view.read(app).diff_renderer.clone();
-        renderer.update(app, |pane, cx| {
-            pane.diff_search_query = "needle".into();
-            cx.notify();
-        });
-    });
-
-    // Every file is read, though only the ones near the viewport stay loaded.
-    let most_live = std::cell::Cell::new(0);
-    wait_until(cx, "the search reads every file", |cx| {
-        sync_store_snapshot(cx, &view);
-        cx.update(|_, app| {
-            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
-            most_live.set(most_live.get().max(stream.loaded_renderers().len()));
-            stream.search_progress() == Some((paths.len(), true))
-        })
-    });
-    // The window plus the one file being read, never the whole list.
-    let most_live = most_live.get();
+    search::search_stream(cx, &view, "needle", Default::default());
+    let most_live = search::wait_for_search(cx, &view, paths.len());
     assert!(
         most_live < paths.len(),
         "the files are read a few at a time: {most_live} live of {}",

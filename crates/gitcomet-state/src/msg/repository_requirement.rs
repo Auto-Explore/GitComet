@@ -1,7 +1,26 @@
 use super::Msg;
+use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::model::RepoId;
 use gitcomet_core::domain::{BlameSource, DiffTarget, FileSource, RepositoryRequirement};
 use gitcomet_core::services::ResetMode;
+
+fn diff_requirement(target: &DiffTarget) -> RepositoryRequirement {
+    use RepositoryRequirement::{Repository, WorkingTree};
+    match target {
+        DiffTarget::WorkingTree { worktree: None, .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: None, ..
+        } => WorkingTree,
+        DiffTarget::WorkingTree {
+            worktree: Some(_), ..
+        }
+        | DiffTarget::Commit { .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: Some(_),
+            ..
+        } => Repository,
+    }
+}
 
 impl Msg {
     pub fn repository_requirement(&self) -> Option<(RepoId, RepositoryRequirement)> {
@@ -200,27 +219,12 @@ impl Msg {
                     WorkingTree
                 },
             )),
-            Self::SetDiffSelectionMode { .. } => None,
             Self::SelectDiff { repo_id, target }
-            | Self::StreamViewedChanged {
-                repo_id, target, ..
-            } => Some((
-                *repo_id,
-                match target {
-                    DiffTarget::WorkingTree { worktree: None, .. }
-                    | DiffTarget::CommitRange {
-                        to_commit_id: None, ..
-                    } => WorkingTree,
-                    DiffTarget::WorkingTree {
-                        worktree: Some(_), ..
-                    }
-                    | DiffTarget::Commit { .. }
-                    | DiffTarget::CommitRange {
-                        to_commit_id: Some(_),
-                        ..
-                    } => Repository,
-                },
-            )),
+            | Self::DiffSession(DiffSessionMsg::Stream(DiffStreamMsg::Viewed {
+                repo_id,
+                target,
+                ..
+            })) => Some((*repo_id, diff_requirement(target))),
             Self::LoadBlame {
                 repo_id, source, ..
             } => Some((
@@ -274,7 +278,6 @@ impl Msg {
             | Self::FilesystemPathsChanged { .. }
             | Self::IndexedHistory(..)
             | Self::DiffSession(..)
-            | Self::DiffSessionWindow { .. }
             | Self::HistoryAuthors(..)
             | Self::HistoryFind(..)
             | Self::OpenRepo(..)

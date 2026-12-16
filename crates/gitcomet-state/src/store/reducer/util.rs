@@ -9,7 +9,9 @@ use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
-use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, SignatureFormats};
+use gitcomet_core::domain::{
+    CommitId, DiffArea, DiffTarget, FileDiffImage, FileStatus, SignatureFormats,
+};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
 use rustc_hash::FxHashSet;
@@ -243,10 +245,19 @@ pub(super) fn probes_image_content(target: &DiffTarget) -> bool {
         .is_some_and(|path| path.extension().is_none())
 }
 
+pub(super) fn probed_image(
+    result: &gitcomet_core::services::Result<Option<FileDiffImage>>,
+) -> bool {
+    matches!(result, Ok(Some(image)) if [image.old.as_deref(), image.new.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(has_image_signature))
+}
+
 /// Whether `bytes` start with the signature of an image the image view
 /// decodes. Only signatures no text file starts with count, which leaves out
 /// BMP's and ICO's two bytes.
-pub(super) fn has_image_signature(bytes: &[u8]) -> bool {
+fn has_image_signature(bytes: &[u8]) -> bool {
     const SIGNATURES: [&[u8]; 6] = [
         b"\x89PNG\r\n\x1a\n",
         b"\xff\xd8\xff",

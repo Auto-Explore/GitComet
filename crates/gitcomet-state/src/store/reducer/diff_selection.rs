@@ -225,12 +225,14 @@ pub(super) fn set_diff_selection_mode(
                     repo.diff_state.release_selected_content();
                     repo.bump_diff_state_rev();
                 }
-                repo.diff_state.stream_scope = scope;
+                repo.diff_state.set_stream_scope(scope);
             }
             DiffSelectionMode::Single => {
-                if repo.diff_state.stream_scope.take().is_some()
-                    && state.active_repo == Some(repo.id)
-                {
+                if repo.diff_state.stream_scope.is_none() {
+                    continue;
+                }
+                repo.diff_state.set_stream_scope(None);
+                if state.active_repo == Some(repo.id) {
                     reload = repo
                         .diff_state
                         .diff_target
@@ -725,11 +727,10 @@ fn admit_selection(
         repo_state.diff_state.selection_request_rev =
             repo_state.diff_state.selection_request_rev.wrapping_add(1);
     }
-    repo_state.diff_state.stream_scope = stream_scope;
-
     if !content_preview && let Some(conflict_target) = selected_conflict_target(repo_state, &target)
     {
         repo_state.set_diff_target(Some(target.clone()));
+        repo_state.diff_state.set_stream_scope(stream_scope);
         repo_state.diff_state.clear_loads();
         repo_state.bump_diff_state_rev();
         let conflict_effects = match conflict_target {
@@ -743,6 +744,7 @@ fn admit_selection(
     }
 
     repo_state.set_diff_target(Some(target));
+    repo_state.diff_state.set_stream_scope(stream_scope);
     adopt_section_text_override(repo_state);
     let load_plan = {
         let target = repo_state
@@ -794,12 +796,7 @@ fn adopt_section_text_override(repo_state: &mut RepoState) {
     else {
         return;
     };
-    let Some(open) = repo_state
-        .diff_sessions
-        .values()
-        .filter(|session| session.in_stream && session.target.file_path() == Some(path))
-        .find_map(|session| session.text_override.clone())
-    else {
+    let Some(open) = repo_state.diff_state.stream_override_for(path) else {
         return;
     };
     repo_state.diff_state.text_override = Some(open);
@@ -820,7 +817,7 @@ pub(super) fn select_conflict_diff(
     repo_state.diff_state.edit_mode = false;
     repo_state.diff_state.edit_return_view = None;
     // The merge tool takes a conflict: no stream owns it or withholds its loads.
-    repo_state.diff_state.stream_scope = None;
+    repo_state.diff_state.set_stream_scope(None);
 
     let target = DiffTarget::working_tree(path.clone(), DiffArea::Unstaged);
     repo_state.set_diff_target(Some(target));
@@ -1259,6 +1256,7 @@ pub(super) fn set_text_override(
     if previous.unwrap_or_default() == value {
         return Vec::new();
     }
+    repo_state.diff_state.remember_stream_override(&path, value);
     repo_state.diff_state.text_override =
         (!value.is_empty()).then_some(crate::model::OpenFileTextOverride { path, value });
     repo_state.bump_text_override_rev();
@@ -1329,11 +1327,8 @@ pub(super) fn diff_file_image_loaded(
         let current_plan = selected_diff_load_plan(inputs, repo_state, &target);
         if !current_plan.load_file_image {
             // The probe of a file whose name does not say it is an image.
-            let shows_image = super::util::probes_image_content(&target)
-                && matches!(&result, Ok(Some(image)) if [image.old.as_deref(), image.new.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(super::util::has_image_signature));
+            let shows_image =
+                super::util::probes_image_content(&target) && super::util::probed_image(&result);
             if !shows_image {
                 return Vec::new();
             }

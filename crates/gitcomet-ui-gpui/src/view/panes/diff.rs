@@ -144,11 +144,16 @@ impl Render for DiffRenderer {
                 "revision":self.diff_search_debounce_seq, "matches":self.diff_search_matches.len()
             })
         });
-        // A stream section takes its rows' height, inside the stream's scroller.
         div()
-            .when(self.is_stream_section(), |root| root.w_full())
-            .when(!self.is_stream_section(), |root| root.size_full())
             .relative()
+            .w_full()
+            .map(|d| {
+                if self.is_stream_section() && self.is_markdown_preview_active() {
+                    d.flex_none()
+                } else {
+                    d.h_full()
+                }
+            })
             .child(inner)
     }
 }

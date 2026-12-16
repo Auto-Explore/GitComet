@@ -247,6 +247,33 @@ impl DiffRenderer {
             .collect()
     }
 
+    fn diff_bar_stats(&self) -> Option<(usize, usize)> {
+        (self.diff_view == DiffViewMode::Split && self.is_collapsed_diff_projection_active())
+            .then(|| self.collapsed_diff_total_file_stat())
+            .flatten()
+    }
+
+    fn diff_format_chips(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        if let Some(stream) = self.stream_body() {
+            let renderer = stream.read(cx).viewed_text_renderer()?;
+            renderer.update(cx, |pane, cx| pane.text_format_chips(cx))
+        } else {
+            self.image_format_chips(cx)
+                .or_else(|| self.text_format_chips(cx))
+        }
+    }
+
+    fn image_bar(&self, cx: &mut gpui::Context<Self>) -> Option<AnyElement> {
+        let chips = self.image_format_chips(cx)?;
+        Some(
+            components::bottom_bar(self.theme, crate::ui_scale::UiScale::current(cx))
+                .flex_none()
+                .justify_center()
+                .child(chips)
+                .into_any_element(),
+        )
+    }
+
     /// The diff's bottom bar: the file arrows and "3 of 43 files" on the
     /// left, format chips centred, and actions at the right. File-history
     /// controls sit beside file navigation. `None` when it would be empty.
@@ -256,17 +283,16 @@ impl DiffRenderer {
         window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
+        if self.is_stream_section() {
+            return self.image_bar(cx);
+        }
         let theme = self.theme;
         let scale = crate::ui_scale::UiScale::current(cx);
         let nav = self.diff_bar_nav(repo_id, cx);
-        let image_chips = self.image_format_chips(cx);
-        let image_toolbar = image_chips.is_some();
-        let chips = image_chips.or_else(|| self.text_format_chips(cx));
+        let chips = self.diff_format_chips(cx);
+        let image_toolbar = self.image_preview_active;
         let viewer_nav = self.diff_viewer_nav_cluster(theme, cx);
-        let stats = (self.diff_view == DiffViewMode::Split
-            && self.is_collapsed_diff_projection_active())
-        .then(|| self.collapsed_diff_total_file_stat())
-        .flatten();
+        let stats = self.diff_bar_stats();
         // Owner items first, so the built-in primary action stays rightmost.
         let mut actions = self.hosted_bar_items(theme, scale);
         if let Some(action) = repo_id.and_then(|repo_id| self.stage_action(repo_id, cx)) {

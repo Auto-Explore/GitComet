@@ -977,8 +977,7 @@ fn worktree_uncommitted_history_row(
         |_, _, _| (),
         move |bounds, _, element_id, window, cx| {
             let row_background = paint.background(theme.colors.surface.canvas, window);
-            let selection =
-                super::history_node::selection_progress(element_id, selected, window, cx);
+            let selection = super::selection_progress(element_id, selected, window, cx);
             super::history_graph_paint::paint_history_graph_band(
                 theme,
                 &band_lanes,
@@ -1259,8 +1258,7 @@ fn working_tree_summary_history_row(
             );
             let (_, center_y, bottom) = grid.row_ys(bounds);
             let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
-            let selection =
-                super::history_node::selection_progress(element_id, selected, window, cx);
+            let selection = super::selection_progress(element_id, selected, window, cx);
 
             // Connect the working tree node into the history graph below.
             super::history_graph_paint::paint_lane_vertical(

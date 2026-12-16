@@ -68,26 +68,37 @@ fn row_bg_fill_bounds_overdraws_bottom_without_changing_origin_or_width() {
     );
 }
 
+fn row_colors(bg: gpui::Rgba) -> DiffRowColors {
+    DiffRowColors {
+        bg,
+        fg: rgba(1.0, 1.0, 1.0),
+        gutter: rgba(1.0, 1.0, 1.0),
+        bar: None,
+    }
+}
+
 #[test]
 fn inline_row_canvas_revision_key_tracks_rendered_payload() {
     let base = inline_row_canvas_revision_key(
         &"1".into(),
         &"2".into(),
-        rgba(0.0, 0.0, 0.0),
-        rgba(1.0, 1.0, 1.0),
-        rgba(1.0, 1.0, 1.0),
+        row_colors(rgba(0.0, 0.0, 0.0)),
         11,
         17,
     );
 
+    let mut marked = row_colors(rgba(0.0, 0.0, 0.0));
+    marked.bar = Some(rgba(0.0, 1.0, 0.0));
+    assert_ne!(
+        base,
+        inline_row_canvas_revision_key(&"1".into(), &"2".into(), marked, 11, 17)
+    );
     assert_eq!(
         base,
         inline_row_canvas_revision_key(
             &"1".into(),
             &"2".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
             11,
             17,
         )
@@ -97,9 +108,7 @@ fn inline_row_canvas_revision_key_tracks_rendered_payload() {
         inline_row_canvas_revision_key(
             &"1".into(),
             &"3".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
             11,
             17,
         )
@@ -109,9 +118,7 @@ fn inline_row_canvas_revision_key_tracks_rendered_payload() {
         inline_row_canvas_revision_key(
             &"1".into(),
             &"2".into(),
-            rgba(1.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(1.0, 0.0, 0.0)),
             11,
             17,
         )
@@ -121,9 +128,7 @@ fn inline_row_canvas_revision_key_tracks_rendered_payload() {
         inline_row_canvas_revision_key(
             &"1".into(),
             &"2".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
             12,
             17,
         )
@@ -135,12 +140,8 @@ fn split_row_canvas_revision_key_tracks_both_sides() {
     let base = split_row_canvas_revision_key(
         &"10".into(),
         &"20".into(),
-        rgba(0.0, 0.0, 0.0),
-        rgba(1.0, 1.0, 1.0),
-        rgba(1.0, 1.0, 1.0),
-        rgba(0.0, 0.0, 0.0),
-        rgba(1.0, 1.0, 1.0),
-        rgba(1.0, 1.0, 1.0),
+        row_colors(rgba(0.0, 0.0, 0.0)),
+        row_colors(rgba(0.0, 0.0, 0.0)),
         3,
         5,
         7,
@@ -152,12 +153,8 @@ fn split_row_canvas_revision_key_tracks_both_sides() {
         split_row_canvas_revision_key(
             &"10".into(),
             &"20".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
+            row_colors(rgba(0.0, 0.0, 0.0)),
             4,
             5,
             7,
@@ -169,12 +166,8 @@ fn split_row_canvas_revision_key_tracks_both_sides() {
         split_row_canvas_revision_key(
             &"10".into(),
             &"20".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
+            row_colors(rgba(1.0, 0.0, 0.0)),
             3,
             5,
             7,
@@ -186,12 +179,8 @@ fn split_row_canvas_revision_key_tracks_both_sides() {
         split_row_canvas_revision_key(
             &"10".into(),
             &"21".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
+            row_colors(rgba(0.0, 0.0, 0.0)),
+            row_colors(rgba(0.0, 0.0, 0.0)),
             3,
             5,
             7,
@@ -202,46 +191,19 @@ fn split_row_canvas_revision_key_tracks_both_sides() {
 
 #[test]
 fn patch_split_row_canvas_revision_key_tracks_line_number_and_style() {
-    let base = patch_split_row_canvas_revision_key(
-        &"42".into(),
-        rgba(0.0, 0.0, 0.0),
-        rgba(1.0, 1.0, 1.0),
-        rgba(1.0, 1.0, 1.0),
-        13,
-        17,
-    );
+    let base =
+        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 0.0, 0.0)), 13, 17);
 
     assert_ne!(
         base,
-        patch_split_row_canvas_revision_key(
-            &"43".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            13,
-            17,
-        )
+        patch_split_row_canvas_revision_key(&"43".into(), row_colors(rgba(0.0, 0.0, 0.0)), 13, 17,)
     );
     assert_ne!(
         base,
-        patch_split_row_canvas_revision_key(
-            &"42".into(),
-            rgba(0.0, 1.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            13,
-            17,
-        )
+        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 1.0, 0.0)), 13, 17,)
     );
     assert_ne!(
         base,
-        patch_split_row_canvas_revision_key(
-            &"42".into(),
-            rgba(0.0, 0.0, 0.0),
-            rgba(1.0, 1.0, 1.0),
-            rgba(1.0, 1.0, 1.0),
-            14,
-            17,
-        )
+        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 0.0, 0.0)), 14, 17,)
     );
 }

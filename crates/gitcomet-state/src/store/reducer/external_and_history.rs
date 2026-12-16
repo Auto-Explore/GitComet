@@ -244,12 +244,7 @@ pub(super) fn repo_externally_changed(
     };
     // Outside the index/worktree chain below: an event that touched both must
     // still tell the view to look at the open file.
-    if change.worktree {
-        repo_state.record_worktree_change(change.paths.clone());
-    }
-    if change.index || change.git_state {
-        repo_state.record_index_change();
-    }
+    repo_state.record_external_diff_change(&change);
     let session_reloads =
         if change.worktree || change.index || change.git_state || change.text_attributes {
             super::diff_session::reload_worktree_sessions(repo_state, &change, None)

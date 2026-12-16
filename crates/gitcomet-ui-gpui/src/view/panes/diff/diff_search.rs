@@ -1206,7 +1206,7 @@ impl DiffRenderer {
         let query = self.diff_search_query_or_empty();
         let options = self.diff_search_options_or_default();
         self.sync_diff_text_query_overlay_cache(query.as_ref(), options);
-        self.diff_text_query_cache_matcher_shared.clone()
+        self.query_overlay.matcher.clone()
     }
 
     pub(super) fn diff_search_current_matcher(&mut self) -> DiffSearchMatcher {
@@ -2369,6 +2369,28 @@ impl DiffRenderer {
         options: DiffSearchOptions,
         cx: &mut gpui::Context<Self>,
     ) -> Option<usize> {
+        if self.is_file_preview_active() {
+            self.ensure_selected_file_preview_loaded(cx);
+            if self.is_markdown_preview_active() {
+                self.ensure_single_markdown_preview_cache(cx);
+                if matches!(self.worktree_markdown.document, Loadable::Error(_)) {
+                    return Some(0);
+                }
+            }
+        } else {
+            self.ensure_file_diff_cache(cx);
+            if self.is_markdown_preview_active() && self.stream_file_loaded() {
+                self.ensure_file_markdown_preview_cache(cx);
+                if matches!(self.diff_markdown.preview, Loadable::Error(_))
+                    || matches!(
+                        self.rendered_file_diff_loadable(),
+                        Some(Loadable::Ready(None))
+                    )
+                {
+                    return Some(0);
+                }
+            }
+        }
         match self.stream_file_search() {
             super::review_navigation::StreamFileSearch::Loading => None,
             super::review_navigation::StreamFileSearch::NoText => Some(0),
@@ -2398,7 +2420,7 @@ impl DiffRenderer {
             // is focused, and the stream is not asked to scroll to one.
             self.diff_search_pending_finalize = DiffSearchFinalizeMode::Unfocused;
             self.diff_search_queue_recompute(previous, true, cx);
-            self.stream_scroll_request = None;
+            self.stream.scroll_request = None;
         }
         (!self.diff_search_result_pending()).then_some(self.diff_search_matches.len())
     }
@@ -2432,7 +2454,7 @@ impl DiffRenderer {
         }
         // The stream steps over all of its files; the pane hands it on.
         if self.stream_body().is_some() {
-            self.stream_search_step = Some(false);
+            self.stream.search_step = Some(false);
             return;
         }
 
@@ -2465,7 +2487,7 @@ impl DiffRenderer {
             return;
         }
         if self.stream_body().is_some() {
-            self.stream_search_step = Some(true);
+            self.stream.search_step = Some(true);
             return;
         }
 

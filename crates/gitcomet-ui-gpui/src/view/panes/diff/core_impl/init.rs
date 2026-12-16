@@ -21,6 +21,17 @@ impl DiffRenderer {
         .detach();
     }
 
+    fn observe_text_selection(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
+        crate::text_selection_owner::observe(cx, |this, cx| {
+            // Guarded on a real span: a collapsed anchor left by a plain
+            // click is not a highlight and costs nothing to keep.
+            if this.diff_text_selection_owner.is_stale(cx) && this.diff_text_has_selection() {
+                this.clear_diff_text_selection_span();
+                cx.notify();
+            }
+        })
+    }
+
     pub(in crate::view) fn external_editor_available(&self) -> bool {
         self.extension_editor_available || crate::external_editor::configured_setting().is_some()
     }
@@ -54,15 +65,7 @@ impl DiffRenderer {
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
         let auto_save_file_edits = preferences.file_editing.auto_save;
         let initial_fingerprint = Self::notify_fingerprint_for(&input);
-        let text_selection_owner_subscription =
-            crate::text_selection_owner::observe(cx, |this, cx| {
-                // Guarded on a real span: a collapsed anchor left by a plain
-                // click is not a highlight and costs nothing to keep.
-                if this.diff_text_selection_owner.is_stale(cx) && this.diff_text_has_selection() {
-                    this.clear_diff_text_selection_span();
-                    cx.notify();
-                }
-            });
+        let text_selection_owner_subscription = Self::observe_text_selection(cx);
         let diff_raw_scroll = ScrollHandle::new();
         let diff_raw_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -374,14 +377,10 @@ impl DiffRenderer {
             diff_word_highlights_inflight: None,
             diff_file_stats: Vec::new(),
             diff_text_segments_cache: Vec::new(),
-            diff_text_query_segments_cache: Vec::new(),
-            diff_text_query_cache_query: SharedString::default(),
-            diff_text_query_cache_options: Default::default(),
-            diff_text_query_cache_matcher_shared: None,
+            query_overlay: Default::default(),
             blame_label_cache: std::rc::Rc::new(std::cell::RefCell::new(
                 crate::view::rows::BlameLabelCache::default(),
             )),
-            diff_text_query_cache_generation: 0,
             diff_selection_anchor: None,
             diff_selection_range: None,
             diff_focused_change_block: None,
@@ -479,7 +478,7 @@ impl DiffRenderer {
             file_diff_cache_engine: DiffEngine::LineByLine,
             file_diff_cancellation: gitcomet_core::services::CancellationToken::new(),
             file_diff_cache_inflight: None,
-            file_diff_cache_inflight_signature: 0,
+            file_diff_cache_retry_pending: false,
             file_diff_syntax_generation: 0,
             file_diff_style_cache_epochs: FileDiffStyleCacheEpochs::default(),
             viewport_syntax: Default::default(),
@@ -500,8 +499,7 @@ impl DiffRenderer {
             worktree_markdown: WorktreeMarkdownPreview::default(),
             diff_surface_frame: 0,
             diff_surface_memo: std::cell::RefCell::new(None),
-            stream: None,
-            stream_search_step: None,
+            stream: Default::default(),
             image_preview_group,
             image_preview_active: false,
             file_image_sources: Default::default(),
@@ -636,7 +634,6 @@ impl DiffRenderer {
             conflict_resolved_outline_background_delay_override: None,
             diff_scroll: UniformListScrollHandle::default(),
             diff_split_right_scroll: UniformListScrollHandle::default(),
-            stream_scroll_request: None,
             diff_list_built: Default::default(),
             conflict_resolver_diff_scroll: UniformListScrollHandle::default(),
             conflict_preview_ours_scroll: UniformListScrollHandle::default(),

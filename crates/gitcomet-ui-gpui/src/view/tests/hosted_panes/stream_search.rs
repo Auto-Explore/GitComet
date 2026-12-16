@@ -141,6 +141,24 @@ fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppC
     // And back across the file boundary onto `a.rs`'s last match.
     step(cx, false, "2 of 3 in 2 files");
 
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |stream, cx| {
+            stream.set_search(Some(("absent".into(), Default::default())), cx);
+            stream.step_search(true, cx);
+            assert!(
+                stream
+                    .loaded_renderers()
+                    .iter()
+                    .all(|renderer| { renderer.read(cx).diff_search_match_ix.is_none() })
+            );
+        });
+    });
+    search_for(cx, &view, "needle");
+    settle(cx, &view, &store, "the original query", |cx| {
+        stream_label(cx, &view) == "3 in 2 files"
+    });
+
     // `a.rs` is staged away: its matches leave the count with it.
     let mut staged = (*store.snapshot()).clone();
     let Loadable::Ready(status) = &staged.repos[0].status else {

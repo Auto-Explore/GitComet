@@ -1149,6 +1149,7 @@ mod conflict_canvas;
 mod conflict_resolver;
 mod diff;
 pub(in crate::view) use diff::blame_presentation::BlameLabelCache;
+pub(in crate::view) use diff::whole_file_bar_color;
 
 /// A comparison/multi-selection card's per-commit strings, prepared once.
 pub(in crate::view) struct CommitCard {
@@ -1218,6 +1219,8 @@ pub(in crate::view) mod history_node;
 mod history_shapes;
 mod markdown_document;
 mod markdown_flow_text;
+mod selection;
+pub(in crate::view) use selection::selection_progress;
 pub(in crate::view) mod sidebar;
 pub(in crate::view) mod status;
 pub(in crate::view) use status::apply_file_list_selection_click;

@@ -3909,11 +3909,27 @@ fn an_added_files_header_keeps_the_diff_mode_menu_and_the_layout_toggle(
             "{control} is in an added file's header"
         );
     }
-    let previewing = cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .is_file_preview_active()
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        window.focus(&renderer.read(app).diff_panel_focus_handle.clone(), app);
     });
-    assert!(previewing, "the body is still the whole-file preview");
+    for (key, mode) in [
+        ("alt-s", DiffViewMode::Split),
+        ("alt-i", DiffViewMode::Inline),
+    ] {
+        cx.simulate_keystrokes(key);
+        draw_and_drain_test_window(cx);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert_eq!(pane.diff_view, mode, "{key}");
+            assert!(pane.is_file_preview_active());
+        });
+    }
+    let before = cx.update(|_, app| renderer.read(app).annotate_enabled);
+    cx.simulate_keystrokes("alt-b");
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).annotate_enabled),
+        !before
+    );
 }

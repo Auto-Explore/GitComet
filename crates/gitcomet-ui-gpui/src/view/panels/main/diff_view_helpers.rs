@@ -370,15 +370,15 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn collapsed_diff_total_file_stat(&self) -> Option<(usize, usize)> {
-        let (added, removed) = self.diff_file_stats.iter().filter_map(|stat| *stat).fold(
-            (0usize, 0usize),
-            |(added, removed), (next_added, next_removed)| {
-                (
-                    added.saturating_add(next_added),
-                    removed.saturating_add(next_removed),
-                )
-            },
-        );
+        let (added, removed) =
+            self.diff_file_stats
+                .iter()
+                .fold((0usize, 0usize), |(added, removed), file| {
+                    (
+                        added.saturating_add(file.added),
+                        removed.saturating_add(file.removed),
+                    )
+                });
 
         (added > 0 || removed > 0).then_some((added, removed))
     }

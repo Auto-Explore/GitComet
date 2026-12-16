@@ -364,14 +364,6 @@ pub enum Msg {
     },
     IndexedHistory(crate::indexed_history::IndexedHistoryMsg),
     DiffSession(crate::diff_session::DiffSessionMsg),
-    /// Closes `close`, then opens or retargets each of `open` in order, as one
-    /// reduction: the diff stream moving its window of loaded sections.
-    DiffSessionWindow {
-        repo_id: RepoId,
-        lifetime: u64,
-        open: Vec<(crate::diff_session::DiffViewId, DiffTarget)>,
-        close: Vec<crate::diff_session::DiffViewId>,
-    },
     HistoryAuthors(crate::history_authors::HistoryAuthorsMsg),
     HistoryFind(crate::history_find::HistoryFindMsg),
     OpenRepo(PathBuf),
@@ -596,21 +588,6 @@ pub enum Msg {
     SelectDiff {
         repo_id: RepoId,
         target: DiffTarget,
-    },
-    /// Shows History's selected diff one file at a time or as a stream of
-    /// every file in its list.
-    SetDiffSelectionMode {
-        mode: crate::model::DiffSelectionMode,
-    },
-    /// The diff stream's viewed file changed. It is selected without a history
-    /// step or a scroll request, and only when the stream owns it; a card's
-    /// file (a conflict, a submodule) leaves the stream with no selection.
-    /// `request` is the selection request the reporting frame had seen: a
-    /// report drawn before a later request is dropped.
-    StreamViewedChanged {
-        repo_id: RepoId,
-        target: DiffTarget,
-        request: u64,
     },
     /// Read the open file `path` with the user's encoding, line ending or tab
     /// size; an empty value restores the attribute/detected defaults.

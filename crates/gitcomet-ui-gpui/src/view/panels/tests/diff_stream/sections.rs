@@ -208,10 +208,8 @@ fn escape_in_a_focused_file_moves_to_the_file_list(cx: &mut gpui::TestAppContext
     assert!(!diff_focused, "the focus left the diff for the file list");
 }
 
-/// Alt+S/Alt+I and Alt+B in a focused section are the pane's: run on the
-/// section they changed only that section, and the pane put it back.
 #[gpui::test]
-fn the_layout_and_blame_chords_in_a_focused_file_reach_every_file(cx: &mut gpui::TestAppContext) {
+fn layout_and_blame_shortcuts_apply_only_to_the_viewed_file(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
@@ -220,7 +218,6 @@ fn the_layout_and_blame_chords_in_a_focused_file_reach_every_file(cx: &mut gpui:
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
     focus_second_file(cx, &view);
-    // The pane's setting, then every live section's.
     let layouts = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app).diff_view;
@@ -251,20 +248,309 @@ fn the_layout_and_blame_chords_in_a_focused_file_reach_every_file(cx: &mut gpui:
     press_key(cx, key);
     draw_and_drain_test_window(cx);
     let (pane, sections) = layouts(cx);
-    assert!(
-        pane == mode && !sections.is_empty() && sections.iter().all(|layout| *layout == mode),
-        "{key} lays out the pane and every live file {mode:?}: {pane:?} {sections:?}"
-    );
+    assert_eq!(pane, start);
+    assert_eq!(sections[1], mode);
+    assert_eq!(sections.iter().filter(|layout| **layout == mode).count(), 1);
 
     let (was, _) = blame(cx);
     press_key(cx, "alt-b");
     draw_and_drain_test_window(cx);
     let (pane, sections) = blame(cx);
-    assert!(
-        pane != was && !sections.is_empty() && sections.iter().all(|on| *on == pane),
-        "Alt+B turns blame {} in the pane and every live file: {pane} {sections:?}",
-        if was { "off" } else { "on" }
+    assert_eq!(pane, was);
+    assert!(sections[1]);
+    assert_eq!(sections.iter().filter(|on| **on).count(), 1);
+    press_key(cx, "alt-b");
+    assert!(blame(cx).1.iter().all(|on| !*on));
+}
+
+#[gpui::test]
+fn file_headings_copy_the_filename_even_when_the_path_is_clipped_or_pinned(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths = [
+        "a/mod.rs".to_string(),
+        "b/a/long/path/with/a/longer/name/than/the/available/space/Résumé 2.rs".into(),
+        "c.rs".into(),
+        "d.rs".into(),
+    ];
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    cx.simulate_resize(gpui::size(px(920.0), px(900.0)));
+    for ui_font_size_px in [14, 24] {
+        cx.update(|_, app| {
+            app.set_global(crate::appearance::Appearance {
+                density: crate::appearance::UiDensity::Spacious,
+                ui_font_size_px,
+                ..Default::default()
+            });
+            view.update(app, |this, cx| this.notify_font_preferences_changed(cx));
+        });
+        draw_and_drain_test_window(cx);
+        let stream = cx.debug_bounds("diff_stream").unwrap();
+        let copy = cx.debug_bounds("diff_stream_section_copy_1").unwrap();
+        let menu = cx.debug_bounds("diff_stream_section_view_1").unwrap();
+        assert!(
+            copy.left() > stream.left() + stream.size.width / 3.0,
+            "leave room for the name before {copy:?} in {stream:?} at {ui_font_size_px}px"
+        );
+        assert!(copy.right() <= menu.left());
+    }
+    let copy = cx.debug_bounds("diff_stream_section_copy_1").unwrap();
+    let title = point(copy.left() - px(16.0), copy.center().y);
+    cx.simulate_click(title, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("Résumé 2.rs")
     );
+    assert_eq!(
+        selected_path(cx, &view).as_deref(),
+        Some(Path::new("a/mod.rs"))
+    );
+
+    cx.simulate_resize(gpui::size(px(1680.0), px(900.0)));
+    draw_and_drain_test_window(cx);
+    scroll_stream_to(cx, &view, px(75.0));
+    let pinned = cx.debug_bounds("diff_stream_pinned_heading").unwrap();
+    let copy = cx.debug_bounds("diff_stream_pinned_copy_0").unwrap();
+    assert!(pinned.contains(&copy.center()));
+    assert!(copy.right() < pinned.left() + pinned.size.width / 4.0);
+    cx.simulate_click(copy.center(), Modifiers::default());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("mod.rs")
+    );
+}
+
+fn heading_background(
+    cx: &mut gpui::VisualTestContext,
+    heading: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Background {
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let scale = window.scale_factor();
+        let mut bands = window.painted_quads().into_iter().filter(|quad| {
+            (quad.bounds.top().0 - f32::from(heading.top()) * scale).abs() <= 1.0
+                && (quad.bounds.size.width.0 - f32::from(heading.size.width) * scale).abs() <= 1.0
+                && (quad.bounds.size.height.0 - f32::from(heading.size.height) * scale).abs() <= 1.0
+        });
+        let body = bands.next().expect("file heading");
+        let border = bands
+            .find(|quad| quad.border_widths.top.0 > 0.0)
+            .expect("heading dividers");
+        assert_eq!(border.border_widths.top.0, scale);
+        assert_eq!(border.border_widths.bottom.0, scale);
+        assert_eq!(border.border_widths.left.0, 0.0);
+        assert_eq!(border.border_widths.right.0, 0.0);
+        body.background
+    })
+}
+
+#[gpui::test]
+fn compact_file_headings_have_thin_dividers_and_only_the_selection_is_tinted(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    apply_state(
+        cx,
+        &view,
+        stream_state(&["a.rs".into(), "b.rs".into()], "a.rs"),
+    );
+    draw_and_drain_test_window(cx);
+    let first = cx.debug_bounds("diff_stream_selected_heading").unwrap();
+    let mut second = first;
+    second.origin.y += stream_scroll(cx, &view).1[1];
+    let toolbar = cx.debug_bounds("diff_file_header").unwrap();
+    let stage = cx.debug_bounds("diff_stream_section_stage_0").unwrap();
+    assert!(first.size.height < toolbar.size.height);
+    assert!(stage.top() > first.top() && stage.bottom() < first.bottom());
+    let theme = cx.update(|_, app| renderers_of(&view, app)[0].read(app).theme);
+    let canvas = theme.colors.surface.canvas;
+    let selected = crate::view::rows::selected_file_row_bg(theme, canvas);
+    assert_eq!(heading_background(cx, first), selected.into());
+    assert_eq!(heading_background(cx, second), canvas.into());
+}
+
+#[gpui::test]
+fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_motion(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths = (0..10)
+        .map(|ix| format!("file_{ix}.rs"))
+        .collect::<Vec<_>>();
+    let mut state = stream_state(&paths, &paths[0]);
+    apply_state(cx, &view, state.clone());
+    draw_and_drain_test_window(cx);
+    let first = cx.debug_bounds("diff_stream_selected_heading").unwrap();
+    let mut second = first;
+    let offset = stream_scroll(cx, &view).1[1];
+    second.origin.y += offset;
+    let active = heading_background(cx, first);
+    let idle = heading_background(cx, second);
+    crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
+        cx.update(|_, app| app.set_reduce_motion(false));
+        Arc::make_mut(&mut state).repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(
+            paths[1].clone().into(),
+            DiffArea::Unstaged,
+        ));
+        apply_state(cx, &view, state.clone());
+        assert_eq!(
+            cx.debug_bounds("diff_stream_selected_heading").unwrap(),
+            second
+        );
+        assert_eq!(heading_background(cx, second), idle);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.update(|window, app| window.simulate_next_frame(app));
+        let entering = heading_background(cx, second);
+        let leaving = heading_background(cx, first);
+        for color in [entering, leaving] {
+            assert_ne!(color, active);
+            assert_ne!(color, idle);
+        }
+
+        scroll_stream_to(cx, &view, offset + px(42.0));
+        let pinned = cx.debug_bounds("diff_stream_pinned_heading").unwrap();
+        assert_eq!(heading_background(cx, pinned), entering);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(160));
+        cx.update(|window, app| window.simulate_next_frame(app));
+        assert_eq!(heading_background(cx, pinned), active);
+
+        cx.update(|_, app| app.set_reduce_motion(true));
+        Arc::make_mut(&mut state).repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(
+            paths[2].clone().into(),
+            DiffArea::Unstaged,
+        ));
+        apply_state(cx, &view, state);
+        assert_eq!(heading_background(cx, pinned), idle);
+    });
+}
+
+fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
+    let button = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
+    cx.simulate_click(button.center(), Modifiers::default());
+    draw_and_drain_test_window(cx);
+}
+
+#[gpui::test]
+fn file_heading_choices_survive_unloading_and_the_pinned_heading_can_change_them(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Split, cx);
+            root.set_diff_content_mode(DiffContentMode::Full, cx);
+        })
+    });
+    draw_and_drain_test_window(cx);
+    choose_heading_action(cx, "diff_stream_section_inline_1");
+    choose_heading_action(cx, "diff_stream_section_collapsed_1");
+    choose_heading_action(cx, "diff_stream_section_blame_1");
+    assert!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_none()
+    );
+    let choices = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderers_of(&view, app)
+                .iter()
+                .take(3)
+                .map(|renderer| {
+                    let pane = renderer.read(app);
+                    (
+                        pane.diff_view,
+                        pane.diff_content_mode,
+                        pane.annotate_enabled,
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let default = (DiffViewMode::Split, DiffContentMode::Full, false);
+    let changed = (DiffViewMode::Inline, DiffContentMode::Collapsed, true);
+    assert_eq!(choices(cx), [default, changed, default]);
+    cx.update(|_, app| {
+        renderers_of(&view, app)[1].update(app, |pane, cx| {
+            pane.annotate_column_width = 385.0;
+            cx.notify();
+        });
+    });
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[30]);
+    assert_eq!(choices(cx), [default; 3]);
+    scroll_stream_to(cx, &view, tops[1] + px(10.0));
+    assert_eq!(choices(cx), [default, changed, default]);
+    cx.update(|_, app| {
+        let panes = renderers_of(&view, app);
+        assert_eq!(panes[1].read(app).annotate_column_width, 385.0);
+        assert_ne!(panes[0].read(app).annotate_column_width, 385.0);
+    });
+    choose_heading_action(cx, "diff_stream_pinned_full_1");
+    choose_heading_action(cx, "diff_stream_pinned_split_1");
+    choose_heading_action(cx, "diff_stream_pinned_blame_1");
+    assert_eq!(choices(cx), [default; 3]);
+}
+
+#[gpui::test]
+fn closing_the_editor_restores_file_choices_only_in_the_same_stream(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let paths = ["first.rs".to_string(), "second.rs".into()];
+    let state = stream_state(&paths, &paths[0]);
+    let repo_id = state.repos[0].id;
+    apply_state(cx, &view, state);
+    draw_and_drain_test_window(cx);
+    let layouts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderers_of(&view, app)
+                .iter()
+                .map(|renderer| renderer.read(app).diff_view)
+                .collect::<Vec<_>>()
+        })
+    };
+    choose_heading_action(cx, "diff_stream_section_inline_0");
+    let choices = [DiffViewMode::Inline, DiffViewMode::Split];
+    assert_eq!(layouts(cx), choices);
+    choose_heading_action(cx, "diff_stream_file_edit");
+    wait_until(cx, "editor opened", |_| {
+        store.snapshot().repos[0].diff_state.edit_mode
+    });
+    apply_state(cx, &view, store.snapshot());
+    wait_until(cx, "stream sessions closed", |_| {
+        store.snapshot().repos[0].diff_sessions.is_empty()
+    });
+    assert!(layouts(cx).is_empty());
+
+    store.dispatch(Msg::ExitDiffEditMode { repo_id });
+    wait_until(cx, "editor closed", |_| {
+        !store.snapshot().repos[0].diff_state.edit_mode
+    });
+    apply_state(cx, &view, store.snapshot());
+    draw_and_drain_test_window(cx);
+    assert_eq!(layouts(cx), choices);
+
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    draw_and_drain_test_window(cx);
+    assert_eq!(layouts(cx), [DiffViewMode::Split; 2]);
 }
 
 /// Alt+E in a focused section opens the pane's editor on the viewed file. A
@@ -346,6 +632,48 @@ fn whitespace_markers_and_scroll_sync_reach_every_live_file(cx: &mut gpui::TestA
     );
 }
 
+#[gpui::test]
+fn a_deleted_worktree_file_cannot_open_an_empty_editor(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let pane = diff_renderer(cx, &view);
+    for mode in [DiffSelectionMode::Stream, DiffSelectionMode::Single] {
+        let mut state = stream_state(&["gone.rs".into()], "gone.rs");
+        let snapshot = Arc::make_mut(&mut state);
+        snapshot.diff_selection_mode = mode;
+        let repo = &mut snapshot.repos[0];
+        if mode == DiffSelectionMode::Single {
+            repo.diff_state.stream_scope = None;
+        }
+        let Loadable::Ready(status) = &mut repo.status else {
+            unreachable!()
+        };
+        Arc::make_mut(&mut Arc::make_mut(status).unstaged)[0].kind = FileStatusKind::Deleted;
+        apply_state(cx, &view, state);
+        draw_and_drain_test_window(cx);
+        assert!(cx.debug_bounds("diff_stream_file_edit").is_none());
+        cx.update(|window, app| {
+            let pane = pane.read(app);
+            assert!(
+                pane.editable_path_for_current_target(app).is_none(),
+                "{mode:?}"
+            );
+            let focus = pane.diff_panel_focus_handle.clone();
+            window.focus(&focus, app);
+        });
+        press_key(cx, "alt-e");
+        cx.update(|_, app| {
+            assert!(
+                !view.read(app).store.snapshot().repos[0]
+                    .diff_state
+                    .edit_mode
+            );
+        });
+    }
+}
+
 /// Edit is offered by the single-file control's rules: not for a picture,
 /// and for a commit's file, which has a working-tree copy to edit.
 #[gpui::test]
@@ -355,6 +683,7 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
 
+    let pane = diff_renderer(cx, &view);
     let pictures = vec!["photo.png".to_string()];
     apply_state(cx, &view, stream_state(&pictures, "photo.png"));
     draw_and_drain_test_window(cx);
@@ -374,6 +703,11 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
         "a rendered SVG is a picture"
     );
     cx.update(|_, app| {
+        assert!(
+            pane.read(app)
+                .editable_path_for_current_target(app)
+                .is_none()
+        );
         let section = renderers_of(&view, app)
             .into_iter()
             .next()
@@ -389,6 +723,12 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
         cx.debug_bounds("diff_stream_file_edit").is_some(),
         "an SVG shown as source can be edited"
     );
+    cx.update(|_, app| {
+        assert_eq!(
+            pane.read(app).editable_path_for_current_target(app),
+            Some(Path::new("logo.svg"))
+        );
+    });
 
     let committed = vec!["lib.rs".to_string()];
     apply_state(cx, &view, commit_stream_state(&committed, "lib.rs"));
@@ -398,6 +738,29 @@ fn a_heading_offers_edit_where_the_single_file_view_would(cx: &mut gpui::TestApp
         cx.debug_bounds("diff_stream_file_edit").is_some(),
         "a commit's file is edited in the working tree"
     );
+}
+
+#[gpui::test]
+fn a_copy_keeps_its_source_side_and_layout_controls(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = commit_stream_state(&["copy.rs".into(), "new.rs".into()], "copy.rs");
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let Loadable::Ready(details) = &mut repo.history_state.commit_details else {
+        unreachable!();
+    };
+    let details = Arc::make_mut(details);
+    details.files[0] = CommitFileChange::new("copy.rs".into(), FileStatusKind::Added)
+        .with_old_path(Some("source.rs".into()));
+    details.files[1].kind = FileStatusKind::Added;
+    let copy = DiffTarget::commit_change(details.id.clone(), &details.files[0]);
+    repo.diff_state.diff_target = Some(copy.clone());
+    assert_eq!(repo.one_sided_change_side(&copy), None);
+    apply_state(cx, &view, state);
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_stream_section_inline_0").is_some());
+    assert!(cx.debug_bounds("diff_stream_section_inline_1").is_none());
 }
 
 /// `DiffTarget` equality leaves the rename source out. A list refresh that
@@ -535,6 +898,8 @@ fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::T
         assert!(handle.offset().x < before, "the drag scrolls {mode:?}");
         let (after, tops) = stream_scroll(cx, &view);
         assert_eq!(after, top);
+        wheel_over_stream(cx, bar.center());
+        assert!(stream_scroll(cx, &view).0 > after);
         scroll_stream_to(cx, &view, tops[1] - px(180.0));
         draw_and_drain_test_window(cx);
         let bar = cx

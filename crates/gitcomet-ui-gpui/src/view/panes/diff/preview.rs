@@ -1915,6 +1915,17 @@ impl DiffRenderer {
         self.input.present_file_side()
     }
 
+    pub(in crate::view) fn text_change_side(
+        &self,
+    ) -> Option<gitcomet_core::domain::DiffPreviewTextSide> {
+        self.one_sided_change_side().or_else(|| {
+            self.rendered_file_diff_loadable()?
+                .ready()?
+                .as_ref()?
+                .present_side()
+        })
+    }
+
     /// The selected file's path in the workdir when its change has only `side`.
     fn one_sided_change_abs_path(
         &self,

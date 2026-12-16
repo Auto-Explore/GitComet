@@ -1405,10 +1405,7 @@ impl PopoverHost {
 
         // Keep labels aligned across entries when only some of them (e.g. the
         // checked option) carry an icon; icon-less menus stay compact.
-        let reserve_icon_column = model
-            .items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }));
+        let reserve_icon_column = model.has_icons();
 
         div()
             .flex()

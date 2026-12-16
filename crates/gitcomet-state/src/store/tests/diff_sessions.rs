@@ -1475,7 +1475,7 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::DiffSessionWindow {
+        crate::diff_session::DiffStreamMsg::Window {
             repo_id,
             lifetime,
             open: vec![
@@ -1484,7 +1484,8 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
                 (kept, worktree("retargeted.rs")),
             ],
             close: vec![dropped],
-        },
+        }
+        .into(),
     );
 
     let sessions = &state.repos[0].diff_sessions;
@@ -1500,4 +1501,67 @@ fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
         })
         .collect();
     assert_eq!(loads, vec![first, second, kept]);
+}
+
+#[test]
+fn a_stream_probes_extensionless_files_without_showing_text_as_an_image() {
+    let (mut repos, ids, mut state, repo_id) = setup();
+    let lifetime = state.repos[0].lifetime();
+    for (name, bytes, picture) in [
+        ("drawing", b"\x89PNG\r\n\x1a\n".as_slice(), true),
+        ("LICENSE", b"ordinary text".as_slice(), false),
+    ] {
+        let view = DiffViewId::next();
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            crate::diff_session::DiffStreamMsg::Window {
+                repo_id,
+                lifetime,
+                open: vec![(view, worktree(name))],
+                close: vec![],
+            }
+            .into(),
+        );
+        let load = session_effect(&effects);
+        assert!(matches!(
+            load.work,
+            DiffSessionWork::Content {
+                file_text: true,
+                image: true,
+                ..
+            }
+        ));
+        let session = &state.repos[0].diff_sessions[&view];
+        assert!(matches!(session.diff_file_image, Loadable::NotLoaded));
+        let image = gitcomet_core::domain::FileDiffImage {
+            path: name.into(),
+            new: Some(bytes.to_vec()),
+            ..Default::default()
+        };
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::DiffSession(DiffSessionMsg::Loaded {
+                repo_id,
+                lifetime,
+                view,
+                generation: load.generation,
+                content: DiffSessionContent::Image(Ok(Some(image))),
+            }),
+        );
+        let session = &state.repos[0].diff_sessions[&view];
+        assert!(!session.pending.image);
+        assert_eq!(session.selected_content_is_image(), picture);
+        assert_eq!(
+            matches!(session.diff_file_image, Loadable::Ready(Some(_))),
+            picture
+        );
+        assert_eq!(
+            matches!(session.diff_file_image, Loadable::NotLoaded),
+            !picture
+        );
+    }
 }

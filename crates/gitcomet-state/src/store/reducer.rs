@@ -1096,14 +1096,6 @@ fn reduce_inner(
         Msg::SelectDiff { repo_id, target } => {
             diff_selection::select_diff(inputs, state, repo_id, target)
         }
-        Msg::SetDiffSelectionMode { mode } => {
-            diff_selection::set_diff_selection_mode(inputs, state, mode)
-        }
-        Msg::StreamViewedChanged {
-            repo_id,
-            target,
-            request,
-        } => diff_selection::stream_viewed_changed(inputs, state, repo_id, target, request),
         Msg::SetTextOverride {
             repo_id,
             path,
@@ -2353,12 +2345,6 @@ fn reduce_inner(
         }
         Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
-        Msg::DiffSessionWindow {
-            repo_id,
-            lifetime,
-            open,
-            close,
-        } => diff_session::reduce_window(inputs, repos, state, repo_id, lifetime, open, close),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),
         Msg::Internal(msg) => internal::reduce(inputs, repos, id_alloc, state, msg),

@@ -834,6 +834,12 @@ impl ContextMenuModel {
         }
     }
 
+    fn has_icons(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
+    }
+
     fn with_extension_slot(mut self, index: usize) -> Self {
         self.extension_slot = Some(index);
         self
@@ -953,8 +959,6 @@ mod layout;
 mod main;
 pub(in crate::view) mod popover;
 mod repo_tabs_bar;
-
-pub(in crate::view) use main::status_navigation_section;
 
 #[cfg(test)]
 pub(in crate::view) use action_bar::action_bar_breakpoints;

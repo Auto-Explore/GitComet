@@ -510,7 +510,12 @@ impl DetailsPaneView {
     ) {
         let diff_renderer = self.diff_renderer.clone();
         cx.defer(move |cx| {
-            let _ = diff_renderer.update(cx, |_pane, cx| cx.notify());
+            let _ = diff_renderer.update(cx, |pane, cx| {
+                if let Some(stream) = pane.stream_body() {
+                    stream.update(cx, |stream, cx| stream.refresh_list(cx));
+                }
+                cx.notify();
+            });
         });
     }
 
