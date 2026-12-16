@@ -680,26 +680,6 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         let _syntax_pass = this.viewport_syntax.file.inline.begin();
-        if let Some(control) = this
-            .hosted_decor
-            .as_ref()
-            .and_then(|decor| decor.patch_control.clone())
-        {
-            let rows = Self::render_diff_rows(this, range.clone(), window, cx);
-            let width = this.hosted_gutter_width(ui_scale::UiScale::current(cx));
-            return range
-                .zip(rows)
-                .map(|(row, element)| {
-                    let lane = this
-                        .diff_mapped_ix_for_visible_ix(row)
-                        .filter(|&source| {
-                            row == 0 || this.diff_mapped_ix_for_visible_ix(row - 1) != Some(source)
-                        })
-                        .and_then(|source| control(source, cx));
-                    row_with_lane(element, lane, width, px(0.0))
-                })
-                .collect();
-        }
         Self::render_projected(this, range, None, window, cx)
     }
     pub(in crate::view) fn render_projected_left(
@@ -720,6 +700,34 @@ impl DiffRenderer {
         let _syntax_pass = this.viewport_syntax.file.new.begin();
         Self::render_projected(this, range, Some(DiffLineSide::New), window, cx)
     }
+    fn patch_control_source(&self, visible: usize, side: Option<DiffLineSide>) -> Option<usize> {
+        let mapped = self.diff_mapped_ix_for_visible_ix(visible)?;
+        if visible > 0 && self.diff_mapped_ix_for_visible_ix(visible - 1) == Some(mapped) {
+            return None;
+        }
+        let Some(side) = side else {
+            return Some(mapped);
+        };
+        match self.patch_diff_split_row(mapped)? {
+            PatchSplitRow::Raw { src_ix, .. } => (side == DiffLineSide::Old).then_some(src_ix),
+            PatchSplitRow::Aligned {
+                old_src_ix,
+                new_src_ix,
+                ..
+            } => match side {
+                DiffLineSide::Old => old_src_ix,
+                DiffLineSide::New => new_src_ix,
+            },
+        }
+    }
+
+    fn hosted_display_row(&self, display: usize) -> DisplayRow {
+        self.hosted_projection()
+            .and_then(|d| d.display.get(display))
+            .copied()
+            .unwrap_or(DisplayRow::Document(display))
+    }
+
     fn render_projected(
         this: &mut Self,
         range: Range<usize>,
@@ -750,16 +758,9 @@ impl DiffRenderer {
         }
         let document_rows: Vec<_> = range
             .clone()
-            .filter_map(|display| {
-                match this
-                    .hosted_projection()
-                    .and_then(|d| d.display.get(display))
-                    .copied()
-                    .unwrap_or(DisplayRow::Document(display))
-                {
-                    DisplayRow::Document(row) => Some(row),
-                    _ => None,
-                }
+            .filter_map(|display| match this.hosted_display_row(display) {
+                DisplayRow::Document(row) => Some(row),
+                _ => None,
             })
             .collect();
         let mut rendered_rows = std::collections::VecDeque::new();
@@ -781,12 +782,7 @@ impl DiffRenderer {
         let first = range.start;
         range
             .map(|display| {
-                let row = this
-                    .hosted_projection()
-                    .and_then(|d| d.display.get(display))
-                    .copied()
-                    .unwrap_or(DisplayRow::Document(display));
-                match row {
+                match this.hosted_display_row(display) {
                     DisplayRow::View { view, row } => {
                         this.render_hosted_view_row(view, row, side, display == first, cx)
                     }
@@ -857,11 +853,17 @@ impl DiffRenderer {
                         };
                         let scale = ui_scale::UiScale::current(cx);
                         let column = this.hosted_gutter_width(scale);
+                        let decor = this.hosted_decor.as_ref().unwrap();
+                        if let Some(control) = &decor.patch_control {
+                            let lane = this
+                                .patch_control_source(row, side)
+                                .and_then(|source| control(source, cx));
+                            return row_with_lane(element, lane, column, px(0.0));
+                        }
                         let lane_width = scale.px(GUTTER_LANE_WIDTH);
                         let Some((side, line)) = anchor else {
                             return row_with_lane(element, None, column, lane_width);
                         };
-                        let decor = this.hosted_decor.as_ref().unwrap();
                         let mark = decor
                             .options
                             .decor

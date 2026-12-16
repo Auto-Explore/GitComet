@@ -1657,17 +1657,7 @@ impl DiffRenderer {
         let repo_id = self.active_repo_id();
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         self.sync_display_tab_width(cx);
-        if self.has_patch_controls() {
-            let body = self.render_selected_patch_diff(theme, window, cx);
-            self.prepare_diff_frame(window, cx);
-            return div()
-                .relative()
-                .size_full()
-                .min_h(px(0.0))
-                .overflow_hidden()
-                .bg(theme.colors.surface.canvas)
-                .child(body);
-        }
+        let show_window_actions = self.hosted_decor.is_none() || self.commands.dispatch.is_some();
         let tab_width = self.display_tab_width;
 
         // Intentionally no outer panel header; keep diff controls in the inner header.
@@ -1850,7 +1840,7 @@ impl DiffRenderer {
                 if theme.is_dark { 0.26 } else { 0.20 },
             );
 
-            if supports_diff_content_toggle {
+            if supports_diff_content_toggle && show_window_actions {
                 let diff_mode_invoker: SharedString = "diff_content_mode_header".into();
                 let diff_mode_active = self
                     .active_context_menu_invoker
@@ -1988,7 +1978,7 @@ impl DiffRenderer {
                     });
 
                 controls = controls
-                    .when(!surface.markdown_preview, |d| {
+                    .when(show_window_actions && !surface.markdown_preview, |d| {
                         d.child(self.file_edit_toggle_button(
                             theme,
                             view_toggle_selected_bg,
@@ -2075,7 +2065,7 @@ impl DiffRenderer {
             );
         }
 
-        {
+        if show_window_actions {
             // The full text resolver gets its own settings menu under the cog;
             // everything else keeps the diff actions menu.
             let resolver_settings_active =
