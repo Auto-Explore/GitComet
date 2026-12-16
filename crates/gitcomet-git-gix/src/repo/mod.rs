@@ -85,6 +85,7 @@ mod remotes_push;
 mod shared;
 mod shared_ranges;
 mod signatures;
+mod stash;
 mod status;
 mod submodules;
 mod tags;
@@ -1512,6 +1513,24 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.stash_create_impl(message, include_untracked)
+    }
+
+    fn stash_snapshot(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::stash::StashSnapshot> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_snapshot_impl(cancellation, None)
+    }
+
+    fn stash_create_selected(
+        &self,
+        request: &gitcomet_core::stash::StashRequest,
+    ) -> Result<gitcomet_core::stash::StashOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_create_selected_impl(request)
     }
 
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
