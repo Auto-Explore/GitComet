@@ -26,7 +26,6 @@ fn shows_followable_diff_of_another_commit(repo: &RepoState, commit_id: &CommitI
         )
 }
 
-/// A replay of a navigation snapshot restores its own diff.
 pub(super) fn cancel(repo: &mut RepoState) {
     repo.history_state.pending_diff_follow = None;
 }

@@ -390,6 +390,29 @@ fn opening_a_diff_before_the_details_arrive_drops_the_follow() {
 }
 
 #[test]
+fn reopening_the_same_diff_overrides_an_earlier_commit_selection() {
+    for awaiting_row in [false, true] {
+        let mut state = available_state_with_repo();
+        let (a, b) = (id("a"), id("b"));
+        showing(&mut state, &a, "src/foo.rs");
+        select(&mut state, &b);
+        if awaiting_row {
+            details_loaded(&mut state, &b, vec![change("bar.rs")]);
+        }
+        let target = commit_diff(&a, "src/foo.rs");
+        open_diff(&mut state, target.clone());
+        let effects = if awaiting_row {
+            answer_first_row(&mut state, &b, Some("bar.rs"))
+        } else {
+            details_loaded(&mut state, &b, vec![change("src/foo.rs")])
+        };
+        assert_eq!(shown(&state), Some(&target));
+        assert!(!loads_selected_diff(&effects));
+        assert_eq!(pending(&state), None);
+    }
+}
+
+#[test]
 fn a_burst_of_selections_settles_on_the_last_commit() {
     let mut state = available_state_with_repo();
     let (a, b, c) = (id("a"), id("b"), id("c"));

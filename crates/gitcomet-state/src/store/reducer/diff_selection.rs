@@ -567,6 +567,7 @@ pub(super) fn fill_select_diff_inline(
         return;
     };
 
+    super::diff_follow::cancel(repo_state);
     let content_preview = mode.is_content_view();
     clear_inline_submodule_diff_state(repo_state);
     repo_state.diff_state.content_preview = content_preview;
