@@ -903,6 +903,9 @@ impl HistoryView {
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.active_repo_id() == Some(repo_id) {
+            if self.pending_history_reveal.is_some() {
+                self.cancel_history_scroll_reveal();
+            }
             self.pending_history_selections
                 .push_back(super::PendingHistorySelection {
                     request_id,

@@ -1071,6 +1071,31 @@ fn review_fallbacks_land_on_history_in_the_split(cx: &mut gpui::TestAppContext) 
     }
 }
 
+#[gpui::test]
+fn a_new_paged_selection_cancels_the_old_reveal_before_a_row_arrives(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.update(|_, app| {
+        fixture.history.update(app, |history, cx| {
+            history.pending_history_reveal = Some(PendingHistoryReveal {
+                repo_id: RepoId(1),
+                commit_id: fixture.commits[4].id.clone(),
+                fallback_scope: None,
+                missing_tag: None,
+                worktree_path: None,
+            });
+            history.history_select_adjacent_commit(1, cx);
+            history.drive_pending_history_reveal(cx);
+            assert!(history.pending_history_reveal.is_none());
+        });
+    });
+    assert_eq!(
+        fixture.settled_selection(cx),
+        Some(fixture.commits[1].id.clone())
+    );
+}
+
 /// Revealing a commit selects it in History beside the diff, which stays.
 #[gpui::test]
 fn reveal_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
