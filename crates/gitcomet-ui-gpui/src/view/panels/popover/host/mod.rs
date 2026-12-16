@@ -1629,7 +1629,8 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.dismiss_hook_activity_workflow(window, cx) {
+        if self.dismiss_hook_activity_workflow(window, cx) || self.dismiss_stash_search(window, cx)
+        {
             cx.stop_propagation();
             return;
         }

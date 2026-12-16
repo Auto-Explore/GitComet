@@ -424,16 +424,10 @@ impl DiffRenderer {
         }
 
         if key == "escape" && !mods.control && !mods.alt && !mods.platform && !mods.function {
-            if self.diff_search_active && self.diff_search_bar.dismiss_menu() {
-                cx.notify();
+            if self.dismiss_diff_search(window, cx) {
                 return true;
             }
-            if self.diff_search_active {
-                self.deactivate_diff_search(window, cx);
-                handled = true;
-            }
-            if !handled
-                && self.is_inline_submodule_diff_active()
+            if self.is_inline_submodule_diff_active()
                 && let Some(repo_id) = self.active_repo_id()
             {
                 self.store
@@ -1516,6 +1510,21 @@ impl DiffRenderer {
     fn close_diff_search(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         self.deactivate_diff_search(window, cx);
         cx.notify();
+    }
+
+    pub(in crate::view) fn dismiss_diff_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.diff_search_active {
+            return false;
+        }
+        if !self.diff_search_bar.dismiss_menu() {
+            self.deactivate_diff_search(window, cx);
+        }
+        cx.notify();
+        true
     }
 
     fn render_diff_search_overlay(

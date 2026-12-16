@@ -280,6 +280,46 @@ fn stash_prompt_keeps_the_draft_on_outside_click_and_closes_with_x(cx: &mut gpui
 }
 
 #[gpui::test]
+fn stash_prompt_escape_closes_diff_search_before_the_draft(cx: &mut gpui::TestAppContext) {
+    let (dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        crate::app::bind_app_keys_for_test(app);
+    });
+    open_named_stash(&view, cx, StashSeed::All);
+    cx.update(|window, app| {
+        assert!(view.read(app).diff_shortcut_target(window, app).is_none());
+    });
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    click_debug_selector(cx, "stash_patch_7");
+    cx.simulate_keystrokes("secondary-f");
+    wait_for_stash_control(cx, "diff_search_overlay");
+    cx.update(|window, app| {
+        let pane = view.read(app).diff_shortcut_target(window, app).unwrap();
+        assert!(pane.read(app).diff_search_active);
+    });
+    cx.simulate_keystrokes("o n e escape");
+    cx.run_until_parked();
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("diff_search_overlay").is_none());
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(host.is_open());
+        assert_eq!(host.stash_message_input.read(app).text(), "part");
+        assert_eq!(
+            host.stash_area_state("a.txt", DiffArea::Unstaged),
+            CheckState::Mixed
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    wait_for_stash_close(&view, cx);
+    assert!(git(dir.path(), &["stash", "list"]).is_empty());
+}
+
+#[gpui::test]
 fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("stash-shortcuts");
     let store_for_view = store.clone();

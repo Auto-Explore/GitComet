@@ -2502,6 +2502,10 @@ impl GitCometView {
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
+        let popover = self.popover_host.read(cx);
+        if popover.showing_stash_prompt() {
+            return popover.stash_preview_renderer().cloned();
+        }
         let scope = match self.main_slot() {
             MainSlot::Document | MainSlot::History => return Some(self.diff_renderer.clone()),
             MainSlot::Overlay(_) => &self.canvas_overlay_focus,

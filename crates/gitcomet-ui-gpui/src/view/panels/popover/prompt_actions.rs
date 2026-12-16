@@ -864,7 +864,7 @@ impl PopoverHost {
         if is_centered {
             let top_offset = scaled_px(80.0);
             let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                if matches!(this.popover, Some(PopoverKind::StashPrompt(_))) {
+                if this.showing_stash_prompt() {
                     cx.stop_propagation();
                     return;
                 }

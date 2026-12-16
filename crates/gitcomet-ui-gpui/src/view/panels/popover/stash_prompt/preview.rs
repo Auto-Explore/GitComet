@@ -33,6 +33,31 @@ pub(super) struct Preview {
 }
 
 impl PopoverHost {
+    pub(in crate::view) fn showing_stash_prompt(&self) -> bool {
+        matches!(
+            self.popover,
+            Some(super::super::PopoverKind::StashPrompt(_))
+        )
+    }
+
+    pub(in crate::view) fn stash_preview_renderer(&self) -> Option<&Entity<DiffRenderer>> {
+        if self.picker_row_menu.is_some() {
+            return None;
+        }
+        let draft = self.stash_prompt.as_ref()?.draft.ready()?;
+        Some(&draft.preview.ready()?.renderer)
+    }
+
+    pub(in super::super) fn dismiss_stash_search(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.stash_preview_renderer().is_some_and(|renderer| {
+            renderer.update(cx, |pane, cx| pane.dismiss_diff_search(window, cx))
+        })
+    }
+
     pub(super) fn open_stash_file(
         &mut self,
         path: PathBuf,
