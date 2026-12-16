@@ -416,16 +416,7 @@ impl PopoverHost {
             )
         });
 
-        let stash_message_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Stash message".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let stash_message_input = stash_prompt::name_input(window, cx);
 
         // The subject input re-renders the host on every keystroke so the
         // Squash button's disabled state (driven by whether the message is
@@ -660,7 +651,7 @@ impl PopoverHost {
             &stash_message_input,
             window,
             cx,
-            |this| matches!(this.popover, Some(PopoverKind::StashPrompt)),
+            |this| matches!(this.popover, Some(PopoverKind::StashPrompt(_))),
             |this, window, cx| this.submit_stash(window, cx),
         ));
         prompt_input_subscriptions.push(Self::prompt_enter_subscription(
@@ -976,6 +967,7 @@ impl PopoverHost {
             worktree_remove_delete_branch_focus_handle,
             checkout_remote_branch_focus,
             stash_message_input,
+            stash_prompt: None,
             stash_focus,
             stash_picker_prompt_selected_index: None,
             file_history_file_picker_selected_index: None,
@@ -1372,6 +1364,7 @@ impl PopoverHost {
     }
 
     fn close_popover_with_resolution(&mut self, resolved: bool, cx: &mut gpui::Context<Self>) {
+        self.stash_prompt = None;
         if !resolved {
             self.dismiss_open_force_prompt();
         }
@@ -1519,7 +1512,7 @@ impl PopoverHost {
                 | Some(PopoverKind::RenameBranchPrompt { .. })
                 | Some(PopoverKind::StashBranchPrompt { .. })
                 | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
-                | Some(PopoverKind::StashPrompt)
+                | Some(PopoverKind::StashPrompt(_))
                 | Some(PopoverKind::CommitPrompt { .. })
                 | Some(PopoverKind::CloneRepo)
                 | Some(PopoverKind::CreateTagPrompt { .. })
@@ -1570,6 +1563,13 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self
+            .stash_prompt
+            .as_deref()
+            .is_some_and(|state| state.submitting)
+        {
+            return;
+        }
         if self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel) {
             self.close_popover(cx);
             return;
@@ -1582,7 +1582,7 @@ impl PopoverHost {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
             | Some(PopoverKind::RenameBranchPrompt { .. })
             | Some(PopoverKind::StashBranchPrompt { .. })
-            | Some(PopoverKind::StashPrompt)
+            | Some(PopoverKind::StashPrompt(_))
             | Some(PopoverKind::CommitPrompt { .. })
             | Some(PopoverKind::StashPickerPrompt { .. })
             | Some(PopoverKind::FileHistoryFilePicker { .. })
@@ -1872,7 +1872,7 @@ impl PopoverHost {
                 PopoverKind::CreateBranchFromRefPrompt { .. }
                     | PopoverKind::RenameBranchPrompt { .. }
                     | PopoverKind::StashBranchPrompt { .. }
-                    | PopoverKind::StashPrompt
+                    | PopoverKind::StashPrompt(_)
                     | PopoverKind::CommitPrompt { .. }
                     | PopoverKind::StashPickerPrompt { .. }
                     | PopoverKind::FileHistoryFilePicker { .. }
@@ -1898,6 +1898,7 @@ impl PopoverHost {
         }
         self.publish_active_context_menu_invoker(cx);
 
+        self.stash_prompt = None;
         self.popover_anchor = Some(anchor);
         self.cancel_tag_push_previews();
         self.push_upstream_tag_mode = None;
@@ -2075,17 +2076,7 @@ impl PopoverHost {
                         .read_with(cx, |i, _| i.focus_handle());
                     window.focus(&focus, cx);
                 }
-                PopoverKind::StashPrompt => {
-                    self.stash_message_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .stash_message_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
-                }
+                PopoverKind::StashPrompt(seed) => self.open_stash_prompt(seed.clone(), window, cx),
                 PopoverKind::CommitPrompt { repo_id } => {
                     let draft = self
                         .commit_prompt_message_drafts

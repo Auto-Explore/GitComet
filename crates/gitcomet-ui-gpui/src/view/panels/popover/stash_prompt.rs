@@ -1,14 +1,308 @@
-use super::*;
+mod files;
+mod selection;
 
-pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
+use super::{
+    AppTheme, CheckState, Entity, Loadable, Msg, PopoverHost, StashSeed, Window, cancel_button,
+    components, div, popover_title, px,
+};
+use crate::view::changed_file_list::ChangedFileListView;
+use crate::view::rows;
+use gitcomet_core::domain::{CommitFileChange, DiffTarget};
+use gitcomet_core::services::CancellationToken;
+use gitcomet_core::stash::{StashOutcome, StashRequest, StashSelection, StashSnapshot};
+use gitcomet_state::model::RepoId;
+use gitcomet_state::msg::StashSubmission;
+use gpui::prelude::*;
+use selection::Selection;
+use std::sync::Arc;
+
+pub(super) struct StashPromptState {
+    repo_id: RepoId,
+    lifetime: u64,
+    cancellation: CancellationToken,
+    draft: Loadable<Draft>,
+    pub(super) submitting: bool,
+    error: Option<String>,
+}
+
+impl Drop for StashPromptState {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+    }
+}
+
+struct Draft {
+    snapshot: Arc<StashSnapshot>,
+    selection: Selection,
+    rows: Vec<CommitFileChange>,
+    presentations: Arc<[rows::CommitFileRowPresentation]>,
+    list: Entity<ChangedFileListView>,
+}
+
+pub(super) fn name_input(
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Entity<components::TextInput> {
+    cx.new(|cx| {
+        components::TextInput::new(
+            components::TextInputOptions {
+                placeholder: "Stash name".into(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+    })
+}
+
+impl PopoverHost {
+    pub(super) fn open_stash_prompt(
+        &mut self,
+        seed: StashSeed,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.popover_anchor = Some(super::PopoverAnchor::Centered);
+        self.stash_message_input.update(cx, |input, cx| {
+            input.set_read_only(false, cx);
+            input.clear_transient_key_presses();
+            input.set_text("", cx);
+            cx.notify();
+        });
+        let focus = self
+            .stash_message_input
+            .read_with(cx, |i, _| i.focus_handle());
+        window.focus(&focus, cx);
+        let Some(repo_id) = seed.repository(self.state.active_repo) else {
+            return;
+        };
+        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
+            return;
+        };
+        let lifetime = repo.lifetime();
+        let cancellation = CancellationToken::new();
+        self.stash_prompt = Some(Box::new(StashPromptState {
+            repo_id,
+            lifetime,
+            cancellation: cancellation.clone(),
+            draft: Loadable::Loading,
+            submitting: false,
+            error: None,
+        }));
+        let repository = self.store.repository(repo_id, lifetime);
+        cx.spawn(async move |host, cx| {
+            let token = cancellation.clone();
+            let result = crate::ui_runtime::background_compute(move || {
+                let repo = repository.ok_or_else(|| "Repository unavailable.".to_string())?;
+                repo.stash_snapshot(&token)
+                    .map_err(|error| error.to_string())
+            })
+            .await;
+            let _ = host.update(cx, |host, cx| {
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                let Some(state) = host.stash_prompt.as_mut() else {
+                    return;
+                };
+                state.draft = match result {
+                    Ok(snapshot) => Loadable::Ready(Draft::new(seed, snapshot, cx)),
+                    Err(error) => Loadable::Error(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn editing_stash(&mut self) -> Option<&mut Draft> {
+        let state = self.stash_prompt.as_mut()?;
+        if state.submitting {
+            return None;
+        }
+        let Loadable::Ready(draft) = &mut state.draft else {
+            return None;
+        };
+        state.error = None;
+        Some(draft)
+    }
+
+    pub(super) fn can_submit_stash(&self, cx: &gpui::App) -> bool {
+        let Some(state) = self.stash_prompt.as_deref() else {
+            return false;
+        };
+        let Some(draft) = state.draft.ready() else {
+            return false;
+        };
+        !state.submitting
+            && !draft.selection.files.is_empty()
+            && draft.selection.errors.is_empty()
+            && self.active_repo().is_some_and(|repo| {
+                repo.id == state.repo_id
+                    && repo.lifetime() == state.lifetime
+                    && repo.local_actions_in_flight == 0
+                    && !repo.git_operation_in_flight()
+            })
+            && !self.stash_message_input.read(cx).text().trim().is_empty()
+    }
+
+    fn clear_stashed_diff(&self, repo_id: RepoId) {
+        let Some(repo) = self.active_repo().filter(|repo| repo.id == repo_id) else {
+            return;
+        };
+        let Some(DiffTarget::WorkingTree {
+            path,
+            worktree: None,
+            ..
+        }) = &repo.diff_state.diff_target
+        else {
+            return;
+        };
+        let Some(draft) = self
+            .stash_prompt
+            .as_ref()
+            .and_then(|state| state.draft.ready())
+        else {
+            return;
+        };
+        if matches!(draft.selection.files.get(path), Some(StashSelection::Whole)) {
+            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
+        }
+    }
+
+    pub(super) fn submit_stash(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if !self.can_submit_stash(cx) {
+            return;
+        }
+        let Some(state) = self.stash_prompt.as_mut() else {
+            return;
+        };
+        let Some(draft) = state.draft.ready() else {
+            return;
+        };
+        let repo_id = state.repo_id;
+        if let Some(path) = self
+            .primary_diff_renderer
+            .read(cx)
+            .unsaved_file_edit_paths(repo_id)
+            .into_iter()
+            .find(|path| {
+                draft.selection.files.contains_key(path)
+                    || draft.selection.files.keys().any(|selected| {
+                        draft.snapshot.files[selected].rename_from.as_ref() == Some(path)
+                    })
+            })
+        {
+            state.error = Some(format!(
+                "Save or discard unsaved edits to {} before stashing.",
+                path.display()
+            ));
+            cx.notify();
+            return;
+        }
+        let request = Arc::new(StashRequest {
+            message: self.stash_message_input.read(cx).text().trim().to_owned(),
+            snapshot: Arc::clone(&draft.snapshot),
+            selected: draft.selection.files.clone(),
+        });
+        let (completion, result) = smol::channel::bounded(1);
+        let cancellation = state.cancellation.clone();
+        state.submitting = true;
+        state.error = None;
+        self.stash_message_input
+            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.store.dispatch(Msg::Stash {
+            repo_id,
+            submission: StashSubmission::Selected {
+                lifetime: state.lifetime,
+                request,
+                completion,
+            },
+        });
+        cx.notify();
+        cx.spawn_in(window, async move |host, cx| {
+            let outcome =
+                crate::ui_runtime::background_compute(move || result.recv_blocking()).await;
+            let _ = host.update_in(cx, |host, window, cx| {
+                if cancellation.is_cancelled() {
+                    return;
+                }
+                let Some(state) = host.stash_prompt.as_mut() else {
+                    return;
+                };
+                state.submitting = false;
+                host.stash_message_input
+                    .update(cx, |input, cx| input.set_read_only(false, cx));
+                match outcome {
+                    Ok(Ok(StashOutcome::Created)) => {
+                        host.clear_stashed_diff(repo_id);
+                        host.clear_status_multi_selection(repo_id, cx);
+                        host.dismiss_inline_popover(window, cx);
+                    }
+                    Ok(Ok(StashOutcome::CleanupIncomplete { stash, detail })) => {
+                        state.draft = Loadable::Error(format!(
+                            "Stash {} was saved. Local cleanup failed. {detail}",
+                            stash.short()
+                        ));
+                    }
+                    Ok(Err(error)) => state.error = Some(error.to_string()),
+                    Err(_) => {
+                        state.error = Some(
+                            "The stash request did not complete. Check repository status.".into(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+impl PopoverHost {
+    pub(super) fn stash_file_state(&self, path: &str) -> CheckState {
+        let draft = self.stash_prompt.as_ref().unwrap().draft.ready().unwrap();
+        draft.selection.file_state(std::path::Path::new(path))
+    }
+
+    pub(super) fn stash_draft_error(&self) -> Option<&str> {
+        let state = self.stash_prompt.as_ref()?;
+        state.error.as_deref()
+    }
+}
+
+const SIZE: super::dialog_size::DialogSize = super::dialog_size::DialogSize {
+    width_px: 760.0,
+    height_px: 480.0,
+    max_width_px: 1260.0,
+    max_height_px: 850.0,
+    width_fraction: 0.83,
+    height_fraction: 0.78,
+};
+
+pub(super) fn panel(
+    this: &mut PopoverHost,
+    window: &Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let can_stash = this.can_submit_stash(cx);
-    let scaled_px = super::popover_scaled_px_fn(cx);
+    let (width, height) = SIZE.resolve(window, cx);
+    let state = this.stash_prompt.as_deref();
+    let submitting = state.is_some_and(|state| state.submitting);
+    let body = match state.map(|state| &state.draft) {
+        Some(Loadable::Ready(draft)) => draft.body(theme, width, cx),
+        Some(Loadable::Error(error)) => super::popover_detail(theme, error.clone()),
+        Some(Loadable::Loading) => super::popover_detail(theme, "Loading changes…"),
+        _ => super::popover_detail(theme, "No repository selected."),
+    };
 
     div()
         .flex()
         .flex_col()
-        .w(scaled_px(420.0))
+        .w(width)
+        .h(height)
         .child(popover_title(theme, "Create stash"))
         .child(super::popover_rule(theme))
         .child(
@@ -19,24 +313,39 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                 .min_w(px(0.0))
                 .child(this.stash_message_input.clone()),
         )
+        .child(div().flex().flex_col().flex_1().min_h(px(0.0)).child(body))
+        .when_some(
+            state.and_then(|state| state.error.as_ref()),
+            |panel, error| {
+                panel.child(
+                    super::popover_detail(theme, error.clone())
+                        .text_color(theme.colors.status.danger.foreground),
+                )
+            },
+        )
+        .child(super::popover_rule(theme))
         .child(
             super::prompt_footer_row()
                 .child(
                     cancel_button("stash_cancel", "stash_cancel_hint", theme)
+                        .disabled(submitting)
                         .focus_handle(this.stash_focus.cancel.clone())
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.dismiss_prompt_popover(window, cx);
                         }),
                 )
                 .child(
-                    components::Button::new("stash_go", "Stash")
-                        .focus_handle(this.stash_focus.submit.clone())
-                        .separated_end_slot(super::hotkey_hint(theme, "stash_go_hint", "Enter"))
-                        .style(components::ButtonStyle::Filled)
-                        .disabled(!can_stash)
-                        .on_click(theme, cx, |this, _e, window, cx| {
-                            this.submit_stash(window, cx);
-                        }),
+                    components::Button::new(
+                        "stash_go",
+                        if submitting { "Stashing…" } else { "Stash" },
+                    )
+                    .focus_handle(this.stash_focus.submit.clone())
+                    .separated_end_slot(super::hotkey_hint(theme, "stash_go_hint", "Enter"))
+                    .style(components::ButtonStyle::Filled)
+                    .disabled(!can_stash)
+                    .on_click(theme, cx, |this, _e, window, cx| {
+                        this.submit_stash(window, cx);
+                    }),
                 ),
         )
 }

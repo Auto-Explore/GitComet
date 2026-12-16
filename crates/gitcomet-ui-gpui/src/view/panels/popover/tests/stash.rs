@@ -1,5 +1,72 @@
-use super::branch::{create_tracking_store, wait_until};
+use super::branch::{click_debug_selector, create_tracking_store, wait_until};
 use super::*;
+use crate::test_support::{git, refresh_and_draw};
+use gitcomet_state::msg::StoreEvent;
+use std::fs;
+
+fn stash_store() -> (
+    tempfile::TempDir,
+    AppStore,
+    smol::channel::Receiver<StoreEvent>,
+    RepoId,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["config", "user.email", "test@example.com"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    fs::write(root.join("a.txt"), "base\n").unwrap();
+    git(root, &["add", "a.txt"]);
+    git(root, &["commit", "-qm", "base"]);
+    fs::write(root.join("a.txt"), "base\nstaged\n").unwrap();
+    git(root, &["add", "a.txt"]);
+    fs::write(root.join("a.txt"), "base\nstaged\none\ntwo\n").unwrap();
+    fs::write(root.join("new.txt"), "untracked\n").unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    store.disable_repo_monitors_for_test();
+    store.dispatch(Msg::OpenRepo(root.to_owned()));
+    wait_until("repository status", || {
+        store
+            .snapshot()
+            .repos
+            .iter()
+            .any(|repo| repo.status.ready().is_some())
+    });
+    let repo_id = store.snapshot().active_repo.unwrap();
+    (dir, store, events, repo_id)
+}
+
+fn wait_for_stash_control(cx: &mut gpui::VisualTestContext, name: &'static str) {
+    wait_until(name, || {
+        cx.run_until_parked();
+        refresh_and_draw(cx);
+        cx.debug_bounds(name).is_some()
+    });
+}
+
+fn wait_for_stash_close(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    wait_until("stash dialog to close", || {
+        cx.run_until_parked();
+        !cx.update(|_, app| view.read(app).popover_host.read(app).is_open())
+    });
+}
+
+fn open_named_stash(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    seed: StashSeed,
+) {
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.open_popover_centered(PopoverKind::StashPrompt(seed), window, cx);
+            host.stash_message_input
+                .update(cx, |input, cx| input.set_text("part", cx));
+        });
+    });
+    wait_for_stash_control(cx, "stash_check_1");
+}
 
 #[gpui::test]
 fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
@@ -134,7 +201,7 @@ fn stash_prompt_escape_cancels(cx: &mut gpui::TestAppContext) {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::StashPrompt.invoked_by("stash_btn".into()),
+                    PopoverKind::StashPrompt(StashSeed::All).invoked_by("stash_btn".into()),
                     gpui::point(gpui::px(120.0), gpui::px(72.0)),
                     window,
                     cx,
@@ -205,7 +272,7 @@ fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppCont
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::StashPrompt,
+                    PopoverKind::StashPrompt(StashSeed::All),
                     gpui::point(gpui::px(120.0), gpui::px(72.0)),
                     window,
                     cx,
@@ -229,7 +296,17 @@ fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
-    let (store, events, repo, _workdir) = create_tracking_store("stash-enter");
+    let (dir, store, events, repo_id) = stash_store();
+    store.dispatch(Msg::SelectDiff {
+        repo_id,
+        target: gitcomet_core::domain::DiffTarget::working_tree(
+            "new.txt".into(),
+            DiffArea::Unstaged,
+        ),
+    });
+    wait_until("untracked preview", || {
+        store.snapshot().repos[0].diff_state.diff_target.is_some()
+    });
     let store_for_view = store.clone();
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
@@ -247,7 +324,7 @@ fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::StashPrompt.invoked_by("stash_btn".into()),
+                    PopoverKind::StashPrompt(StashSeed::All).invoked_by("stash_btn".into()),
                     gpui::point(gpui::px(120.0), gpui::px(72.0)),
                     window,
                     cx,
@@ -279,14 +356,17 @@ fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
         let _ = window.draw(app);
     });
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    cx.update(|window, app| {
-        let _ = window.draw(app);
+    wait_for_stash_control(cx, "stash_check_1");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Checked);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Checked);
     });
-
-    let is_open = cx.update(|_window, app| view.read(app).popover_host.read(app).is_open());
-    assert!(!is_open, "expected Enter to close stash popover");
+    cx.simulate_keystrokes("enter");
+    wait_for_stash_close(&view, cx);
+    wait_until("stashed preview to close", || {
+        store.snapshot().repos[0].diff_state.diff_target.is_none()
+    });
     cx.update(|_window, app| {
         let active_invoker = view
             .read(app)
@@ -296,9 +376,56 @@ fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
         assert_eq!(active_invoker, None);
     });
 
-    wait_until("stash action", || {
-        repo.actions() == vec!["stash:wip:true".to_string()]
+    let root = dir.path();
+    assert!(git(root, &["status", "--porcelain"]).is_empty());
+    assert_eq!(git(root, &["show", "stash@{0}^2:a.txt"]), b"base\nstaged\n");
+    assert_eq!(
+        git(root, &["show", "stash@{0}:a.txt"]),
+        b"base\nstaged\none\ntwo\n"
+    );
+    assert_eq!(git(root, &["show", "stash@{0}^3:new.txt"]), b"untracked\n");
+    assert!(git(root, &["stash", "list"]).ends_with(b"wip\n"));
+}
+
+#[gpui::test]
+fn stash_prompt_keeps_the_draft_after_a_stale_file_and_retries_without_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_select_all");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Clear);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+        assert!(!host.can_submit_stash(app));
     });
+    click_debug_selector(cx, "stash_select_all");
+    let root = dir.path();
+    fs::write(root.join("new.txt"), "newer\n").unwrap();
+    click_debug_selector(cx, "stash_go");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(host.is_open());
+        assert_eq!(host.stash_message_input.read(app).text(), "part");
+        assert!(
+            host.stash_draft_error()
+                .is_some_and(|error| error.contains("new.txt"))
+        );
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Checked);
+    });
+    assert!(git(root, &["stash", "list"]).is_empty());
+    assert_eq!(
+        fs::read(root.join("a.txt")).unwrap(),
+        b"base\nstaged\none\ntwo\n"
+    );
+    click_debug_selector(cx, "stash_check_1");
+    click_debug_selector(cx, "stash_go");
+    wait_for_stash_close(&view, cx);
+    assert_eq!(fs::read(root.join("new.txt")).unwrap(), b"newer\n");
+    assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"base\n");
 }
 
 #[gpui::test]
@@ -321,7 +448,7 @@ fn stash_prompt_enter_with_empty_input_does_not_close_or_stash(cx: &mut gpui::Te
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::StashPrompt.invoked_by("stash_btn".into()),
+                    PopoverKind::StashPrompt(StashSeed::All).invoked_by("stash_btn".into()),
                     gpui::point(gpui::px(120.0), gpui::px(72.0)),
                     window,
                     cx,

@@ -444,7 +444,7 @@ fn a_stale_checkout_menu_and_keyboard_prompt_cannot_start_checkout_in_bare_mode(
             assert!(!view.popover_host.read(cx).is_open());
             view.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::StashPrompt.invoked_by("shortcut".into()),
+                    PopoverKind::StashPrompt(StashSeed::All).invoked_by("shortcut".into()),
                     point(px(100.0), px(70.0)),
                     window,
                     cx,

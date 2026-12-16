@@ -27,8 +27,8 @@ impl PopoverKind {
             Self::BranchPicker {
                 purpose: BranchPickerPurpose::Checkout | BranchPickerPurpose::RebaseOnto,
             }
-            | Self::StashPrompt
             | Self::RebaseReword { .. } => active,
+            Self::StashPrompt(seed) => seed.repository(active),
             Self::ResetPrompt { repo_id, mode, .. } => match mode {
                 ResetMode::Soft => None,
                 ResetMode::Mixed | ResetMode::Hard => Some(*repo_id),

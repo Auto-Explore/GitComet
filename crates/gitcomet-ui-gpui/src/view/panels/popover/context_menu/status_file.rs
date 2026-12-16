@@ -230,6 +230,22 @@ pub(super) fn model(
         };
     }
 
+    if area == DiffArea::Unstaged && !is_conflicted {
+        let (paths, _) = this.status_paths_for_action(repo_id, area, &path.to_owned(), cx);
+        items.push(ContextMenuItem::Entry {
+            label: format!("Stash selected changes ({})", paths.len()).into(),
+            icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
+            shortcut: None,
+            disabled: paths.is_empty(),
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::StashPrompt(StashSeed::Selected {
+                    repo_id,
+                    paths: paths.into(),
+                }),
+            }),
+        });
+    }
+
     // Unstaged lists only: Discard shares Ctrl/Cmd+U with the staged list's
     // Unstage, so one menu never shows both. Validated when it runs; a
     // conflict is discarded by keeping ours.

@@ -104,6 +104,24 @@ pub(crate) enum TextFormatMenuSection {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum StashSeed {
+    All,
+    Selected {
+        repo_id: RepoId,
+        paths: gitcomet_state::msg::RepoPathList,
+    },
+}
+
+impl StashSeed {
+    pub(crate) fn repository(&self, active: Option<RepoId>) -> Option<RepoId> {
+        match self {
+            Self::All => active,
+            Self::Selected { repo_id, .. } => Some(*repo_id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
     Hosted {
@@ -157,7 +175,7 @@ pub(crate) enum PopoverKind {
     CommitPrompt {
         repo_id: RepoId,
     },
-    StashPrompt,
+    StashPrompt(StashSeed),
     StashDropConfirm {
         repo_id: RepoId,
         index: usize,
@@ -673,6 +691,10 @@ pub(crate) enum SubmodulePopoverKind {
 }
 
 impl PopoverKind {
+    pub(crate) fn stash_all() -> Self {
+        Self::StashPrompt(StashSeed::All)
+    }
+
     pub(crate) fn remote(repo_id: RepoId, kind: RemotePopoverKind) -> Self {
         Self::Repo {
             repo_id,

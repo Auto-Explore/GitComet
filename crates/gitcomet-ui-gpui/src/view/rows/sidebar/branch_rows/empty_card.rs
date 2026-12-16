@@ -98,7 +98,7 @@ impl SidebarPaneView {
                         EmptySection::Submodules => {
                             PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt)
                         }
-                        EmptySection::Stashes => PopoverKind::StashPrompt,
+                        EmptySection::Stashes => PopoverKind::stash_all(),
                     };
                     this.open_popover_at(kind, e.position(), window, cx);
                 })

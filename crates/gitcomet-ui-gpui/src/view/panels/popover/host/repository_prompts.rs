@@ -254,16 +254,6 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_stash(
-        &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.active_repo_id().is_some()
-            && self
-                .stash_message_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
-    }
-
     pub(in crate::view::panels::popover) fn submit_commit_prompt(
         &mut self,
         window: &mut Window,
@@ -372,29 +362,6 @@ impl PopoverHost {
         }) && self
             .commit_prompt_message_input
             .read_with(cx, |input, _| !input.text().trim().is_empty())
-    }
-
-    pub(in crate::view::panels::popover) fn submit_stash(
-        &mut self,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo_id) = self.active_repo_id() else {
-            return;
-        };
-        let message = self
-            .stash_message_input
-            .read_with(cx, |input, _| input.text().trim().to_string());
-        if message.is_empty() {
-            return;
-        }
-
-        self.store.dispatch(Msg::Stash {
-            repo_id,
-            message,
-            include_untracked: true,
-        });
-        self.dismiss_inline_popover(window, cx);
     }
 
     /// The `git worktree add` the open dialog's fields describe, or why Add is off.

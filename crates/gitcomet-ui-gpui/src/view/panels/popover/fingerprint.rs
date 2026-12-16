@@ -185,7 +185,7 @@ fn repo_for_popover<'a>(
 
         // Popovers that implicitly use the currently active repo.
         PopoverKind::BranchPicker { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(StashSeed::All)
         | PopoverKind::PullPicker
         | PopoverKind::PushPicker
         | PopoverKind::AppMenu
@@ -204,6 +204,7 @@ fn repo_for_popover<'a>(
 
         // Popovers that carry an explicit repo id.
         PopoverKind::CommitPrompt { repo_id }
+        | PopoverKind::StashPrompt(StashSeed::Selected { repo_id, .. })
         | PopoverKind::StashPickerPrompt { repo_id, .. }
         | PopoverKind::FileHistoryFilePicker { repo_id }
         | PopoverKind::UpstreamPicker { repo_id, .. }
@@ -370,7 +371,8 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.annex_unused_rev.hash(hasher);
         }
 
-        PopoverKind::StashPrompt => {
+        PopoverKind::StashPrompt(_) => {
+            repo.ops_rev.hash(hasher);
             repo.stashes_rev.hash(hasher);
             repo.status_cache_rev().hash(hasher);
         }
