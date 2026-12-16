@@ -379,6 +379,7 @@ fn keyboard_destination(
 #[derive(Clone)]
 pub(super) enum NavigationTarget {
     Keyboard,
+    SearchMatch(usize),
     Header(SharedString),
     Branch(BranchMenuTarget),
     RowKey(SharedString),
@@ -739,6 +740,7 @@ impl SidebarPaneView {
         let Some(presentation) = self.branch_sidebar_presentation_cached() else {
             return;
         };
+        let stepped = self.stepped_search_row(window, cx);
         let Some(context) = self.sticky_context.as_mut() else {
             return;
         };
@@ -747,8 +749,15 @@ impl SidebarPaneView {
         };
         let height = f32::from(bounds.size.height);
         let row_height = tops.line();
-        let navigation = self.pending_sidebar_navigation.take();
+        let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+        let search = self.branch_search_cursor.as_mut().and_then(|cursor| {
+            let follow = cursor.follow_after_layout(&tops, current..current + height);
+            (follow && stepped == Some(cursor.index))
+                .then_some(NavigationTarget::SearchMatch(cursor.index))
+        });
+        let navigation = self.pending_sidebar_navigation.take().or(search);
         let target = navigation.as_ref().and_then(|target| match target {
+            NavigationTarget::SearchMatch(ix) => Some((*ix, false)),
             NavigationTarget::Keyboard => self.keyboard_row.as_ref().map(|cursor| (cursor.index, false)),
             NavigationTarget::Header(key) => presentation
                 .structure
@@ -765,8 +774,10 @@ impl SidebarPaneView {
         });
         let offset = if let Some((ix, center)) = target {
             context.anchor = None;
-            let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
-            let keyboard = matches!(navigation, Some(NavigationTarget::Keyboard));
+            let keyboard = matches!(
+                navigation,
+                Some(NavigationTarget::Keyboard | NavigationTarget::SearchMatch(_))
+            );
             let offset = if keyboard {
                 keyboard_destination(context, &tops, ix, height, current)
             } else {
@@ -811,7 +822,6 @@ impl SidebarPaneView {
         };
         let mut offset = offset;
         if let Some(mut animation) = self.sidebar_scroll_animation.take() {
-            let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
             let valid = self.state.active_repo == Some(animation.repo_id)
                 && self.state.sidebar_mode == SidebarMode::Branches
                 && bounds == animation.bounds

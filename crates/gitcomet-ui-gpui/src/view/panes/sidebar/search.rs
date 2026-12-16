@@ -5,6 +5,61 @@ use crate::view::components::{QuickSearchBar, QuickSearchStatus};
 pub(super) const FILE_SEARCH_LINE_HEIGHT_PX: f32 = 18.0;
 const FILE_SEARCH_MAX_LINES: f32 = 3.0;
 
+pub(super) struct SteppedMatch {
+    pub(super) index: usize,
+    position: usize,
+    row_keys: Rc<[SharedString]>,
+    last_layout: Option<(Rc<[Pixels]>, f32)>,
+}
+
+impl SteppedMatch {
+    pub(super) fn follow_after_layout(
+        &mut self,
+        tops: &sidebar_sticky::RowTops,
+        viewport: Range<f32>,
+    ) -> bool {
+        let offsets = tops.offsets();
+        if self
+            .last_layout
+            .as_ref()
+            .is_some_and(|(old, _)| Rc::ptr_eq(old, &offsets))
+        {
+            return false;
+        }
+        let center = tops.top(self.index) + tops.line() / 2.0;
+        self.last_layout
+            .replace((offsets, center))
+            .is_none_or(|(_, previous)| viewport.contains(&previous))
+    }
+
+    pub(super) fn restore(&mut self, list: &SidebarPresentation) -> bool {
+        if Rc::ptr_eq(&self.row_keys, &list.row_keys) {
+            return true;
+        }
+        let key = &self.row_keys[self.index];
+        let earlier = self.row_keys[..self.index]
+            .iter()
+            .filter(|row| *row == key)
+            .count();
+        let Some((index, _)) = list
+            .row_keys
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| *row == key)
+            .nth(earlier)
+        else {
+            return false;
+        };
+        self.index = index;
+        self.position = list.rows[..index]
+            .iter()
+            .filter(|row| row.searchable())
+            .count();
+        self.row_keys = Rc::clone(&list.row_keys);
+        true
+    }
+}
+
 pub(super) struct SectionLocatorCache {
     state: Arc<AppState>,
     section: CollapsedSidebarSection,
@@ -319,7 +374,7 @@ impl SidebarPaneView {
     }
 
     /// The zero-based position of the current match among all matches.
-    fn sidebar_search_current(&mut self, files: bool, cx: &gpui::App) -> Option<usize> {
+    fn sidebar_search_current(&self, files: bool, cx: &gpui::App) -> Option<usize> {
         if files {
             let focused = self.explorer_focused_path()?.to_path_buf();
             let rows = self.file_rows_before_search_folds(cx);
@@ -327,11 +382,23 @@ impl SidebarPaneView {
                 self.file_browser_row_path(&rows[ix]).as_deref() == Some(focused.as_path())
             })
         } else {
-            let cursor = self.branch_search_cursor?;
-            self.branch_search_match_rows()
-                .iter()
-                .position(|&ix| ix == cursor)
+            self.branch_search_cursor
+                .as_ref()
+                .map(|cursor| cursor.position)
         }
+    }
+
+    pub(in crate::view) fn stepped_search_row(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<usize> {
+        let cursor = self.branch_search_cursor.as_ref()?;
+        self.branch_filter_input
+            .read(cx)
+            .focus_handle()
+            .is_focused(window)
+            .then_some(cursor.index)
     }
 
     /// ↑/↓ (and Enter, F2/F3) in the bar: move to the previous or next
@@ -348,7 +415,6 @@ impl SidebarPaneView {
         } else {
             self.sidebar_presentation_cache.clear_search_folds();
         }
-        let current = self.sidebar_search_current(files, cx);
         let matches: Vec<usize> = if files {
             self.file_search_match_rows(cx).to_vec()
         } else {
@@ -357,7 +423,7 @@ impl SidebarPaneView {
         if matches.is_empty() {
             return;
         }
-        let next = match (current, forward) {
+        let next = match (self.sidebar_search_current(files, cx), forward) {
             (None, true) => 0,
             (None, false) => matches.len() - 1,
             (Some(ix), true) => (ix + 1) % matches.len(),
@@ -373,13 +439,10 @@ impl SidebarPaneView {
                 .scroll_to_item(row_ix, gpui::ScrollStrategy::Center);
             self.file_browser_search_input.clone()
         } else {
-            self.branch_search_cursor = Some(row_ix);
-            self.select_branch_search_row(row_ix, cx);
+            self.select_branch_search_row(row_ix, next, cx);
             self.sticky_context = None;
             self.pending_sidebar_navigation = None;
             self.sidebar_scroll_animation = None;
-            self.branches_scroll
-                .scroll_to_item(row_ix, gpui::ScrollStrategy::Center);
             self.branch_filter_input.clone()
         };
         // Keep typing in the bar while stepping.
@@ -389,13 +452,24 @@ impl SidebarPaneView {
 
     /// Select a matched branch row the way a click does; other rows (a
     /// worktree, a stash) are only scrolled to.
-    fn select_branch_search_row(&mut self, row_ix: usize, cx: &mut gpui::Context<Self>) {
+    fn select_branch_search_row(
+        &mut self,
+        row_ix: usize,
+        position: usize,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
         let Some(presentation) = self.branch_sidebar_presentation_cached() else {
             return;
         };
+        self.branch_search_cursor = Some(SteppedMatch {
+            index: row_ix,
+            last_layout: None,
+            position,
+            row_keys: Rc::clone(&presentation.row_keys),
+        });
         let BranchSidebarRow::Branch {
             target, is_head, ..
         } = &presentation.rows[row_ix]
@@ -1431,7 +1505,7 @@ mod tests {
         cx.update(|window, app| {
             pane.update(app, |pane, cx| {
                 assert!(pane.step_search(true, window, cx));
-                assert_eq!(pane.branch_search_cursor, Some(group + 1));
+                assert_eq!(pane.stepped_search_row(window, cx), Some(group + 1));
             })
         });
         test_support::redraw(cx);
@@ -1449,6 +1523,192 @@ mod tests {
                     .is_focused(window)
             );
         });
+    }
+
+    #[gpui::test]
+    fn stepping_marks_the_same_result_as_more_matching_rows_load(cx: &mut gpui::TestAppContext) {
+        let with_tags = |branches| {
+            let mut state = super::super::long_list_tests::branch_fixture(branches);
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.branches_rev = branches as u64;
+            repo.remote_branches_rev = branches as u64;
+            repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+                name: "release-topic".into(),
+                target: CommitId("b".into()),
+                created: None,
+            }]));
+            state
+        };
+        let (pane, view, cx) = mount_sidebar(cx, with_tags(0));
+        let input = cx.update(|_, app| pane.read(app).branch_filter_input.clone());
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c f3");
+        test_support::redraw(cx);
+        let assert_tag = |cx: &mut gpui::VisualTestContext, expected| {
+            let index = cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    let list = pane.branch_sidebar_presentation_cached().unwrap();
+                    assert_eq!(pane.sidebar_search_current(false, cx), Some(expected));
+                    list.rows
+                        .iter()
+                        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+                        .unwrap()
+                })
+            });
+            assert!(
+                cx.debug_bounds(format!("sidebar_keyboard_focus_{index}").leak())
+                    .is_some()
+            );
+            assert_eq!(input_state(cx, &input), (true, "topic".to_owned()));
+            index
+        };
+        let original = assert_tag(cx, 0);
+        let update = |cx: &mut gpui::VisualTestContext, n| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    let state = with_tags(n);
+                    view.store.replace_snapshot_for_test(state.clone());
+                    test_support::push_test_state(view, state, cx);
+                })
+            });
+            test_support::redraw(cx);
+        };
+        update(cx, 100);
+        let moved = assert_tag(cx, 200);
+        assert!(moved > original);
+        assert!(
+            cx.debug_bounds(format!("sidebar_keyboard_focus_{original}").leak())
+                .is_none()
+        );
+        let scroll = cx.update(|_, app| pane.read(app).list_scroll_for_test());
+        let target = cx
+            .debug_bounds(format!("sidebar_keyboard_focus_{moved}").leak())
+            .unwrap();
+        assert!(scroll.bounds().contains(&target.center()));
+        scroll.set_offset(point(px(0.), px(0.)));
+        test_support::redraw(cx);
+        update(cx, 110);
+        assert_eq!(scroll.offset().y, px(0.0), "keep the user's new position");
+        cx.simulate_keystrokes("s");
+        test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds(format!("sidebar_keyboard_focus_{moved}").leak())
+                .is_none()
+        );
+        assert_eq!(input_state(cx, &input), (true, "topics".to_owned()));
+    }
+
+    #[gpui::test]
+    fn a_new_sticky_section_does_not_cover_the_last_search_result(cx: &mut gpui::TestAppContext) {
+        let mut state = super::super::long_list_tests::branch_fixture(100);
+        Arc::make_mut(&mut state).repos[0].stashes =
+            Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+                index: 0,
+                id: CommitId("abc123".into()),
+                message: "On main: topic".into(),
+                created_at: None,
+            }]));
+        let (pane, view, cx) = mount_sidebar(cx, state.clone());
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c f2");
+        test_support::redraw(cx);
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
+                    .unwrap()
+            })
+        });
+        let marker: &'static str = format!("sidebar_keyboard_focus_{ix}").leak();
+        assert!(cx.debug_bounds(marker).is_some());
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+            name: "release-topic".into(),
+            target: CommitId("b".into()),
+            created: None,
+        }]));
+        repo.tags_rev += 1;
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            })
+        });
+        test_support::redraw(cx);
+        let tags = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .structure
+                    .headers[branch_sidebar::tags_section_storage_key()]
+            })
+        });
+        let header = cx
+            .debug_bounds(format!("tags_section_{tags}").leak())
+            .unwrap();
+        let outline = cx.debug_bounds(marker).unwrap();
+        assert!(
+            outline.bottom() <= header.top(),
+            "{outline:?} under {header:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn search_marks_one_stash_in_the_flyout_even_when_two_share_an_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        let entries = |ids: &[&str]| {
+            Loadable::Ready(Arc::new(
+                ids.iter()
+                    .enumerate()
+                    .map(|(index, id)| gitcomet_core::domain::StashEntry {
+                        index,
+                        id: CommitId((*id).into()),
+                        message: format!("stash {index}").into(),
+                        created_at: None,
+                    })
+                    .collect(),
+            ))
+        };
+        Arc::make_mut(&mut state).repos[0].stashes = entries(&["abc123", "abc123"]);
+        let (pane, view, cx) = mount_sidebar(cx, state.clone());
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.set_sidebar_collapsed(true, cx);
+                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            })
+        });
+        test_support::redraw(cx);
+        click(cx, "collapsed_popover_search_toggle");
+        cx.simulate_keystrokes("s t a s h f3");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_0").is_some());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_none());
+        cx.simulate_keystrokes("f3");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_0").is_none());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_some());
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.stashes = entries(&["def456", "abc123", "abc123"]);
+        repo.stashes_rev += 1;
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            })
+        });
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                assert_eq!(pane.sidebar_search_current(false, cx), Some(2));
+            })
+        });
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_none());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_2").is_some());
     }
 
     #[gpui::test]

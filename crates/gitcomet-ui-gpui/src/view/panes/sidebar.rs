@@ -489,7 +489,7 @@ pub(in super::super) struct SidebarPaneView {
     file_search_scroll: ScrollHandle,
     /// The row (in the branch presentation) the last ↑/↓ step landed on;
     /// cleared whenever the query or options change.
-    branch_search_cursor: Option<usize>,
+    branch_search_cursor: Option<search::SteppedMatch>,
     file_matchers_cache: FileSearchMatcherCache,
     /// The visible rows that match the file search, by their row index.
     file_match_count_cache: std::cell::RefCell<Option<FileSearchMatchRows>>,
@@ -711,6 +711,7 @@ impl SidebarPaneView {
             // Guarded by repo change so it never fights per-keystroke edits.
             if repo_changed {
                 this.keyboard_row = None;
+                this.branch_search_cursor = None;
                 this.sidebar_presentation_cache.clear_search_folds();
                 this.sticky_context = None;
                 this.pending_sidebar_navigation = None;
@@ -919,6 +920,7 @@ impl SidebarPaneView {
         }
         self.sidebar_scroll_animation = None;
         self.collapsed_popover_section = section;
+        self.branch_search_cursor = None;
         self.sticky_context = None;
         if self.collapsed_popover_section.is_some() {
             self.branches_scroll
@@ -1630,6 +1632,11 @@ impl SidebarPaneView {
         {
             self.keyboard_row = None;
         }
+        if let Some(cursor) = &mut self.branch_search_cursor
+            && !cursor.restore(&presentation)
+        {
+            self.branch_search_cursor = None;
+        }
         self.update_sticky_context(&presentation);
         Some(presentation)
     }
@@ -2254,6 +2261,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.branch_search_options = options;
+        self.branch_search_cursor = None;
         self.branch_filter_query = query.clone();
         self.branch_filter_input
             .update(cx, |input, cx| input.set_text(query, cx));

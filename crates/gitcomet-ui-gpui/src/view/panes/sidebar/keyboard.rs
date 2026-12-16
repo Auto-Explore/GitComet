@@ -75,30 +75,32 @@ impl SidebarPaneView {
     pub(in crate::view) fn branch_row_surface(
         element: AnyElement,
         row: &BranchSidebarRow,
-        key: &SharedString,
+        key: Option<&SharedString>,
         ix: usize,
         focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        if !navigable(row) {
+        let key = key.filter(|_| navigable(row)).cloned();
+        if key.is_none() && !focused {
             return element;
         }
-        let key = key.clone();
         div()
             .relative()
             .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    this.keyboard_row = Some(Cursor {
-                        index: ix,
-                        key: key.clone(),
-                        keyboard: false,
-                    });
-                    window.focus(&this.sidebar_focus, cx);
-                    cx.notify();
-                }),
-            )
+            .when_some(key, |line, key| {
+                line.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.keyboard_row = Some(Cursor {
+                            index: ix,
+                            key: key.clone(),
+                            keyboard: false,
+                        });
+                        window.focus(&this.sidebar_focus, cx);
+                        cx.notify();
+                    }),
+                )
+            })
             .child(element)
             .when(focused, |line| {
                 line.child(

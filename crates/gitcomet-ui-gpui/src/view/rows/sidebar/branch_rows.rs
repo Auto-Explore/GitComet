@@ -1424,6 +1424,7 @@ impl SidebarPaneView {
         };
         let rows = presentation.rows.clone();
         let focus = this.branch_row_focus(&rows, window);
+        let stepped = this.stepped_search_row(window, cx);
         let ctx = SidebarRowContext::new(this, repo_id, surface, presentation, focus, cx);
         let decorated: std::rc::Rc<[usize]> = if surface == SidebarRowSurface::Tree {
             this.decorated_sidebar_rows()
@@ -1446,16 +1447,16 @@ impl SidebarPaneView {
             })
             .map(|(ix, row, stuck)| {
                 let slot = ctx.row_slot(ix, stuck);
-                let interactive = surface != SidebarRowSurface::Rail
-                    && !matches!(row, BranchSidebarRow::SectionSpacer);
+                let spacer = matches!(row, BranchSidebarRow::SectionSpacer);
                 let element = Self::render_sidebar_row(this, &ctx, row, slot, cx);
-                if interactive {
+                let tree = surface != SidebarRowSurface::Rail;
+                if !spacer && (tree || stepped == Some(ix)) {
                     Self::branch_row_surface(
                         element,
                         &rows[ix],
-                        &ctx.row_keys[ix],
+                        tree.then_some(&ctx.row_keys[ix]),
                         ix,
-                        focus == Some(ix),
+                        (tree && focus == Some(ix)) || stepped == Some(ix),
                         cx,
                     )
                 } else {

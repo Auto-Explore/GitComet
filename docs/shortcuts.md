@@ -211,7 +211,9 @@ An unloaded submodule stays unloaded and the sidebar keeps focus.
 
 A search opens sections and folders to show matches. You can fold them
 with `Space` or a click. Changing the query or stepping through matches
-reopens them. Clearing the search restores the repository's saved folds.
+reopens them. The current result has an outline while you step with
+`F2` or `F3` in the Branches search field. You can keep typing in the
+field. Clearing the search restores the repository's saved folds.
 
 On the Files tab, `Space` and `Enter` toggle folders. Only `Enter` opens a file.
 
