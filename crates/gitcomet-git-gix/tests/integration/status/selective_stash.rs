@@ -2,6 +2,7 @@ use super::{
     CancellationToken, GitBackend, GixBackend, Path, fs, init_conflict_fixture, run_git,
     run_git_output, test_git_env, write,
 };
+use gitcomet_core::domain::{CommitId, DiffPreviewTextSide, DiffTarget, FileStatusKind};
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::stash::{StashDiff, StashLines, StashOutcome, StashRequest, StashSelection};
 use std::sync::Arc;
@@ -142,11 +143,95 @@ fn only_untracked_files_are_restorable_through_the_existing_stash_action() {
         ""
     );
     assert!(!repo.join("new").exists());
+    let token = CancellationToken::new();
+    let id = opened.stash_list(&token).unwrap()[0].id.clone();
+    let details = opened.commit_details(&id).unwrap();
+    assert_eq!(details.id, id);
+    assert_eq!(details.files.len(), 1);
+    let file = &details.files[0];
+    assert_eq!(file.path, Path::new("new"));
+    assert_eq!(file.kind, FileStatusKind::Added);
+    assert_eq!(file.line_stats.additions, Some(1));
+    assert!(file.old_id.is_none());
+    assert!(file.new_id.is_some());
+    let target = DiffTarget::commit_change(id, file);
+    assert!(opened.diff_unified(&target).unwrap().contains("+contents"));
+    let patch = opened.diff_parsed(&target, None, &token).unwrap();
+    assert_eq!(patch.target, target);
+    assert!(!patch.lines.is_empty());
+    let text = opened
+        .diff_file_text(&target, None, &token)
+        .unwrap()
+        .unwrap();
+    super::assert_file_diff_text_sources(&text, None, Some("contents\n"));
+    let preview = opened
+        .diff_preview_text_file(&target, DiffPreviewTextSide::New, &token)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(preview.path.as_path()).unwrap(), b"contents\n");
     opened.stash_apply(0).unwrap();
     assert_eq!(run_git_output(repo, &["show", ":file"]), "staged");
     assert_eq!(fs::read(repo.join("file")).unwrap(), b"unstaged\n");
     assert_eq!(fs::read(repo.join("new")).unwrap(), b"contents\n");
     assert_eq!(fs::read(repo.join("keep")).unwrap(), b"keep\n");
+}
+
+#[test]
+fn native_stash_details_include_tracked_and_untracked_files_from_the_selected_stash() {
+    let dir = fixture();
+    let repo = dir.path();
+    write(repo, "file", "changed\n");
+    write(repo, "dir/a new file", "original\n");
+    run_git(repo, &["stash", "push", "-u", "-m", "mixed"]);
+    write(repo, "dir/a new file", "later\n");
+    run_git(repo, &["stash", "push", "-u", "-m", "later"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let token = CancellationToken::new();
+    let id = opened.stash_list(&token).unwrap()[1].id.clone();
+    let details = opened.commit_details(&id).unwrap();
+    assert_eq!(details.files.len(), 2);
+    for (path, old, new) in [
+        ("file", Some("a\nb\nc\nd\n"), "changed\n"),
+        ("dir/a new file", None, "original\n"),
+    ] {
+        let target = DiffTarget::commit(id.clone(), path.into());
+        let text = opened
+            .diff_file_text(&target, None, &token)
+            .unwrap()
+            .unwrap();
+        super::assert_file_diff_text_sources(&text, old, Some(new));
+    }
+}
+
+#[test]
+fn a_three_parent_merge_is_still_compared_with_only_its_first_parent() {
+    let dir = fixture();
+    let repo = dir.path();
+    let parent = |name| run_git_output(repo, &["commit-tree", "HEAD^{tree}", "-m", name]);
+    let merged = run_git_output(
+        repo,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            "HEAD",
+            "-p",
+            &parent("two"),
+            "-p",
+            &parent("three"),
+            "-m",
+            "merge",
+        ],
+    );
+    let opened = GixBackend.open(repo).unwrap();
+    let id = CommitId(merged.into());
+    assert!(opened.commit_details(&id).unwrap().files.is_empty());
+    let target = DiffTarget::commit(id, "file".into());
+    let text = opened
+        .diff_file_text(&target, None, &CancellationToken::new())
+        .unwrap()
+        .unwrap();
+    super::assert_file_diff_text_sources(&text, Some("a\nb\nc\nd\n"), Some("a\nb\nc\nd\n"));
 }
 
 #[test]

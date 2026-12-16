@@ -1049,6 +1049,26 @@ impl GixRepo {
         paginate_commits(commits[start..].iter().cloned().map(Ok), limit, cursor).map(Arc::new)
     }
 
+    pub(in super::super) fn stash_untracked_file_source(
+        &self,
+        id: &CommitId,
+        path: &Path,
+    ) -> Result<Option<CommitId>> {
+        let repo = self.repo();
+        let Ok(commit) = find_commit_by_id(&repo, id) else {
+            return Ok(None);
+        };
+        let Some((parent, tree)) = stash_untracked_source(&repo, &commit)? else {
+            return Ok(None);
+        };
+        let entry = tree.lookup_entry_by_path(path).map_err(|e| {
+            Error::new(ErrorKind::Backend(format!("gix stash untracked path: {e}")))
+        })?;
+        Ok(entry
+            .filter(|entry| !entry.mode().is_tree())
+            .map(|_| CommitId(oid_to_arc_str(&parent))))
+    }
+
     pub(in super::super) fn commit_details_impl(&self, id: &CommitId) -> Result<CommitDetails> {
         let repo = self.repo();
         let spec = id.as_ref();
