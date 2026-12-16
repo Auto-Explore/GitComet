@@ -349,6 +349,34 @@ fn dragging_the_graph_in_a_narrow_canvas_keeps_the_handle_under_the_pointer(
 }
 
 #[gpui::test]
+fn returning_from_an_edge_keeps_the_toolbar_in_the_visible_header(cx: &mut gpui::TestAppContext) {
+    use crate::view::DiffPlacement;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_right_edge");
+    for placement in [
+        DiffPlacement::FullScreen,
+        DiffPlacement::SplitAbove,
+        DiffPlacement::SplitBelow,
+    ] {
+        fixture.place_diff(cx, placement);
+        let header = cx.debug_bounds("diff_file_header").unwrap();
+        let placement_button = cx.debug_bounds("diff_placement").unwrap();
+        for button in ["diff_edit", "diff_annotate", "diff_inline", "diff_split"] {
+            let bounds = cx.debug_bounds(button).unwrap();
+            assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
+            assert!(
+                bounds.top() >= placement_button.bottom(),
+                "{button} {bounds:?} should be below {placement_button:?} in {placement:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn the_diff_toolbar_keeps_both_view_buttons_clickable_while_resizing(
     cx: &mut gpui::TestAppContext,
 ) {

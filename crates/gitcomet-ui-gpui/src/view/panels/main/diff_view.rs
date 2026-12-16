@@ -1661,10 +1661,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let alt = crate::kit::components::alt_shortcut;
-        let (inline, split) = if self
-            .measured_content_width
-            .is_some_and(|width| width < scale.px(380.))
-        {
+        let (inline, split) = if self.main_pane_content_width() < scale.px(380.) {
             ("", "")
         } else {
             ("Inline", "Split")
@@ -1707,10 +1704,7 @@ impl DiffRenderer {
         modes: Option<gpui::Div>,
         scale: ui_scale::UiScale,
     ) -> (gpui::Div, Pixels) {
-        let fits = |width| {
-            self.measured_content_width
-                .is_none_or(|w| w >= scale.px(width))
-        };
+        let fits = |width| self.main_pane_content_width() >= scale.px(width);
         let change_navigation = change_navigation.filter(|_| fits(320.));
         let center_arrows = change_navigation.is_some() && fits(1000.);
         let tight = change_navigation.is_some() || modes.is_some();
@@ -1948,10 +1942,7 @@ impl DiffRenderer {
         };
         let scale =
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics);
-        let narrow = |width| {
-            self.measured_content_width
-                .is_some_and(|w| w < scale.px(width))
-        };
+        let narrow = |width| self.main_pane_content_width() < scale.px(width);
         let compact = narrow(620.);
         let mut controls = div().flex().items_center().gap_1();
         let mut change_navigation = None;
