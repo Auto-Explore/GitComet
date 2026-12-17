@@ -4,10 +4,7 @@ use gitcomet_ui_gpui::GitCometAssets;
 use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
 use gitcomet_ui_media::{
     diagram_preview::{DiagramInput, DiagramPlacement, DiagramPreview},
-    image_preview::{
-        self, Group, ImageMenu, ImageSamplingMode, ImageSmoothFilter, Input, Preferences, Source,
-        Zoom,
-    },
+    image_preview::{self, Group, ImageMenu, Input, Preferences, SamplingChoice, Source, Zoom},
     rendered_preview::{self, PreviewContent, RenderedPreviewKind, RenderedPreviewMode},
 };
 use gpui::prelude::*;
@@ -27,7 +24,7 @@ pub struct Media {
 
 impl Media {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Preferences::default().initialize(cx);
+        cx.set_global(Preferences::default());
         let assets = GitCometAssets::default();
         let image = |path, format| {
             let bytes = assets.load(path).unwrap().expect("bundled artwork");
@@ -100,29 +97,19 @@ impl Media {
             }
             ImageMenu::Sampling => {
                 let current = Preferences::current(cx);
-                let modes = ImageSamplingMode::ALL.iter().map(|&mode| {
-                    (
-                        mode.label(),
-                        mode == current.mode,
-                        Preferences { mode, ..current },
-                    )
-                });
-                let filters = ImageSmoothFilter::ALL.iter().map(|&filter| {
-                    (
-                        filter.label(),
-                        filter == current.filter,
-                        Preferences { filter, ..current },
-                    )
-                });
-                for (label, active, prefs) in modes.chain(filters) {
+                for choice in SamplingChoice::modes().chain(SamplingChoice::filters()) {
+                    let label = choice.label();
                     items = items.child(
                         ContextMenuEntry::new(label, label)
-                            .selected(active)
+                            .selected(choice.selected(current))
+                            .disabled(choice.disabled(current))
                             .on_select(theme, scale, cx, move |this, _, _, cx| {
+                                let prefs = choice.apply(Preferences::current(cx));
                                 cx.set_global(prefs);
                                 this.menu = None;
                                 cx.notify();
-                            }),
+                            })
+                            .debug_selector(move || format!("sampling-{label}")),
                     );
                 }
             }

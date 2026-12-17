@@ -249,11 +249,11 @@ pub const PAGES: &[Page] = &[
                 rendered_preview::mode_toggle rendered_preview::render DiagramPreview",
         aliases: "ImageViewport sampling zoom Mermaid PreviewContent SVG",
         source: "panes/diff/media.rs",
-        behavior: "The diff pane and Documents use the same viewport and toolbar. The hosts \
-                  open menus and choose panes. Linked zoom and per-image state belong to \
-                  the image group.",
-        review: "Share the two menu adapters where their target and preferences match. \
-                Preserve per-side zoom when comparisons are unlinked.",
+        behavior: "Diff and Documents open image menus in their own panels. The app \
+                  saves sampling preferences across windows. The gallery resets them \
+                  with the preview.",
+        review: "The toolbar and each pane use the same menu callback. Pixels disables \
+                smooth filters. Unlinked zoom stays with the image that opened the menu.",
         build: |_, cx| cx.new(crate::media::Media::new).into(),
     },
 ];

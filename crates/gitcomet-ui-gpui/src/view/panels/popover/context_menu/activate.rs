@@ -796,15 +796,9 @@ impl PopoverHost {
                     pane.set_list_file_layout(repo_id, list, layout, cx);
                 });
             }
-            ContextMenuAction::SetImageSampling { mode } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_image_preferences(Some(mode), None, cx)
-                });
-            }
-            ContextMenuAction::SetImageSmoothFilter { filter } => {
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.set_image_preferences(None, Some(filter), cx)
-                });
+            ContextMenuAction::SetImageSampling(choice) => {
+                self.diff_renderer
+                    .update(cx, |pane, cx| pane.set_image_preferences(choice, cx));
             }
             ContextMenuAction::ImageZoom { zoom } => {
                 crate::view::image_preview::apply_menu_zoom(zoom, window, cx);

@@ -106,12 +106,7 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         target: gitcomet_extension_api::RefMenuTarget,
     },
-    SetImageSampling {
-        mode: crate::view::image_preview::ImageSamplingMode,
-    },
-    SetImageSmoothFilter {
-        filter: crate::view::image_preview::ImageSmoothFilter,
-    },
+    SetImageSampling(crate::view::image_preview::SamplingChoice),
     ImageZoom {
         zoom: crate::view::image_preview::Zoom,
     },

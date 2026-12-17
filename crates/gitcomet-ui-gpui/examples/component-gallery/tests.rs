@@ -240,6 +240,29 @@ fn escape_dismisses_the_right_click_menu_without_changing_layout(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn pixel_sampling_disables_filters_until_smoothing_is_available(cx: &mut TestAppContext) {
+    use gitcomet_ui_media::image_preview::{ImageSamplingMode, ImageSmoothFilter, Preferences};
+    let cx = setup(cx);
+    click(cx, "Media previews");
+    let prefs = |cx: &mut VisualTestContext| cx.update(|_, app| Preferences::current(app));
+    click(cx, "image_sampling");
+    click(cx, "sampling-Pixels");
+    let pixels = prefs(cx);
+    assert_eq!(pixels.mode, ImageSamplingMode::Pixels);
+    click(cx, "image_sampling");
+    click(cx, "sampling-Hann");
+    assert_eq!(prefs(cx), pixels);
+    assert!(cx.debug_bounds("example-popup").is_some());
+    click(cx, "sampling-Smooth");
+    click(cx, "image_sampling");
+    click(cx, "sampling-Hann");
+    assert_eq!(prefs(cx).filter, ImageSmoothFilter::Hann);
+    assert!(cx.debug_bounds("example-popup").is_none());
+    click(cx, "reset");
+    assert_eq!(prefs(cx), Preferences::default());
+}
+
+#[gpui::test]
 fn clipped_menu_paths_reveal_their_text_until_the_pointer_leaves(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Menus and dialogs");
