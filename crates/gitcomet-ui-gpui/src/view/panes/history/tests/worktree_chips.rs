@@ -628,7 +628,11 @@ fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
             let node = base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix;
             assert_eq!(node, colors.branch(owner));
             let selection = published_selection(&history, id, app);
-            assert_eq!(selection.branch_tip, Some((tip.clone(), node)));
+            let theme = AppTheme::current(app);
+            assert_eq!(
+                selection.branch_icon_color(theme, &colors, "side", Some(&tip)),
+                history_graph::lane_color(theme, node),
+            );
         })
     };
     assert_displayed(cx, "fix");

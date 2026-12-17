@@ -147,6 +147,10 @@ impl PartialEq for CommitSelection {
 impl Eq for CommitSelection {}
 
 impl CommitSelection {
+    pub(super) fn node_color(&self, id: &CommitId) -> Option<LaneColorIx> {
+        Some(self.graph.upgrade()?.node(id)?.color)
+    }
+
     pub(super) fn colors(&self) -> Option<Arc<BranchLaneColors>> {
         self.colors.upgrade()
     }

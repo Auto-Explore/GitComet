@@ -1610,6 +1610,52 @@ fn a_shared_merge_parent_uses_the_node_owner_after_the_reserved_lane_ends(
 }
 
 #[gpui::test]
+fn selecting_a_remote_hidden_in_the_log_uses_the_visible_commit_colour(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(410);
+    let tip = commits[3].id.clone();
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    let repo = &mut state.repos[0];
+    repo.branches = Loadable::Ready(Arc::new(vec![branch("main", commits[0].id.as_ref())]));
+    repo.branches_rev += 1;
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![remote_branch(
+        "origin",
+        "topic",
+        tip.as_ref(),
+    )]));
+    repo.remote_branches_rev += 1;
+    repo.history_state.selected_commit = Some(tip.clone());
+    crate::view::test_support::hide_remotes_in_history(repo, &["origin"]);
+    let colors = lane_colors::BranchLaneColors::for_repo(repo);
+    let id = repo.id;
+    for_both_graphs(cx, &view, state, &store, index, |cx| {
+        let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+        for highlight in [true, false] {
+            cx.update(|_, app| {
+                history.update(app, |view, cx| {
+                    view.history_highlight_commit_chain = highlight;
+                    view.publish_lane_focus(cx);
+                })
+            });
+            cx.update(|_, app| {
+                let theme = AppTheme::current(app);
+                let view = history.read(app);
+                let base = &view.displayed_cache(id).unwrap().base;
+                let node = base.commit_lanes.node(&tip).unwrap();
+                assert_ne!(colors.branch("topic"), node.color);
+                let selection = view.selected_lanes.read(app).for_repo(id);
+                assert_eq!(
+                    selection.branch_icon_color(theme, &colors, "topic", Some(&tip)),
+                    history_graph::lane_color(theme, node.color),
+                    "chain highlighting {highlight}"
+                );
+            });
+        }
+    });
+}
+
+#[gpui::test]
 fn the_first_visible_branch_owns_its_lane_when_head_is_filtered_out(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(500);
     let tip = commits[0].id.clone();

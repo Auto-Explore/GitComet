@@ -2300,28 +2300,6 @@ impl HistoryView {
         }
     }
 
-    fn displayed_branch_tip(
-        request: &HistoryBaseCacheRequest,
-        repo: &RepoState,
-    ) -> Option<(CommitId, history_graph::LaneColorIx)> {
-        if repo.history_state.worktree_selection.is_some() {
-            return None;
-        }
-        let commit = match &repo.history_state.selected_commit {
-            Some(commit) => commit,
-            None if repo.shown_working_tree_selection().is_none() => {
-                request.head_branch_target.as_ref()?
-            }
-            None => return None,
-        };
-        let color = request
-            .graph_style
-            .tip_colors
-            .by_commit
-            .get(commit.as_ref())?;
-        Some((commit.clone(), *color))
-    }
-
     /// Tells the sidebar and top bar which lane the active log highlights.
     /// Called on every render, rows or not, so a log without rows still
     /// settles a guessed lane. Publish once after rendering. A pending log
@@ -2346,8 +2324,6 @@ impl HistoryView {
                         selection
                     })
                     .unwrap_or_default();
-                // The graph resolves shared tips even with highlighting disabled.
-                selection.branch_tip = Self::displayed_branch_tip(&cache.base.request, repo);
                 selection.commits = cache.base.commit_lanes.select(
                     selected_lane.as_ref().map(|s| &s.lane),
                     &cache.decorations.request.branch_colors,
