@@ -102,6 +102,7 @@ pub use settings_rows::{
     settings_row_separator_color, settings_subsection_heading, settings_summary_row,
     settings_summary_row_with_value_prefix, settings_toggle_row,
 };
+pub(crate) use shortcut_keys::shortcut_alternatives;
 pub use shortcut_keys::{
     Shortcut, alt_shortcut, keystrokes_display, keystrokes_label_for, ordered_shortcut_label,
     secondary_shortcut, shortcut_keys_compact,

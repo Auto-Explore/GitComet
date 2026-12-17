@@ -6,7 +6,7 @@ use gpui::{CursorStyle, Div, ElementId, Rgba, SharedString, Stateful, WeakEntity
 
 use super::control_height_md;
 use super::{
-    TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_keys_compact,
+    TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_alternatives,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -493,20 +493,15 @@ fn context_menu_entry<V: 'static>(
 
     if let Some(shortcut) = shortcut {
         let fg = theme.colors.foreground.secondary;
-        let mut keys = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(scaled_px(6.0))
-            .text_size(theme.ui_text(12.0))
-            .text_color(fg);
-        for (index, label) in shortcut.split(" / ").enumerate() {
-            if index > 0 {
-                keys = keys.child("/");
-            }
-            keys = keys.child(shortcut_keys_compact(label, fg, ui_scale));
-        }
-        row = row.child(keys);
+        row = row.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(scaled_px(6.0))
+                .text_size(theme.ui_text(12.0))
+                .children(shortcut_alternatives(shortcut.split(" / "), fg, ui_scale)),
+        );
     }
 
     if disabled {

@@ -8,6 +8,26 @@ pub fn shortcut_keys_compact(label: &str, fg: Rgba, scale: impl Into<UiScale>) -
     compact_keycaps(label, fg, compact_keycap_plate(fg), scale.into())
 }
 
+pub(crate) fn shortcut_alternatives<'a>(
+    labels: impl IntoIterator<Item = &'a str>,
+    fg: Rgba,
+    scale: UiScale,
+) -> impl Iterator<Item = Div> {
+    labels
+        .into_iter()
+        .enumerate()
+        .flat_map(move |(index, label)| {
+            let separator = (index > 0).then(|| {
+                div()
+                    .text_color(crate::theme::with_alpha(fg, 0.6))
+                    .child("/")
+            });
+            separator
+                .into_iter()
+                .chain(std::iter::once(shortcut_keys_compact(label, fg, scale)))
+        })
+}
+
 pub(crate) fn compact_keycap_plate(fg: Rgba) -> Rgba {
     crate::theme::with_alpha(fg, 0.14)
 }
