@@ -158,6 +158,39 @@ pub(super) struct LogFileFollowCacheKey {
 pub(super) struct LogFileFollowCacheEntry {
     pub(super) key: LogFileFollowCacheKey,
     pub(super) commits: Arc<Vec<Commit>>,
+    pub(super) estimated_bytes: usize,
+}
+
+impl LogFileFollowCacheEntry {
+    /// Count backing allocations, including spare capacity. Charging shared
+    /// strings to each row keeps the estimate conservative without a side map.
+    pub(super) fn estimate(
+        key: &LogFileFollowCacheKey,
+        commits: &[Commit],
+        capacity: usize,
+    ) -> usize {
+        const ARC_HEADER: usize = 2 * size_of::<usize>();
+        let mut bytes = size_of::<Self>()
+            + key.path.capacity()
+            + ARC_HEADER
+            + size_of::<Vec<Commit>>()
+            + capacity * size_of::<Commit>();
+        for commit in commits {
+            bytes = bytes.saturating_add(
+                3 * ARC_HEADER + commit.id.0.len() + commit.summary.len() + commit.author.len(),
+            );
+            if commit.parent_ids.spilled() {
+                bytes = bytes.saturating_add(commit.parent_ids.capacity() * size_of::<CommitId>());
+            }
+            for parent in &commit.parent_ids {
+                bytes = bytes.saturating_add(ARC_HEADER + parent.0.len());
+            }
+            if bytes > LOG_FILE_FOLLOW_CACHE_BYTES {
+                break;
+            }
+        }
+        bytes
+    }
 }
 
 /// What `git log --follow --name-status` printed for a file: each commit's
@@ -297,6 +330,10 @@ pub(super) struct AllBranchesTipsCacheEntry {
 pub(super) const LOG_PAGE_CACHE_LIMIT: usize = 32;
 pub(super) const LOG_PAGE_CACHE_ROW_LIMIT: usize = 10_000;
 pub(super) const LOG_FILE_FOLLOW_CACHE_LIMIT: usize = 16;
+/// Per repository, independent of the currently displayed search results.
+/// A larger walk is returned to its caller without retaining a second copy.
+pub(super) const LOG_FILE_FOLLOW_CACHE_ROWS: usize = 50_000;
+pub(super) const LOG_FILE_FOLLOW_CACHE_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const FOLLOWED_NAMES_CACHE_LIMIT: usize = 8;
 /// Commits across all cached name walks, about 40 bytes each.
 pub(super) const FOLLOWED_NAMES_CACHE_COMMIT_LIMIT: usize = 1_000_000;

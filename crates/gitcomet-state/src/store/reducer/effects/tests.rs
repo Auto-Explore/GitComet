@@ -1,5 +1,5 @@
 use super::super::conflict_load::{conflict_file_loaded, load_conflict_file};
-use super::super::file_history::{file_history_loaded, load_file_history};
+use super::super::file_history::{self, file_history_loaded};
 use super::*;
 use crate::model::LoadKind;
 use crate::model::{
@@ -453,8 +453,26 @@ fn file_history_ids(state: &mut AppState, repo_id: RepoId) -> Vec<String> {
     page.commits.iter().map(|c| c.id.to_string()).collect()
 }
 
+fn load_file_history(
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: PathBuf,
+    limit: usize,
+) -> Vec<Effect> {
+    file_history::reduce(
+        state,
+        repo_id,
+        crate::msg::FileHistoryAction::Open {
+            path,
+            limit,
+            opening: Default::default(),
+        },
+    )
+}
+
 fn file_history_request(effects: &[Effect]) -> crate::model::FileHistoryRequestId {
-    let [Effect::LoadFileHistory { request, .. }] = effects else {
+    let [Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest { request, .. })] = effects
+    else {
         panic!("expected one file history request");
     };
     *request
@@ -628,10 +646,61 @@ fn file_history_reopened_path_rejects_older_equal_cursor_error() {
     );
 }
 
-/// The first page is bounded so the picker opens at once. When it reports
-/// more, the reducer asks for the rest right away — unbounded, since the
-/// backend serves it from one cached follow walk — rather than leaving the
-/// list truncated at the page size.
+#[test]
+fn file_history_close_releases_only_the_matching_opening_and_ignores_late_results() {
+    use crate::msg::FileHistoryAction;
+    let repo_id = RepoId(1);
+    let mut state = new_state_with_repo(repo_id);
+    let path = PathBuf::from("tracked.txt");
+    load_file_history(&mut state, repo_id, path.clone(), 2);
+    let old = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
+    let fresh = file_history_request(&load_file_history(&mut state, repo_id, path.clone(), 2));
+    let current = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
+    assert!(old.is_cancelled());
+    file_history::reduce(
+        &mut state,
+        repo_id,
+        FileHistoryAction::Close { opening: old },
+    );
+    assert!(!current.is_cancelled());
+    assert!(state.repos[0].history_state.file_history.is_loading());
+    file_history::reduce(
+        &mut state,
+        repo_id,
+        FileHistoryAction::Close {
+            opening: current.clone(),
+        },
+    );
+    assert!(current.is_cancelled());
+    let result = file_history_loaded(
+        &clock(),
+        &mut state,
+        repo_id,
+        fresh,
+        path,
+        None,
+        Ok(Arc::new(file_history_page(
+            &["a"],
+            Some(file_history_cursor("a")),
+        ))),
+    );
+    assert!(
+        result.is_empty(),
+        "a closed picker cannot queue a continuation"
+    );
+    let history = &state.repos[0].history_state;
+    assert!(history.file_history_path.is_none());
+    assert!(matches!(history.file_history, Loadable::NotLoaded));
+}
+
+/// The first page is bounded so the picker opens at once. The second page
+/// completes the list for search.
 #[test]
 fn file_history_first_page_with_more_requests_the_rest() {
     let repo_id = RepoId(1);
@@ -640,6 +709,10 @@ fn file_history_first_page_with_more_requests_the_rest() {
     let effects = load_file_history(&mut state, repo_id, tracked.clone(), 2);
     assert_eq!(effects.len(), 1);
     let request = file_history_request(&effects);
+    let first = state.repos[0]
+        .history_state
+        .file_history_cancellation
+        .clone();
 
     let cursor = file_history_cursor("b");
     let effects = file_history_loaded(
@@ -656,17 +729,20 @@ fn file_history_first_page_with_more_requests_the_rest() {
     );
     assert!(matches!(
         &effects[..],
-        [Effect::LoadFileHistory {
+        [Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation,
             request: continuation_request,
             repo_id: rid,
             path,
             limit: usize::MAX,
             cursor: Some(c),
-        }] if *rid == repo_id && path == &tracked && *c == cursor && *continuation_request == request
+        })] if cancellation.same_request(&first)
+              && *rid == repo_id && path == &tracked && *c == cursor && *continuation_request == request
     ));
     assert_eq!(file_history_ids(&mut state, repo_id), ["a", "b"]);
 
     let request = file_history_request(&load_file_history(&mut state, repo_id, tracked.clone(), 2));
+    assert!(first.is_cancelled());
     let effects = file_history_loaded(
         &crate::store::reducer::test_inputs::clock(),
         &mut state,
@@ -1066,13 +1142,14 @@ fn load_requests_set_loading_and_emit_effects() {
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation: _,
             request: _,
             repo_id: rid,
             ref path,
             limit,
             cursor: None,
-        } if rid == repo_id && path == &history_path && limit == 25
+        }) if rid == repo_id && path == &history_path && limit == 25
     ));
     {
         let repo = repo_mut(&mut state, repo_id);

@@ -176,13 +176,13 @@ pub(super) fn send_unavailable_git_effect_result(
                 result: Err(git_unavailable_error(runtime)),
             }))
         }
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
             request,
             repo_id,
             path,
             cursor,
             ..
-        } => send(Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
+        }) => send(Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
             request,
             repo_id,
             path,

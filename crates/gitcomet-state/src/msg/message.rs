@@ -683,10 +683,9 @@ pub enum Msg {
         repo_id: RepoId,
         commit_id: CommitId,
     },
-    LoadFileHistory {
+    FileHistory {
         repo_id: RepoId,
-        path: PathBuf,
-        limit: usize,
+        action: super::FileHistoryAction,
     },
     LoadBlame {
         repo_id: RepoId,

@@ -756,6 +756,18 @@ struct RecordingLogRepo {
 }
 
 impl GitRepository for RecordingLogRepo {
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        _limit: usize,
+        _cursor: Option<&LogCursor>,
+        cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<Arc<LogPage>> {
+        self.calls.lock().unwrap().push(path.display().to_string());
+        cancellation.check_cancelled()?;
+        unsupported_repo_result()
+    }
+
     fn spec(&self) -> &RepoSpec {
         &self.spec
     }

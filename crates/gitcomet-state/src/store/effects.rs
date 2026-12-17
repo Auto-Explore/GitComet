@@ -490,27 +490,8 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadFileHistory {
-            request,
-            repo_id,
-            path,
-            limit,
-            cursor,
-        } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
-                file_history::schedule_load_file_history(
-                    executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    file_history::FileHistoryPageRequest {
-                        request,
-                        path,
-                        limit,
-                        cursor,
-                    },
-                );
-            }
+        Effect::LoadFileHistory(page) => {
+            file_history::schedule(executor, thread_state, repos, msg_tx, page);
         }
         Effect::LoadBlame {
             repo_id,

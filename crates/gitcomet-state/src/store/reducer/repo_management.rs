@@ -222,7 +222,7 @@ fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
     if repo_state.submodules.is_loading() {
         repo_state.set_submodules(Loadable::NotLoaded);
     }
-    clear_loading(&mut repo_state.history_state.file_history);
+    repo_state.history_state.clear_incomplete_file_history();
     if repo_state.history_state.range_files_in_flight {
         repo_state.release_range_files();
     }
@@ -542,14 +542,15 @@ pub(in crate::store::reducer) fn append_selected_history_reload_effects(
     for reload in reloads {
         match reload {
             SelectedHistoryReload::FileHistory(path) => {
-                let request = repo_state.history_state.begin_file_history(path.clone());
-                effects.push_effect(Effect::LoadFileHistory {
-                    request,
-                    repo_id,
-                    path,
-                    limit: REACTIVATED_FILE_HISTORY_LIMIT,
-                    cursor: None,
-                });
+                let opening = repo_state.history_state.file_history_cancellation.clone();
+                if !opening.is_cancelled() {
+                    effects.push_effect(super::file_history::begin_read(
+                        repo_state,
+                        path,
+                        REACTIVATED_FILE_HISTORY_LIMIT,
+                        opening,
+                    ));
+                }
             }
             SelectedHistoryReload::Blame { path, source } => {
                 repo_state.diff_state.blame = Loadable::Loading;
@@ -901,7 +902,7 @@ fn remove_repo(
     // the user reached for.
     retire::retire_repository(state, repos, repo_id);
     let closed_repo = state.repos.remove(removed_repo_ix);
-    retire::cancel_history(&closed_repo);
+    closed_repo.history_state.cancel_pending_reads();
     let mut recent = Vec::new();
     if record_recent && !closed_repo.is_provisional_external_drop_open() {
         recent.push(RecentRepoChange::Promote(closed_repo.spec.workdir));
@@ -1014,7 +1015,7 @@ pub(super) fn close_repos(
     state.repos.retain(|repo| {
         let keep = !close_ids.contains(&repo.id);
         if !keep {
-            retire::cancel_history(repo);
+            repo.history_state.cancel_pending_reads();
         }
         keep
     });
@@ -1847,7 +1848,7 @@ fn discard_failed_repo_open(
             }
         }
         let was_active = state.active_repo == Some(repo_id);
-        retire::cancel_history(&state.repos[ix]);
+        state.repos[ix].history_state.cancel_pending_reads();
         state.repos.remove(ix);
         if was_active {
             let adjacent_repo = if ix > 0 {

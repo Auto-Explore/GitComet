@@ -5,6 +5,8 @@ use crate::test_support::{
 use gitcomet_core::domain::UpstreamDivergence;
 use std::fs;
 
+use gitcomet_core::services::GitRepository as _;
+mod follow;
 mod tracking;
 
 /// Runs git in `workdir` with `input` on its stdin; it must succeed.
@@ -813,7 +815,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
 
     let repo = open_repo(workdir);
     let page1 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, None)
+        .log_file_page(Path::new("renamed.txt"), 1, None)
         .expect("first file log page");
     assert_eq!(page1.commits.len(), 1);
     assert!(page1.next_cursor.is_some());
@@ -827,7 +829,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
     );
 
     let page2 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, page1.next_cursor.as_ref())
+        .log_file_page(Path::new("renamed.txt"), 1, page1.next_cursor.as_ref())
         .expect("second file log page");
     assert_eq!(page2.commits.len(), 1);
     assert!(page2.next_cursor.is_some());
@@ -845,7 +847,7 @@ fn cursor_file_history_pages_reuse_cached_follow_history() {
     };
 
     let page3 = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, page2.next_cursor.as_ref())
+        .log_file_page(Path::new("renamed.txt"), 1, page2.next_cursor.as_ref())
         .expect("third file log page");
     assert_eq!(page3.commits.len(), 1);
 
@@ -878,12 +880,12 @@ fn unbounded_file_history_pages_return_every_commit_without_a_cursor() {
 
     let repo = open_repo(workdir);
     let first = repo
-        .log_file_page_impl(Path::new("renamed.txt"), 1, None)
+        .log_file_page(Path::new("renamed.txt"), 1, None)
         .expect("bounded first page");
     assert_eq!(first.commits.len(), 1);
 
     let rest = repo
-        .log_file_page_impl(
+        .log_file_page(
             Path::new("renamed.txt"),
             usize::MAX,
             first.next_cursor.as_ref(),
@@ -894,7 +896,7 @@ fn unbounded_file_history_pages_return_every_commit_without_a_cursor() {
     assert!(rest.next_cursor.is_none());
 
     let all = repo
-        .log_file_page_impl(Path::new("renamed.txt"), usize::MAX, None)
+        .log_file_page(Path::new("renamed.txt"), usize::MAX, None)
         .expect("unbounded first page");
     assert_eq!(all.commits.len(), 4);
     assert!(all.next_cursor.is_none());

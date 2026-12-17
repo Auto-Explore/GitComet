@@ -176,7 +176,7 @@ fn conflict_load_blocked_older_effect_cannot_replace_reopened_result() {
 }
 
 #[test]
-fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
+fn file_history_blocked_older_effect_never_starts_after_reopening() {
     let repo_id = RepoId(72);
     let spec = RepoSpec {
         workdir: PathBuf::from("/unused/mock-repository"),
@@ -186,13 +186,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     repo.open = Loadable::Ready(());
     state.repos.push(repo);
     let mut repos = RepositoryRuntimes::default();
+    let calls = Arc::new(Mutex::new(Vec::new()));
     repos.attach_repository_for_test(
         repo_id,
-        Arc::new(UnsupportedRepo {
+        Arc::new(RecordingLogRepo {
             spec,
-            delete_branch_calls: None,
-            cancel_delete_branch: None,
-            merge_ref_calls: None,
+            calls: Arc::clone(&calls),
         }),
     );
     let id_alloc = AtomicU64::new(1);
@@ -211,10 +210,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path: path.clone(),
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path: path.clone(),
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -233,10 +235,13 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::LoadFileHistory {
+        Msg::FileHistory {
             repo_id,
-            path,
-            limit: 2,
+            action: crate::msg::FileHistoryAction::Open {
+                path,
+                limit: 2,
+                opening: Default::default(),
+            },
         },
     )
     .pop()
@@ -261,13 +266,12 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
     release_tx.send(()).unwrap();
     old_executor.join();
-    reduce(
-        &mut repos,
-        &id_alloc,
-        &mut state,
-        old_rx.try_recv().unwrap(),
+    assert!(
+        old_rx.try_recv().is_err(),
+        "a queued load for a superseded opening must not run"
     );
     assert_eq!(state.repos[0].feedback.diagnostics.len(), 1);
+    assert_eq!(&*calls.lock().unwrap(), &["tracked.txt"]);
 }
 
 #[test]
@@ -281,8 +285,11 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
         let mut repo = RepoState::new_opening(repo_id, spec.clone());
         repo.open = Loadable::Ready(());
         let path = PathBuf::from("tracked.txt");
-        repo.history_state.begin_file_history(path.clone());
-        let request = repo.history_state.begin_file_history(path.clone());
+        repo.history_state
+            .begin_file_history(path.clone(), Default::default());
+        let request = repo
+            .history_state
+            .begin_file_history(path.clone(), Default::default());
         state.repos.push(repo);
         if !available {
             state.git_runtime.availability =
@@ -310,13 +317,14 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
             &mut repos,
             state,
             tx,
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request,
                 repo_id,
                 path: path.clone(),
                 limit: 2,
                 cursor: None,
-            },
+            }),
         );
         executor.join();
         let Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
@@ -2354,13 +2362,14 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (Effect::LoadStashes { repo_id, limit: 3 }, 1),
         (Effect::LoadReflog { repo_id, limit: 5 }, 1),
         (
-            Effect::LoadFileHistory {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                cancellation: Default::default(),
                 request: crate::model::FileHistoryRequestId::default(),
                 repo_id,
                 path: PathBuf::from("tracked.txt"),
                 limit: 10,
                 cursor: None,
-            },
+            }),
             1,
         ),
         (

@@ -1,4 +1,4 @@
-use super::{AppState, RepoId, RepoState, RepositoryRuntimes};
+use super::{AppState, RepoId, RepositoryRuntimes};
 use crate::store::reducer::auth;
 
 pub(super) fn retire_repository(
@@ -29,9 +29,4 @@ pub(super) fn retire_repository(
     }
     auth::discard_auth_prompt_for_repo(state, repo_id);
     repos.retire(&repo_id);
-}
-
-pub(super) fn cancel_history(repo: &RepoState) {
-    repo.history_state.commit_signatures_cancellation.cancel();
-    repo.history_state.authors.cancellation.cancel();
 }

@@ -987,26 +987,6 @@ pub(crate) fn run_git_with_stdin_capture(
     Ok(stdout)
 }
 
-pub(crate) fn run_git_parsed_stdout<T, F>(
-    cmd: Command,
-    label: &str,
-    allow_exit_code_one: bool,
-    parse_stdout: F,
-) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
-{
-    run_git_parsed_stdout_maybe_cancellable(
-        cmd,
-        label,
-        allow_exit_code_one,
-        None,
-        git_command_timeout(),
-        parse_stdout,
-    )
-}
-
 /// For commands the user started and can cancel, whose tools print nothing
 /// while one item runs (git-annex transfers): no silence deadline.
 pub(crate) fn run_git_parsed_stdout_until_done<T, F>(

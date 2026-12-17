@@ -691,10 +691,11 @@ fn classifies_worktree_removal_refusals() {
 
 #[test]
 fn parsed_stdout_failure_preserves_authoritative_auth_outcome() {
-    let error = run_git_parsed_stdout(
+    let error = run_git_parsed_stdout_cancellable(
         failing_command_with_streams(),
         "git synthetic",
         false,
+        &CancellationToken::new(),
         |mut stdout| {
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).unwrap();

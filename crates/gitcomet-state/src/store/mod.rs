@@ -1203,7 +1203,7 @@ impl AppStore {
 
             repos.clear();
             for repo in &thread_state.read().unwrap_or_else(|e| e.into_inner()).repos {
-                repo.history_state.commit_signatures_cancellation.cancel();
+                repo.history_state.cancel_pending_reads();
             }
             repo_monitors.stop_all();
             #[cfg(any(test, feature = "test-support"))]

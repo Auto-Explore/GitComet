@@ -1237,11 +1237,7 @@ fn reduce_inner(
         Msg::LoadRecentCommitMessages { repo_id, limit } => {
             effects::load_recent_commit_messages(state, repo_id, limit)
         }
-        Msg::LoadFileHistory {
-            repo_id,
-            path,
-            limit,
-        } => file_history::load_file_history(state, repo_id, path, limit),
+        Msg::FileHistory { repo_id, action } => file_history::reduce(state, repo_id, action),
         Msg::LoadBlame {
             repo_id,
             path,

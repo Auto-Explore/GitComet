@@ -19,6 +19,18 @@ mod status;
 mod store_event;
 
 #[derive(Clone, Debug)]
+pub enum FileHistoryAction {
+    Open {
+        path: std::path::PathBuf,
+        limit: usize,
+        opening: gitcomet_core::services::CancellationToken,
+    },
+    Close {
+        opening: gitcomet_core::services::CancellationToken,
+    },
+}
+
+#[derive(Clone, Debug)]
 pub enum StashSubmission {
     All {
         message: String,
@@ -37,7 +49,7 @@ pub(crate) use class::ViewNavigation;
 pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;
-pub use effect::Effect;
+pub use effect::{Effect, FileHistoryPageRequest};
 pub use navigation::NavigationMsg;
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;

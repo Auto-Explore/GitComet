@@ -1019,9 +1019,20 @@ impl GitRepository for GixRepo {
         limit: usize,
         cursor: Option<&LogCursor>,
     ) -> Result<std::sync::Arc<LogPage>> {
+        self.log_file_page_cancellable(path, limit, cursor, &CancellationToken::new())
+    }
+
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        cancellation.check_cancelled()?;
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
-        self.log_file_page_impl(path, limit, cursor)
+        self.log_file_page_impl(path, limit, cursor, cancellation)
     }
 
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {

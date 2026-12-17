@@ -175,7 +175,7 @@ fn open_requests_the_history_of_the_file(cx: &mut gpui::TestAppContext) {
     f.open(cx);
     let sent = f.sent(cx);
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].starts_with("LoadFileHistory") && sent[0].contains("limit: 200"));
+    assert!(sent[0].starts_with("FileHistory") && sent[0].contains("limit: 200"));
 }
 
 #[gpui::test]
@@ -396,6 +396,31 @@ fn another_file_in_the_main_diff_clears_the_mark(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn replacing_and_closing_a_history_cancel_their_own_openings(cx: &mut gpui::TestAppContext) {
+    let (f, cx) = setup(cx);
+    f.open(cx);
+    let first = f
+        .pane
+        .read_with(cx, |pane, _| pane.opening.as_ref().unwrap().1.clone());
+    f.open(cx);
+    let next = f
+        .pane
+        .read_with(cx, |pane, _| pane.opening.as_ref().unwrap().1.clone());
+    assert!(first.is_cancelled());
+    assert!(!next.is_cancelled());
+    f.pane.update(cx, |pane, cx| pane.close(cx));
+    assert!(next.is_cancelled());
+    assert!(f.pane.read_with(cx, |pane, _| pane.opening.is_none()));
+    assert_eq!(
+        f.sent(cx)
+            .iter()
+            .filter(|msg| msg.contains("action: Close"))
+            .count(),
+        2
+    );
+}
+
+#[gpui::test]
 fn a_cleared_history_is_loaded_once_more(cx: &mut gpui::TestAppContext) {
     let (f, cx) = setup(cx);
     opened(&f, cx);
@@ -407,7 +432,7 @@ fn a_cleared_history_is_loaded_once_more(cx: &mut gpui::TestAppContext) {
     let loads = f
         .sent(cx)
         .iter()
-        .filter(|m| m.starts_with("LoadFileHistory"))
+        .filter(|m| m.contains("action: Open"))
         .count();
     assert_eq!(loads, 2);
 }
@@ -421,7 +446,7 @@ fn a_stale_snapshot_after_open_does_not_load_twice(cx: &mut gpui::TestAppContext
     let loads = f
         .sent(cx)
         .iter()
-        .filter(|m| m.starts_with("LoadFileHistory"))
+        .filter(|m| m.contains("action: Open"))
         .count();
     assert_eq!(loads, 1);
 }

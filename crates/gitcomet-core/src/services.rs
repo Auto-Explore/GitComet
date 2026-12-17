@@ -97,6 +97,12 @@ impl CancellationToken {
         self.cancelled.store(true, Ordering::Release);
     }
 
+    /// Two handles for the same cancellation flag, even if an executor
+    /// attached an additional parent to one of them.
+    pub fn same_request(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
             || self
@@ -957,6 +963,22 @@ pub trait GitRepository: Send + Sync {
             "file history is not implemented for this backend",
         )))
     }
+
+    /// One rename-following page for a specific file-history opening.
+    /// Backends with long walks should also check cancellation during the walk.
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        cancellation.check_cancelled()?;
+        let result = self.log_file_page(path, limit, cursor);
+        cancellation.check_cancelled()?;
+        result
+    }
+
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails>;
     /// Verifies the signatures of `ids`, returning an entry only for commits
     /// that earn a badge. Unsigned commits, and signatures that cannot be
