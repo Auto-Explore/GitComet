@@ -585,7 +585,24 @@ fn clone_progress_shell_uses_a_subtle_accent_border() {
     );
 }
 
-#[test]
-fn toast_stack_anchor_is_bottom_left() {
-    assert_eq!(toast_viewport_corner(), ToastViewportCorner::BottomLeft);
+#[gpui::test]
+fn toast_stack_anchor_is_bottom_left(cx: &mut gpui::TestAppContext) {
+    let (_host, cx) = cx.add_window_view(|_, cx| {
+        let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+        host.push_toast(components::ToastKind::Success, "Saved".into(), cx);
+        host
+    });
+    let inset = cx.update(|_, app| crate::ui_scale::UiScale::current(app).px(16.0));
+    for size in [
+        gpui::size(px(960.0), px(720.0)),
+        gpui::size(px(680.0), px(430.0)),
+    ] {
+        cx.simulate_resize(size);
+        cx.run_until_parked();
+        let stack = cx
+            .debug_bounds("toast_stack")
+            .expect("visible notification");
+        assert_eq!(stack.left(), inset);
+        assert_eq!(stack.bottom(), size.height - inset);
+    }
 }

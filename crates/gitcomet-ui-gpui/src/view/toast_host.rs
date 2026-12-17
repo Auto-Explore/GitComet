@@ -1948,6 +1948,7 @@ impl Render for ToastHost {
             .child(
                 div()
                     .id("toast_stack")
+                    .debug_selector(|| "toast_stack".into())
                     .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
                     .occlude()
                     .flex()
