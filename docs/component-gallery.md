@@ -65,9 +65,11 @@ parses tracked `crates/*/src/*.rs` files from the working tree with the
 workspace's Rust grammar. It skips common test and benchmark paths and
 test-only modules, implementations and functions. Qualified paths match on
 complete trailing names, including `QuickSearchBar::<Self>::new`.
-The report replaces long arguments and inline callbacks with `…` and
-keeps their neighbors. For example, `.on_pointer_click(MouseButton::Right, …)`
-still tells you which gesture the caller handles.
+The report replaces long arguments and closures that take parameters
+with `…` and keeps their neighbors. For example,
+`.on_pointer_click(MouseButton::Right, …)` still tells you which gesture
+the caller handles. Short closures like `|| "save".to_string()` stay visible
+so you can compare a test selector with the control ID.
 
 These are source occurrences. One call can render many rows. A wrapped
 control can produce several matches. The scanner does not resolve types,
@@ -108,12 +110,31 @@ counts overlap.
 | Setting | Calls | Override and consequence |
 | --- | ---: | --- |
 | `disabled` | 101 | Dims slots and colors, removes the tab stop and gates activation. |
+| `debug_selector` | 75 | Names the rendered element for tests. The button already uses its ID. Eleven of these calls label a bounds wrapper. |
 | `borderless` | 45 | Removes the border and already suppresses hover and press border changes. |
 | `selected_bg` | 25 | Replaces the default fill for selection **and** for open or busy states. Thirteen callers repeated the default. |
 | `open` / `selected` / `busy` | 20 / 17 / 4 | Open or busy takes precedence and uses `control_open_background`. Selection alone uses `pressed_background`. Busy actions can still accept cancellation. |
 | `focus_handle` / `no_focus` | 18 / 2 | Explicit focus ownership or opting out of a tab stop. The [rebase arrows](../crates/gitcomet-ui-gpui/src/view/panes/main/interactive_rebase.rs) keep focus with the surrounding workflow. |
 | `unscaled` | 2 | The [app menu](../crates/gitcomet-ui-gpui/src/view/chrome.rs) and [repository tab strip](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) keep the operating system's chrome size. |
 | `on_click_with_bounds` | 16 | Adds a wrapper that measures the button for menu placement. A selector attached after this call refers to the wrapper. |
+
+**32 ordinary buttons repeat their literal ID as a test selector.**
+For example, the [file conflict dialog](../crates/gitcomet-ui-gpui/src/view/panels/popover/filesystem_conflict_prompt.rs)
+repeats all four action IDs. The button already sets each selector on
+the same element. Eight more literal matches occur after
+`on_click_with_bounds`, including the worktree badge. Removing those
+could change the bounds a test measures.
+
+Find the first group in the report with this filter. It leaves out computed
+IDs, renamed selectors such as `app_menu_btn` becoming `app_menu`, and
+the bounds wrappers.
+
+```bash
+awk -F '\t' '$3 == "Button::new" && $4 ~ /^\("/ && $5 ~ /\.on_click\(/ {
+  split($4, parts, "\"")
+  if (index($5, ".debug_selector(|| \"" parts[2] "\".")) print $1, parts[2]
+}' target/component-usage.tsv
+```
 
 ### Changes made here
 
@@ -194,10 +215,10 @@ These settings describe the current task and need to stay with its owner.
    implementations repeat two right-aligned 30-unit columns, colors and
    spacing. Extract that layout. Keep blank columns for unknown values,
    visible zeroes and the current text metrics until compared at every density.
-3. **Review explicit defaults and selectors.** Subtle is already the
-   default on 56 explicitly styled buttons. Look first at ordinary buttons
-   outside split controls. Check the final element and bounds before removing
-   duplicate `debug_selector` calls. The override may label an outer wrapper.
+3. **Review explicit defaults and selectors.** Start with the 32 repeated
+   selectors above and run the affected views' interaction tests. Subtle
+   is already the default on 56 explicitly styled buttons. Review ordinary
+   buttons before split controls, where another builder may restyle them.
 4. **Unify [text input construction](../crates/gitcomet-ui-kit/src/text_input/configuration.rs).**
    All 56 `new` and 13 `new_inert` sites reach `from_options`. The former
    accepts an unused window. Migrate toward a single window-free constructor

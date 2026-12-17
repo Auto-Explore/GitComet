@@ -244,7 +244,11 @@ impl Source<'_> {
             .named_children(&mut args.walk())
             .filter(|arg| !arg.is_extra())
             .map(|arg| {
-                if arg.kind() == "closure_expression" {
+                if arg.kind() == "closure_expression"
+                    && arg
+                        .child_by_field_name("parameters")
+                        .is_some_and(|params| self.text(params) != "||")
+                {
                     return "…".to_owned();
                 }
                 let text = compact(arg);

@@ -280,7 +280,8 @@ fn usage_separates_nested_controls_and_ignores_test_code() {
             components::Button::new("x", "X")
                 .selected(active)
                 .start_slot(svg_icon("folder", fg, size))
-                .on_click(theme, cx, move |_, _, _, _| refresh());
+                .on_click(theme, cx, move |_, _, _, _| refresh())
+                .debug_selector(|| "x".to_string());
             ActionButton::new("save");
         }
         #[cfg(test)]
@@ -309,10 +310,10 @@ fn usage_separates_nested_controls_and_ignores_test_code() {
     assert_eq!(
         rows.lines().collect::<Vec<_>>(),
         [
-            "view.rs:3\ttoolbar\tButton::new\t(\"x\", \"X\")\t.selected(active).start_slot(svg_icon(\"folder\", fg, size)).on_click(theme, cx, …)",
+            "view.rs:3\ttoolbar\tButton::new\t(\"x\", \"X\")\t.selected(active).start_slot(svg_icon(\"folder\", fg, size)).on_click(theme, cx, …).debug_selector(|| \"x\".to_string())",
             "view.rs:5\ttoolbar\tsvg_icon\t(\"folder\", fg, size)\t",
-            "view.rs:12\teditor\tTextInputOptions\tread_only: true\t",
-            "view.rs:13\tsearch\tQuickSearchBar::new\t(\"search\", state, status)\t.floating()",
+            "view.rs:13\teditor\tTextInputOptions\tread_only: true\t",
+            "view.rs:14\tsearch\tQuickSearchBar::new\t(\"search\", state, status)\t.floating()",
         ]
     );
 }
