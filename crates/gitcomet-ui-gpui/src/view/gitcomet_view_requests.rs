@@ -35,6 +35,7 @@ pub(in crate::view) enum RootRequest {
     PerformCloseAction(TerminalShutdownAction),
     ShowRepositoryCanvas,
     OpenRepoPath(PathBuf),
+    CloseRepoGroup(std::sync::Arc<super::RepoGroupClose>),
     CloseRepos {
         repo_ids: Vec<RepoId>,
         activate_after: Option<RepoId>,
@@ -229,6 +230,7 @@ impl GitCometView {
             }
             RootRequest::ShowRepositoryCanvas => self.show_repository_canvas(cx),
             RootRequest::OpenRepoPath(path) => self.open_repo_path(path, cx),
+            RootRequest::CloseRepoGroup(group) => self.request_close_repo_group(group, cx),
             RootRequest::CloseRepos {
                 repo_ids,
                 activate_after,

@@ -18,6 +18,17 @@ impl PopoverHost {
         }
     }
 
+    fn prompt_scope(&self, panel: AnyElement, cx: &gpui::Context<Self>) -> AnyElement {
+        let scope = self.tab_scope.wrap(panel);
+        if matches!(self.popover, Some(PopoverKind::CloseRepoGroupConfirm(_))) {
+            scope
+                .on_key_down(cx.listener(close_repo_group::scroll_list))
+                .into_any_element()
+        } else {
+            scope.into_any_element()
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -380,8 +391,8 @@ impl PopoverHost {
             PopoverKind::PreviousCommitMessagesMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::PreviousCommitMessagesMenu { repo_id }, cx)
             }
-            PopoverKind::RepoTabMenu { repo_id } => {
-                self.context_menu_view(PopoverKind::RepoTabMenu { repo_id }, cx)
+            kind @ (PopoverKind::RepoTabMenu { .. } | PopoverKind::RepoTabGroupMenu(_)) => {
+                self.context_menu_view(kind, cx)
             }
             PopoverKind::CommitMenu {
                 repo_id,
@@ -765,6 +776,7 @@ impl PopoverHost {
                 filesystem_unsaved_edits_confirm::panel(self, prompt, cx)
             }
             PopoverKind::CloseGuardConfirm(prompt) => close_guard_confirm::panel(self, prompt, cx),
+            PopoverKind::CloseRepoGroupConfirm(prompt) => close_repo_group::panel(self, prompt, cx),
         };
 
         let is_right = matches!(anchor_corner, Anchor::TopRight | Anchor::BottomRight);
@@ -820,7 +832,7 @@ impl PopoverHost {
 
         // Tab stays inside every popover, as in a modal dialog; menus and
         // pickers answer it themselves before it gets here.
-        let panel = self.tab_scope.wrap(panel).into_any_element();
+        let panel = self.prompt_scope(panel, cx);
         let popover_is_prompt = self.popover_is_prompt();
 
         // Centered prompts are modal dialogs; anchored popovers (menus,

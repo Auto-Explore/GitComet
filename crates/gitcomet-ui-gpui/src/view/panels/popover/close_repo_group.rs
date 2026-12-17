@@ -1,0 +1,118 @@
+use super::{ConfirmDialog, DIALOG_440_WIDTH, PopoverHost, dialog_cancel_button, popover_ui_scale};
+use crate::theme::AppTheme;
+use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::{RepoGroupClose, components, path_display};
+use gpui::{
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div,
+};
+use std::sync::Arc;
+
+pub(super) fn scroll_list(
+    this: &mut PopoverHost,
+    event: &gpui::KeyDownEvent,
+    _: &mut gpui::Window,
+    cx: &mut Context<PopoverHost>,
+) {
+    if event.keystroke.modifiers.number_of_modifiers() != 0 {
+        return;
+    }
+    let scroll = &this.picker_prompt_scroll;
+    let mut offset = scroll.offset();
+    let page = scroll.bounds().size.height;
+    let end = -scroll.max_offset().y;
+    offset.y = match event.keystroke.key.as_str() {
+        "home" => gpui::px(0.0),
+        "end" => end,
+        "pageup" => (offset.y + page).min(gpui::px(0.0)),
+        "pagedown" => (offset.y - page).max(end),
+        _ => return,
+    };
+    scroll.set_offset(offset);
+    cx.stop_propagation();
+    cx.notify();
+}
+
+pub(super) fn panel(
+    this: &PopoverHost,
+    prompt: Arc<RepoGroupClose>,
+    cx: &mut Context<PopoverHost>,
+) -> Div {
+    let theme = AppTheme::current(cx);
+    let scale = popover_ui_scale(cx);
+    let count = prompt.tabs.len();
+    let rows = prompt.tabs.iter().map(|tab| {
+        let path = path_display::home_relative_display(&tab.workdir);
+        let id = tab.id.0;
+        div()
+            .id(("repo_group_close_tab", id))
+            .debug_selector(move || format!("repo_group_close_tab_{id}"))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px_2()
+            .py_1()
+            .child(
+                div().flex().min_w_0().child(
+                    components::TruncatedText::new(tab.label.clone(), theme.ui_text(14.0))
+                        .id(("repo_group_tab_branch", id))
+                        .font_weight(FontWeight::MEDIUM)
+                        .full_text_tooltip(this.tooltip_host.clone())
+                        .render(cx),
+                ),
+            )
+            .child(
+                div().flex().min_w_0().child(
+                    components::TruncatedText::path(path, theme.ui_text(12.0))
+                        .id(("repo_group_tab_path", id))
+                        .text_color(theme.colors.foreground.secondary)
+                        .full_text_tooltip(this.tooltip_host.clone())
+                        .render(cx),
+                ),
+            )
+    });
+    let list = div()
+        .id("repo_group_close_list")
+        .debug_selector(|| "repo_group_close_list".into())
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .max_h(scale.px(220.0))
+        .track_scroll(&this.picker_prompt_scroll)
+        .overflow_y_scroll()
+        .children(rows);
+    ConfirmDialog::new("Close group?", DIALOG_440_WIDTH)
+        .section(
+            div()
+                .px_2()
+                .py_1()
+                .truncate()
+                .text_size(theme.ui_text(14.0))
+                .child(prompt.name.clone()),
+        )
+        .section(list)
+        .note(
+            theme,
+            "Closing these tabs leaves the worktrees and local changes on disk.",
+        )
+        .render(
+            theme,
+            dialog_cancel_button(
+                "repo_group_close_cancel",
+                "repo_group_close_cancel_hint",
+                theme,
+                cx,
+            ),
+            components::Button::new("repo_group_close_confirm", format!("Close {count} tabs"))
+                .style(components::ButtonStyle::Danger)
+                .on_click(theme, cx, move |this, _, window, cx| {
+                    let root = this.root_view.clone();
+                    let prompt = prompt.clone();
+                    this.close_popover_and_restore_focus(window, cx);
+                    cx.defer(move |cx| {
+                        let _ = root.request(RootRequest::CloseRepoGroup(prompt), None, cx);
+                    });
+                }),
+            cx,
+        )
+}

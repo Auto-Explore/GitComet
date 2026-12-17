@@ -325,3 +325,210 @@ fn folding_a_distant_repo_tab_group_keeps_the_manual_scroll_position(
     let (scroll, _) = cx.update(|_, app| test_support::repo_tab_scroll(view.read(app), app));
     assert!(scroll > px(0.0));
 }
+
+fn middle_click_header(cx: &mut gpui::VisualTestContext) {
+    let point = cx.debug_bounds("repo_tab_group_1").unwrap().center();
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(point, None, modifiers);
+    cx.simulate_mouse_down(point, gpui::MouseButton::Middle, modifiers);
+    cx.simulate_mouse_up(point, gpui::MouseButton::Middle, modifiers);
+    test_support::redraw(cx);
+}
+
+#[gpui::test]
+fn repo_tab_close_group_lists_hidden_members_and_only_closes_after_consent(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    click_debug_selector(cx, "repo_tab_group_1");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_tab_1").is_none());
+    let source = cx.update(|window, app| {
+        let focus = app.focus_handle();
+        window.focus(&focus, app);
+        focus
+    });
+    open_repo_tab_context_menu(cx, "repo_tab_group_1");
+    click_debug_selector(cx, "context_menu_close_group");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_group_close_tab_1").is_some());
+    assert!(cx.debug_bounds("repo_group_close_tab_3").is_some());
+    assert!(cx.debug_bounds("repo_group_close_tab_2").is_none());
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(2)));
+    click_debug_selector(cx, "repo_group_close_cancel");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_group_close_confirm").is_none());
+    cx.update(|window, _| assert!(source.is_focused(window)));
+    assert_eq!(store.snapshot().repos.len(), 3);
+    middle_click_header(cx);
+    assert!(cx.debug_bounds("repo_group_close_tab_3").is_some());
+    cx.simulate_keystrokes("escape");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_group_close_confirm").is_none());
+    cx.update(|window, _| assert!(source.is_focused(window)));
+    assert_eq!(store.snapshot().repos.len(), 3);
+    middle_click_header(cx);
+    click_debug_selector(cx, "repo_group_close_confirm");
+    test_support::drain_store_worker(&view, cx);
+    assert_eq!(store.snapshot().repo_tab_order(), [RepoId(2)]);
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(2)));
+}
+
+#[gpui::test]
+fn repo_tab_group_keyboard_disclosure_and_context_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    click_debug_selector(cx, "repo_tab_group_1");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_tab_3").is_none());
+    for (key, expanded) in [("enter", true), ("space", false)] {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
+        test_support::redraw(cx);
+        assert_eq!(cx.debug_bounds("repo_tab_3").is_some(), expanded, "{key}");
+    }
+    cx.simulate_keystrokes("shift-f10");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("context_menu_close_group").is_some());
+    cx.simulate_keystrokes("enter");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("repo_group_close_tab_3").is_some());
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+    assert_eq!(store.snapshot().repos.len(), 3);
+}
+
+#[gpui::test]
+fn repo_tab_close_group_rejects_an_outdated_list_even_before_the_next_draw(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    sync_view_snapshot(cx, &view);
+    middle_click_header(cx);
+    state
+        .repos
+        .push(checkout(4, "/work/extra", "hotfix", "/work/project"));
+    store.replace_snapshot_for_test(Arc::new(state));
+    click_debug_selector(cx, "repo_group_close_confirm");
+    test_support::drain_store_worker(&view, cx);
+    assert_eq!(store.snapshot().repos.len(), 4);
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+    assert!(cx.debug_bounds("repo_group_close_confirm").is_none());
+}
+
+#[gpui::test]
+fn repo_tab_close_group_asks_about_running_git_operations_after_consent(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    sync_view_snapshot(cx, &view);
+    middle_click_header(cx);
+    state.repos[2].push_in_flight = 1;
+    store.replace_snapshot_for_test(Arc::new(state));
+    click_debug_selector(cx, "repo_group_close_confirm");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("close_guard_reasons").is_some());
+    assert_eq!(store.snapshot().repos.len(), 3);
+    click_debug_selector(cx, "close_guard_cancel");
+    test_support::drain_store_worker(&view, cx);
+    assert_eq!(store.snapshot().repos.len(), 3);
+}
+
+#[gpui::test]
+fn repo_tab_close_group_rechecks_membership_after_a_second_confirmation(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    state.repos[2].push_in_flight = 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    sync_view_snapshot(cx, &view);
+    middle_click_header(cx);
+    click_debug_selector(cx, "repo_group_close_confirm");
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("close_guard_reasons").is_some());
+    state.repos[2].common_dir = Some(Arc::from(Path::new("/other/project/.git")));
+    store.replace_snapshot_for_test(Arc::new(state));
+    click_debug_selector(cx, "close_guard_confirm");
+    test_support::drain_store_worker(&view, cx);
+    assert_eq!(store.snapshot().repos.len(), 3);
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+}
+
+#[gpui::test]
+fn repo_tab_close_group_keeps_every_checkout_and_both_actions_in_a_long_list(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = interleaved();
+    state.git_runtime = available_git_runtime_state();
+    for index in 4..=24 {
+        state.repos.push(checkout(
+            index,
+            &format!("/work/tree-{index}"),
+            &format!("feat/{index}"),
+            "/work/project",
+        ));
+    }
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    middle_click_header(cx);
+    let list = cx.debug_bounds("repo_group_close_list").unwrap();
+    let last = cx.debug_bounds("repo_group_close_tab_24").unwrap();
+    assert!(last.bottom() > list.bottom());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-5000.0))),
+        ..Default::default()
+    });
+    test_support::redraw(cx);
+    let last = cx.debug_bounds("repo_group_close_tab_24").unwrap();
+    assert!(list.contains(&last.center()));
+    cx.simulate_keystrokes("home");
+    test_support::redraw(cx);
+    let first = cx.debug_bounds("repo_group_close_tab_1").unwrap();
+    assert!(list.contains(&first.center()));
+    cx.simulate_keystrokes("pagedown");
+    test_support::redraw(cx);
+    let first = cx.debug_bounds("repo_group_close_tab_1").unwrap();
+    assert!(!list.contains(&first.center()));
+    cx.simulate_keystrokes("end");
+    test_support::redraw(cx);
+    let last = cx.debug_bounds("repo_group_close_tab_24").unwrap();
+    assert!(list.contains(&last.center()));
+    for id in ["repo_group_close_confirm", "repo_group_close_cancel"] {
+        let bounds = cx.debug_bounds(id).unwrap();
+        assert!(bounds.top() >= list.bottom());
+        assert!(bounds.bottom() <= cx.update(|window, _| window.viewport_size().height));
+    }
+}

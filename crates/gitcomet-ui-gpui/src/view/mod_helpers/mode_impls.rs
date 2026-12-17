@@ -129,6 +129,21 @@ impl StashSeed {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupClose {
+    pub(in crate::view) key: std::sync::Arc<std::path::Path>,
+    pub(in crate::view) name: SharedString,
+    pub(in crate::view) tabs: Vec<RepoGroupCloseTab>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupCloseTab {
+    pub(in crate::view) id: RepoId,
+    pub(in crate::view) lifetime: gitcomet_state::model::RepoLifetime,
+    pub(in crate::view) workdir: std::path::PathBuf,
+    pub(in crate::view) label: SharedString,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -353,6 +368,8 @@ pub(crate) enum PopoverKind {
     RepoTabMenu {
         repo_id: RepoId,
     },
+    RepoTabGroupMenu(Arc<RepoGroupClose>),
+    CloseRepoGroupConfirm(Arc<RepoGroupClose>),
     AppMenu,
     AddRepoMenu,
     TerminalShutdownConfirm(TerminalShutdownPrompt),
@@ -1049,10 +1066,10 @@ pub(in crate::view) enum TerminalShutdownAction {
     CloseRepo {
         repo_id: RepoId,
     },
-    /// Several tabs at once (close others / to the right).
     CloseRepos {
         repo_ids: Vec<RepoId>,
         activate_after: Option<RepoId>,
+        approved_group: Option<std::sync::Arc<RepoGroupClose>>,
     },
     MoveRepo {
         repo_id: RepoId,

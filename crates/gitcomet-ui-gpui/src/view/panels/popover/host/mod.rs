@@ -1941,6 +1941,37 @@ impl PopoverHost {
         }
     }
 
+    fn remember_menu_focus(
+        &mut self,
+        kind: &PopoverKind,
+        is_context_menu: bool,
+        new_source: bool,
+        window: &Window,
+        cx: &App,
+    ) {
+        self.menu_invoker_focus = if is_context_menu
+            || matches!(
+                kind,
+                PopoverKind::StageConflictMarkersConfirm { .. }
+                    | PopoverKind::CherryPickCommitConfirm { .. }
+                    | PopoverKind::InteractiveCherryPickConfirm { .. }
+                    | PopoverKind::RevertCommitConfirm { .. }
+                    | PopoverKind::ApplyFileChangeConfirm { .. }
+                    | PopoverKind::CloseRepoGroupConfirm(_)
+            ) {
+            window
+                .focused(cx)
+                .filter(|focus| *focus != self.context_menu_focus_handle)
+                .or_else(|| {
+                    (!new_source)
+                        .then(|| self.menu_invoker_focus.clone())
+                        .flatten()
+                })
+        } else {
+            None
+        };
+    }
+
     pub(super) fn open_popover(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -2027,26 +2058,7 @@ impl PopoverHost {
         }
         let is_context_menu = popover_is_context_menu(&kind);
         self.prepare_worktree_menu_location(Some(&kind), cx);
-        self.menu_invoker_focus = if is_context_menu
-            || matches!(
-                &kind,
-                PopoverKind::StageConflictMarkersConfirm { .. }
-                    | PopoverKind::CherryPickCommitConfirm { .. }
-                    | PopoverKind::InteractiveCherryPickConfirm { .. }
-                    | PopoverKind::RevertCommitConfirm { .. }
-                    | PopoverKind::ApplyFileChangeConfirm { .. }
-            ) {
-            window
-                .focused(cx)
-                .filter(|focus| *focus != self.context_menu_focus_handle)
-                .or_else(|| {
-                    (!new_source)
-                        .then(|| self.menu_invoker_focus.clone())
-                        .flatten()
-                })
-        } else {
-            None
-        };
+        self.remember_menu_focus(&kind, is_context_menu, new_source, window, cx);
         // The diff panel takes focus on any left press inside it, so its focus
         // state at open time is a faithful record of where the click landed.
         self.popover_opened_from_diff_panel = self
@@ -2150,6 +2162,10 @@ impl PopoverHost {
         } else {
             match &kind {
                 PopoverKind::KeyboardShortcuts => keyboard_shortcuts::open(self, window, cx),
+                PopoverKind::CloseRepoGroupConfirm(_) => {
+                    self.picker_prompt_scroll.set_offset(Default::default());
+                    window.focus(self.tab_scope.container(), cx);
+                }
                 PopoverKind::ErrorDetails { toast_id } => {
                     self.error_details_selected = Some(*toast_id);
                     self.error_details_text = Default::default();

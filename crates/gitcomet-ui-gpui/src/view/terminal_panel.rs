@@ -887,7 +887,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_terminal_shutdown_prompt = None;
-        if self.request_late_close_guards(&prompt.action, cx) {
+        if !self.group_close_still_valid(&prompt.action, cx)
+            || self.request_late_close_guards(&prompt.action, cx)
+        {
             return;
         }
         self.perform_close_action(prompt.action, window, cx);
@@ -907,6 +909,9 @@ impl GitCometView {
             self.pending_quit_other_views.clear();
             return;
         }
+        if !self.group_close_still_valid(&action, cx) {
+            return;
+        }
         terminate_terminals_for_action(self, &action);
         match action {
             TerminalShutdownAction::CloseRepo { repo_id } => {
@@ -916,6 +921,7 @@ impl GitCometView {
             TerminalShutdownAction::CloseRepos {
                 repo_ids,
                 activate_after,
+                ..
             } => {
                 self.store.dispatch(Msg::CloseRepos {
                     repo_ids,

@@ -40,39 +40,7 @@ impl PopoverKind {
                 | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => Some(*repo_id),
                 BranchExistsPromptOperation::RenameBranch { .. } => None,
             },
-            Self::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
-                | RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::AddPrompt
-                    | SubmodulePopoverKind::ChangePointerPrompt { .. }
-                    | SubmodulePopoverKind::TrustConfirm
-                    | SubmodulePopoverKind::OpenPicker
-                    | SubmodulePopoverKind::RemovePicker
-                    | SubmodulePopoverKind::RemoveConfirm { .. },
-                ) => Some(*repo_id),
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop {
-                    paths,
-                })) => (!paths.is_empty()).then_some(*repo_id),
-                RepoPopoverKind::RepositoryModeMenu
-                | RepoPopoverKind::DisableBareModeConfirm
-                | RepoPopoverKind::Remote(_)
-                | RepoPopoverKind::Worktree(_)
-                | RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-                )
-                | RepoPopoverKind::Annex(
-                    AnnexPopoverKind::SectionMenu
-                    | AnnexPopoverKind::RepositoryMenu { .. }
-                    | AnnexPopoverKind::Prompt(
-                        AnnexPrompt::AddSpecialRemote
-                        | AnnexPrompt::EnableSpecialRemote { .. }
-                        | AnnexPrompt::Describe { .. }
-                        | AnnexPrompt::Numcopies { .. }
-                        | AnnexPrompt::Trust { .. }
-                        | AnnexPrompt::Unused,
-                    ),
-                ) => None,
-            },
+            Self::Repo { repo_id, kind } => kind.working_tree_repository(*repo_id),
             Self::Hosted { .. }
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
@@ -104,6 +72,8 @@ impl PopoverKind {
             | Self::FileListFolderMenu { .. }
             | Self::PreviousCommitMessagesMenu { .. }
             | Self::RepoTabMenu { .. }
+            | Self::RepoTabGroupMenu(_)
+            | Self::CloseRepoGroupConfirm(_)
             | Self::AppMenu
             | Self::AddRepoMenu
             | Self::TerminalShutdownConfirm(_)
@@ -149,6 +119,44 @@ impl PopoverKind {
             | Self::InteractiveRebaseActionMenu { .. }
             | Self::NavigationMenu { .. }
             | Self::InteractiveRebaseAutosquashMenu => None,
+        }
+    }
+}
+
+impl RepoPopoverKind {
+    fn working_tree_repository(&self, repo_id: RepoId) -> Option<RepoId> {
+        match self {
+            Self::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
+            | Self::Submodule(
+                SubmodulePopoverKind::AddPrompt
+                | SubmodulePopoverKind::ChangePointerPrompt { .. }
+                | SubmodulePopoverKind::TrustConfirm
+                | SubmodulePopoverKind::OpenPicker
+                | SubmodulePopoverKind::RemovePicker
+                | SubmodulePopoverKind::RemoveConfirm { .. },
+            ) => Some(repo_id),
+            Self::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
+                (!paths.is_empty()).then_some(repo_id)
+            }
+            Self::RepositoryModeMenu
+            | Self::DisableBareModeConfirm
+            | Self::Remote(_)
+            | Self::Worktree(_)
+            | Self::Submodule(
+                SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+            )
+            | Self::Annex(
+                AnnexPopoverKind::SectionMenu
+                | AnnexPopoverKind::RepositoryMenu { .. }
+                | AnnexPopoverKind::Prompt(
+                    AnnexPrompt::AddSpecialRemote
+                    | AnnexPrompt::EnableSpecialRemote { .. }
+                    | AnnexPrompt::Describe { .. }
+                    | AnnexPrompt::Numcopies { .. }
+                    | AnnexPrompt::Trust { .. }
+                    | AnnexPrompt::Unused,
+                ),
+            ) => None,
         }
     }
 }

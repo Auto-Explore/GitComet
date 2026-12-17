@@ -1414,6 +1414,23 @@ impl RepoTabsBarView {
             }))
     }
 
+    fn open_group_menu(
+        &self,
+        key: &Arc<Path>,
+        invoker: &SharedString,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        if let Some(group) = layout::group_close(key, &self.state, &names) {
+            let menu = PopoverKind::RepoTabGroupMenu(group).invoked_by(invoker.clone());
+            let _ =
+                self.root_view
+                    .request(RootRequest::OpenPopoverAt(menu, anchor), Some(window), cx);
+        }
+    }
+
     fn render_header(
         &self,
         ix: usize,
@@ -1439,10 +1456,21 @@ impl RepoTabsBarView {
             path_display::home_relative_display(&key)
         )
         .into();
+        let menu_key = key.clone();
+        let keyboard_key = key.clone();
+        let close_key = key.clone();
+        let invoker: SharedString = format!("repo_tab_group_{id}").into();
+        let keyboard_invoker = invoker.clone();
+        let menu_open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
         div()
             .id(("repo_tab_group", id))
             .debug_selector(move || format!("repo_tab_group_{id}"))
             .group("repo_tab_header")
+            .on_any_mouse_down(|event, window, _| {
+                if event.button != MouseButton::Left {
+                    window.prevent_default();
+                }
+            })
             .flex_none()
             .h_full()
             .max_w(px(174.0))
@@ -1461,6 +1489,9 @@ impl RepoTabsBarView {
                     .h(px(24.0))
                     .px(px(3.0))
                     .rounded(px(theme.radii.row))
+                    .when(menu_open, |header| {
+                        header.bg(theme.colors.interaction.hover_background)
+                    })
                     .group_hover_style("repo_tab_header", move |header| {
                         header.bg(theme.colors.interaction.hover_background)
                     })
@@ -1487,10 +1518,50 @@ impl RepoTabsBarView {
                         )
                     }),
             )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_group_menu(&menu_key, &invoker, event.position, window, cx);
+                }),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "f10"
+                        && key.modifiers.shift
+                        && key.modifiers.number_of_modifiers() == 1
+                        && let Some(bounds) = this.tab_scroll.tab_bounds(ix)
+                        && let Some(span) = this.slots.get(ix).and_then(|slot| slot.group)
+                    {
+                        cx.stop_propagation();
+                        let mut anchor = bounds.bottom_left();
+                        anchor.x += span.pinned_offset(&this.tab_scroll);
+                        this.open_group_menu(&keyboard_key, &keyboard_invoker, anchor, window, cx);
+                    }
+                }),
+            )
+            .on_aux_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.is_middle_click() {
+                    cx.stop_propagation();
+                    let names = repository_names::RepositoryNames::snapshot(cx);
+                    if let Some(group) = layout::group_close(&close_key, &this.state, &names) {
+                        let _ = this.root_view.request(
+                            RootRequest::open_centered(PopoverKind::CloseRepoGroupConfirm(group)),
+                            Some(window),
+                            cx,
+                        );
+                    }
+                }
+            }))
+            .control_interaction(
+                controls::InteractionStyle::header(theme).pointer_feedback(false),
+                controls::InteractionState::default(),
+            )
             .cursor_pointer()
             .on_activate(
                 false,
-                controls::ControlActivation::Composite,
+                controls::ControlActivation::Action,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     if !this.collapsed.remove(&key) {

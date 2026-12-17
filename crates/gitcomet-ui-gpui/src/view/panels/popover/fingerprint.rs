@@ -180,6 +180,8 @@ fn repo_for_popover<'a>(
         | PopoverKind::Hosted { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => None,
@@ -506,6 +508,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::UnsavedFileEditsConfirm(_)
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)

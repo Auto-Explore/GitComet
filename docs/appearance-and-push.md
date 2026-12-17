@@ -47,11 +47,23 @@ is unknown. Hover over a tab to see the checkout path.
 Click the header to collapse the group. The header shows the total number
 of tabs, and the active worktree stays beside it. Switching to another
 worktree in the group brings that tab into view. Click the header again
-to show all the tabs. Each window remembers its collapsed groups until
-the group breaks up or the window closes.
+to show all the tabs. With the header focused, Enter or Space also toggles
+the group. Each window remembers its collapsed groups until the group
+breaks up or the window closes.
 
 Drag a header to move the whole group. Drag a worktree tab to rearrange
 it among its siblings. A standalone tab can move between groups.
+
+To close a group, open the header menu with a right-click or Shift+F10
+and choose **Close group**. Middle-clicking the header opens the same
+confirmation. Check the names and paths, including any hidden tabs. Use
+Page Up and Page Down to review a long list. Cancel or press Escape to
+keep the tabs open.
+
+GitComet checks for running terminal commands, Git operations and
+extension warnings before closing the tabs. The worktrees and local
+changes stay on disk. Middle-clicking a worktree tab still closes only
+that tab.
 
 Turn the switch off to return to a flat strip in every window. Grouping
 leaves the saved tab order intact. If you drag tabs to rearrange them, the

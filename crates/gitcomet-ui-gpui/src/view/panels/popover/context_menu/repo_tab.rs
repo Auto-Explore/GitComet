@@ -14,6 +14,19 @@ pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextM
     }
 }
 
+pub(super) fn group_model(group: Arc<RepoGroupClose>) -> ContextMenuModel {
+    ContextMenuModel::new(vec![ContextMenuItem::Entry {
+        label: "Close group".into(),
+        icon: Some("icons/repo_tab_close.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::CloseRepoGroupConfirm(group),
+        }),
+    }])
+    .with_entry_tone(0, components::ContextMenuTone::Accent)
+}
+
 pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let workdir = host
         .state

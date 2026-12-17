@@ -1,6 +1,6 @@
 use super::repository_names::{self, RepositoryNames};
-use crate::view::path_display;
 use crate::view::worktree_checkouts::WorktreeHead;
+use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::{AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup};
 use gitcomet_state::msg::RepoTabSource;
@@ -106,6 +106,48 @@ fn branch_or_folder(
     path_display::repo_path_name(&repo.spec.workdir)
 }
 
+fn worktrees_by_path<'a>(
+    group: &RepoTabGroup<'a>,
+) -> FxHashMap<&'a std::path::PathBuf, &'a gitcomet_core::domain::Worktree> {
+    group
+        .latest_worktrees()
+        .map_or(&[][..], |(_, list)| list)
+        .iter()
+        .map(|tree| (&tree.path, tree))
+        .collect()
+}
+
+pub(super) fn group_close(
+    key: &Arc<Path>,
+    state: &AppState,
+    names: &RepositoryNames,
+) -> Option<Arc<RepoGroupClose>> {
+    let group = state
+        .repo_tab_groups()
+        .into_iter()
+        .find(|group| group.common_dir() == Some(key.as_ref()))?;
+    let name = group_title(&group, key, names);
+    let listed = worktrees_by_path(&group);
+    let tabs = group
+        .members
+        .into_iter()
+        .map(|repo| {
+            let label = branch_or_folder(repo, listed.get(&repo.spec.workdir).copied());
+            RepoGroupCloseTab {
+                id: repo.id,
+                lifetime: repo.lifetime_id(),
+                workdir: repo.spec.workdir.clone(),
+                label,
+            }
+        })
+        .collect();
+    Some(Arc::new(RepoGroupClose {
+        key: key.clone(),
+        name,
+        tabs,
+    }))
+}
+
 pub(super) fn project<'a>(
     state: &'a AppState,
     names: &RepositoryNames,
@@ -155,12 +197,7 @@ pub(super) fn project<'a>(
                 collapsed: folded,
             }),
         });
-        let listed: FxHashMap<_, _> = group
-            .latest_worktrees()
-            .map_or(&[][..], |(_, list)| list)
-            .iter()
-            .map(|tree| (&tree.path, tree))
-            .collect();
+        let listed = worktrees_by_path(&group);
         for repo in group.members.into_iter().filter(visible) {
             let name = branch_or_folder(repo, listed.get(&repo.spec.workdir).copied());
             entries.push(Entry {
