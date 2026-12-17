@@ -225,47 +225,11 @@ impl SettingsWindowView {
             );
         }
 
-        let ui_scale = self.row_scale(theme);
-        let mut list = self.detail_container("settings_window_workspaces_list", theme);
-        for workspace in &workspaces {
-            let id = workspace.id;
-            let item = crate::view::workspace_picker::workspace_picker_item(workspace);
-            let selected = self.selected_workspace == Some(id);
-            let row_selector: SharedString = format!("settings_window_workspace_{id}").into();
-            list = list.child(
-                components::picker_row(
-                    theme,
-                    ui_scale,
-                    &item,
-                    components::PickerRowSpec {
-                        id: row_selector.clone().into(),
-                        selector_prefix: "settings_window",
-                        key: components::PickerRowKey::Text(id.to_string().into()),
-                        row_selector: Some(row_selector),
-                        selected,
-                        marked: selected,
-                        match_range: None,
-                        leading_icon: None,
-                    },
-                    None,
-                    cx,
-                )
-                .rounded(px(0.0))
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                        this.select_workspace(id, cx);
-                    }),
-                ),
-            );
-        }
-        card = card.child(list);
+        card = card.child(self.workspace_list(&workspaces, theme, cx));
 
         let Some(selected) = self
             .selected_workspace
             .and_then(|id| workspaces.iter().find(|workspace| workspace.id == id))
-            .cloned()
         else {
             return card;
         };
@@ -297,7 +261,7 @@ impl SettingsWindowView {
                     ),
             )
             .child(self.field_label("Name", theme))
-            .child(self.workspace_name_field(&selected, theme, cx))
+            .child(self.workspace_name_field(selected, theme, cx))
             .child(self.field_label("Title bar color", theme))
             .child(self.color_swatches(id, selected.color, theme, cx));
 
@@ -343,8 +307,52 @@ impl SettingsWindowView {
             );
         }
 
-        card.child(self.repository_list(&selected, theme, cx))
-            .child(self.workspace_delete_zone(&selected, theme, cx))
+        card.child(self.repository_list(selected, theme, cx))
+            .child(self.workspace_delete_zone(selected, theme, cx))
+    }
+
+    fn workspace_list(
+        &self,
+        workspaces: &[Workspace],
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let ui_scale = self.row_scale(theme);
+        let mut list = self.detail_container("settings_window_workspaces_list", theme);
+        for workspace in workspaces {
+            let id = workspace.id;
+            let item = crate::view::workspace_picker::workspace_picker_item(workspace);
+            let selected = self.selected_workspace == Some(id);
+            let row_selector: SharedString = format!("settings_window_workspace_{id}").into();
+            list = list.child(
+                components::picker_row(
+                    theme,
+                    ui_scale,
+                    &item,
+                    components::PickerRowSpec {
+                        id: row_selector.clone().into(),
+                        selector_prefix: "settings_window",
+                        key: components::PickerRowKey::Text(id.to_string().into()),
+                        row_selector: Some(row_selector),
+                        selected,
+                        marked: selected,
+                        match_range: None,
+                        leading_icon: None,
+                    },
+                    None,
+                    cx,
+                )
+                .rounded(px(0.0))
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                        this.select_workspace(id, cx);
+                    }),
+                ),
+            );
+        }
+        list
     }
 
     fn workspace_name_field(
