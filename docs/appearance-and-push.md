@@ -56,9 +56,9 @@ it among its siblings. A standalone tab can move between groups.
 
 To close a group, open the header menu with a right-click or Shift+F10
 and choose **Close group**. Middle-clicking the header opens the same
-confirmation. Check the names and paths, including any hidden tabs. Use
-Page Up and Page Down to review a long list. Cancel or press Escape to
-keep the tabs open.
+confirmation. Check the names and paths, including any hidden tabs.
+Scroll through a long list with the scrollbar, the mouse wheel or Page Up
+and Page Down. Cancel or press Escape to keep the tabs open.
 
 GitComet checks for running terminal commands, Git operations and
 extension warnings before closing the tabs. The worktrees and local

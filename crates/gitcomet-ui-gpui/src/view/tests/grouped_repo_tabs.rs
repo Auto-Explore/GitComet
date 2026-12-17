@@ -556,6 +556,16 @@ fn repo_tab_close_group_keeps_every_checkout_and_both_actions_in_a_long_list(
     test_support::redraw(cx);
     let last = cx.debug_bounds("repo_group_close_tab_24").unwrap();
     assert!(list.contains(&last.center()));
+    cx.simulate_click(
+        gpui::point(list.right() - px(8.0), list.top() + px(6.0)),
+        gpui::Modifiers::default(),
+    );
+    test_support::redraw(cx);
+    let first = cx.debug_bounds("repo_group_close_tab_1").unwrap();
+    assert!(
+        list.contains(&first.center()),
+        "scrollbar must return to the first checkout"
+    );
     for id in ["repo_group_close_confirm", "repo_group_close_cancel"] {
         let bounds = cx.debug_bounds(id).unwrap();
         assert!(bounds.top() >= list.bottom());

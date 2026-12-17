@@ -72,16 +72,22 @@ pub(super) fn panel(
                 ),
             )
     });
+    let scroll = this.picker_prompt_scroll.clone();
     let list = div()
         .id("repo_group_close_list")
         .debug_selector(|| "repo_group_close_list".into())
         .flex()
         .flex_col()
         .min_h_0()
-        .max_h(scale.px(220.0))
-        .track_scroll(&this.picker_prompt_scroll)
+        .max_h(scale.px(200.0))
+        .pr(components::Scrollbar::visible_gutter(
+            scroll.clone(),
+            components::ScrollbarAxis::Vertical,
+        ))
+        .track_scroll(&scroll)
         .overflow_y_scroll()
         .children(rows);
+    let scrollbar = components::Scrollbar::new("repo_group_close_scrollbar", scroll).render(theme);
     ConfirmDialog::new("Close group?", DIALOG_440_WIDTH)
         .section(
             div()
@@ -91,7 +97,7 @@ pub(super) fn panel(
                 .text_size(theme.ui_text(14.0))
                 .child(prompt.name.clone()),
         )
-        .section(list)
+        .section(div().relative().child(list).child(scrollbar))
         .note(
             theme,
             "Closing these tabs leaves the worktrees and local changes on disk.",
