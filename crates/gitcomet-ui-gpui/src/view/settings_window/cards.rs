@@ -2291,7 +2291,7 @@ impl SettingsWindowView {
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
                 .child(
-                    "A hidden section is left out of the sidebar's Branches tab in every repository, and is not loaded or searched. A section's header menu hides it too.",
+                    "Hiding a section removes it from the Branches tab and sidebar search in every repository. You can also hide a section from its header menu.",
                 ),
         )
     }

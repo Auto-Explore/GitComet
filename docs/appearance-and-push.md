@@ -223,9 +223,9 @@ section is already open, clicking its stuck header scrolls to its rows and
 leaves it open.
 
 Folded sections are remembered per repository, and shared by its worktrees as
-folded branch folders are. A folded Submodules, Stashes or Tags section does
-not load its list until it is unfolded. Search looks inside folded sections
-too, and loads their lists while it does. Within results, click a header or
+folded branch folders are. The sidebar requests the Submodules, Stashes and
+Tags lists when you unfold those sections or search across them. Search
+looks inside folded sections too. Within results, click a header or
 press Space to fold it temporarily. Changing the query or stepping through
 matches reopens the results. Clearing the search restores saved folds.
 The menu commands to expand or collapse all folders still update the
@@ -246,13 +246,15 @@ header's right end. It opens the section's menu, the one a right-click on the
 header opens, and it stays while that menu is open. The title and the count do
 not move.
 
-The last entry of every section menu hides the section: **Hide Worktrees**,
-**Hide Tags** and so on. A section an extension adds has the same entry. A
-hidden section is gone from the Branches tab of every repository and every
-window: it has no header and no rows, the minimized sidebar has no icon for
-it, search does not look in it, and its list is not loaded. Branch rows still
-show their worktree badges when Worktrees is hidden, and pinned branches stay
-when Local Branches or Remote Branches is hidden.
+The last entry of each section menu, such as **Hide Worktrees** or **Hide
+Tags**, hides that section in every repository and window. This also works for
+sections added by extensions. Hiding a section removes its header, rows and
+minimized sidebar icon and excludes it from sidebar search.
+
+The sidebar stops requesting a hidden section’s list. Other views can still
+load the data they need. For example, the stash picker can load stashes and
+branch rows still show worktree badges. Pinned branches stay visible when
+you hide Local Branches or Remote Branches.
 
 **Settings → Sidebar** lists the sections with a switch each. Turn a switch on
 to show its section again, or off to hide it. When every section is hidden,
