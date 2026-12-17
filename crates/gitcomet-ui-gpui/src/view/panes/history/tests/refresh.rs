@@ -1510,7 +1510,7 @@ fn other_tab(state: &AppState) -> RepoState {
     use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
     let mut other = state.repos[0].clone();
     other.id = RepoId(2);
-    other.spec.workdir = PathBuf::from("/tmp/history-lane-other-tab");
+    other.spec.workdir = std::env::temp_dir().join("history-lane-other-tab");
     other.status = Loadable::Ready(Arc::new(RepoStatus {
         unstaged: Arc::new(vec![FileStatus {
             path: PathBuf::from("changed.txt"),

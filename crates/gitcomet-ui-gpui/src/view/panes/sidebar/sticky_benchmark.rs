@@ -42,10 +42,7 @@ impl SidebarStickyFrameFixture {
         let mut pinned = BTreeSet::new();
         if let Loadable::Ready(branches) = &repo.branches {
             for branch in branches.iter().take(pins / 2) {
-                pinned.insert(branch_sidebar::branch_pin_storage_key(
-                    BranchSection::Local,
-                    &branch.name,
-                ));
+                pinned.insert(BranchMenuTarget::local(&branch.name).key());
             }
             if let Some(branch) = branches.get(1) {
                 repo.head_branch = Loadable::Ready(branch.name.clone());
@@ -53,10 +50,7 @@ impl SidebarStickyFrameFixture {
         }
         if let Loadable::Ready(branches) = &repo.remote_branches {
             for branch in branches.iter().take(pins / 2) {
-                pinned.insert(branch_sidebar::branch_pin_storage_key(
-                    BranchSection::Remote,
-                    &format!("{}/{}", branch.remote, branch.name),
-                ));
+                pinned.insert(BranchMenuTarget::remote(&branch.remote, &branch.name).key());
             }
         }
         let selected = repo.remote_branches.ready().and_then(|branches| {
