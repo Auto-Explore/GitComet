@@ -125,4 +125,22 @@ pub const PAGES: &[Page] = &[
                 .into()
         },
     },
+    Page {
+        title: "Feedback and states",
+        icon: "icons/circle_check.svg",
+        components: "toast ToastKind progress_bar skeleton empty_state_message interstitial_cta_button panel pill content_header_bar split_columns_header loading status",
+        source: "toast_host.rs",
+        behavior: "The toast host owns dismissal, lifetime and history. The kit supplies the card, tone and badge. Empty sections can omit their heading when the surrounding view already supplies one.",
+        review: "Reuse the status card for notifications. Keep timing and retry actions with the host. The panel and pill helpers are test-only.",
+        build: |_, cx| cx.new(|_| crate::feedback::Feedback::default()).into(),
+    },
+    Page {
+        title: "Icons",
+        icon: "icons/palette.svg",
+        components: "svg_icon file_icons svg_spinner assets icon_paths file_icon_color",
+        source: "chrome.rs",
+        behavior: "Callers set the icon path, color and size. Title-bar icons use a fixed size. File icons have separate language colors for light and dark themes.",
+        review: "Prefer svg_icon for plain monochrome icons. Keep the image renderer for multicolor branding and the animated spinner for pending work.",
+        build: |window, cx| cx.new(|cx| crate::icons::Icons::new(window, cx)).into(),
+    },
 ];

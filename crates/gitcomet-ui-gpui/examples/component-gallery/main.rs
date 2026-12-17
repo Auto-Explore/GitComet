@@ -1,6 +1,8 @@
 mod actions;
 mod buttons;
 mod catalog;
+mod feedback;
+mod icons;
 mod identity;
 mod inputs;
 mod lists;
