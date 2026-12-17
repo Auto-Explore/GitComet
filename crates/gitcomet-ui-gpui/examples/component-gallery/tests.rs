@@ -134,6 +134,35 @@ fn picker_shortcuts_scale_with_zoom_and_keep_the_same_height_across_densities(
 }
 
 #[gpui::test]
+fn filtering_then_removing_uses_the_original_item_even_when_it_is_displayed_first(
+    cx: &mut TestAppContext,
+) {
+    let cx = setup(cx);
+    click(cx, "Pickers");
+    click(cx, "picker_prompt_query");
+    cx.simulate_input("design");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("picker_prompt_selected_hint_1").is_some());
+    assert!(cx.debug_bounds("picker_prompt_item_0").is_none());
+    cx.simulate_keystrokes("enter");
+    refresh_and_draw(cx);
+    assert!(
+        cx.debug_bounds("picker_prompt_item_trailing_check_1")
+            .is_some()
+    );
+    click(cx, "picker_prompt_item_remove_1");
+    assert!(cx.debug_bounds("picker_prompt_item_1").is_none());
+    click(cx, "picker_prompt_query");
+    cx.simulate_keystrokes("escape");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("picker_prompt_item_remove_0").is_some());
+    assert!(
+        cx.debug_bounds("picker_prompt_item_trailing_check_1")
+            .is_none()
+    );
+}
+
+#[gpui::test]
 fn removing_an_earlier_picker_row_preserves_the_marked_repository(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Pickers");

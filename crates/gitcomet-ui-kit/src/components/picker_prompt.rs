@@ -786,6 +786,7 @@ impl PickerPrompt {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .debug_selector(|| "picker_prompt_query".into())
                             .child(self.query_input.clone()),
                     )
                     .when_some(self.query_row_trailing, |query_row, trailing| {
