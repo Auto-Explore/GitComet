@@ -75,9 +75,9 @@ pub const PAGES: &[Page] = &[
     Page {
         title: "Quick search",
         icon: "icons/zoom.svg",
-        calls: "QuickSearchBar::new quick_search_toggle search_toggles search_options \
+        calls: "QuickSearchBar::new quick_search_toggle \
                 QuickSearchState::new",
-        aliases: "QuickSearchStatus QuickSearchState SearchToggles",
+        aliases: "QuickSearchStatus QuickSearchState SearchToggles TextSearchOptions",
         source: "panels/main/diff_view.rs",
         behavior: "Diff search adds newline insertion, history supplies its own navigation, \
                   review search is docked and the sidebar has a dedicated focus ring. Each \

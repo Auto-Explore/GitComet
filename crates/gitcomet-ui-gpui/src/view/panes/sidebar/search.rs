@@ -673,28 +673,24 @@ impl SidebarPaneView {
         )
         .sidebar(input_focus)
         .input(input)
-        .options(
-            components::search_toggles(options),
-            move |this: &mut Self, toggles, _, cx| {
-                let options = components::search_options(toggles);
-                if files {
-                    this.file_search_options = options;
-                    this.file_search_folds = Default::default();
-                    this.file_browser_scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                } else {
-                    this.branch_search_options = options;
-                    this.branch_search_cursor = None;
-                    this.sticky_context = None;
-                    this.pending_sidebar_navigation = None;
-                    this.sidebar_scroll_animation = None;
-                    this.branches_scroll
-                        .scroll_to_item(0, gpui::ScrollStrategy::Top);
-                    this.sync_popover_branch_filter(cx);
-                }
-                cx.notify();
-            },
-        )
+        .options(options, move |this: &mut Self, options, _, cx| {
+            if files {
+                this.file_search_options = options;
+                this.file_search_folds = Default::default();
+                this.file_browser_scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+            } else {
+                this.branch_search_options = options;
+                this.branch_search_cursor = None;
+                this.sticky_context = None;
+                this.pending_sidebar_navigation = None;
+                this.sidebar_scroll_animation = None;
+                this.branches_scroll
+                    .scroll_to_item(0, gpui::ScrollStrategy::Top);
+                this.sync_popover_branch_filter(cx);
+            }
+            cx.notify();
+        })
         .navigation(total > 0, step(false), step(true))
         .on_close(move |this, window, cx| this.close_sidebar_search(files, window, cx))
         .render(theme, scale, cx);

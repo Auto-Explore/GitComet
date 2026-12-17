@@ -260,21 +260,17 @@ impl DetailsPaneView {
         };
         let bar = components::QuickSearchBar::new("review_search", &self.review_search_bar, status)
             .input(self.review_search_input.clone())
-            .options(
-                components::search_toggles(options),
-                move |this: &mut Self, toggles, window, cx| {
-                    let Some(repo) = this.active_repo_id() else {
-                        return;
-                    };
-                    this.file_controller(repo, list).borrow_mut().search_options =
-                        components::search_options(toggles);
-                    this.review_cursor = None;
-                    this.notify_commit_file_projection_dependents(cx);
-                    let focus = this.review_search_input.read(cx).focus_handle();
-                    window.focus(&focus, cx);
-                    cx.notify();
-                },
-            )
+            .options(options, move |this: &mut Self, options, window, cx| {
+                let Some(repo) = this.active_repo_id() else {
+                    return;
+                };
+                this.file_controller(repo, list).borrow_mut().search_options = options;
+                this.review_cursor = None;
+                this.notify_commit_file_projection_dependents(cx);
+                let focus = this.review_search_input.read(cx).focus_handle();
+                window.focus(&focus, cx);
+                cx.notify();
+            })
             .navigation(can_step, step(false), step(true))
             .on_close(move |this, window, cx| this.close_review_search(list, window, cx))
             .render(AppTheme::current(cx), scale, cx);

@@ -3,7 +3,7 @@ use super::{
     bind_text_input_keys, fit_default_window_size, with_window_appearance,
 };
 pub use crate::view::components::{
-    CommitLinkMenu, LinkTarget, interactive_commit_message, large_file_chip, search_options,
+    CommitLinkMenu, LinkTarget, interactive_commit_message, large_file_chip,
 };
 use gpui::{App, Bounds, WindowBounds, WindowOptions, px, size};
 

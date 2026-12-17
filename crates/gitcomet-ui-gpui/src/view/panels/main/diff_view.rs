@@ -1732,12 +1732,7 @@ impl DiffRenderer {
             )
         }))
         .newline(|this, window, cx| this.insert_diff_search_line_break(window, cx))
-        .options(
-            components::search_toggles(self.diff_search_options),
-            |this, next, window, cx| {
-                this.set_diff_search_options(components::search_options(next), window, cx);
-            },
-        )
+        .options(self.diff_search_options, Self::set_diff_search_options)
         .navigation(
             // The stream's matches are its sections', not this renderer's.
             match self.stream_body() {

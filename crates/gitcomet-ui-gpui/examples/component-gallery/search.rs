@@ -1,6 +1,5 @@
 use crate::preview::{column, input, row, section};
 use gitcomet_core::text_search::TextSearchMatcher;
-use gitcomet_ui_gpui::gallery::search_options;
 use gitcomet_ui_kit::{
     TextInputChanged, components::*, theme::AppTheme, tooltip::GitCometTooltipExt,
     ui_scale::UiScale,
@@ -73,8 +72,7 @@ impl Search {
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
-        let matcher =
-            TextSearchMatcher::new(self.query.read(cx).text(), search_options(self.options));
+        let matcher = TextSearchMatcher::new(self.query.read(cx).text(), self.options);
         matcher.find_ranges_into(EXCERPT, &mut self.matches, EXCERPT.len());
         self.status = if matcher.regex_error().is_some() {
             QuickSearchStatus::InvalidRegex

@@ -27,13 +27,7 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The bar's match case, whole word and regex toggles.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct SearchToggles {
-    pub match_case: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-}
+pub use gitcomet_base::TextSearchOptions as SearchToggles;
 
 pub const QUICK_SEARCH_PREV_MATCH_TOOLTIP: &str = "Previous match";
 pub const QUICK_SEARCH_NEXT_MATCH_TOOLTIP: &str = "Next match";
