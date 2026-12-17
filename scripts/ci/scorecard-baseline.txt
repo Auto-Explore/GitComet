@@ -41,7 +41,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 598 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 535 -
-fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 400 -
+fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 397 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1517 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 312 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
@@ -70,7 +70,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/chrome.rs::render 334 -
 fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 171 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 789 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 786 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 764 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 177 -
@@ -242,7 +242,7 @@ glob-super gitcomet-ui-kit 16 -
 glob-super gitcomet-ui-media 8 -
 glob-super gitcomet-ui-terminal 3 -
 notify-fingerprint-fns gitcomet-ui-gpui 8 -
-real-time-waits gitcomet-state 223 -
+real-time-waits gitcomet-state 220 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 144 -
