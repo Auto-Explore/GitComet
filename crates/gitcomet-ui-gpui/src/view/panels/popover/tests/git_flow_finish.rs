@@ -2,7 +2,8 @@
 //! controls in the action bar, and its palette rows.
 
 use super::git_flow::{
-    REPO, classic_snapshot, click, is_open, menu_labels, open, open_kind, repo_with, window_with,
+    REPO, classic_snapshot, click, complete_preflight, is_open, menu_labels, open, open_kind,
+    repo_with, window_with,
 };
 use super::*;
 use crate::view::command_palette::{COMMANDS, Needs, PaletteContext, unavailable_reason};
@@ -12,7 +13,8 @@ use gitcomet_core::domain::{CommitId, RepoSpec, UpstreamDivergence};
 use gitcomet_core::git_flow::config::FlowProblem;
 use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, TopicFacts, WorktreeFacts};
 use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod};
-use gitcomet_core::git_flow::plan::FlowCommand;
+use gitcomet_core::git_flow::plan::{FlowCommand, FlowOptions};
+use gitcomet_core::git_flow::preflight::FlowPrediction;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_state::model::{
@@ -245,6 +247,12 @@ fn finish_layout(
     repo.git_flow_facts.as_mut().expect("facts").fetch = fetch;
     let (view, cx) = window_with(cx, repo, tracking);
     open(&view, finish_kind(), cx);
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(options(&view, cx)),
+        FlowPrediction::Clean,
+        cx,
+    );
     let slot = cx
         .debug_bounds("git_flow_fetch_slot")
         .expect("the fetch slot");
@@ -281,6 +289,12 @@ fn a_blocked_finish_says_why_and_does_not_run(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn finishing_runs_the_previewed_plan_and_closes(cx: &mut gpui::TestAppContext) {
     let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(options(&view, cx)),
+        FlowPrediction::Clean,
+        cx,
+    );
     click(cx, "git_flow_finish_delete");
     assert!(
         !options(&view, cx).delete_branch,
@@ -289,6 +303,113 @@ fn finishing_runs_the_previewed_plan_and_closes(cx: &mut gpui::TestAppContext) {
 
     click(cx, "git_flow_finish_submit");
 
+    assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn finish_waits_for_the_selected_method_then_offers_to_cancel_a_conflict(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_temp, view, cx) = open_finish(None, facts(false, true), cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(960.0)));
+    crate::view::test_support::redraw(cx);
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(options(&view, cx)),
+        FlowPrediction::Clean,
+        cx,
+    );
+    click(cx, "git_flow_finish_method_ff");
+    assert_eq!(options(&view, cx).method, MergeMethod::FastForward);
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.submit_git_flow_finish(window, cx));
+        let _ = window.draw(app);
+    });
+    assert!(
+        is_open(&view, cx),
+        "the previous method's result cannot be reused"
+    );
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(options(&view, cx)),
+        FlowPrediction::Conflicts {
+            paths: vec!["src/main.rs".into()],
+            commit: None,
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("git_flow_preflight_warning").is_some());
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.submit_git_flow_finish(window, cx));
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+    assert!(is_open(&view, cx), "Enter must review a predicted conflict");
+    assert!(cx.debug_bounds("git_flow_preflight_proceed").is_some());
+    click(cx, "git_flow_preflight_cancel");
+    assert!(!is_open(&view, cx));
+    open(&view, GitFlowPopoverKind::NextActionMenu, cx);
+    assert!(cx.debug_bounds("git_flow_preflight_proceed").is_none());
+}
+
+#[gpui::test]
+fn closing_finish_cancels_the_requested_check_before_the_next_ui_refresh(
+    cx: &mut gpui::TestAppContext,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut tracking = super::branch::TrackingRepo::new(temp.path().into());
+    tracking.wait_for_flow_cancellation = true;
+    let tracking = Arc::new(tracking);
+    let mut repo = feature_repo(temp.path().into(), facts(false, true), None);
+    repo.remotes = Loadable::Ready(Arc::new(vec![]));
+    let (view, cx) = window_with(cx, repo.clone(), tracking.clone());
+    open(&view, finish_kind(), cx);
+    repo.git_flow_facts_rev += 1;
+    super::git_flow::apply_repo(&view, repo, cx);
+    super::branch::wait_until("the check requested by Finish", || {
+        tracking.actions() == ["check:1"]
+    });
+    click(cx, "git_flow_finish_cancel");
+    super::branch::wait_until("cancellation without running Finish", || {
+        tracking.actions() == ["check:1", "cancelled"]
+    });
+    assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn finish_reviews_a_rebase_of_a_published_branch(cx: &mut gpui::TestAppContext) {
+    let mut published = facts(true, true);
+    published.topic.as_mut().unwrap().against[0].1.behind = 1;
+    let (_temp, view, cx) = open_finish(None, published, cx);
+    click(cx, "git_flow_finish_delete");
+    click(cx, "git_flow_finish_rebase");
+    let selected = options(&view, cx);
+    assert!(selected.rebase_first && !selected.delete_branch);
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(selected),
+        FlowPrediction::Clean,
+        cx,
+    );
+    assert!(cx.debug_bounds("git_flow_preflight_warning").is_some());
+    click(cx, "git_flow_finish_submit");
+    assert!(cx.debug_bounds("git_flow_preflight_proceed").is_some());
+}
+
+#[gpui::test]
+fn a_failed_check_needs_explicit_confirmation_to_finish(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(false, true), cx);
+    complete_preflight(
+        &view,
+        FlowOptions::Finish(options(&view, cx)),
+        FlowPrediction::Unavailable("Shallow history".to_owned()),
+        cx,
+    );
+    click(cx, "git_flow_finish_submit");
+    assert!(is_open(&view, cx));
+    click(cx, "git_flow_preflight_proceed");
     assert!(!is_open(&view, cx));
 }
 

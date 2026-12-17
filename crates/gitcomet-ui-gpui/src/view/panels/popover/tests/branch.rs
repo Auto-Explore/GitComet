@@ -28,10 +28,12 @@ fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str
 pub(super) struct TrackingRepo {
     spec: RepoSpec,
     branches: Arc<Mutex<Vec<String>>>,
+    pub(super) remotes: Vec<gitcomet_core::domain::Remote>,
     current_branch: Arc<Mutex<String>>,
     worktrees: Arc<Mutex<Vec<gitcomet_core::domain::Worktree>>>,
     create_attempts: Arc<Mutex<Vec<String>>>,
     actions: Arc<Mutex<Vec<String>>>,
+    pub(super) wait_for_flow_cancellation: bool,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
     /// What `git_flow_inputs` reads as `.gitflow`.
@@ -43,10 +45,12 @@ impl TrackingRepo {
         Self {
             spec: RepoSpec { workdir },
             branches: Arc::new(Mutex::new(vec!["main".to_string()])),
+            remotes: Vec::new(),
             current_branch: Arc::new(Mutex::new("main".to_string())),
             worktrees: Arc::new(Mutex::new(Vec::new())),
             create_attempts: Arc::new(Mutex::new(Vec::new())),
             actions: Arc::new(Mutex::new(Vec::new())),
+            wait_for_flow_cancellation: false,
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
             shared_file: Arc::new(Mutex::new(Default::default())),
@@ -83,7 +87,7 @@ impl TrackingRepo {
             .push(action);
     }
 
-    fn add_branch(&self, name: &str) {
+    pub(super) fn add_branch(&self, name: &str) {
         let mut branches = self
             .branches
             .lock()
@@ -206,10 +210,7 @@ impl GitRepository for TrackingRepo {
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<gitcomet_core::domain::Remote>> {
         cancellation.check_cancelled()?;
-        let result: Result<Vec<gitcomet_core::domain::Remote>> = { Ok(Vec::new()) };
-        let result = result?;
-        cancellation.check_cancelled()?;
-        Ok(result)
+        Ok(self.remotes.clone())
     }
 
     fn list_remote_branches(
@@ -252,6 +253,26 @@ impl GitRepository for TrackingRepo {
                 .clone(),
             ..Default::default()
         })
+    }
+
+    fn fetch_refspecs_with_output(&self, remote: &str, specs: &[String]) -> Result<CommandOutput> {
+        self.record(format!("fetch:{remote}:{}", specs.join(" ")));
+        Ok(CommandOutput::empty_success("git fetch"))
+    }
+
+    fn git_flow_preflight(
+        &self,
+        checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
+        cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
+        use gitcomet_core::git_flow::preflight::FlowPrediction;
+        if self.wait_for_flow_cancellation {
+            self.record(format!("check:{}", checks.len()));
+            wait_until("preflight cancellation", || cancellation.is_cancelled());
+            self.record("cancelled".into());
+        }
+        cancellation.check_cancelled()?;
+        Ok(vec![FlowPrediction::Clean; checks.len()])
     }
 
     fn write_git_flow_shared_file(

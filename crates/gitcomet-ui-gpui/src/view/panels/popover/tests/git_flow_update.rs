@@ -2,7 +2,8 @@
 //! open them, the controls of a paused update, and their palette rows.
 
 use super::git_flow::{
-    REPO, classic_snapshot, click, is_open, menu_labels, open, repo_with, window_with,
+    REPO, classic_snapshot, click, complete_preflight, is_open, menu_labels, open, repo_with,
+    window_with,
 };
 use super::git_flow_finish::{FEATURE, facts, feature_repo, local};
 use super::*;
@@ -14,7 +15,8 @@ use gitcomet_core::git_flow::facts::{
     FactsRequest, FlowFacts, LocalBranch, NamedTip, RemoteCopy, TopicFacts, WorktreeFacts,
 };
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
-use gitcomet_core::git_flow::plan::FlowCommand;
+use gitcomet_core::git_flow::plan::{FlowCommand, FlowOptions};
+use gitcomet_core::git_flow::preflight::FlowPrediction;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions};
@@ -130,8 +132,15 @@ fn a_stale_parent_offers_its_fast_forward_and_updating_closes(cx: &mut gpui::Tes
 
     click(cx, "git_flow_update_fast_forward");
     assert!(!update_options(&view, cx).fast_forward_stale);
-
+    complete_preflight(
+        &view,
+        FlowOptions::Update(update_options(&view, cx)),
+        FlowPrediction::Clean,
+        cx,
+    );
     click(cx, "git_flow_update_submit");
+    assert!(is_open(&view, cx), "warn before using the outdated parent");
+    click(cx, "git_flow_preflight_proceed");
     assert!(!is_open(&view, cx));
 }
 
@@ -243,6 +252,12 @@ fn integrate_starts_without_a_tag_or_push_and_a_typed_tag_joins_the_plan(
     assert_eq!(options.tag.as_deref(), Some("2.0"));
     assert!(options.push);
 
+    complete_preflight(
+        &view,
+        FlowOptions::Integrate(options),
+        FlowPrediction::Clean,
+        cx,
+    );
     click(cx, "git_flow_integrate_submit");
     assert!(!is_open(&view, cx));
 }
@@ -254,6 +269,46 @@ fn branch_menu(name: &str) -> PopoverKind {
             name: name.to_owned(),
         },
     }
+}
+
+#[gpui::test]
+fn update_names_the_same_recorded_base_that_the_dialog_fetches(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut tracking = super::branch::TrackingRepo::new(temp.path().into());
+    tracking.add_branch("team/base");
+    tracking.remotes.push(gitcomet_core::domain::Remote {
+        name: "origin".into(),
+        url: None,
+        default_branch: None,
+    });
+    let tracking = Arc::new(tracking);
+    let mut repo = feature_repo(temp.path().into(), facts(false, true), None);
+    repo.git_flow = super::git_flow::snapshot(&[
+        ("gitflow.branch.master", "main"),
+        ("gitflow.branch.develop", "develop"),
+        ("gitflow.branch.feature/login.base", "team/base"),
+    ]);
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches).push(super::git_flow::branch("team/base"));
+    let (view, cx) = window_with(cx, repo, tracking.clone());
+    assert!(
+        menu_labels(&view, branch_menu(FEATURE), cx).contains(&"Update from team/base".to_owned())
+    );
+    open(
+        &view,
+        GitFlowPopoverKind::Update {
+            branch: FEATURE.to_owned(),
+        },
+        cx,
+    );
+    super::branch::wait_until("the recorded base fetch", || {
+        tracking
+            .actions()
+            .iter()
+            .any(|entry| entry.contains("refs/heads/team/base"))
+    });
 }
 
 #[gpui::test]

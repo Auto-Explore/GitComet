@@ -9,6 +9,8 @@ use gitcomet_core::domain::{Branch, CommitId, RepoSpec, RepositoryMode};
 use gitcomet_core::git_flow::config::{FlowConfig, MergeStrategy};
 use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
+use gitcomet_core::git_flow::plan::FlowOptions;
+use gitcomet_core::git_flow::preflight::{FlowPrediction, plan_checks};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_state::model::{AppState, Loadable, RepoState};
@@ -100,6 +102,27 @@ pub(super) fn open(
     cx.update(|window, app| {
         let _ = window.draw(app);
     });
+}
+
+pub(super) fn complete_preflight(
+    view: &gpui::Entity<GitCometView>,
+    options: FlowOptions,
+    prediction: FlowPrediction,
+    cx: &mut gpui::VisualTestContext,
+) {
+    let mut repo = cx.update(|_, app| view.read(app).popover_host.read(app).state.repos[0].clone());
+    let config = repo.git_flow.ready().unwrap().config.as_ref().unwrap();
+    let facts = repo.git_flow_facts.as_ref().unwrap().facts.ready().unwrap();
+    let plan = options.plan(config, facts).unwrap();
+    let checks = plan_checks(&plan);
+    assert!(!checks.is_empty());
+    repo.git_flow_preflight = gitcomet_state::model::FlowPreflight::Ready {
+        result: Ok(vec![prediction; checks.len()].into()),
+        checks: checks.into(),
+    };
+    repo.git_flow_facts_rev += 1;
+    apply_repo(view, repo, cx);
+    cx.run_until_parked();
 }
 
 fn form_config(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FlowConfig {
@@ -677,6 +700,73 @@ fn the_create_branch_row_switches_to_start_with_the_typed_name(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn start_refreshes_when_switching_to_an_enabled_type_or_another_source(
+    cx: &mut gpui::TestAppContext,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut tracking = super::branch::TrackingRepo::new(temp.path().to_path_buf());
+    tracking.add_branch("develop");
+    tracking.add_branch("team/base");
+    let mut repo = repo_with(temp.path().into(), &["main", "develop", "team/base"]);
+    repo.git_flow = snapshot(&[
+        ("gitflow.branch.master", "main"),
+        ("gitflow.branch.develop", "develop"),
+        ("gitflow.feature.start.fetch", "false"),
+    ]);
+    tracking.remotes.push(gitcomet_core::domain::Remote {
+        name: "origin".to_owned(),
+        url: None,
+        default_branch: None,
+    });
+    repo.remotes = Loadable::Ready(Arc::new(tracking.remotes.clone()));
+    let tracking = Arc::new(tracking);
+    let (view, cx) = window_with(cx, repo, tracking.clone());
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    open(
+        &view,
+        GitFlowPopoverKind::Start {
+            type_id: "feature".to_owned(),
+            start_point: "develop".to_owned(),
+            name: "test".to_owned(),
+        },
+        cx,
+    );
+    super::branch::wait_until("the local feature request", || {
+        store.snapshot().repos[0].git_flow_facts.is_some()
+    });
+    assert!(tracking.actions().is_empty());
+    click(cx, "git_flow_start_type_release");
+    super::branch::wait_until("a fetch for release from the same start point", || {
+        tracking
+            .actions()
+            .iter()
+            .any(|entry| entry.contains("refs/heads/release/"))
+    });
+    let start_point = cx.update(|_, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .git_flow
+            .start
+            .as_ref()
+            .unwrap()
+            .start_point
+            .clone()
+    });
+    for point in ["team/", "team/base"] {
+        cx.update(|_, app| start_point.update(app, |input, cx| input.set_text(point, cx)));
+        cx.run_until_parked();
+    }
+    super::branch::wait_until("a fetch for the selected local branch", || {
+        tracking
+            .actions()
+            .iter()
+            .any(|entry| entry.contains("refs/heads/team/base"))
+    });
+    assert_eq!(tracking.actions().len(), 2);
+}
+
+#[gpui::test]
 fn opening_start_asks_for_the_facts_of_its_start_point(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
@@ -881,19 +971,37 @@ fn start_offered(
     });
     let mut facts = super::git_flow_finish::facts(false, true);
     facts.topic = None;
+    facts.defaults = Some(FlowDefaults::StartVersion(Some("0.1.0".to_owned())));
+    repo.git_flow_facts = Some(gitcomet_state::model::GitFlowFacts {
+        request: request.clone(),
+        fetch: gitcomet_state::model::FlowFetchState::Running(fetch_origin()),
+        facts: Loadable::Ready(Arc::new(facts.clone())),
+    });
+    repo.git_flow_facts_rev += 1;
+    apply_repo(&view, repo.clone(), cx);
+    cx.run_until_parked();
+    let name = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            let form = host.git_flow.start.as_ref().expect("a Start form");
+            form.name.read(app).text().to_owned()
+        })
+    };
+    assert_eq!(
+        name(cx),
+        typed,
+        "the version should wait for refreshed tags"
+    );
     facts.defaults = Some(FlowDefaults::StartVersion(version.map(str::to_owned)));
     repo.git_flow_facts = Some(gitcomet_state::model::GitFlowFacts {
         request,
-        fetch: gitcomet_state::model::FlowFetchState::Skipped,
+        fetch: gitcomet_state::model::FlowFetchState::Succeeded,
         facts: Loadable::Ready(Arc::new(facts)),
     });
+    repo.git_flow_facts_rev += 1;
     apply_repo(&view, repo, cx);
     cx.run_until_parked();
-    cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        let form = host.git_flow.start.as_ref().expect("a Start form");
-        form.name.read(app).text().to_owned()
-    })
+    name(cx)
 }
 
 #[gpui::test]
@@ -956,6 +1064,7 @@ fn start_layout(
         .retain(|branch| !branch.name.starts_with("feature/"));
     facts.revisions = vec![("develop".to_owned(), Some(super::git_flow_finish::tip('b')))];
     facts.defaults = Some(FlowDefaults::StartVersion(None));
+    let failed = matches!(fetch, gitcomet_state::model::FlowFetchState::Failed);
     repo.git_flow_facts = Some(gitcomet_state::model::GitFlowFacts {
         request,
         fetch,
@@ -973,8 +1082,12 @@ fn start_layout(
     cx.update(|window, app| {
         let host = view.read(app).popover_host.clone();
         host.update(app, |host, cx| host.submit_git_flow_start(window, cx));
+        let _ = window.draw(app);
     });
     cx.run_until_parked();
+    if failed {
+        assert!(cx.debug_bounds("git_flow_preflight_proceed").is_some());
+    }
     (layout.0, layout.1, layout.2, !is_open(&view, cx))
 }
 
@@ -1002,6 +1115,11 @@ fn start_keeps_its_height_as_a_name_is_typed_and_its_fetch_ends(cx: &mut gpui::T
     assert!(!started, "nothing runs while the dialog's fetch runs");
     assert_eq!(fetching_steps.top(), steps.top());
     assert_eq!(fetching_submit.top(), submit.top());
+    let (_, _, _, started) = start_layout("signup", FlowFetchState::Failed, cx);
+    assert!(
+        !started,
+        "a fetch failure requires confirmation even on Start"
+    );
 }
 
 pub(super) fn fetch_origin() -> gitcomet_core::git_flow::plan::FlowFetch {
