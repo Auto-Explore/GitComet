@@ -2,6 +2,22 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 
 impl PopoverHost {
+    fn on_prompt_scrim_click(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.showing_stash_prompt() {
+            cx.stop_propagation();
+            return;
+        }
+        self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
+        if !self.dismiss_hook_activity_workflow(window, cx) {
+            self.close_popover_and_restore_focus(window, cx);
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -292,7 +308,7 @@ impl PopoverHost {
             PopoverKind::PullReconcilePrompt { repo_id } => {
                 pull_reconcile_prompt::panel(self, repo_id, cx)
             }
-            PopoverKind::DiffActionMenu => self.context_menu_view(PopoverKind::DiffActionMenu, cx),
+            kind @ PopoverKind::DiffMenu(_) => self.context_menu_view(kind, cx),
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
@@ -350,9 +366,6 @@ impl PopoverHost {
                 self.context_menu_view(PopoverKind::HistoryBranchFilter { repo_id }, cx)
             }
             PopoverKind::HistoryAuthorFilter { repo_id } => author_filter::panel(self, repo_id, cx),
-            PopoverKind::DiffContentModeSettings => {
-                self.context_menu_view(PopoverKind::DiffContentModeSettings, cx)
-            }
             PopoverKind::TextFormatMenu { section } => {
                 self.context_menu_view(PopoverKind::TextFormatMenu { section }, cx)
             }
@@ -863,16 +876,7 @@ impl PopoverHost {
 
         if is_centered {
             let top_offset = scaled_px(80.0);
-            let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                if this.showing_stash_prompt() {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
-                if !this.dismiss_hook_activity_workflow(window, cx) {
-                    this.close_popover_and_restore_focus(window, cx);
-                }
-            });
+            let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
                 .left_0()

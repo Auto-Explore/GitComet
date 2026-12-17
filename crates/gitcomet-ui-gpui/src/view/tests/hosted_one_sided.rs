@@ -1,6 +1,115 @@
 use super::*;
 
 #[gpui::test]
+fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_extension_api::DiffLayout;
+
+    let dir = repository_with_edits_of(3, [0, 0]);
+    let base = CommitId(head(dir.path()).into());
+    std::fs::write(dir.path().join("a.rs"), "a 0\na 1\na 2\nextra line\n").unwrap();
+    std::fs::remove_file(dir.path().join("b.rs")).unwrap();
+    std::fs::write(dir.path().join("c.rs"), "brand new line\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(
+        dir.path(),
+        &["commit", "-qm", "add, remove and extend files"],
+    );
+    let tip = CommitId(head(dir.path()).into());
+    let (_dir, store, view, cx) = open_repository_in(test_cx, Arc::new(TestBackend), dir);
+    let pane = cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        host.create_diff_pane(
+            &repository,
+            DiffTarget::commit_range(base, Some(tip), None),
+            DiffPaneOptions::default(),
+            app,
+        )
+        .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    settle(cx, &view, &store, "mixed commit patch", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    for layout in [DiffLayout::Inline, DiffLayout::Split] {
+        cx.update(|_, app| pane.set_layout(layout, app));
+        crate::view::test_support::redraw(cx);
+        cx.update(|window, app| {
+            let colors = renderer.read(app).theme.colors;
+            rows::clear_diff_paint_log_for_tests();
+            let _ = window.draw(app);
+            let painted = rows::diff_paint_log_for_tests();
+            let background = |text| {
+                let row = painted
+                    .iter()
+                    .find(|row| row.text.as_ref() == text)
+                    .unwrap_or_else(|| panic!("missing {text:?} in {layout:?}: {painted:?}"));
+                row.row_bg.unwrap_or(colors.surface.canvas)
+            };
+            assert_eq!(
+                background("brand new line"),
+                colors.editor.background,
+                "{layout:?}"
+            );
+            assert_eq!(background("b 1"), colors.editor.background, "{layout:?}");
+            assert_eq!(
+                background("extra line"),
+                crate::theme::composite_over(
+                    colors.editor.background,
+                    colors.diff.added.background
+                ),
+                "{layout:?}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn deleted_files_annotate_the_lines_of_the_displayed_revision(test_cx: &mut gpui::TestAppContext) {
+    let dir = repository_with_edits();
+    let base = CommitId(head(dir.path()).into());
+    std::fs::remove_file(dir.path().join("b.rs")).unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-qm", "delete b.rs"]);
+    let tip = CommitId(head(dir.path()).into());
+    let (_dir, store, view, cx) = open_repository_in(test_cx, Arc::new(TestBackend), dir);
+    let pane = cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        let mut policy = DiffPanePolicy::default();
+        policy.blame = true;
+        host.create_diff_pane(
+            &repository,
+            DiffTarget::commit(tip, "b.rs".into()),
+            DiffPaneOptions {
+                policy,
+                ..Default::default()
+            },
+            app,
+        )
+        .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    let renderer = hosted_renderer(cx, &pane);
+    settle(cx, &view, &store, "the deleted file and its blame", |cx| {
+        cx.update(|_, app| !pane.is_loading(app))
+    });
+    cx.update(|_, app| {
+        let lines = renderer.read(app).blame_render_ctx_for_test().unwrap();
+        assert_eq!(lines.len(), 30);
+        assert!(lines.iter().all(|line| line.commit_id == base.0));
+    });
+    let handle = cx.debug_bounds("annotate_resize_handle").unwrap();
+    let at = point(handle.left() - px(100.0), handle.top() + px(8.0));
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    crate::view::test_support::redraw(cx);
+    assert!(cx.update(|_, app| renderer.read(app).blame_annot_hover.is_some()));
+}
+
+#[gpui::test]
 fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
     test_cx: &mut gpui::TestAppContext,
 ) {

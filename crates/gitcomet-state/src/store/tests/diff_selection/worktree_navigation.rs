@@ -842,6 +842,7 @@ fn every_way_out_of_a_worktree_selection_retires_its_inline_diff() {
             Msg::ClearCommitSelection {
                 request_id: None,
                 repo_id: RepoId(1),
+                close_diff: false,
             },
         ),
         (

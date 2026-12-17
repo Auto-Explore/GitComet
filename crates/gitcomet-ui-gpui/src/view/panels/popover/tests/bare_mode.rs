@@ -41,7 +41,7 @@ fn bare_mode_changes_refresh_open_application_and_repository_menus() {
     for menu in [
         PopoverKind::AppMenu,
         PopoverKind::RepoTabMenu { repo_id: RepoId(1) },
-        PopoverKind::DiffActionMenu,
+        PopoverKind::DiffMenu(DiffMenu::Actions),
     ] {
         assert_ne!(
             fingerprint::notify_fingerprint(&normal, &menu, None),

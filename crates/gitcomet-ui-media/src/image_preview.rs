@@ -294,18 +294,23 @@ impl Group {
         }
     }
 
-    fn pan(&mut self, index: usize, delta: (f64, f64), cx: &mut gpui::Context<Self>) {
+    fn pan(&mut self, index: usize, delta: (f64, f64), cx: &mut gpui::Context<Self>) -> bool {
         self.active = index;
         let camera = &mut self.sides[index].camera;
         // Fit shows the whole image, so there is nothing to pan; keeping Fit
         // lets a resize refit.
         if camera.fit {
-            return;
+            return false;
         }
+        let before = camera.center;
         camera.center.0 -= delta.0 / camera.scale;
         camera.center.1 -= delta.1 / camera.scale;
         self.layout(index);
-        cx.notify();
+        let moved = self.sides[index].camera.center != before;
+        if moved {
+            cx.notify();
+        }
+        moved
     }
 
     fn wheel_zoom(

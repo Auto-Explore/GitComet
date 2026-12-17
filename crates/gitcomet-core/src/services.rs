@@ -1246,6 +1246,16 @@ pub trait GitRepository: Send + Sync {
             }
         }
     }
+    /// Reads unstaged patches in the caller's order with automatic decoding.
+    /// Return `None` to use the independent file readers.
+    fn unstaged_patches(
+        &self,
+        _paths: &[&std::path::Path],
+        _cancellation: &CancellationToken,
+    ) -> Option<Vec<Diff>> {
+        None
+    }
+
     /// Load and parse unified diff rows for the target.
     ///
     /// Default implementation goes through `diff_unified`; backends may

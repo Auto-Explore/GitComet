@@ -5,6 +5,7 @@
 use super::*;
 use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::permalink;
+use gitcomet_state::msg::RepoPathList;
 
 use crate::kit::components::secondary_shortcut;
 
@@ -16,18 +17,8 @@ pub(super) fn model(
     row_kind: Option<FileStatusKind>,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
-    let (use_selection, selected_count) = {
-        let pane = this.details_pane.read(cx);
-        let selection = pane
-            .status_multi_selection
-            .get(&repo_id)
-            .map(|sel| sel.selected_paths_for_area(area))
-            .unwrap_or(&[]);
-
-        let use_selection = selection.len() > 1 && selection.iter().any(|p| p.as_path() == path);
-        let selected_count = if use_selection { selection.len() } else { 1 };
-        (use_selection, selected_count)
-    };
+    let (paths, use_selection) = this.status_paths_for_action(repo_id, area, &path.to_owned(), cx);
+    let selected_count = paths.len();
 
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let kind = |requested| {
@@ -77,6 +68,7 @@ pub(super) fn model(
         );
     }
 
+    let paths = RepoPathList::new(paths);
     // Same helper the dialog seeds itself from, so the entry can never offer an
     // action the dialog would then refuse.
     let can_add_to_gitignore = this
@@ -228,12 +220,8 @@ pub(super) fn model(
                 }),
             }),
         };
-    }
-
-    if !is_conflicted {
-        let (paths, _) = this.status_paths_for_action(repo_id, area, &path.to_owned(), cx);
         items.push(ContextMenuItem::Entry {
-            label: format!("Stash selected changes ({})", paths.len()).into(),
+            label: format!("Stash selected changes ({selected_count})").into(),
             icon: Some(crate::view::icons::STASH_ICON_PATH.into()),
             shortcut: None,
             disabled: paths.is_empty(),
@@ -241,7 +229,7 @@ pub(super) fn model(
                 kind: PopoverKind::StashPrompt(StashSeed::Selected {
                     repo_id,
                     area,
-                    paths: paths.into(),
+                    paths: paths.clone(),
                 }),
             }),
         });
@@ -284,23 +272,13 @@ pub(super) fn model(
     }
 
     if let Some(repo) = repo {
-        let paths = if use_selection {
-            this.details_pane
-                .read(cx)
-                .status_multi_selection
-                .get(&repo_id)
-                .map(|sel| sel.selected_paths_for_area(area).to_vec())
-                .unwrap_or_default()
-        } else {
-            vec![path.to_path_buf()]
-        };
         let is_untracked = change == Some(FileStatusKind::Untracked);
         items.extend(super::large_file::status_file_items(
             &this.state,
             repo,
             area,
             path,
-            &paths,
+            paths.as_slice(),
             is_untracked,
         ));
         items.extend(super::annex::status_file_items(
@@ -308,7 +286,7 @@ pub(super) fn model(
             repo,
             area,
             path,
-            &paths,
+            paths.as_slice(),
             is_untracked,
         ));
     }

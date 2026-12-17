@@ -1871,12 +1871,21 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
         display_id: None,
         state: session::SavedWindowState::Windowed,
         tiled: None,
+        wslg_position: None,
     };
     let fallback_size = size(px(900.0), px(650.0));
     let min_size = size(px(820.0), px(560.0));
 
-    let first = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let first = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
     let _first_window = cx.update(|app| {
         app.open_window(
             WindowOptions {
@@ -1887,14 +1896,62 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
         )
         .expect("open the first restored frame")
     });
-    let second = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let second = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
 
     assert_ne!(
         first.get_bounds(),
         second.get_bounds(),
         "identical saved frames must not restore directly on top of one another"
     );
+}
+
+/// A diff window closed full screen comes back at its normal frame; a main
+/// window still comes back full screen.
+#[gpui::test]
+fn only_main_windows_restore_full_screen(cx: &mut gpui::TestAppContext) {
+    let frame = session::SavedWindowFrame {
+        x: 140,
+        y: 100,
+        width: 800,
+        height: 500,
+    };
+    let placement = session::PortableWindowPlacement {
+        normal_frame: Some(frame),
+        captured_visible_frame: None,
+        display_id: None,
+        state: session::SavedWindowState::Fullscreen,
+        tiled: None,
+        wslg_position: None,
+    };
+    let restore = |window| {
+        cx.update(|app| {
+            restored_window_bounds(
+                &placement,
+                size(px(800.0), px(500.0)),
+                size(px(360.0), px(240.0)),
+                window,
+                app,
+            )
+            .0
+        })
+    };
+    assert_eq!(
+        restore(crate::workspaces::WorkspaceWindow::ExternalDiff),
+        WindowBounds::Windowed(bounds_from_frame(frame))
+    );
+    assert!(matches!(
+        restore(crate::workspaces::WorkspaceWindow::Main),
+        WindowBounds::Fullscreen(_)
+    ));
 }
 
 #[test]
@@ -2179,6 +2236,29 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
                 "reserved keys in {context:?}"
             );
         }
+    }
+}
+
+/// Alt+Shift+Up/Down select by paragraph in a macOS text field. They ran
+/// Previous/Next Commit from one too, moving History while the user typed.
+#[gpui::test]
+fn commit_step_shortcuts_leave_text_inputs_alone(cx: &mut gpui::TestAppContext) {
+    for (context, expected) in [
+        (None, vec!["command:previous-commit", "command:next-commit"]),
+        (Some("TextInput"), Vec::new()),
+    ] {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+        cx.update(|window, app| {
+            app.clear_key_bindings();
+            bind_app_keys(app);
+            bind_text_input_keys(app);
+            window.focus(&view.read(app).focus_handle(), app);
+            let _ = window.draw(app);
+        });
+        cx.simulate_keystrokes("alt-shift-up alt-shift-down");
+        assert_eq!(*observed.lock().unwrap(), expected, "in {context:?}");
     }
 }
 
@@ -3766,6 +3846,43 @@ fn repository_picker_fallback_opens_new_normal_window_when_none_exist(
     });
     assert_eq!(cx.update(|app| app.windows().len()), 1);
     assert!(panel_visible);
+}
+
+#[gpui::test]
+fn a_detached_diff_opens_the_palette_in_its_own_workspace(cx: &mut gpui::TestAppContext) {
+    let backend: Arc<dyn GitBackend> = Arc::new(TestBackend);
+    cx.update(|app| crate::workspaces::initialize_for_test(app, Vec::new()));
+    let launch = normal_empty_launch_config(None);
+    let first = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let second = cx.update(|app| open_gitcomet_window(app, Arc::clone(&backend), &launch));
+    let external = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|app| {
+        set_external_diff_window(external.window_id(), Some(first.window_id()), app);
+        mark_gitcomet_window_focused(app, second.window_id());
+    });
+    external
+        .update(cx, |_, window, _| window.activate())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|app| {
+        assert_eq!(
+            app.active_window().unwrap().window_id(),
+            external.window_id()
+        );
+        assert_eq!(last_focused_normal_window_id(app), Some(second.window_id()));
+        toggle_command_palette_in_active_existing_or_new_window(app, backend);
+    });
+    cx.run_until_parked();
+    first
+        .update(cx, |view, _, _| {
+            assert!(crate::view::test_support::command_palette_is_open(view))
+        })
+        .unwrap();
+    second
+        .update(cx, |view, _, _| {
+            assert!(!crate::view::test_support::command_palette_is_open(view))
+        })
+        .unwrap();
 }
 
 #[gpui::test]

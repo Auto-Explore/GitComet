@@ -274,7 +274,7 @@ impl DiffPaneView {
                     .options
                     .engine_override
                     .map(crate::view::panes::diff::helpers::state::DiffEngineOverride::new);
-                pane.hosted_content_width = Some(
+                pane.measured_content_width = Some(
                     self.options
                         .content_width
                         .map(px)
@@ -823,7 +823,7 @@ impl DiffPaneView {
         let renderer = self.renderer.as_ref()?.read(cx);
         Some((
             renderer.diff_stage_gutter_area().is_some(),
-            renderer.editable_path_for_current_target().is_some(),
+            renderer.editable_path_for_current_target(cx).is_some(),
         ))
     }
     #[cfg(test)]
@@ -1012,8 +1012,8 @@ impl Render for DiffPaneView {
                                     move |bounds, _, cx| {
                                         let width = explicit.map(px).unwrap_or(bounds.size.width);
                                         let _ = measured.update(cx, |pane, cx| {
-                                            if pane.hosted_content_width != Some(width) {
-                                                pane.hosted_content_width = Some(width);
+                                            if pane.measured_content_width != Some(width) {
+                                                pane.measured_content_width = Some(width);
                                                 cx.notify();
                                             }
                                         });
@@ -1301,7 +1301,7 @@ impl DiffPaneImpl for HostedDiffPane {
             pane.options.content_width = width;
             if let Some(renderer) = &pane.renderer {
                 renderer.update(cx, |pane, cx| {
-                    pane.hosted_content_width = width.map(px);
+                    pane.measured_content_width = width.map(px);
                     cx.notify();
                 });
             }

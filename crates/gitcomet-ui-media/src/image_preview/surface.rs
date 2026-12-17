@@ -337,15 +337,13 @@ impl Group {
                     }
                     let delta = event.delta.pixel_delta(window.line_height());
                     let dpr = f64::from(window.scale_factor());
-                    this.pan(
-                        index,
-                        (
-                            f64::from(f32::from(delta.x)) * dpr,
-                            f64::from(f32::from(delta.y)) * dpr,
-                        ),
-                        cx,
+                    let delta = (
+                        f64::from(f32::from(delta.x)) * dpr,
+                        f64::from(f32::from(delta.y)) * dpr,
                     );
-                    cx.stop_propagation();
+                    if this.pan(index, delta, cx) {
+                        cx.stop_propagation();
+                    }
                 },
             ))
             .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {

@@ -1,6 +1,15 @@
 use super::preference_change::PreferenceChange;
 use super::*;
 
+/// The store's selection mode for the stream toggle being `on`.
+pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
+    if on {
+        gitcomet_state::model::DiffSelectionMode::Stream
+    } else {
+        gitcomet_state::model::DiffSelectionMode::Single
+    }
+}
+
 pub(in crate::view) fn update_italic_comments(
     cx: &mut App,
     change: impl FnOnce(bool) -> bool + 'static,
@@ -260,9 +269,6 @@ impl GitCometView {
         }
 
         let previous_percent = self.ui_scale_percent;
-        let scale = self.ui_scale();
-        self.sidebar_width_design = scale.design_units_from_pixels(self.sidebar_width);
-        self.details_width_design = scale.design_units_from_pixels(self.details_width);
         self.ui_scale_percent = percent;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.appearance.ui_scale_percent = percent;
@@ -588,10 +594,21 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.content_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_content_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
+    }
+
+    /// Shows every file of the list as one stream, or one at a time, and
+    /// remembers the choice.
+    pub(in crate::view) fn set_diff_stream(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.stream = on;
+        });
+        self.schedule_ui_settings_persist(cx);
+        self.store
+            .dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+                mode: diff_selection_mode(on),
+            });
     }
 
     // DiffRenderer sometimes owns the active GPUI update when the diff-header
@@ -631,8 +648,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.whitespace_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_whitespace_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -670,8 +685,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.case_mode = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_case_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -709,9 +722,6 @@ impl GitCometView {
         self.diff_reveal_whitespace_chars = next;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.reveal_whitespace_chars = next;
-        });
-        self.popover_host.update(cx, |host, cx| {
-            host.sync_diff_reveal_whitespace_chars(next, cx)
         });
         self.schedule_ui_settings_persist(cx);
         true
@@ -752,8 +762,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.word_wrap = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_word_wrap(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }
@@ -803,8 +811,6 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.diff.show_line_numbers = next;
         });
-        self.popover_host
-            .update(cx, |host, cx| host.sync_diff_show_line_numbers(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
     }

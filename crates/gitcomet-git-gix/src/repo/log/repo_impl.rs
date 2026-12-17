@@ -256,13 +256,26 @@ impl GixRepo {
             .unwrap_or_else(|| path.to_path_buf())
     }
 
-    fn staged_rename_source(&self, path: &Path) -> Option<PathBuf> {
+    pub(in super::super) fn staged_rename_source(&self, path: &Path) -> Option<PathBuf> {
         let repo = self.repo();
+        let head = gix_head_id_or_none(&repo).ok()??;
+        if let Some(source) = self.with_cached_staged_status(
+            Some(head),
+            &crate::repo::status::repo_index_stamp(&repo),
+            |cached| cached.rename_sources.get(path).cloned(),
+        ) {
+            return source;
+        }
         let tree = repo.head_tree().ok()?;
-        if tree.lookup_entry_by_path(path).ok()?.is_some() {
+        if tree
+            .lookup_entry_by_path(path)
+            .ok()?
+            .is_some_and(|entry| !entry.mode().is_tree())
+        {
             return None;
         }
         let mut cmd = self.git_workdir_cmd();
+        crate::util::push_read_only_diff_flags(&mut cmd);
         cmd.args([
             "diff",
             "--cached",

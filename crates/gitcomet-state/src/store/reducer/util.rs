@@ -10,7 +10,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::domain::{
-    CommitId, DiffArea, DiffTarget, FileStatus, FileStatusKind, SignatureFormats,
+    CommitId, DiffArea, DiffTarget, FileDiffImage, FileStatus, SignatureFormats,
 };
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
@@ -245,10 +245,19 @@ pub(super) fn probes_image_content(target: &DiffTarget) -> bool {
         .is_some_and(|path| path.extension().is_none())
 }
 
+pub(super) fn probed_image(
+    result: &gitcomet_core::services::Result<Option<FileDiffImage>>,
+) -> bool {
+    matches!(result, Ok(Some(image)) if [image.old.as_deref(), image.new.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(has_image_signature))
+}
+
 /// Whether `bytes` start with the signature of an image the image view
 /// decodes. Only signatures no text file starts with count, which leaves out
 /// BMP's and ICO's two bytes.
-pub(super) fn has_image_signature(bytes: &[u8]) -> bool {
+fn has_image_signature(bytes: &[u8]) -> bool {
     const SIGNATURES: [&[u8]; 6] = [
         b"\x89PNG\r\n\x1a\n",
         b"\xff\xd8\xff",
@@ -294,7 +303,34 @@ fn classify_diff_target(
     repo_state: &RepoState,
     target: &DiffTarget,
 ) -> DiffTargetClassification {
-    let is_submodule = match target {
+    let diff = &repo_state.diff_state;
+    if matches!(target, DiffTarget::Commit { .. })
+        && diff.diff_target.as_ref() == Some(target)
+        && repo_state.history_state.listed_files(target).is_none()
+    {
+        if !matches!(diff.submodule_summary, Loadable::NotLoaded) {
+            return DiffTargetClassification::Submodule;
+        }
+        if !diff.content_preview {
+            return DiffTargetClassification::Ordinary(diff.one_sided_side);
+        }
+    }
+    if diff_target_is_submodule(inputs, repo_state, target) {
+        return DiffTargetClassification::Submodule;
+    }
+    if diff.content_preview {
+        return DiffTargetClassification::Ordinary(None);
+    }
+    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
+}
+
+/// Whether `target` is a submodule, shown as a summary and never as a diff.
+pub(super) fn diff_target_is_submodule(
+    inputs: &ReducerInputs,
+    repo_state: &RepoState,
+    target: &DiffTarget,
+) -> bool {
+    match target {
         DiffTarget::WorkingTree { path, area, .. } => {
             match repo_state.status_entries_for_area(*area) {
                 // A resumed tab plans its kept selection before status reloads.
@@ -319,14 +355,7 @@ fn classify_diff_target(
             .committed_file_change(target)
             .is_some_and(|file| file.is_submodule),
         DiffTarget::CommitRange { .. } => false,
-    };
-    if is_submodule {
-        return DiffTargetClassification::Submodule;
     }
-    if repo_state.diff_state.content_preview {
-        return DiffTargetClassification::Ordinary(None);
-    }
-    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
 }
 
 pub(super) fn selected_diff_load_plan(
@@ -564,27 +593,14 @@ pub(super) fn selected_conflict_target<'a>(
     repo_state: &RepoState,
     target: &'a DiffTarget,
 ) -> Option<SelectedConflictTarget<'a>> {
-    let DiffTarget::WorkingTree { path, area, .. } = target else {
-        return None;
-    };
-    if *area != DiffArea::Unstaged {
-        return None;
-    }
-
-    if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
-        return Some(SelectedConflictTarget::Current);
-    }
-
-    // Fast path: skip the full scan when status has no unstaged conflicts.
-    if !repo_state.has_unstaged_conflicts {
-        return None;
-    }
-
-    repo_state
-        .worktree_status_entries()?
-        .iter()
-        .find(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
-        .map(|_| SelectedConflictTarget::Path(path.as_path()))
+    let path = repo_state.conflict_target_path(target)?;
+    Some(
+        if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path) {
+            SelectedConflictTarget::Current
+        } else {
+            SelectedConflictTarget::Path(path)
+        },
+    )
 }
 
 pub(super) fn diff_reload_effect_count(

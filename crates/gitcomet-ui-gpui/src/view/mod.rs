@@ -285,6 +285,7 @@ mod canvas_overlays;
 mod diff_commands;
 pub(crate) mod diff_navigation;
 mod diff_preview;
+mod diff_side_panel;
 mod diff_text_model;
 mod diff_text_selection;
 mod diff_utils;
@@ -342,6 +343,7 @@ pub(crate) mod scenario_driver;
 pub(crate) mod settings_window;
 mod shell_policy;
 pub(crate) mod shortcut_labels;
+mod side_panels;
 mod sidebar_presentation;
 mod sidebar_search;
 mod sidebar_sticky;
@@ -360,6 +362,8 @@ mod toast_host;
 mod ui_persistence;
 pub(crate) mod window_bootstrap;
 mod window_gates;
+#[cfg(target_os = "linux")]
+pub(crate) mod wslg;
 use gitcomet_ui_kit::zoom_wheel;
 pub(crate) use gitcomet_ui_kit::{file_icons, icons, tooltip, tooltip_host};
 mod nav_timeline;
@@ -484,8 +488,7 @@ const HISTORY_GRAPH_COL_GAP_PX: f32 = 28.0;
 const HISTORY_GRAPH_MARGIN_X_PX: f32 = 16.0;
 /// Keep author nodes clear of the message border, even on the pinned edge lane.
 const HISTORY_GRAPH_MARGIN_RIGHT_PX: f32 = 18.0;
-/// Rounded turns retain a straight run between the wider author-node columns.
-const HISTORY_GRAPH_ELBOW_RADIUS_PX: f32 = 6.0;
+const HISTORY_GRAPH_TANGENT_PX: f32 = 6.0;
 
 /// Width of the lane-coloured wash at the right edge of the graph column. It
 /// fades from transparent into the border on the message cell, tying a commit's
@@ -832,6 +835,24 @@ pub(in crate::view) fn next_pane_resize_drag_width(
     (state.start_width + (dx * state.drag_delta_sign))
         .max(min_width)
         .min(max_width)
+}
+
+pub(in crate::view) fn clamp_vertical_split_height(
+    requested_top: Pixels,
+    total_height: Pixels,
+    min_top: Pixels,
+    min_bottom: Pixels,
+) -> Pixels {
+    if total_height <= px(0.0) {
+        return px(0.0);
+    }
+
+    let min_total = min_top + min_bottom;
+    if total_height <= min_total {
+        return (total_height - min_bottom).max(px(0.0));
+    }
+
+    requested_top.max(min_top).min(total_height - min_bottom)
 }
 
 /// Pure helper: compute the next diff-split ratio for a single drag step.

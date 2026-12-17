@@ -35,6 +35,7 @@ pub(super) struct HistoryBaseCache {
     /// called during layout, where a scan of a 50k-commit page is a scan too many.
     pub(super) visible_ix_by_commit: Arc<FxHashMap<CommitId, usize>>,
     pub(super) graph_rows: Arc<[history_graph::GraphRow]>,
+    pub(super) graph_routes: Arc<history_graph::MergeRoutes>,
     pub(super) row_vms: Vec<HistoryBaseRowVm>,
 }
 
@@ -305,6 +306,26 @@ impl HistoryListPlan {
 
     pub(in crate::view) fn show_working_tree_summary_row(&self) -> bool {
         self.show_working_tree_summary_row
+    }
+
+    pub(in crate::view) fn commit_row_from(
+        &self,
+        list_ix: usize,
+        direction: i8,
+        len: usize,
+    ) -> Option<usize> {
+        let mut ix = list_ix;
+        while ix < len {
+            if matches!(self.row_at(ix), Some(HistoryListRow::Commit { .. })) {
+                return Some(ix);
+            }
+            ix = if direction.is_negative() {
+                ix.checked_sub(1)?
+            } else {
+                ix + 1
+            };
+        }
+        None
     }
 
     /// Identity of the interleaving, for caches that store a `list_ix`.

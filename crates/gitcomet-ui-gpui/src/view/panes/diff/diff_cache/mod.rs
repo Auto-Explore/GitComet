@@ -324,6 +324,7 @@ impl DiffRenderer {
         self.file_diff_cache_rev = rev;
         // A row build started for the previous revision rejects its own result.
         self.file_diff_cache_inflight = None;
+        self.file_diff_cache_retry_pending = false;
         // Reloading the same content is a re-selection. Like a click, it may
         // retry a side whose automatic attempts are exhausted.
         self.file_diff_side_syntax_attempts
@@ -332,6 +333,29 @@ impl DiffRenderer {
 
     pub(in crate::view) fn ensure_file_diff_cache(&mut self, cx: &mut gpui::Context<Self>) {
         self.ensure_file_diff_cache_attempt(0, cx);
+    }
+
+    fn retry_file_diff_cache(&mut self, seq: u64, retry: usize, cx: &mut gpui::Context<Self>) {
+        if !matches!(
+            self.file_diff_cache_error,
+            Some(FileDiffCacheError::Message(_))
+        ) {
+            return;
+        }
+        let Some(&delay) = FILE_DIFF_SOURCE_RETRY_DELAYS.get(retry) else {
+            return;
+        };
+        self.file_diff_cache_retry_pending = true;
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = view.update(cx, |this, cx| {
+                if this.file_diff_cache_seq == seq && this.file_diff_cache_retry_pending {
+                    this.file_diff_cache_retry_pending = false;
+                    this.ensure_file_diff_cache_attempt(retry + 1, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// `retry` counts the automatic retries behind this call. A scheduled retry
@@ -436,8 +460,13 @@ impl DiffRenderer {
             return;
         }
 
+        let finished_without_text = matches!(
+            self.rendered_file_diff_loadable(),
+            Some(Loadable::Ready(None) | Loadable::Error(_))
+        );
         if same_repo_and_target
             && file.is_none()
+            && !finished_without_text
             && self.file_diff_cache_content_signature.is_some()
         {
             // Keep the current same-target rows visible while a refresh is pending.
@@ -452,12 +481,16 @@ impl DiffRenderer {
         if self.file_diff_cache_inflight.is_some()
             && same_request
             && self.file_diff_cache_rev == diff_file_rev
-            && file_content_signature == Some(self.file_diff_cache_inflight_signature)
+            && file_content_signature == self.file_diff_cache_inflight
         {
             return;
         }
 
-        if retry == 0 && same_repo_and_target && self.file_diff_cache_rev == diff_file_rev {
+        if retry == 0
+            && same_repo_and_target
+            && !finished_without_text
+            && self.file_diff_cache_rev == diff_file_rev
+        {
             // Reselecting the same file enters Loading with an unchanged file rev; keep the
             // current cache until a ready file payload proves the effective content changed.
             let content_changed_without_rev_bump = file_content_signature
@@ -514,8 +547,8 @@ impl DiffRenderer {
         self.file_diff_cancellation = gitcomet_core::services::CancellationToken::new();
         let cancellation = self.file_diff_cancellation.clone();
         let seq = self.file_diff_cache_seq;
-        self.file_diff_cache_inflight = Some(seq);
-        self.file_diff_cache_inflight_signature = content_signature;
+        self.file_diff_cache_inflight = Some(content_signature);
+        self.file_diff_cache_retry_pending = false;
         let comparison = self.diff_comparison();
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
             SharedFileDiffCache::get_or_replace(
@@ -556,14 +589,13 @@ impl DiffRenderer {
                 .await;
 
                 let _ = view.update(cx, |this, cx| {
-                    if this.file_diff_cache_inflight != Some(seq) {
-                        return;
-                    }
-                    if this.file_diff_cache_repo_id != Some(repo_id)
+                    if this.file_diff_cache_seq != seq
+                        || this.file_diff_cache_inflight != Some(content_signature)
+                        || this.file_diff_cache_repo_id != Some(repo_id)
                         || this.file_diff_cache_rev != diff_file_rev
                         || this.effective_diff_engine() != engine
                         || this.file_diff_cache_comparison != comparison
-                        || this.file_diff_cache_target != Some(diff_target_for_task.clone())
+                        || this.file_diff_cache_target.as_ref() != Some(&diff_target_for_task)
                     {
                         return;
                     }
@@ -573,14 +605,6 @@ impl DiffRenderer {
                         Ok(rebuild) => rebuild,
                         Err(file_diff::FileDiffCacheError::Cancelled) => return,
                         Err(error) => {
-                            // A side that is not text stays that way; any other
-                            // failure is a read that may succeed a moment later.
-                            let retry_delay = match error {
-                                file_diff::FileDiffCacheError::Message(_) => {
-                                    FILE_DIFF_SOURCE_RETRY_DELAYS.get(retry).copied()
-                                }
-                                _ => None,
-                            };
                             this.reset_file_diff_cache_data();
                             this.file_diff_cache_repo_id = Some(repo_id);
                             this.file_diff_cache_rev = diff_file_rev;
@@ -590,21 +614,7 @@ impl DiffRenderer {
                             this.file_diff_cache_content_signature = Some(content_signature);
                             this.file_diff_cache_error = Some(error);
                             cx.notify();
-                            if let Some(delay) = retry_delay {
-                                cx.spawn(async move |view, cx| {
-                                    cx.background_executor().timer(delay).await;
-                                    let _ = view.update(cx, |this, cx| {
-                                        // Any build or selection since then has
-                                        // moved the sequence or cleared the error.
-                                        if this.file_diff_cache_seq == seq
-                                            && this.file_diff_cache_error.is_some()
-                                        {
-                                            this.ensure_file_diff_cache_attempt(retry + 1, cx);
-                                        }
-                                    });
-                                })
-                                .detach();
-                            }
+                            this.retry_file_diff_cache(seq, retry, cx);
                             return;
                         }
                     };

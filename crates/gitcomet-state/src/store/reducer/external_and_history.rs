@@ -244,9 +244,7 @@ pub(super) fn repo_externally_changed(
     };
     // Outside the index/worktree chain below: an event that touched both must
     // still tell the view to look at the open file.
-    if change.worktree {
-        repo_state.record_worktree_change(change.paths.clone());
-    }
+    repo_state.record_external_diff_change(&change);
     let mut effects =
         if change.worktree || change.index || change.git_state || change.text_attributes {
             repo_state.external_checkout_rev = repo_state.external_checkout_rev.wrapping_add(1);

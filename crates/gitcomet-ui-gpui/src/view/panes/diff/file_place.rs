@@ -14,6 +14,17 @@ use super::file_editor::file_editor_line_for_visual_row;
 use super::helpers::first_not_before;
 use super::*;
 
+/// Scroll state shared across file previews, reloads and the Edit toggle.
+#[derive(Default)]
+pub(in crate::view) struct FileScrollState {
+    /// Rendered previews restore a pixel offset. Text views hold a source line.
+    pub(super) restore_preview_offset: Option<Point<Pixels>>,
+    held: Option<HeldPlace>,
+    pub(in crate::view) preview_list: DiffListBuilt,
+    /// The editor's place, read before Cancel blanks the buffer.
+    pub(in crate::view) leaving_editor: Option<FilePlace>,
+}
+
 /// The top of a file view: a source line, and how far past its top the
 /// viewport starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +51,7 @@ pub(in crate::view) enum FileList {
 
 /// A place a view holds for the reader.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::view) struct HeldPlace {
+struct HeldPlace {
     view: FileView,
     /// What it was taken for: another repository's or target's rows are
     /// another place.
@@ -101,7 +112,7 @@ impl DiffRenderer {
     /// The place `view` holds, unless its file or target has changed or the
     /// reader has scrolled it since.
     fn place_held_by(&self, view: FileView) -> Option<FilePlace> {
-        let held = self.held_place.as_ref()?;
+        let held = self.file_scroll.held.as_ref()?;
         let current = held.view == view
             && Some(held.repo) == self.active_repo_id()
             && Some(&held.target) == self.rendered_diff_target();
@@ -143,7 +154,7 @@ impl DiffRenderer {
     /// The pitch of the list's rows as last built.
     fn list_pitch(&self, list: FileList) -> Pixels {
         let built = match list {
-            FileList::Preview => self.worktree_preview_list_built,
+            FileList::Preview => self.file_scroll.preview_list,
             FileList::DiffRows => self.diff_list_built,
         };
         built.pitch().unwrap_or(self.file_editor_gutter_row_height)
@@ -295,12 +306,17 @@ impl DiffRenderer {
     /// frame. Scrolling it lets the place go.
     pub(in crate::view) fn apply_held_list_place(&mut self, list: FileList, rows: usize) {
         let view = FileView::List(list);
-        let Some(held) = self.held_place.as_ref().filter(|held| held.view == view) else {
+        let Some(held) = self
+            .file_scroll
+            .held
+            .as_ref()
+            .filter(|held| held.view == view)
+        else {
             return;
         };
         let first = held.set.is_none_or(|(layout, _)| layout != self.diff_view);
         let Some(place) = self.place_held_by(view) else {
-            self.held_place = None;
+            self.file_scroll.held = None;
             return;
         };
         if !self.list_rows_ready(list) {
@@ -327,7 +343,7 @@ impl DiffRenderer {
             old_side.set_offset(point(old_side.offset().x, target.y));
         }
         let layout = self.diff_view;
-        if let Some(held) = self.held_place.as_mut() {
+        if let Some(held) = self.file_scroll.held.as_mut() {
             held.set = Some((layout, target));
         }
     }
@@ -366,7 +382,8 @@ impl DiffRenderer {
         let place = self.file_view_on_screen().and_then(|view| {
             self.place_held_by(view).or_else(|| match view {
                 FileView::Editor => self
-                    .file_editor_leaving_place
+                    .file_scroll
+                    .leaving_editor
                     .or_else(|| self.editor_place()),
                 FileView::List(list) => self.list_place(list),
             })
@@ -384,14 +401,15 @@ impl DiffRenderer {
             return;
         };
         // Read once: it must not outlive the hand-over its Cancel asked for.
-        self.file_editor_leaving_place = None;
+        self.file_scroll.leaving_editor = None;
         let same_file = leaving.file.is_some() && leaving.file == self.file_view_identity();
-        self.held_place = leaving
+        self.file_scroll.held = leaving
             .place
             .filter(|_| same_file)
             .and_then(|place| self.hold(self.file_view_on_screen()?, place));
         if self
-            .held_place
+            .file_scroll
+            .held
             .as_ref()
             .is_some_and(|held| held.view == FileView::List(FileList::DiffRows))
         {
@@ -407,7 +425,7 @@ impl DiffRenderer {
         if self.file_view_on_screen() != Some(view) || self.place_held_by(view).is_some() {
             return;
         }
-        self.held_place = self
+        self.file_scroll.held = self
             .list_place(FileList::Preview)
             .and_then(|place| self.hold(view, place));
     }
@@ -433,7 +451,7 @@ impl DiffRenderer {
     /// Lets go of a place whose view is gone, or has finished with nothing to
     /// put it on. Run once a frame.
     pub(in crate::view) fn settle_held_place(&mut self) {
-        let Some(held) = self.held_place.as_ref() else {
+        let Some(held) = self.file_scroll.held.as_ref() else {
             return;
         };
         let nothing_to_show = match held.view {
@@ -457,7 +475,7 @@ impl DiffRenderer {
             || self.place_held_by(held.view).is_none()
             || self.file_view_on_screen() != Some(held.view)
         {
-            self.held_place = None;
+            self.file_scroll.held = None;
         }
     }
 
@@ -470,7 +488,7 @@ impl DiffRenderer {
         let Some(place) = self.place_held_by(FileView::Editor) else {
             return;
         };
-        self.held_place = None;
+        self.file_scroll.held = None;
         // Wrapped lines end at the pane: there is no sideways scroll to keep.
         let x = if self.diff_word_wrap {
             px(0.0)

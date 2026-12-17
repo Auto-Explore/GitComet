@@ -76,6 +76,40 @@ fn selected_lines_round_trip_through_index_and_worktree_without_neighbours() {
 }
 
 #[test]
+fn structural_unstage_matches_the_displayed_rename_and_keeps_its_destination() {
+    let old = "fn a() { 1 }\nfn unchanged() { keep_this_line_and_the_rename(); }\nfn b() { 2 }\n";
+    let new = old.replace("1", "10").replace("2", "20");
+    let (dir, repo) = fixture(old, &new);
+    git(dir.path(), &["mv", "file.rs", "renamed file.rs"]);
+    git(dir.path(), &["add", "renamed file.rs"]);
+    let target = DiffTarget::working_tree("renamed file.rs".into(), DiffArea::Staged);
+    let token = CancellationToken::new();
+    let patch = repo
+        .prepare_diff_patch(
+            &target,
+            PatchOperation::Unstage,
+            &SourceLineSelection {
+                old: BTreeSet::from([1]),
+                new: BTreeSet::from([1]),
+            },
+            old,
+            &new,
+            &token,
+        )
+        .unwrap();
+    repo.apply_prepared_diff_patch(&patch).unwrap();
+    assert_eq!(git(dir.path(), &["ls-files"]), b"renamed file.rs\n");
+    assert_eq!(
+        git(dir.path(), &["show", ":renamed file.rs"]),
+        old.replace("2", "20").as_bytes()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("renamed file.rs")).unwrap(),
+        new
+    );
+}
+
+#[test]
 fn preview_rejects_source_and_attribute_changes_without_writing() {
     let (dir, repo) = fixture("old\nkeep\n", "new\nkeep\n");
     let patch = prepare(repo.as_ref(), PatchOperation::Stage, &[1], &[1]);

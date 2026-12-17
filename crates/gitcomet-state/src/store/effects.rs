@@ -132,13 +132,59 @@ fn selected_inline_submodule_diff(
         .map(|inline| (inline.submodule_repo_path.clone(), inline.target.clone()))
 }
 
+pub(super) struct ScheduledEffect {
+    first: Effect,
+    following: Vec<crate::diff_session::DiffSessionEffect>,
+}
+
+impl From<Effect> for ScheduledEffect {
+    fn from(first: Effect) -> Self {
+        Self {
+            first,
+            following: Vec::new(),
+        }
+    }
+}
+
+impl ScheduledEffect {
+    pub(super) fn collect(
+        first: Effect,
+        remaining: &mut std::iter::Peekable<impl Iterator<Item = Effect>>,
+    ) -> Self {
+        let mut scheduled = Self::from(first);
+        if let Effect::DiffSession(work) = &scheduled.first {
+            scheduled.following = diff_session::take_neighbours(work, remaining);
+        }
+        scheduled
+    }
+
+    fn ready(self, state: &Arc<RwLock<Arc<AppState>>>, tx: &StoreWorkerSender) -> Option<Self> {
+        if self.first.requires_available_git() {
+            let runtime = state
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .git_runtime
+                .clone();
+            if !runtime.is_available() {
+                for effect in std::iter::once(self.first)
+                    .chain(self.following.into_iter().map(Effect::DiffSession))
+                {
+                    unavailable::send_unavailable_git_effect_result(state, tx, effect, &runtime);
+                }
+                return None;
+            }
+        }
+        Some(self)
+    }
+}
+
 pub(super) fn schedule_effect(
     executors: EffectExecutors<'_>,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
-    effect: Effect,
+    effect: impl Into<ScheduledEffect>,
 ) {
     #[cfg(any(test, feature = "test-support"))]
     let _test_scope = super::test_support::TestTaskScope::enter(Arc::clone(&msg_tx.test_tasks));
@@ -152,23 +198,10 @@ pub(super) fn schedule_effect(
         ..
     } = executors;
 
-    if effect.requires_available_git() {
-        let runtime = {
-            let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-            state.git_runtime.clone()
-        };
-        if !runtime.is_available() {
-            unavailable::send_unavailable_git_effect_result(
-                thread_state,
-                &msg_tx,
-                effect,
-                &runtime,
-            );
-            return;
-        }
-    }
-
-    match effect {
+    let Some(scheduled) = effect.into().ready(thread_state, &msg_tx) else {
+        return;
+    };
+    match scheduled.first {
         Effect::Persistence(work) => {
             persistence::schedule(session_persist_executor, thread_state, msg_tx, work)
         }
@@ -347,7 +380,7 @@ pub(super) fn schedule_effect(
                     Arc::clone(backend),
                     msg_tx,
                     cache_lease,
-                    work,
+                    std::iter::once(work).chain(scheduled.following).collect(),
                     cancellation,
                 );
             }

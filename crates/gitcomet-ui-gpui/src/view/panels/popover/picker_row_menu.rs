@@ -363,10 +363,7 @@ pub(super) fn layer(
         ));
     // Same rule as the shared context menu: once any entry has an icon, the
     // icon-less ones keep its column so every label starts at one edge.
-    let reserve_icon_column = model
-        .items
-        .iter()
-        .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }));
+    let reserve_icon_column = model.has_icons();
     // Only enabled entries are keyboard targets, so the menu's own selection
     // index counts those alone. `child_nav` maps each list child to that index.
     let mut nav_ix = 0usize;

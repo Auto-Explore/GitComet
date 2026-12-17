@@ -178,6 +178,7 @@ struct TreeIndexCacheEntry {
     head_oid: Option<gix::ObjectId>,
     index_stamp: RepoFileStamp,
     staged: Vec<gitcomet_core::domain::FileStatus>,
+    rename_sources: rustc_hash::FxHashMap<PathBuf, PathBuf>,
 }
 
 /// An exact, parsed snapshot of the repository's shallow boundary.
@@ -448,8 +449,7 @@ pub(crate) struct GixRepo {
     branch_tracking_config: std::sync::Mutex<Option<BranchTrackingConfigCacheEntry>>,
     /// Shared by row, diff and preview readers; refreshed with support metadata.
     large_file_scan: std::sync::Mutex<Option<Arc<large_files::CommittedPointerScan>>>,
-    /// Ordered tracked attribute descriptors for full support scans, not contents.
-    attribute_sources: std::sync::Mutex<Option<large_files::AttributeSources>>,
+    attribute_index: text_attributes::AttributeIndex,
     tree_index_cache: std::sync::Mutex<Option<TreeIndexCacheEntry>>,
     history_cache: log::cache::HistoryCache,
     divergence_cache: DivergenceCache,
@@ -518,7 +518,7 @@ impl GixRepo {
             gitlink_status_capability: std::sync::Mutex::new(None),
             branch_tracking_config: std::sync::Mutex::new(None),
             large_file_scan: Default::default(),
-            attribute_sources: Default::default(),
+            attribute_index: Default::default(),
             tree_index_cache: std::sync::Mutex::new(None),
             history_cache: Default::default(),
             divergence_cache: DivergenceCache::default(),
@@ -1287,6 +1287,17 @@ impl GitRepository for GixRepo {
         let target = self.checked_diff_target(target)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
         self.diff_unified_impl(&target)
+    }
+
+    fn unstaged_patches(
+        &self,
+        paths: &[&Path],
+        cancellation: &CancellationToken,
+    ) -> Option<Vec<Diff>> {
+        let _operation = self.operation_lease().ok()?;
+        self.require_working_tree().ok()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
+        self.unstaged_patches_impl(paths, cancellation)
     }
 
     fn diff_parsed(

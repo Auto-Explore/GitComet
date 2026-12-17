@@ -168,11 +168,10 @@ fn repo_for_popover<'a>(
         PopoverKind::RepoPicker { .. }
         | PopoverKind::NavigationMenu { .. }
         | PopoverKind::CloneRepo
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(_)
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
@@ -288,6 +287,14 @@ fn hash_branch_refs(repo: &RepoState, hasher: &mut impl Hasher) {
     repo.remote_branches_rev.hash(hasher);
 }
 
+fn hash_stash_prompt(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.ops_rev.hash(hasher);
+    repo.stashes_rev.hash(hasher);
+    repo.status_cache_rev().hash(hasher);
+    repo.staged_line_stats_rev.hash(hasher);
+    repo.unstaged_line_stats_rev.hash(hasher);
+}
+
 fn hash_repo_for_popover<H: Hasher>(
     repo: &RepoState,
     diff: &gitcomet_state::model::DiffState,
@@ -371,13 +378,7 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.annex_unused_rev.hash(hasher);
         }
 
-        PopoverKind::StashPrompt(_) => {
-            repo.ops_rev.hash(hasher);
-            repo.stashes_rev.hash(hasher);
-            repo.status_cache_rev().hash(hasher);
-            repo.staged_line_stats_rev.hash(hasher);
-            repo.unstaged_line_stats_rev.hash(hasher);
-        }
+        PopoverKind::StashPrompt(_) => hash_stash_prompt(repo, hasher),
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. } => {
@@ -484,14 +485,13 @@ fn hash_repo_for_popover<H: Hasher>(
         // text input. Re-hashing status would rebuild the dialog under the
         // user's cursor when a refresh lands mid-edit.
         | PopoverKind::AddToGitignorePrompt { .. }
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::FileListLayoutMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::CommitShaLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(_)
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker

@@ -93,12 +93,12 @@ fn history_lane_anchor(repo: &RepoState) -> Option<HistoryLaneAnchor> {
 }
 
 /// The lane the log highlights, once the log can say.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum HistoryLaneHighlight {
     /// The active repository's log is not built yet.
     Pending,
     /// `None` highlights no lane, so nothing washes.
-    Resolved(Option<crate::view::rows::history_graph_paint::SelectedLane>),
+    Resolved(Option<HistoryLaneSelection>),
 }
 
 impl HistoryLaneHighlight {
@@ -107,7 +107,7 @@ impl HistoryLaneHighlight {
     ) -> Option<crate::view::rows::history_graph_paint::SelectedLane> {
         match self {
             Self::Pending => None,
-            Self::Resolved(lane) => lane,
+            Self::Resolved(selection) => selection.map(|selection| selection.lane),
         }
     }
 }
@@ -123,7 +123,40 @@ struct HistorySelectedLaneColorCache {
     base_request: HistoryBaseCacheRequest,
     anchor: HistoryLaneAnchor,
     /// `None` when the anchor is not on screen — then no lane is highlighted.
+    selection: Option<HistoryLaneSelection>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct HistoryLaneSelection {
+    lane: crate::view::rows::history_graph_paint::SelectedLane,
+    branch: Option<SharedString>,
+}
+
+fn history_lane_selection<'a>(
     lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    head: Option<&str>,
+    decoration: impl FnOnce(usize) -> Option<&'a HistoryDecorationRowVm>,
+) -> Option<HistoryLaneSelection> {
+    use crate::view::caches::HistoryRefListItemKind as Kind;
+    let lane = lane?;
+    let primary = lane.primary;
+    let branch = if primary.from_merge {
+        None
+    } else if primary.col == 0 && primary.first_row == 0 {
+        head.filter(|name| *name != "HEAD").map(SharedString::new)
+    } else {
+        decoration(primary.first_row)
+            .into_iter()
+            .flat_map(|row| row.ref_items.iter())
+            .filter_map(|item| match &item.kind {
+                Kind::LocalBranch { name } => Some((false, name)),
+                Kind::RemoteBranch { branch, .. } => Some((true, branch)),
+                _ => None,
+            })
+            .min()
+            .map(|(_, name)| SharedString::new(name))
+    };
+    Some(HistoryLaneSelection { lane, branch })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -227,6 +260,18 @@ struct PendingHistorySelection {
     request_id: u64,
     selection: HistoryPrimarySelection,
     multi_selection: PendingHistoryMembers,
+}
+
+struct PendingCommitStep {
+    repo_id: RepoId,
+    epoch: gitcomet_state::model::RepoLoadEpoch,
+    walk: gitcomet_core::services::HistoryWalk,
+    author: Option<String>,
+    focus: gitcomet_core::domain::HistoryFocusSet,
+    from: HistoryPrimarySelection,
+    page: Arc<LogPage>,
+    snapshot: Option<gitcomet_core::services::HistorySnapshot>,
+    log_rev: u64,
 }
 
 /// Keep a pending indexed range compact: shift-clicking across a large
@@ -579,7 +624,15 @@ fn decide_pending_history_reveal(
     decision
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HistoryStep {
+    AnyRow,
+    CommitRow,
+}
+
 pub(in super::super) struct HistoryView {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -592,6 +645,8 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
+    /// Read for whether the diff sits below History in the split.
+    diff_renderer: WeakEntity<DiffRenderer>,
     tooltip_host: WeakEntity<TooltipHost>,
     /// Which row sub-area the pointer is over, so the shared tooltip is only
     /// rewritten when the hover actually moves rather than on every pixel.
@@ -604,6 +659,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     pub(in super::super) last_window_size: Size<Pixels>,
     pub(in super::super) history_content_width: Pixels,
+    shares_canvas: bool,
 
     pub(in super::super) history_cache_seq: u64,
     pub(in super::super) history_cache_inflight: Option<HistoryCacheBuildRequest>,
@@ -631,6 +687,7 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    pending_commit_step: Option<PendingCommitStep>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
@@ -895,6 +952,7 @@ impl HistoryView {
         if switched_repo {
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
+            self.pending_commit_step = None;
         } else if selection_ack_changed
             && let Some(ix) = self
                 .pending_history_selections
@@ -906,6 +964,11 @@ impl HistoryView {
             self.pending_history_selections.drain(..=ix);
         }
         self.state = next;
+        if self.pending_commit_step.is_some() {
+            // An unchanged refresh can release the page reader without changing
+            // the History fingerprint or causing the pane to render.
+            self.finish_pending_commit_step(cx);
+        }
         self.guess_unpublished_lane(cx);
         self.prune_retained_indexed_history();
         if selected_remote_branch_is_missing(&self.state, self.selected_branch.as_ref()) {
@@ -985,6 +1048,7 @@ impl HistoryView {
         history_show_tags: bool,
         history_auto_fetch_tags_on_repo_activation: bool,
         root_view: WeakEntity<GitCometView>,
+        diff_renderer: WeakEntity<DiffRenderer>,
         tooltip_host: WeakEntity<TooltipHost>,
         last_window_size: Size<Pixels>,
         _window: &mut Window,
@@ -1008,6 +1072,8 @@ impl HistoryView {
             .filter(|registry| !registry.history_annotators().is_empty())
             .map(|registry| annotations::HistoryAnnotations::new(registry.history_annotators()));
         Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             history_annotations,
             store: store.into(),
             state,
@@ -1021,6 +1087,7 @@ impl HistoryView {
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
             root_view,
+            diff_renderer,
             tooltip_host,
             row_hover: None,
             row_hover_scroll_position: 0.0,
@@ -1029,6 +1096,7 @@ impl HistoryView {
             active_context_menu_invoker: None,
             last_window_size,
             history_content_width: history_columns_available_width(last_window_size.width),
+            shares_canvas: false,
             history_cache_seq: 0,
             history_cache_inflight: None,
             history_col_branch_design: default_design_widths.branch,
@@ -1055,6 +1123,7 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            pending_commit_step: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
             history_worktree_summary_cache: None,
@@ -1365,18 +1434,15 @@ impl HistoryView {
     ) {
         self.cancel_history_find_navigation();
         let request_id = self.note_history_selection(repo_id, HistoryPrimarySelection::WorkingTree);
+        let shown_beside_diff = self
+            .diff_renderer
+            .upgrade()
+            .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: Some(request_id),
             repo_id,
+            close_diff: !shown_beside_diff,
         });
-        let keep_file_view = self.state.file_browser_settings.follow_selected_commit
-            && self.state.sidebar_mode == gitcomet_state::model::SidebarMode::Files
-            && self
-                .active_repo()
-                .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
-        if !keep_file_view {
-            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
-        }
         self.dismiss_history_refs_hover(cx);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             logical.set_position(0.0);
@@ -1474,7 +1540,7 @@ impl HistoryView {
             show_date: self.history_show_date,
             show_sha: self.history_show_sha,
             branch_w: self.history_ref_column_width(),
-            graph_w: self.history_col_graph,
+            graph_w: self.history_graph_width(),
             author_w: self.history_col_author,
             date_w: self.history_col_date,
             sha_w: self.history_col_sha,
@@ -1640,8 +1706,41 @@ impl HistoryView {
         )
     }
 
+    pub(in super::super) fn history_graph_width(&self) -> Pixels {
+        if !self.shares_canvas {
+            return self.history_col_graph;
+        }
+        let cap =
+            (self.history_content_width * 0.4).max(self.ui_scale().px(HISTORY_COL_GRAPH_MIN_PX));
+        self.history_col_graph.min(cap)
+    }
+
+    pub(in super::super) fn displayed_branch_names(&self) -> HistoryBranchNamesMode {
+        if !self.shares_canvas {
+            return self.history_branch_names;
+        }
+        if let Some(resize) = self.history_col_resize {
+            return if resize.separate_branches {
+                HistoryBranchNamesMode::SeparateColumn
+            } else {
+                HistoryBranchNamesMode::Inline
+            };
+        }
+        let graph = if self.history_show_graph {
+            self.history_graph_width()
+        } else {
+            px(0.)
+        };
+        let message = self.history_content_width - graph - self.history_col_branch;
+        if message < self.ui_scale().px(HISTORY_COL_MESSAGE_MIN_PX) / 2. {
+            HistoryBranchNamesMode::Inline
+        } else {
+            self.history_branch_names
+        }
+    }
+
     pub(in super::super) fn history_ref_column_width(&self) -> Pixels {
-        match self.history_branch_names {
+        match self.displayed_branch_names() {
             HistoryBranchNamesMode::SeparateColumn => self.history_col_branch,
             HistoryBranchNamesMode::Inline => px(0.0),
         }
@@ -1713,7 +1812,12 @@ impl HistoryView {
         self.last_window_size = size;
     }
 
-    pub(in super::super) fn set_history_content_width(&mut self, width: Pixels) {
+    pub(in super::super) fn set_history_content_width(
+        &mut self,
+        width: Pixels,
+        shares_canvas: bool,
+    ) {
+        self.shares_canvas = shares_canvas;
         self.history_content_width = history_columns_available_width(width);
     }
 
@@ -2014,7 +2118,7 @@ impl HistoryView {
     /// built. Set here rather than mid-render, so the sidebar's first frame of
     /// the tab already reads it.
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{HEAD_LANE_COLOR, LaneFocus, SelectedLaneColors};
+        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
         if !self.history_highlight_commit_chain {
             return;
         }
@@ -2027,13 +2131,13 @@ impl HistoryView {
         {
             return;
         }
-        let on_branch = repo.head_branch.ready().is_some_and(|head| head != "HEAD");
+        let branch = repo.head_branch.ready().filter(|head| *head != "HEAD");
         let head_selected = repo
             .head_commit_id()
-            .filter(|_| on_branch)
+            .filter(|_| branch.is_some())
             .is_some_and(|head| history_lane_anchor(repo) == Some(HistoryLaneAnchor::Commit(head)));
         let focus = if head_selected {
-            LaneFocus::Lane(HEAD_LANE_COLOR)
+            LaneFocus::Lane(branch.map(SharedString::new))
         } else {
             LaneFocus::Unknown
         };
@@ -2059,10 +2163,12 @@ impl HistoryView {
         let HistoryLaneHighlight::Resolved(selected_lane) = self.history_lane_highlight() else {
             return;
         };
-        let focus = LaneFocus::from(selected_lane.map(|lane| lane.color_ix));
+        let focus = selected_lane.map_or(LaneFocus::Nothing, |selection| {
+            LaneFocus::Lane(selection.branch)
+        });
         if cx
             .try_global::<SelectedLaneColors>()
-            .is_some_and(|current| current.holds(repo_id, focus))
+            .is_some_and(|current| current.holds(repo_id, &focus))
         {
             return;
         }
@@ -2077,10 +2183,6 @@ impl HistoryView {
         });
     }
 
-    /// The lane the selection sits on. Every other lane — and everything else
-    /// coloured from a lane, the nodes, the message borders and the graph fade —
-    /// washes out against it.
-    ///
     /// The anchor is the selected commit, or HEAD while the workspace's default
     /// row holds the selection. Dirty changes sit on HEAD, and a clean workspace
     /// defaults to HEAD itself, so either state lights the active branch lane.
@@ -2099,7 +2201,7 @@ impl HistoryView {
         }
         if self.indexed.presentation.is_some() {
             return match self.indexed.window.as_ref() {
-                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane),
+                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane.clone()),
                 None => HistoryLaneHighlight::Pending,
             };
         }
@@ -2130,7 +2232,7 @@ impl HistoryView {
             && memo.base_request == *base_request
             && memo.anchor == anchor
         {
-            return HistoryLaneHighlight::Resolved(memo.lane);
+            return HistoryLaneHighlight::Resolved(memo.selection.clone());
         }
 
         let (head, on_branch) = match &anchor {
@@ -2143,31 +2245,25 @@ impl HistoryView {
             .get(head)
             .copied()
             .and_then(|anchor_row| {
-                let row = cache.base.graph_rows.get(anchor_row)?;
-                let color_ix = match on_branch {
-                    Some(on_branch) => {
-                        crate::view::rows::history_graph_paint::band_node_for(row, on_branch)
-                            .color_ix
-                    }
-                    None => row.node_color_ix,
-                };
-                // The colour alone would also match unrelated lanes elsewhere on
-                // the page that recycled the index; this resolves it to the one
-                // lane's row span.
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
+                    &cache.base.graph_routes,
                     anchor_row,
-                    color_ix,
+                    on_branch,
                 )
             });
 
+        let selection =
+            history_lane_selection(lane, repo.head_branch.ready().map(String::as_str), |row| {
+                cache.decorations.row_vms.get(row)
+            });
         let base_request = base_request.clone();
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
             base_request,
             anchor,
-            lane,
+            selection: selection.clone(),
         });
-        HistoryLaneHighlight::Resolved(lane)
+        HistoryLaneHighlight::Resolved(selection)
     }
 
     /// Builds (or reuses) the mapping from list indices to rows.

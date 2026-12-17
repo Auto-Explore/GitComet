@@ -15,6 +15,9 @@ mod conflict_interactions;
 mod conflict_load;
 mod conflict_region_commands;
 mod conflict_region_mapping;
+mod diff_follow;
+#[cfg(test)]
+mod diff_follow_tests;
 mod diff_selection;
 mod diff_session;
 mod effects;
@@ -56,6 +59,8 @@ use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
 use auth::{annex_adjusted_refusal, annex_takeover};
+use diff_selection::remember_file_content;
+use gitcomet_core::domain::FileSource;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -337,6 +342,9 @@ pub(crate) fn fill_set_active_repo_inline(
     reconcile_active_nav_history(state, None, false);
     repo_management::fill_set_active_repo_inline(inputs, state, repo_id, unchanged, effects);
     effects::follow_history_selection(state, effects);
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
     finalize_reduced_state(state);
     reconcile_active_nav_history(state, None, false);
     if state.active_repo != previous_active {
@@ -545,6 +553,7 @@ pub(super) fn reduce_prepared(
     track_sequencer_effects(state, &effects);
     effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
+    withhold_stream_owned_loads(state, &mut effects);
 
     finalize_reduced_state(state);
     if let Some(repo) = reopen
@@ -704,6 +713,56 @@ impl ViewNavigation<'_> {
     }
 }
 
+/// The repository whose selected diff `effect` loads content into.
+fn selected_diff_content_repo(effect: &Effect) -> Option<RepoId> {
+    match effect {
+        Effect::LoadSelectedDiff { repo_id, .. }
+        | Effect::LoadDiff { repo_id, .. }
+        | Effect::LoadDiffFile { repo_id, .. }
+        | Effect::LoadDiffPreviewTextFile { repo_id, .. }
+        | Effect::LoadSubmoduleSummary { repo_id, .. }
+        | Effect::LoadDiffFileImage { repo_id, .. } => Some(*repo_id),
+        _ => None,
+    }
+}
+
+/// While a stream owns a repository's selection, the stream loads the content
+/// and the selection holds none. Every reducer path plans its loads as usual;
+/// this drops them and resets what they marked loading. Both ways into the
+/// reducer run it: `reduce_prepared` and the store's inline tab switch.
+fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) {
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
+}
+
+type WithheldLoads = SmallVec<[RepoId; 1]>;
+
+/// Whether `effect` loads a selection its stream owns, recording whose.
+fn stream_owns_load(state: &AppState, effect: &Effect, withheld: &mut WithheldLoads) -> bool {
+    let Some(repo_id) = selected_diff_content_repo(effect) else {
+        return false;
+    };
+    let owned = state
+        .repos
+        .iter()
+        .any(|repo| repo.id == repo_id && repo.diff_state.stream_scope.is_some());
+    if owned && !withheld.contains(&repo_id) {
+        withheld.push(repo_id);
+    }
+    owned
+}
+
+fn release_withheld_loads(state: &mut AppState, withheld: &WithheldLoads) {
+    for repo in state
+        .repos
+        .iter_mut()
+        .filter(|repo| withheld.contains(&repo.id))
+    {
+        repo.diff_state.release_selected_content();
+    }
+}
+
 /// Sync the active repo's global navigation history against the current
 /// main-view snapshot. See [`crate::model::NavStack::reconcile`].
 fn reconcile_active_nav_history(
@@ -771,15 +830,7 @@ fn reduce_inner(
             repo_management::open_document_repository(inputs, id_alloc, state, path, activate)
         }
         Msg::RememberDocumentInRepository { repo_id, path } => {
-            if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.navigation
-                    .view_history
-                    .record(crate::model::ViewHistoryEntry {
-                        source: gitcomet_core::domain::FileSource::WorkingDirectory,
-                        path,
-                        old_path: None,
-                    });
-            }
+            remember_file_content(state, repo_id, FileSource::WorkingDirectory, path);
             vec![]
         }
         Msg::FilesystemRequest(request) => {
@@ -986,7 +1037,7 @@ fn reduce_inner(
         Msg::LoadMoreHistory { repo_id } => external_and_history::load_more_history(state, repo_id),
         Msg::SelectCommit {
             repo_id, commit_id, ..
-        } => effects::select_commit(state, repo_id, commit_id),
+        } => effects::select_commit(inputs, state, repo_id, commit_id),
         Msg::SelectCommitMulti {
             repo_id,
             commit_id,
@@ -995,6 +1046,7 @@ fn reduce_inner(
             visible_order,
             ..
         } => effects::select_commit_multi(
+            inputs,
             state,
             repo_id,
             commit_id,
@@ -1003,12 +1055,13 @@ fn reduce_inner(
             visible_order,
         ),
         Msg::ToggleHistoryWorkingTree { repo_id, tree, .. } => {
-            effects::toggle_history_working_tree(state, repo_id, tree)
+            effects::toggle_history_working_tree(inputs, state, repo_id, tree)
         }
         Msg::ClearCommitSelection {
             repo_id,
-            request_id,
-        } => effects::clear_commit_selection(state, repo_id, request_id.is_some()),
+            close_diff,
+            ..
+        } => effects::clear_commit_selection(state, repo_id, close_diff),
         Msg::CompareCommitRange {
             repo_id,
             from,
@@ -1069,11 +1122,31 @@ fn reduce_inner(
         Msg::SelectDiff { repo_id, target } => {
             diff_selection::select_diff(inputs, state, repo_id, target)
         }
+        Msg::FollowDiffToFirstRow {
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        } => diff_follow::follow_to_first_row(
+            inputs,
+            state,
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        ),
         Msg::SetTextOverride {
             repo_id,
             path,
             value,
-        } => diff_selection::set_text_override(inputs, state, repo_id, path, value),
+        } => {
+            let mut effects =
+                diff_selection::set_text_override(inputs, state, repo_id, path.clone(), value);
+            effects.extend(diff_session::set_stream_text_override(
+                inputs, repos, state, repo_id, &path, value,
+            ));
+            effects
+        }
         Msg::OpenInlineSubmoduleDiff {
             repo_id,
             origin,
@@ -2301,7 +2374,7 @@ fn reduce_inner(
                 index,
             }]
         }
-        Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
+        Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),

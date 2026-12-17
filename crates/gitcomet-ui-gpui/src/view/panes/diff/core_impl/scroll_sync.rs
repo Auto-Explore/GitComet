@@ -408,6 +408,17 @@ impl DiffRenderer {
         );
     }
 
+    /// A stream section's split columns scroll sideways together, as the
+    /// preference says; the stream scrolls their rows.
+    pub(in crate::view) fn sync_stream_split_scroll(&mut self) {
+        maybe_sync_synced_scroll_offsets(
+            &self.diff_split_scroll_handles(),
+            &mut self.diff_split_last_synced_x,
+            SyncedScrollAxis::Horizontal,
+            self.diff_scroll_sync,
+        );
+    }
+
     pub(in crate::view) fn record_conflict_vertical_wheel_master(&mut self, master_ix: usize) {
         self.conflict_preview_vertical_wheel_master = Some(master_ix);
         self.conflict_output_gutter_wheel_sync_pending = true;
@@ -491,7 +502,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn main_pane_content_width(&self) -> Pixels {
-        if let Some(width) = self.hosted_content_width {
+        if let Some(width) = self.measured_content_width {
             return width;
         }
 
@@ -501,6 +512,25 @@ impl DiffRenderer {
             self.layout_details_render_width,
             self.layout_sidebar_collapsed,
             self.layout_details_collapsed,
+        )
+    }
+
+    /// The main pane's width in a main window `total` wide, from the side
+    /// panes as they are now.
+    pub(in crate::view) fn layout_content_width(&self, total: Pixels, cx: &App) -> Pixels {
+        let (sidebar, details, sidebar_collapsed, details_collapsed) =
+            self.side_pane_layout(cx).unwrap_or((
+                self.layout_sidebar_render_width,
+                self.layout_details_render_width,
+                self.layout_sidebar_collapsed,
+                self.layout_details_collapsed,
+            ));
+        super::pane_content_width_for_layout(
+            total,
+            sidebar,
+            details,
+            sidebar_collapsed,
+            details_collapsed,
         )
     }
 

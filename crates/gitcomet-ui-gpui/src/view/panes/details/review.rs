@@ -2,6 +2,7 @@ use super::*;
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::review_navigation::{self, ReviewNavigation};
 use crate::view::rows::{FileListId, FileListPlan, FileListRow, RowIx};
+use gitcomet_state::model::{DiffFollowRow, DiffFollowStage};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ReviewRow {
@@ -71,6 +72,7 @@ impl DetailsPaneView {
             self.store.dispatch(Msg::ClearCommitSelection {
                 request_id: None,
                 repo_id,
+                close_diff: false,
             });
         }
         review_navigation::defer(
@@ -108,6 +110,42 @@ impl DetailsPaneView {
             FileListId::Status(section) => self.status_file_plan(repo, section),
         };
         Some(ReviewList { plan })
+    }
+
+    pub(super) fn answer_pending_diff_follow(&self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let Some(pending) = repo
+            .history_state
+            .pending_diff_follow
+            .as_ref()
+            .filter(|pending| pending.stage == DiffFollowStage::AwaitingFirstRow)
+        else {
+            return;
+        };
+        let first_row = match self.first_drawn_commit_file() {
+            Some(DiffTarget::Commit { path, old_path, .. }) => {
+                Some(DiffFollowRow { path, old_path })
+            }
+            _ => None,
+        };
+        self.store.dispatch(Msg::FollowDiffToFirstRow {
+            repo_id: repo.id,
+            commit_id: pending.commit_id.clone(),
+            diff_target_rev: pending.diff_target_rev,
+            first_row,
+        });
+    }
+
+    fn first_drawn_commit_file(&self) -> Option<DiffTarget> {
+        let list = self.review_list(FileListId::CommitFiles)?;
+        (0..list.plan.row_len()).find_map(|ix| match list.plan.row_at(RowIx(ix))? {
+            FileListRow::File { ordinal, .. } => {
+                self.review_target(FileListId::CommitFiles, ordinal.0)
+            }
+            FileListRow::Directory { .. } | FileListRow::Group { .. } => None,
+        })
     }
 
     // Resolve only the requested file from the existing cached projection.

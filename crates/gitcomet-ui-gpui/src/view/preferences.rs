@@ -27,6 +27,29 @@ pub(super) struct WindowPreferences {
     pub(super) sidebar_width: Option<u32>,
     pub(super) details_width: Option<u32>,
     pub(super) sidebar_collapsed: bool,
+    pub(super) diff_placement: DiffPlacement,
+    /// Design units.
+    pub(super) history_split_height: Option<u32>,
+    pub(super) external_diff_window: Option<session::PortableWindowPlacement>,
+}
+
+impl From<&session::UiSession> for WindowPreferences {
+    fn from(session: &session::UiSession) -> Self {
+        Self {
+            width: session.window_width,
+            height: session.window_height,
+            sidebar_width: session.sidebar_width,
+            details_width: session.details_width,
+            sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
+            diff_placement: session
+                .diff_placement
+                .as_deref()
+                .and_then(DiffPlacement::from_key)
+                .unwrap_or_default(),
+            history_split_height: session.history_split_height,
+            external_diff_window: session.external_diff_window.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,6 +102,8 @@ pub(super) struct FileListPreferences {
 pub(super) struct DiffPreferences {
     pub(super) scroll_sync: DiffScrollSync,
     pub(super) content_mode: DiffContentMode,
+    /// Every file of the list stacked in one stream, not one at a time.
+    pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) case_mode: DiffCaseMode,
     pub(super) engine: DiffEngine,
@@ -91,11 +116,58 @@ pub(super) struct DiffPreferences {
     pub(super) show_line_numbers: bool,
 }
 
+impl DiffPreferences {
+    fn from_session(session: &session::UiSession) -> Self {
+        Self {
+            scroll_sync: session
+                .diff_scroll_sync
+                .as_deref()
+                .and_then(DiffScrollSync::from_key)
+                .unwrap_or_default(),
+            content_mode: session
+                .diff_content_mode
+                .as_deref()
+                .and_then(DiffContentMode::from_key)
+                .unwrap_or_default(),
+            stream: session.diff_stream.unwrap_or(false),
+            whitespace_mode: session
+                .diff_whitespace_mode
+                .as_deref()
+                .and_then(DiffWhitespaceMode::from_key)
+                .unwrap_or_default(),
+            case_mode: session
+                .diff_case_mode
+                .as_deref()
+                .and_then(DiffCaseMode::from_key)
+                .unwrap_or_default(),
+            engine: session
+                .diff_engine
+                .as_deref()
+                .and_then(DiffEngine::from_key)
+                .unwrap_or_default(),
+            view_mode: session
+                .diff_view_mode
+                .as_deref()
+                .and_then(DiffViewMode::from_key)
+                .unwrap_or(DiffViewMode::Split),
+            annotate_enabled: session.annotate_enabled.unwrap_or(false),
+            reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
+            word_wrap: session.diff_word_wrap.unwrap_or(false),
+            tab_size: session
+                .diff_tab_size
+                .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
+                .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
+            show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
+        }
+    }
+}
+
 impl Default for DiffPreferences {
     fn default() -> Self {
         Self {
             scroll_sync: DiffScrollSync::default(),
             content_mode: DiffContentMode::default(),
+            stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
             case_mode: DiffCaseMode::default(),
             engine: DiffEngine::default(),
@@ -366,13 +438,7 @@ pub(super) struct UiPreferences {
 impl UiPreferences {
     pub(super) fn from_session(session: &session::UiSession) -> Self {
         Self {
-            window: WindowPreferences {
-                width: session.window_width,
-                height: session.window_height,
-                sidebar_width: session.sidebar_width,
-                details_width: session.details_width,
-                sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
-            },
+            window: WindowPreferences::from(session),
             appearance: AppearancePreferences {
                 metrics: crate::session_ui::appearance(session),
                 theme_mode: session
@@ -420,46 +486,7 @@ impl UiPreferences {
                     .and_then(crate::view::rows::CommitFileSort::from_key)
                     .unwrap_or_default(),
             },
-            diff: DiffPreferences {
-                scroll_sync: session
-                    .diff_scroll_sync
-                    .as_deref()
-                    .and_then(DiffScrollSync::from_key)
-                    .unwrap_or_default(),
-                content_mode: session
-                    .diff_content_mode
-                    .as_deref()
-                    .and_then(DiffContentMode::from_key)
-                    .unwrap_or_default(),
-                whitespace_mode: session
-                    .diff_whitespace_mode
-                    .as_deref()
-                    .and_then(DiffWhitespaceMode::from_key)
-                    .unwrap_or_default(),
-                case_mode: session
-                    .diff_case_mode
-                    .as_deref()
-                    .and_then(DiffCaseMode::from_key)
-                    .unwrap_or_default(),
-                engine: session
-                    .diff_engine
-                    .as_deref()
-                    .and_then(DiffEngine::from_key)
-                    .unwrap_or_default(),
-                view_mode: session
-                    .diff_view_mode
-                    .as_deref()
-                    .and_then(DiffViewMode::from_key)
-                    .unwrap_or(DiffViewMode::Split),
-                annotate_enabled: session.annotate_enabled.unwrap_or(false),
-                reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
-                word_wrap: session.diff_word_wrap.unwrap_or(false),
-                tab_size: session
-                    .diff_tab_size
-                    .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))
-                    .unwrap_or(crate::view::tab_width::DEFAULT_TAB_WIDTH),
-                show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
-            },
+            diff: DiffPreferences::from_session(session),
             security: SecurityPreferences {
                 remote_markdown_images: session
                     .remote_markdown_image_policy

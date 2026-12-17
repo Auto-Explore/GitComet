@@ -106,6 +106,15 @@ pub enum QuickSearchStatus {
         total: usize,
         complete: bool,
     },
+    /// A search over several files: `total` matches in `files` of them,
+    /// `current` the focused one's zero-based index over all of them.
+    /// `complete` is false while files are still being searched.
+    Stream {
+        current: Option<usize>,
+        total: usize,
+        files: usize,
+        complete: bool,
+    },
     /// The search could not run.
     Failed,
 }
@@ -129,7 +138,28 @@ impl QuickSearchStatus {
                     None => format!("{total}{more} matches").into(),
                 }
             }
+            Self::Stream {
+                current,
+                total,
+                files,
+                complete,
+            } => {
+                let more = if complete { "" } else { "+" };
+                let files = match files {
+                    1 => "1 file".to_string(),
+                    files => format!("{files} files"),
+                };
+                match current {
+                    Some(ix) => format!("{} of {total}{more} in {files}", ix + 1).into(),
+                    None => format!("{total}{more} in {files}").into(),
+                }
+            }
         }
+    }
+
+    /// Whether the label names files too, and so needs the wider slot.
+    fn names_files(self) -> bool {
+        matches!(self, Self::Stream { .. })
     }
 
     /// Whether the label reads as an error.
@@ -171,6 +201,8 @@ pub struct QuickSearchFeatures {
     pub toggles: bool,
     pub newline: bool,
     pub navigation: bool,
+    /// The match label names files too ("7 of 23 in 4 files").
+    pub wide_label: bool,
 }
 
 /// Fixed widths, in design pixels at 100%, before the ui scale.
@@ -178,6 +210,12 @@ const PAD_X_PX: f32 = 4.0;
 const GAP_PX: f32 = 2.0;
 const ICON_SLOT_PX: f32 = 22.0;
 const LABEL_PX: f32 = 72.0;
+/// The label slot for [`QuickSearchStatus::Stream`]: "999 of 9999+ in 99 files".
+const WIDE_LABEL_PX: f32 = 168.0;
+
+fn label_px(wide: bool) -> f32 {
+    if wide { WIDE_LABEL_PX } else { LABEL_PX }
+}
 /// The narrowest input any tier but [`QuickSearchTier::Minimal`] accepts.
 const MIN_INPUT_PX: f32 = 120.0;
 /// The input's width when a floating bar has room to spare.
@@ -229,7 +267,7 @@ fn tier_width(
                 controls.extend([w.option_button; 3]);
             }
             if tier == QuickSearchTier::Full {
-                controls.push(ui_scale.px(LABEL_PX));
+                controls.push(ui_scale.px(label_px(features.wide_label)));
                 controls.extend([w.icon_button; 2]);
             }
         }
@@ -420,6 +458,7 @@ impl<V: 'static> QuickSearchBar<V> {
             toggles: self.options.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
+            wide_label: self.status.names_files(),
         }
     }
 
@@ -649,7 +688,7 @@ impl<V: 'static> QuickSearchBar<V> {
             bar = bar.child(
                 div()
                     .flex_none()
-                    .w(ui_scale.px(LABEL_PX))
+                    .w(ui_scale.px(label_px(status.names_files())))
                     .h(w.row)
                     .flex()
                     .items_center()
@@ -952,6 +991,31 @@ mod tests {
         assert_eq!(position(None, 10, true), "10 matches");
         assert_eq!(position(None, 10, false), "10+ matches");
         assert_eq!(position(None, 1, true), "1 match");
+
+        let stream = |current, total, files, complete| {
+            label(QuickSearchStatus::Stream {
+                current,
+                total,
+                files,
+                complete,
+            })
+        };
+        assert_eq!(stream(Some(6), 23, 4, true), "7 of 23 in 4 files");
+        assert_eq!(stream(Some(6), 23, 4, false), "7 of 23+ in 4 files");
+        assert_eq!(stream(None, 3, 1, true), "3 in 1 file");
+    }
+
+    #[test]
+    fn a_label_that_names_files_needs_a_wider_bar() {
+        let scale = UiScale::from_percent(100);
+        let wide = QuickSearchFeatures {
+            wide_label: true,
+            ..ALL
+        };
+        assert!(
+            tier_width(QuickSearchTier::Full, wide, MIN_INPUT_PX, scale)
+                > tier_width(QuickSearchTier::Full, ALL, MIN_INPUT_PX, scale)
+        );
     }
 
     #[test]
@@ -966,6 +1030,7 @@ mod tests {
         toggles: true,
         newline: false,
         navigation: true,
+        wide_label: false,
     };
 
     fn needed(tier: QuickSearchTier, features: QuickSearchFeatures, scale: UiScale) -> Pixels {

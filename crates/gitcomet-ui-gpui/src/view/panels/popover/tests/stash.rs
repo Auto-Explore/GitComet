@@ -322,6 +322,47 @@ fn stash_prompt_escape_closes_diff_search_before_the_draft(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, events, repo_id) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_diff_placement(crate::view::DiffPlacement::ExternalWindow, cx);
+        });
+    });
+    store.dispatch(Msg::SelectDiff {
+        repo_id,
+        target: DiffTarget::working_tree("a.txt".into(), DiffArea::Unstaged),
+    });
+    drain_and_sync_store(&view, cx);
+    let handle = cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .external_diff_window()
+            .expect("detached diff")
+    });
+    let mut external = gpui::VisualTestContext::from_window(handle, cx);
+    let target = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| view.read(app).diff_shortcut_target(window, app))
+    };
+    let detached = target(&mut external).unwrap();
+    open_named_stash(&view, cx, StashSeed::All);
+    assert!(target(cx).is_none());
+    assert_eq!(target(&mut external), Some(detached.clone()));
+
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    let preview = target(cx).unwrap();
+    assert_ne!(preview, detached);
+    assert_eq!(target(&mut external), Some(detached));
+    assert!(cx.debug_bounds("diff_search_toggle").is_some());
+    assert!(cx.debug_bounds("diff_action_menu").is_none());
+    assert!(cx.debug_bounds("diff_placement").is_none());
+}
+
+#[gpui::test]
 fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("stash-shortcuts");
     let store_for_view = store.clone();

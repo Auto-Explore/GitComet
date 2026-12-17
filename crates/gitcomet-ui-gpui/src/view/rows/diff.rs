@@ -12,6 +12,17 @@ pub(super) mod blame_presentation;
 mod file_rows;
 mod patch_rows;
 
+pub(in crate::view) fn whole_file_bar_color(
+    theme: AppTheme,
+    side: gitcomet_core::domain::DiffPreviewTextSide,
+) -> gpui::Rgba {
+    use gitcomet_core::domain::DiffPreviewTextSide;
+    match side {
+        DiffPreviewTextSide::Old => theme.colors.status.danger.foreground,
+        DiffPreviewTextSide::New => theme.colors.status.success.foreground,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PatchSplitColumn {
     Left,
@@ -60,14 +71,14 @@ impl DiffRenderer {
         }
 
         self.sync_diff_text_query_overlay_cache(query, options);
-        let query_generation = self.diff_text_query_cache_generation;
-        if self.diff_text_query_segments_cache.len() <= key {
-            self.diff_text_query_segments_cache
-                .resize_with(key + 1, || None);
+        let query_generation = self.query_overlay.generation;
+        if self.query_overlay.segments.len() <= key {
+            self.query_overlay.segments.resize_with(key + 1, || None);
         }
 
         if versioned_query_cached_diff_styled_text_is_current(
-            self.diff_text_query_segments_cache
+            self.query_overlay
+                .segments
                 .get(key)
                 .and_then(Option::as_ref),
             syntax_epoch,
@@ -83,10 +94,10 @@ impl DiffRenderer {
             let overlaid = build_cached_diff_query_overlay_styled_text(
                 self.theme,
                 &base,
-                self.diff_text_query_cache_matcher_shared.as_ref()?,
+                self.query_overlay.matcher.as_ref()?,
                 DiffSearchMatchEmphasis::Other,
             );
-            self.diff_text_query_segments_cache[key] = Some(VersionedCachedDiffStyledText {
+            self.query_overlay.segments[key] = Some(VersionedCachedDiffStyledText {
                 syntax_epoch,
                 query_generation,
                 styled: overlaid,
@@ -94,7 +105,8 @@ impl DiffRenderer {
         }
 
         versioned_query_cached_diff_styled_text_is_current(
-            self.diff_text_query_segments_cache
+            self.query_overlay
+                .segments
                 .get(key)
                 .and_then(Option::as_ref),
             syntax_epoch,
@@ -123,11 +135,9 @@ impl DiffRenderer {
         } else {
             px(0.0)
         };
-        // The annotation column is painted before the text, so the scroll
-        // range has to include it.
         let min_width = this.diff_horizontal_layout_min_width(DiffHorizontalScrollColumn::Primary)
             + annotation_width;
-        let blame_ctx = this.blame_render_ctx();
+        let blame_ctx = this.blame_render_ctx(ui_scale_percent);
 
         let pass = DiffRowsRenderPass {
             tab_width,
@@ -201,7 +211,7 @@ impl DiffRenderer {
         // building it for the right column would clone the blame data and rescan
         // the time range for nothing.
         let blame_ctx = if is_left {
-            this.blame_render_ctx()
+            this.blame_render_ctx(ui_scale_percent)
         } else {
             None
         };

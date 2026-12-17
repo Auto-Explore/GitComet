@@ -20,6 +20,14 @@ impl LineNumberCells {
             DiffTextRegion::SplitLeft | DiffTextRegion::SplitRight => Self::One,
         }
     }
+
+    pub(super) fn text_start(self, numbers: bool, scale: ui_scale::UiScale) -> Pixels {
+        match (numbers, self) {
+            (false, _) => rows::diff_canvas_row_horizontal_padding(scale.percent()),
+            (true, Self::Both) => rows::diff_canvas_inline_text_start(scale),
+            (true, Self::One) => rows::diff_canvas_single_column_text_start(scale),
+        }
+    }
 }
 
 /// Shared wrap width for the two split columns: the narrower of their usable
@@ -434,11 +442,7 @@ impl DiffRenderer {
         let scale = ui_scale::UiScale::current(cx);
         let percent = scale.percent();
         let metrics = ui_scale::UiScale::from_percent(percent).with_appearance(self.theme.metrics);
-        let gutters = match (self.diff_show_line_numbers, cells) {
-            (false, _) => rows::diff_canvas_row_horizontal_padding(percent),
-            (true, LineNumberCells::Both) => rows::diff_canvas_inline_text_start(metrics),
-            (true, LineNumberCells::One) => rows::diff_canvas_single_column_text_start(metrics),
-        };
+        let gutters = cells.text_start(self.diff_show_line_numbers, metrics);
         let annotation = match region {
             DiffTextRegion::Inline | DiffTextRegion::SplitLeft if self.annotation_active() => {
                 self.annotate_column_width_px(percent)

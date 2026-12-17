@@ -30,6 +30,7 @@ pub enum HostError {
     InvalidRequest(SharedString),
     /// The terminal tab has closed.
     TerminalClosed,
+    PanelClosed,
 }
 
 impl fmt::Display for HostError {
@@ -38,6 +39,7 @@ impl fmt::Display for HostError {
             Self::WindowClosed => "the window has closed",
             Self::RepositoryClosed => "the repository has closed",
             Self::TerminalClosed => "the terminal has closed",
+            Self::PanelClosed => "the side panel has closed",
             Self::Unsupported => "this window does not support the request",
             Self::InvalidRequest(reason) => reason,
         })
@@ -189,6 +191,30 @@ pub trait WindowHostImpl {
         place: Option<crate::Place>,
         cx: &mut App,
     ) -> Result<(), HostError>;
+    fn side_panel_layout(
+        &self,
+        _feature: &ContributionId,
+        _cx: &App,
+    ) -> Result<crate::SidePanelLayout, HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn open_side_panel(
+        &self,
+        _repository: &RepositoryHandle,
+        _request: crate::SidePanelRequest,
+        _cx: &mut App,
+    ) -> Result<crate::SidePanelHandle, HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn open_history_diff(
+        &self,
+        _repository: &RepositoryHandle,
+        _target: gitcomet_core::domain::DiffTarget,
+        _placement: Option<crate::SidePanelPlacement>,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn record_place(
         &self,
         _repository: &RepositoryHandle,
@@ -655,6 +681,43 @@ impl WindowHost {
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
         self.0.navigate(repository, target, place, cx)
+    }
+
+    pub fn side_panel_layout(
+        &self,
+        feature: &ContributionId,
+        cx: &App,
+    ) -> Result<crate::SidePanelLayout, HostError> {
+        if !self.is_open(cx) {
+            return Err(HostError::WindowClosed);
+        }
+        self.0.side_panel_layout(feature, cx)
+    }
+
+    pub fn open_side_panel(
+        &self,
+        repository: &RepositoryHandle,
+        request: crate::SidePanelRequest,
+        cx: &mut App,
+    ) -> Result<crate::SidePanelHandle, HostError> {
+        self.check(repository, cx)?;
+        self.0.open_side_panel(repository, request, cx)
+    }
+
+    pub fn open_history_diff(
+        &self,
+        repository: &RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<crate::SidePanelPlacement>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        if target.worktree().is_some() {
+            return Err(HostError::InvalidRequest(
+                "Open a linked worktree diff in a hosted pane".into(),
+            ));
+        }
+        self.0.open_history_diff(repository, target, placement, cx)
     }
 
     /// Records a deliberate visit in a view with a place handler. A visible

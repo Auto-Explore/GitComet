@@ -676,7 +676,8 @@ impl WorkerLoopContext<'_> {
             Arc::clone(self.backend),
         );
 
-        for mut effect in effects {
+        let mut effects = effects.into_iter().peekable();
+        while let Some(mut effect) = effects.next() {
             if let crate::msg::Effect::Commit {
                 repo_id, identity, ..
             } = &mut effect
@@ -727,7 +728,7 @@ impl WorkerLoopContext<'_> {
                 self.backend,
                 repos,
                 self.thread_msg_tx.clone(),
-                effect,
+                effects::ScheduledEffect::collect(effect, &mut effects),
             );
         }
     }

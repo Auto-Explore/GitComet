@@ -167,6 +167,10 @@ struct MarkdownWindow {
 }
 
 impl MarkdownDocumentLayoutCache {
+    pub(in crate::view) fn clear_anchor(&self) {
+        self.0.borrow_mut().anchor = None;
+    }
+
     /// Plan a frame of `count` items identified by `key`: their heights — as
     /// last drawn, or `estimate`d — and which of them to build.
     ///
@@ -387,6 +391,7 @@ fn windowed_column(
         let Some((spacer, rest)) = bounds.split_first() else {
             return;
         };
+        let mut repositioned = false;
         {
             let mut layout = cache.0.borrow_mut();
             if layout.key != key {
@@ -397,16 +402,22 @@ fn windowed_column(
             if let Some(scroll) = scroll.as_ref()
                 && !revealing
             {
-                layout.top = spacer.top() - scroll.bounds().top() - scroll.offset().y;
+                let top = spacer.top() - scroll.bounds().top() - scroll.offset().y;
+                if (layout.top - top).abs() > px(1.0) {
+                    layout.anchor = None;
+                    repositioned = true;
+                }
+                layout.top = top;
             }
             layout.window_height = window.viewport_size().height;
         }
         let items: Vec<_> = flow.clone().zip(rest.iter().copied()).collect();
         record(&cache, &items, window);
-        if scroll
-            .as_ref()
-            .zip(planned_offset)
-            .is_some_and(|(scroll, planned)| scroll.offset() != planned)
+        if repositioned
+            || scroll
+                .as_ref()
+                .zip(planned_offset)
+                .is_some_and(|(scroll, planned)| scroll.offset() != planned)
         {
             match viewport_view.clone() {
                 Some(view) => window.on_next_frame(move |_, cx| view.notify(cx)),
@@ -503,10 +514,8 @@ fn estimated_block_height(
     px(height)
 }
 
-#[cfg(any(test, feature = "benchmarks"))]
 impl MarkdownDocumentContext {
-    /// A context for a document drawn outside any pane, for tests and
-    /// benchmarks: no view to report to, nothing scrolled, nothing searched.
+    /// A context for measuring a document without drawing a view.
     pub(in crate::view) fn detached(theme: AppTheme, ui_scale_percent: u32) -> Self {
         Self {
             theme,
@@ -533,6 +542,73 @@ impl MarkdownDocumentContext {
             disclosures: None,
             flush_left: false,
         }
+    }
+}
+
+impl MarkdownDocumentContext {
+    pub(in crate::view) fn estimated_document_height(
+        &self,
+        document: &Arc<MarkdownPreviewDocument>,
+        width: Pixels,
+    ) -> Pixels {
+        let blocks = self.blocks.blocks(document);
+        self.estimated_blocks_height(document, &blocks, Some(width))
+    }
+
+    pub(in crate::view) fn estimated_diff_height(
+        &self,
+        diff: &MarkdownPreviewDiff,
+        width: Pixels,
+        split: bool,
+    ) -> Pixels {
+        if !split {
+            return self.estimated_blocks_height(&diff.inline, &diff.inline_blocks, Some(width));
+        }
+        (0..diff.bands.len())
+            .map(|ix| self.estimated_band_height(diff, ix, Some(width)))
+            .sum()
+    }
+
+    fn estimated_blocks_height(
+        &self,
+        document: &MarkdownPreviewDocument,
+        blocks: &[MarkdownBlock],
+        width: Option<Pixels>,
+    ) -> Pixels {
+        blocks
+            .iter()
+            .enumerate()
+            .map(|(ix, block)| {
+                let gap = if ix > 0 {
+                    gap_above(block, self)
+                } else {
+                    px(0.0)
+                };
+                gap + estimated_block_height(document, block, self, width)
+            })
+            .sum()
+    }
+
+    fn estimated_band_height(
+        &self,
+        diff: &MarkdownPreviewDiff,
+        ix: usize,
+        width: Option<Pixels>,
+    ) -> Pixels {
+        let band = &diff.bands[ix];
+        let old = &diff.old_blocks[band.old_blocks.clone()];
+        let new = &diff.new_blocks[band.new_blocks.clone()];
+        let gap = if ix == 0 {
+            px(0.0)
+        } else {
+            old.first()
+                .or_else(|| new.first())
+                .map_or(px(0.0), |block| gap_above(block, self))
+        };
+        let width = width.map(|w| w / 2.0);
+        gap + self
+            .estimated_blocks_height(&diff.old, old, width)
+            .max(self.estimated_blocks_height(&diff.new, new, width))
     }
 }
 
@@ -919,28 +995,7 @@ pub(in crate::view) fn render_markdown_diff_split(
     // Bands are what a split frame builds or skips: a band never cuts a block
     // on either side, and its taller side sets its height.
     let key = (std::ptr::from_ref(diff) as usize, diff.bands.len());
-    let band_gap = |band: &crate::view::markdown_preview::MarkdownDiffBand| {
-        diff.old_blocks[band.old_blocks.clone()]
-            .iter()
-            .chain(&diff.new_blocks[band.new_blocks.clone()])
-            .next()
-            .map_or(px(0.0), |block| gap_above(block, left))
-    };
-    let side_height =
-        |document: &MarkdownPreviewDocument, blocks: &[MarkdownBlock], width: Option<Pixels>| {
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(ix, block)| {
-                    let gap = if ix > 0 {
-                        gap_above(block, left)
-                    } else {
-                        px(0.0)
-                    };
-                    gap + estimated_block_height(document, block, left, width.map(|w| w / 2.0))
-                })
-                .sum::<Pixels>()
-        };
+
     let target = left
         .reveal
         .pending()
@@ -950,13 +1005,7 @@ pub(in crate::view) fn render_markdown_diff_split(
         diff.bands.len(),
         left.scroll.as_ref(),
         target,
-        |band_ix, width| {
-            let band = &diff.bands[band_ix];
-            let gap = if band_ix > 0 { band_gap(band) } else { px(0.0) };
-            gap + side_height(&diff.old, &diff.old_blocks[band.old_blocks.clone()], width).max(
-                side_height(&diff.new, &diff.new_blocks[band.new_blocks.clone()], width),
-            )
-        },
+        |ix, width| left.estimated_band_height(diff, ix, width),
     );
     if let Some(extents) = left.change_extents.as_ref() {
         let mut top = window.top;
@@ -1150,6 +1199,10 @@ fn split_side(context: &MarkdownDocumentContext, split_ratio: f32) -> gpui::Stat
         .flex_1()
         .flex_grow(share)
         .min_w(px(0.0))
+        .when_some(context.change_bar_color, |side, color| {
+            side.border_l(scaled(MARKDOWN_DOCUMENT_CHANGE_BAR_WIDTH_PX, context))
+                .border_color(color)
+        })
 }
 
 /// A document's top-level blocks as a windowed column: the blocks near the
@@ -1352,7 +1405,7 @@ fn render_column_block(
             .child(rendered)
             .into_any_element();
     }
-    if nesting.quote_depth > 0 {
+    if nesting.quote_depth > 0 || context.change_bar_color.is_some() {
         return rendered;
     }
     match block_change_bar(document, block, context) {
@@ -1812,7 +1865,11 @@ fn row_shell(
         .flex()
         .items_start()
         .when_some(
-            crate::view::rows::markdown_preview_row_background(context.theme, row),
+            crate::view::rows::markdown_preview_row_background(
+                context.theme,
+                row,
+                context.change_bar_color.is_none(),
+            ),
             |shell, background| shell.bg(background),
         )
         // A line the parser could not interpret is shown verbatim on a warning
@@ -2434,9 +2491,13 @@ fn render_table(
             MarkdownPreviewRowKind::TableRow { is_header: true }
         );
         // A change tint wins; otherwise the header band, then every other row.
-        let background = crate::view::rows::markdown_preview_row_background(theme, row)
-            .or(is_header.then_some(header_band))
-            .or((!is_header && body_ix % 2 == 1).then_some(stripe));
+        let background = crate::view::rows::markdown_preview_row_background(
+            theme,
+            row,
+            context.change_bar_color.is_none(),
+        )
+        .or(is_header.then_some(header_band))
+        .or((!is_header && body_ix % 2 == 1).then_some(stripe));
         if !is_header {
             body_ix += 1;
         }
@@ -2477,8 +2538,9 @@ fn render_table(
                 .when(
                     cell_data.is_header
                         && !is_header
-                        && row.change_hint
-                            == crate::view::markdown_preview::MarkdownChangeHint::None,
+                        && (context.change_bar_color.is_some()
+                            || row.change_hint
+                                == crate::view::markdown_preview::MarkdownChangeHint::None),
                     |cell| cell.bg(header_band),
                 )
                 // The text box moves, not the glyphs inside it: `gpui` hit-tests

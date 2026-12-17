@@ -37,6 +37,11 @@ pub struct UiSession {
     pub sidebar_width: Option<u32>,
     pub details_width: Option<u32>,
     pub sidebar_collapsed: Option<bool>,
+    /// The restored workspace's diff placement and split height.
+    pub diff_placement: Option<String>,
+    pub history_split_height: Option<u32>,
+    pub side_panels: SidePanelLayouts,
+    pub external_diff_window: Option<PortableWindowPlacement>,
     pub theme_mode: Option<String>,
     pub ui_scale_percent: Option<u32>,
     pub image_sampling_mode: Option<String>,
@@ -62,6 +67,8 @@ pub struct UiSession {
     pub file_list_sort: Option<String>,
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
+    /// Whether the diff shows every file of its list as one stream.
+    pub diff_stream: Option<bool>,
     pub diff_whitespace_mode: Option<String>,
     pub diff_case_mode: Option<String>,
     pub diff_engine: Option<String>,
@@ -147,6 +154,20 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn lenient_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(key, value)| serde_json::from_value(value).ok().map(|item| (key, item)))
+        .collect())
 }
 
 /// Every field but `version` loads leniently: a value this build cannot
@@ -248,6 +269,8 @@ pub(crate) struct UiSessionFile {
     diff_scroll_sync: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_content_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    diff_stream: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_whitespace_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -360,10 +383,7 @@ pub(crate) struct UiSessionFile {
     external_diff_command: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_merge_command: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "repository_preferences::lenient_preferences"
-    )]
+    #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
     repo_history_modes: Option<BTreeMap<String, HistoryModeSetting>>,
@@ -492,7 +512,11 @@ pub fn load_from_path(path: &Path) -> UiSession {
             )
         },
     );
-    let restored_layout = restored_workspace.map(|workspace| workspace.layout.clone());
+    let saved_layout = restored_workspace.map(|workspace| &workspace.layout);
+    let sidebar_collapsed = saved_layout
+        .map(|layout| layout.sidebar_collapsed)
+        .or(file.sidebar_collapsed);
+    let layout = saved_layout.cloned().unwrap_or_default();
     let restored_frame = restored_workspace.and_then(|workspace| workspace.placement.normal_frame);
     let repo_sidebar_collapsed_items =
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
@@ -521,18 +545,13 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .or(file.window_height),
         mergetool_window_width: mergetool_window_size.map(|(width, _)| width),
         mergetool_window_height: mergetool_window_size.map(|(_, height)| height),
-        sidebar_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.sidebar_width)
-            .or(file.sidebar_width),
-        details_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.details_width)
-            .or(file.details_width),
-        sidebar_collapsed: restored_layout
-            .as_ref()
-            .map(|layout| layout.sidebar_collapsed)
-            .or(file.sidebar_collapsed),
+        sidebar_width: layout.sidebar_width.or(file.sidebar_width),
+        details_width: layout.details_width.or(file.details_width),
+        sidebar_collapsed,
+        diff_placement: layout.diff_placement,
+        history_split_height: layout.history_split_height,
+        side_panels: layout.side_panels,
+        external_diff_window: layout.external_diff_window,
         theme_mode: file.theme_mode,
         ui_scale_percent: file.ui_scale_percent,
         image_sampling_mode: file.image_sampling_mode,
@@ -558,6 +577,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         file_list_sort: file.file_list_sort,
         diff_scroll_sync: file.diff_scroll_sync,
         diff_content_mode: file.diff_content_mode,
+        diff_stream: file.diff_stream,
         diff_whitespace_mode: file.diff_whitespace_mode,
         diff_case_mode: file.diff_case_mode,
         diff_engine: file.diff_engine,
@@ -577,14 +597,10 @@ pub fn load_from_path(path: &Path) -> UiSession {
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
         mergetool_view_three_way: file.mergetool_view_three_way,
-        change_tracking_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.change_tracking_height)
+        change_tracking_height: layout
+            .change_tracking_height
             .or(file.change_tracking_height),
-        untracked_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.untracked_height)
-            .or(file.untracked_height),
+        untracked_height: layout.untracked_height.or(file.untracked_height),
         history_branch_names: file.history_branch_names,
         history_show_graph: file.history_show_graph,
         history_show_graph_gradient: file.history_show_graph_gradient,

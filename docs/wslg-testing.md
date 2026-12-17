@@ -1,45 +1,34 @@
 # GitComet WSL Testing
 
-### WSLg
+This guide covers the Linux build of GitComet running under WSLg and the
+Windows build opening a repository on a WSL 2 share. For Linux tests, prefer
+a repository on the distro filesystem, such as `~/src/repo`.
 
-GitComet's Linux build can run inside WSL with WSLg.
+When both display sockets belong to WSLg, GitComet uses X11 for native window
+management. Each window has one WSLg title bar. The repository tabs use the
+full remaining row below it. A nested Wayland compositor or a forwarded X
+display keeps the usual Linux backend selection.
 
-- Launch the Linux binary from a WSL distro with `WAYLAND_DISPLAY` or `DISPLAY` available.
-- Prefer repositories stored inside the distro filesystem such as `~/src/repo` instead of `/mnt/c/...`.
-- If Linux desktop openers are unavailable, install `wslu` to provide `wslview` for URL and file-opening fallbacks.
-- For prebuilt Linux binaries on Debian/Ubuntu/WSLg, install the GUI runtime libraries: `libxcb1`, `libxkbcommon0`, and `libxkbcommon-x11-0`.
-- GitComet now prefers Wayland under WSLg so GPUI can keep GitComet's own client-side titlebar and window frame.
-- If Wayland preflight fails but `DISPLAY` is available, GitComet falls back to X11 automatically.
-- If you need to force the X11 backend manually, unset `WAYLAND_DISPLAY` and `WAYLAND_SOCKET`, then export `XDG_SESSION_TYPE=x11` before launch.
-- For source builds inside WSL, install the Linux UI dependencies used elsewhere in this repo: `pkg-config`, `libxcb1-dev`, `libxkbcommon-dev`, and `libxkbcommon-x11-dev`.
-- GUI `git difftool` and `git mergetool` work under WSLg because `gitcomet setup` already selects the GUI tool when display environment variables are present.
-- Manual validation steps for developers live in `docs/wslg-testing.md`.
-
-
-This guide covers the Linux build under WSLg and the Windows build opening a repository on a WSL 2 share.
-
-Source of truth:
-- `crates/gitcomet-ui-kit/src/linux_gui_env.rs`
-- `crates/gitcomet-ui-gpui/src/view/platform_open.rs`
-- `crates/gitcomet-ui-gpui/src/app.rs`
-- `crates/gitcomet-state/src/model/watch.rs`
-- `crates/gitcomet-ui-gpui/src/view/panels/layout/status_view.rs`
-
-Notes:
-- Prefer repositories inside the distro filesystem such as `~/src/repo`.
-- Repositories under `/mnt/c/...` are best-effort only.
+To test WSLg's Wayland backend, launch with
+`GITCOMET_DISABLE_LINUX_X11_FALLBACK=1 gitcomet`. This also disables automatic
+fallback on a failed Wayland preflight. Wayland controls window positions.
+GitComet can restore the size and provides its own title bar and resize edges
+in this mode.
 
 ## Test Matrix
 
 | Scenario | Expected result |
 | --- | --- |
-| Launch GitComet from a WSLg shell | Main GPUI window opens |
+| Launch GitComet from a stock WSLg shell | The main window uses X11 and has one native title bar |
+| Open enough repositories to fill the tab row | Tabs extend under the native buttons. There is no second set of controls or extra frame |
 | Launch without GUI environment variables | Launch fails with a clear X11 / Wayland / WSLg message |
 | Open a repo from the distro filesystem | Repo opens normally |
 | Open a WSL 2 share in the Windows build | The change list refreshes on request and on window focus. [Smoke test](#windows-build-on-a-wsl-2-share) |
 | Open a repo from `/mnt/c/...` | Best-effort behavior; note any slowdown or path issues |
 | Trigger "Open Repository" | Native picker opens, or GitComet falls back to manual path entry |
 | Open external URLs or file locations | Linux openers work via `xdg-open`, `gio open`, or `wslview` under WSL |
+| Review changed files in an external window | Enter moves the keyboard to the diff and Escape returns it to the files |
+| Move the main window and external diff, then reopen them | Each window returns to its own position in the saved workspace |
 | Run `git difftool --gui` | Focused diff window opens |
 | Run `git mergetool --gui` | Focused merge window opens |
 
@@ -73,6 +62,61 @@ When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<
 5. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`.
 6. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
 
+The WSL share detection and refresh controls are in
+[`watch.rs`](../crates/gitcomet-state/src/model/watch.rs) and
+[`status_view.rs`](../crates/gitcomet-ui-gpui/src/view/panels/layout/status_view.rs).
+
+## External diff keyboard focus
+
+1. Open a repository with a commit that changes at least two files. Choose
+   **Diff Panel: External Window** from the command palette.
+2. Select the commit in History and press `Enter`. The diff opens as a preview.
+   Press `Down` and check that the file list advances and the preview follows.
+3. Press `Enter` on a file. The diff window should come forward. Press `Ctrl-F`
+   and check that search opens in the diff.
+4. Press `Escape` once to close search, then again to return to the file list.
+   The same diff window should stay open. Repeat steps 2–4 without a mouse.
+5. Minimize the diff, then press `Enter` in the file list. Check that the same
+   window restores and receives the keyboard. Press `Escape` to return.
+6. With the diff active, minimize the main window. Press `Escape` in the diff
+   and check that the main window restores and the file list has focus.
+
+## Window placement and pointer input
+
+1. Drag the main window and diff by their native title bars to different parts
+   of the desktop. Resize both by an edge and a corner. Click a file and
+   select some text in the diff to check pointer alignment.
+2. Close the diff, then reopen it by selecting another file. Check its position
+   and size. Immediately try dragging and resizing it again.
+3. Quit GitComet, reopen the same workspace and open the diff. Check both
+   windows and repeat step 1. Repeat with a window against the top-left edge,
+   with the main window maximized and after leaving fullscreen.
+4. Take a screenshot with both windows restored. Check that the app fills the
+   native frame with square corners. There should be one set of window
+   buttons and no extra outline, rounded inset or shadow drawn by GitComet.
+5. On Wayland, check that straight edges and corners still resize the window.
+   Leave the position to the compositor.
+
+GitComet restores X11 positions when it creates each window. Moving the
+Windows RemoteApp proxy separately can leave WSLg routing pointer input to
+the old location. Sessions saved with the previous Windows helper import
+their old positions when the windows return to windowed mode.
+
+## Keyboard integration
+
+WSLg can ignore Linux activation requests between RemoteApp windows.
+GitComet starts a small native foreground helper through WSL interop on the
+first focus transfer. It is built from `crates/gitcomet-ui-gpui/src/view/wslg/focus.c`
+and embedded in the Linux executable. It identifies windows by a temporary
+unique title prefix, checks which window is in front and can restore a
+minimized target. It never sets window geometry or runs PowerShell.
+
+If keyboard switching fails, check `WSL_INTEROP` and that the distro can run
+Windows executables. Source builds for x86-64 and ARM64 need Clang and the
+Rust toolchain's `rust-lld` to include this helper. Without it, native Linux
+focus handling still applies. Position restoration and resizing work
+independently of interop.
+
 ## Host Setup
 
 Run these commands in Windows PowerShell:
@@ -100,7 +144,7 @@ sudo apt install -y git libxcb1 libxkbcommon0 libxkbcommon-x11-0 wslu
 If you are building GitComet from source inside WSL, also install the development headers:
 
 ```bash
-sudo apt install -y pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+sudo apt install -y clang pkg-config libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 ```
 
 If you are building from source, install the Rust toolchain normally for this repository before continuing.

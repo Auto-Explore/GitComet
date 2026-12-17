@@ -337,7 +337,7 @@ impl Draft {
             Loadable::Ready(preview) => {
                 preview
                     .renderer
-                    .update(cx, |pane, _| pane.hosted_content_width = Some(width));
+                    .update(cx, |pane, _| pane.measured_content_width = Some(width));
                 panel
                     .when(preview.patch.is_none(), |panel| {
                         panel.child(popover_detail(

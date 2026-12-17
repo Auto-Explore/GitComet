@@ -525,7 +525,29 @@ pub(in crate::view::panes::diff) struct RemoteMarkdownImageSummaryCache {
     pub(in crate::view::panes::diff) has_blocked: bool,
 }
 
+#[derive(Default)]
+pub(in crate::view) struct DiffQueryOverlay {
+    pub(in crate::view) segments: Vec<Option<VersionedCachedDiffStyledText>>,
+    pub(in crate::view) query: SharedString,
+    pub(in crate::view) options: super::super::diff_search::DiffSearchOptions,
+    pub(in crate::view) matcher: Option<Arc<super::super::diff_search::DiffSearchMatcher>>,
+    pub(in crate::view) generation: u64,
+}
+
+#[derive(Default)]
+pub(in crate::view) struct RendererStream {
+    /// A search step (forward?) the pane owes its stream: asked for where no
+    /// context is at hand, carried out when the pane next draws.
+    pub(in crate::view) search_step: Option<bool>,
+    /// The main pane's stream, which stands in for this pane's body while it shows.
+    pub(in crate::view) view: Option<Entity<super::super::stream::DiffStreamView>>,
+    /// A stream section's vertical move, waiting for its stream to make it.
+    pub(in crate::view) scroll_request: Option<super::super::scroll::StreamScrollRequest>,
+}
+
 pub(crate) struct DiffRenderer {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     // Store, theme, and window wiring.
     pub(in crate::view) store: crate::view::pane_store::PaneStore,
     pub(in crate::view::panes::diff) input: DiffPaneInput,
@@ -543,7 +565,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) active_context_menu_invoker: Option<SharedString>,
 
     pub(in crate::view) hosted_decor: Option<super::super::hosted_binding::HostedDiffDecor>,
-    pub(in crate::view) hosted_content_width: Option<Pixels>,
+    pub(in crate::view) measured_content_width: Option<Pixels>,
+    pub(in crate::view) stream: RendererStream,
 
     // Surrounding pane layout, as last rendered.
     pub(in crate::view) last_window_size: Size<Pixels>,
@@ -573,6 +596,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) mergetool_view_three_way: bool,
     pub(in crate::view) diff_view: DiffViewMode,
     pub(in crate::view) annotate_enabled: bool,
+    pub(in crate::view) placement: DiffPlacement,
     /// Width (design px) of the annotate column; user-resizable, session-local.
     pub(in crate::view) annotate_column_width: f32,
     /// Active annotate-column resize drag, if any.
@@ -682,14 +706,9 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_scrollbar_markers_cache: Vec<components::ScrollbarMarker>,
     pub(in crate::view) diff_word_highlights: Vec<Option<Vec<Range<usize>>>>,
     pub(in crate::view) diff_word_highlights_inflight: Option<u64>,
-    pub(in crate::view) diff_file_stats: Vec<Option<(usize, usize)>>,
+    pub(in crate::view) diff_file_stats: Vec<crate::view::diff_utils::PatchFileStats>,
     pub(in crate::view) diff_text_segments_cache: Vec<Option<VersionedCachedDiffStyledText>>,
-    pub(in crate::view) diff_text_query_segments_cache: Vec<Option<VersionedCachedDiffStyledText>>,
-    pub(in crate::view) diff_text_query_cache_query: SharedString,
-    pub(in crate::view) diff_text_query_cache_options: super::super::diff_search::DiffSearchOptions,
-    pub(in crate::view) diff_text_query_cache_matcher_shared:
-        Option<Arc<super::super::diff_search::DiffSearchMatcher>>,
-    pub(in crate::view) diff_text_query_cache_generation: u64,
+    pub(in crate::view) query_overlay: DiffQueryOverlay,
 
     // Row and text selection, click highlights, and per-frame hit targets.
     pub(in crate::view) diff_selection_anchor: Option<usize>,
@@ -867,9 +886,9 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) file_diff_split_word_highlights:
         rows::LruCache<usize, FileDiffSplitWordHighlights>,
     pub(in crate::view) file_diff_cache_seq: u64,
+    /// Content signature of the build currently running.
     pub(in crate::view) file_diff_cache_inflight: Option<u64>,
-    /// Content signature of the build in `file_diff_cache_inflight`.
-    pub(in crate::view) file_diff_cache_inflight_signature: u64,
+    pub(in crate::view) file_diff_cache_retry_pending: bool,
     /// Identity of the row/source generation currently visible to clicks.
     /// Kept stable while a same-target replacement builds, then advanced at the
     /// atomic row swap.
@@ -957,14 +976,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_preview_is_new_file: bool,
     /// What the read-only preview was read from. See `super::super::file_disk`.
     pub(in crate::view) worktree_preview_disk: DiskIdentity,
-    /// Scroll offset to restore after a reload of a rendered preview that must
-    /// not jump to the top. A preview of text rows holds its line instead.
-    pub(in crate::view) worktree_preview_restore_scroll_offset: Option<gpui::Point<Pixels>>,
-    /// The reader's place, held by the view of a file that took it.
-    pub(in crate::view) held_place: Option<super::super::file_place::HeldPlace>,
-    pub(in crate::view) worktree_preview_list_built: DiffListBuilt,
-    /// The editor's place, read before Cancel blanks the buffer.
-    pub(in crate::view) file_editor_leaving_place: Option<super::super::file_place::FilePlace>,
+    pub(in crate::view) file_scroll: super::super::file_place::FileScrollState,
 
     // Editable working-tree buffer: disk sync, saves, syntax, search.
     /// The editable working-tree buffer. See `super::super::file_editor`.

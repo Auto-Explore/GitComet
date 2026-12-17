@@ -338,6 +338,7 @@ pub(super) struct HistoryColResizeState {
     pub(super) bounds_available_width: Pixels,
     pub(super) max_width: Pixels,
     pub(super) visible_columns: (bool, bool, bool),
+    pub(super) separate_branches: bool,
 }
 
 struct ResizeDragGhost;
@@ -700,7 +701,7 @@ pub(super) enum ConflictVSplitResizeHandle {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ConflictVSplitResizeState {
     pub(super) start_y: Pixels,
-    pub(super) start_ratio: f32,
+    pub(super) start_height: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -970,6 +971,7 @@ pub(super) struct FocusedDiffPane {
 
 pub(super) struct WindowRepositories {
     pub(super) navigation: super::nav_timeline_host::WindowNavigation,
+    pub(super) side_panels: Entity<super::side_panels::SidePanels>,
     pub(super) active: ActiveRepoIndex,
     pub(super) registered_workdirs: Arc<[std::path::PathBuf]>,
 }
@@ -1017,7 +1019,7 @@ pub struct GitCometView {
     pub(super) theme: AppTheme,
     pub(super) title_bar: Entity<TitleBarView>,
     pub(super) sidebar_pane: Entity<SidebarPaneView>,
-    pub(super) _sidebar_header_subscription: gpui::Subscription,
+    pub(super) _pane_subscriptions: [gpui::Subscription; 3],
     pub(super) diff_renderer: Entity<DiffRenderer>,
     pub(super) main_pane: Entity<MainPaneView>,
     pub(super) details_pane: Entity<DetailsPaneView>,

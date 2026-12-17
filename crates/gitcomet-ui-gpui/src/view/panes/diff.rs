@@ -24,7 +24,9 @@ mod media;
 pub(in crate::view) use media::image_menu_request;
 mod preview;
 mod review_navigation;
+mod scroll;
 pub(in crate::view) mod services;
+pub(in crate::view) mod stream;
 pub(in crate::view) use preview::{
     TextDecodeRequest, preflight_worktree_file_for_editing, read_worktree_file_for_editing,
     read_worktree_file_version_for_editing,
@@ -100,8 +102,22 @@ pub(in crate::view) fn pane_content_width_for_layout(
     )
 }
 
+impl DiffRenderer {
+    pub(in crate::view) fn measured_view(diff: Entity<Self>) -> AnyElement {
+        gpui::container_query(move |size, _, cx| {
+            diff.update(cx, |pane, _| pane.measured_content_width = Some(size.width));
+            stable_cached_fill_view(diff)
+        })
+        .into_any_element()
+    }
+}
+
 impl Render for DiffRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "benchmarks"))]
+        {
+            self.render_count += 1;
+        }
         self.diff_surface_frame = self.diff_surface_frame.wrapping_add(1);
         self.last_window_size = window.viewport_size();
         self.sync_layout_snapshot(cx);
@@ -127,7 +143,8 @@ impl Render for DiffRenderer {
             )
             .debug_selector(|| "bare_mode_diff".to_owned())
             .into_any_element()
-        } else if self.rendered_diff_target().is_some() {
+        // The stream outlives a cleared selection, as after staging its file.
+        } else if self.rendered_diff_target().is_some() || self.stream_body().is_some() {
             let body = self.diff_view(window, cx).into_any_element();
             self.report_hosted_change_stops(cx);
             body
@@ -141,7 +158,17 @@ impl Render for DiffRenderer {
                 "revision":self.diff_search_debounce_seq, "matches":self.diff_search_matches.len()
             })
         });
-        div().size_full().relative().child(inner)
+        div()
+            .relative()
+            .w_full()
+            .map(|d| {
+                if self.is_stream_section() && self.is_markdown_preview_active() {
+                    d.flex_none()
+                } else {
+                    d.h_full()
+                }
+            })
+            .child(inner)
     }
 }
 

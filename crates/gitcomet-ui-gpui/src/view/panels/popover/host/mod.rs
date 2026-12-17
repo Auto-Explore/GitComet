@@ -43,6 +43,24 @@ fn stale_checkout_remote_branch_prompt(
 }
 
 impl PopoverHost {
+    pub(in crate::view) fn diff_window_init(
+        &self,
+        tooltip_host: WeakEntity<TooltipHost>,
+    ) -> PopoverHostInit {
+        PopoverHostInit {
+            root_view: self.root_view.clone(),
+            root_view_mode: self.root_view_mode,
+            tooltip_host,
+            diff_renderer: self.primary_diff_renderer.clone(),
+            main_pane: self.main_pane.clone(),
+            details_pane: self.details_pane.clone(),
+            reflog_pane: self.reflog_pane.clone(),
+            sidebar_pane: self.sidebar_pane.clone(),
+            pinned_branches_by_repo: self.pinned_branches_by_repo.clone(),
+            collapsed_items_by_repo: self.collapsed_items_by_repo.clone(),
+        }
+    }
+
     pub(in crate::view) fn external_editor_available(&self) -> bool {
         self.extension_editor_available || crate::external_editor::configured_setting().is_some()
     }
@@ -76,9 +94,16 @@ impl PopoverHost {
 
     pub(super) fn sync_titlebar_app_menu_state(&self, cx: &mut gpui::Context<Self>) {
         let root_view = self.root_view.clone();
+        let window_id = self.window_id;
         let app_menu_open = matches!(self.popover, Some(PopoverKind::AppMenu));
         let repo_picker_open = matches!(self.popover, Some(PopoverKind::RepoPicker { .. }));
         cx.defer(move |cx| {
+            if !root_view
+                .read_with(cx, |root, _| root.window_handle.window_id() == window_id)
+                .unwrap_or(false)
+            {
+                return;
+            }
             root_view.request(
                 RootRequest::SyncTitlebarMenus {
                     app_menu_open,
@@ -93,11 +118,16 @@ impl PopoverHost {
     fn publish_active_context_menu_invoker(&self, cx: &mut gpui::Context<Self>) {
         let host = cx.entity().downgrade();
         let root_view = self.root_view.clone();
+        let window = self.window_id;
         cx.defer(move |cx| {
             let next = host
                 .upgrade()
                 .and_then(|host| host.read(cx).active_invoker.clone());
-            let _ = root_view.request(RootRequest::SetActiveContextMenuInvoker(next), None, cx);
+            let _ = root_view.request(
+                RootRequest::SetActiveContextMenuInvoker { window, next },
+                None,
+                cx,
+            );
         });
     }
 
@@ -106,18 +136,10 @@ impl PopoverHost {
         self.publish_active_context_menu_invoker(cx);
     }
 
-    pub(super) fn history_refs_menu_active(&self, cx: &mut gpui::Context<Self>) -> bool {
-        self.root_view
-            .update(cx, |root, _cx| {
-                root.active_context_menu_invoker
-                    .as_ref()
-                    .is_some_and(|invoker| {
-                        invoker.as_ref().starts_with(
-                            crate::view::history_refs_hover::HISTORY_REFS_HOVER_MENU_INVOKER_PREFIX,
-                        )
-                    })
-            })
-            .unwrap_or(false)
+    pub(super) fn history_refs_menu_active(&self) -> bool {
+        self.active_invoker
+            .as_ref()
+            .is_some_and(|invoker| invoker.starts_with(HISTORY_REFS_HOVER_MENU_INVOKER_PREFIX))
     }
 
     /// Subscription that submits a prompt when Enter is pressed in one of its
@@ -174,12 +196,6 @@ impl PopoverHost {
         let history_relative_dates = preferences.history.relative_dates;
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
-        let diff_content_mode = preferences.diff.content_mode;
-        let diff_whitespace_mode = preferences.diff.whitespace_mode;
-        let diff_case_mode = preferences.diff.case_mode;
-        let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = preferences.diff.word_wrap;
-        let diff_show_line_numbers = preferences.diff.show_line_numbers;
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let hook_activity_repo_id = match this.popover.as_ref() {
@@ -204,8 +220,11 @@ impl PopoverHost {
                     .is_interacting(hook_activity::TextSection::Hooks, cx)
                 && scroll_is_near_bottom(&this.hook_activity_hooks_scroll, px(24.0));
 
-            let shown_menu = this.open_menu_model(cx);
             let next_state = Arc::clone(&model.read(cx).state);
+            if this.diff_menu_invalidated_by(&next_state) {
+                this.close_popover(cx);
+            }
+            let shown_menu = this.open_menu_model(cx);
             let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
                 next_state
                     .repos
@@ -773,6 +792,9 @@ impl PopoverHost {
         }
 
         // A menu's one Tab stop: Tab from outside the menu lands on its keys.
+        let window_id = window.window_handle().window_id();
+        cx.on_release(move |_, cx| tooltip::set_window_tooltips_suppressed(window_id, false, cx))
+            .detach();
         let context_menu_focus_handle = focus_order::field(cx);
         let tab_scope = TabScope::modal(cx);
         let create_branch_from_ref_checkout_focus_handle = focus_order::field(cx);
@@ -801,6 +823,7 @@ impl PopoverHost {
         let submodule_focus = DialogFocus::new(cx);
 
         Self {
+            window_id,
             history_store: store.clone().into(),
             store: store.into(),
             primary_diff_renderer: diff_renderer.clone(),
@@ -815,12 +838,8 @@ impl PopoverHost {
             history_relative_dates,
             git_activity_auto_open,
             change_tracking_view,
-            diff_content_mode,
-            diff_whitespace_mode,
-            diff_case_mode,
-            diff_reveal_whitespace_chars,
-            diff_word_wrap,
-            diff_show_line_numbers,
+            menu_generation: 0,
+            diff_settings_subscription: None,
             _ui_model_subscription: subscription,
             _repo_picker_search_input_subscription: None,
             _branch_picker_search_input_subscription: None,
@@ -1331,6 +1350,47 @@ impl PopoverHost {
         }
     }
 
+    pub(super) fn diff_menu_invalidated_by(&self, next: &AppState) -> bool {
+        if !matches!(
+            self.popover,
+            Some(
+                PopoverKind::DiffHunkMenu { .. }
+                    | PopoverKind::DiffEditorMenu { .. }
+                    | PopoverKind::TextFormatMenu { .. }
+                    | PopoverKind::ConflictResolverChunkMenu { .. }
+                    | PopoverKind::ConflictResolverInputRowMenu { .. }
+                    | PopoverKind::ConflictResolverOutputMenu { .. }
+            )
+        ) {
+            return false;
+        }
+        let current = self.active_repo();
+        let next = match self.store.binding {
+            Some(binding) => binding.repository(next),
+            None => self.active_repo_index.get(next),
+        };
+        let Some((current, next)) = current.zip(next) else {
+            return current.is_some() || next.is_some();
+        };
+        if current.id != next.id || current.lifetime() != next.lifetime() {
+            return true;
+        }
+        let Some((old, new)) = self
+            .bound_diff_state(current)
+            .zip(self.bound_diff_state(next))
+        else {
+            return true;
+        };
+        old.diff_target != new.diff_target
+            || old.diff_target_rev != new.diff_target_rev
+            || old.diff_rev != new.diff_rev
+            || old.diff_file_rev != new.diff_file_rev
+            || old.inline_submodule_diff_rev != new.inline_submodule_diff_rev
+            || old.content_preview != new.content_preview
+            || old.edit_mode != new.edit_mode
+            || new.diff_reload_in_flight
+    }
+
     fn open_menu_model(&self, cx: &gpui::Context<Self>) -> Option<ContextMenuModel> {
         self.popover
             .as_ref()
@@ -1403,8 +1463,7 @@ impl PopoverHost {
         self.error_details_text = Default::default();
         self.extension_dialog = None;
         self.save_commit_prompt_draft(cx);
-        self.clear_truncated_tooltip(cx);
-        crate::view::tooltip::set_tooltips_suppressed_by_overlay(false, cx);
+        self.sync_popover_overlays(None, cx);
         self.popover = None;
         self.popover_anchor = None;
         if self.diff_renderer.entity_id() != self.primary_diff_renderer.entity_id() {
@@ -1449,6 +1508,12 @@ impl PopoverHost {
         cx.notify();
     }
 
+    pub(in crate::view) fn dismiss_context_menu(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.popover.as_ref().is_some_and(popover_is_context_menu) {
+            self.close_popover(cx);
+        }
+    }
+
     pub(in crate::view) fn dismiss_stale_terminal_menu(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(PopoverKind::TerminalMenu {
             repo_id,
@@ -1476,11 +1541,11 @@ impl PopoverHost {
             self.popover,
             Some(
                 PopoverKind::ChangeTrackingSettings
-                    | PopoverKind::DiffContentModeSettings
+                    | PopoverKind::DiffMenu(DiffMenu::ContentMode)
                     | PopoverKind::TextFormatMenu { .. }
                     | PopoverKind::WebLinkMenu { .. }
                     | PopoverKind::LocalFileLinkMenu { .. }
-                    | PopoverKind::DiffActionMenu
+                    | PopoverKind::DiffMenu(DiffMenu::Actions)
                     | PopoverKind::MergetoolSettingsMenu
                     | PopoverKind::DiffHunkMenu { .. }
                     | PopoverKind::DiffEditorMenu { .. }
@@ -1660,6 +1725,17 @@ impl PopoverHost {
         });
     }
 
+    fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
+        self.menu_generation = self.menu_generation.wrapping_add(1);
+        self.clear_truncated_tooltip(cx);
+        tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
+        self.diff_settings_subscription = matches!(
+            kind,
+            Some(PopoverKind::DiffMenu(_) | PopoverKind::MergetoolSettingsMenu)
+        )
+        .then(|| cx.observe(&self.diff_renderer, |_, _, cx| cx.notify()));
+    }
+
     pub(in crate::view) fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -1758,12 +1834,7 @@ impl PopoverHost {
             extension_items,
         } = kind.into();
         if let Some(repo_id) = kind.working_tree_repository(self.active_repo_id())
-            && self
-                .state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .is_some_and(RepoState::is_bare)
+            && self.repository_is_bare(repo_id)
         {
             self.explain_working_tree_required(cx);
             return;
@@ -1797,10 +1868,7 @@ impl PopoverHost {
             }
         }
         self.save_commit_prompt_draft(cx);
-        self.clear_truncated_tooltip(cx);
-        // The anchor stays hovered behind the opened surface; keep its
-        // tooltip from re-showing on top of the popover.
-        crate::view::tooltip::set_tooltips_suppressed_by_overlay(true, cx);
+        self.sync_popover_overlays(Some(&kind), cx);
         self.request_lazy_popover_repo_data(&kind);
         if matches!(
             kind,
