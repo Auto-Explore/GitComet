@@ -888,6 +888,61 @@ fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContex
     });
 }
 
+#[gpui::test]
+fn global_settings_keeps_the_workspace_of_the_last_focused_detached_diff(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let owner = cx.update(|window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        });
+        window.window_handle()
+    });
+    cx.run_until_parked();
+    let external = cx
+        .update(|_, app| view.read(app).main_pane.read(app).external_diff_window())
+        .unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (_other, other) = cx
+        .cx
+        .add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let second = other.update(|window, _| {
+        window.activate();
+        window.window_handle()
+    });
+    other.run_until_parked();
+    let routed_window = |cx: &mut gpui::TestAppContext| {
+        cx.update(|app| {
+            crate::app::update_active_or_existing_normal_gitcomet_window(app, |view, _| {
+                view.window_handle
+            })
+        })
+    };
+    assert_eq!(routed_window(&mut cx.cx), Some(second));
+    external
+        .update(&mut cx.cx, |_, window, _| window.activate())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(routed_window(&mut cx.cx), Some(owner));
+    cx.cx.update(crate::view::open_settings_window);
+    cx.run_until_parked();
+    cx.cx.update(|app| {
+        let settings = app
+            .windows()
+            .into_iter()
+            .find_map(|window| {
+                window.downcast::<crate::view::settings_window::SettingsWindowView>()
+            })
+            .unwrap();
+        settings
+            .update(app, |_, window, _| window.activate())
+            .unwrap();
+    });
+    cx.run_until_parked();
+    assert_eq!(routed_window(&mut cx.cx), Some(owner));
+}
+
 /// A diff in its own window repaints there: History, in the main window,
 /// keeps its frame.
 #[gpui::test]
