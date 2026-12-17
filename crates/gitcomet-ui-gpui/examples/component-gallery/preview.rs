@@ -1,6 +1,35 @@
-use gitcomet_ui_kit::{components::*, theme::AppTheme};
+use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, ScrollHandle, SharedString, div, px};
+use gpui::{
+    AnyElement, Bounds, Context, Div, FontWeight, MouseDownEvent, Pixels, ScrollHandle,
+    SharedString, anchored, deferred, div, point, px,
+};
+
+pub fn popup<V: 'static>(
+    theme: AppTheme,
+    scale: UiScale,
+    bounds: Bounds<Pixels>,
+    cx: &Context<V>,
+    dismiss: impl Fn(&mut V, &mut Context<V>) + 'static,
+    items: impl IntoElement,
+) -> AnyElement {
+    let surface = popover_surface(theme)
+        .id("example-popup")
+        .debug_selector(|| "example-popup".to_owned())
+        .w(scale.px(220.))
+        .p_1()
+        .occlude()
+        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| dismiss(this, cx)))
+        .child(context_menu(theme, items));
+    deferred(
+        anchored()
+            .position(point(bounds.left(), bounds.bottom() + scale.px(4.)))
+            .snap_to_window_with_margin(scale.px(8.))
+            .child(surface),
+    )
+    .priority(1)
+    .into_any_element()
+}
 
 pub fn scroll(
     id: &'static str,
@@ -94,4 +123,15 @@ pub fn section(
                 .p_4()
                 .child(content),
         )
+}
+
+pub fn labeled(
+    theme: AppTheme,
+    scale: UiScale,
+    label: &'static str,
+    content: impl IntoElement,
+) -> Div {
+    row()
+        .child(caption(theme, label).w(scale.px(96.0)))
+        .child(content)
 }
