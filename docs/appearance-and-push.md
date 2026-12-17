@@ -286,7 +286,9 @@ to continue.
 stash changes its number while you name the branch. If GitComet can no
 longer identify the stash, it closes the prompt. GitComet runs
 `git stash branch` to check out a new branch at the stash’s base commit.
-Git drops the stash once it applies cleanly.
+GitComet applies the stash by commit ID, then checks the stash list again
+before dropping it. If a checkout hook or another Git client moves the
+stash during the operation, GitComet leaves it in the list and warns you.
 
 Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
 local tags. Fetching tags never moves a local tag that differs from the

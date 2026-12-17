@@ -149,7 +149,7 @@ impl GitRepository for UnconfiguredRepository {
         unsupported()
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported()
     }
 

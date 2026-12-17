@@ -312,27 +312,9 @@ fn resolve_branch_target_commit_id(repo: &gix::Repository, target: &str) -> Resu
     Ok(object.id)
 }
 
-fn resolve_stash_commit(repo: &gix::Repository, index: usize) -> Result<gix::Commit<'_>> {
-    let stash_spec = stash_spec(index);
-    crate::refs::resolve_required(repo, stash_spec.as_str())
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix rev-parse {stash_spec}: {e}"
-            )))
-            .with_source(e)
-        })?
-        .object()
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix stash object {stash_spec}: {e}"
-            )))
-        })?
-        .try_into_commit()
-        .map_err(|e| {
-            Error::new(ErrorKind::Backend(format!(
-                "gix stash commit {stash_spec}: {e}"
-            )))
-        })
+fn resolve_stash_commit(repo: &gix::Repository, stash: gix::ObjectId) -> Result<gix::Commit<'_>> {
+    repo.find_commit(stash)
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix stash commit {stash}: {e}"))))
 }
 
 fn stash_untracked_parent_id(stash_commit: &gix::Commit<'_>) -> Option<gix::ObjectId> {
@@ -341,14 +323,13 @@ fn stash_untracked_parent_id(stash_commit: &gix::Commit<'_>) -> Option<gix::Obje
 
 fn stash_untracked_tree<'repo>(
     repo: &'repo gix::Repository,
-    index: usize,
+    stash: gix::ObjectId,
     untracked_parent_id: Option<gix::ObjectId>,
 ) -> Result<Option<gix::Tree<'repo>>> {
-    let stash_spec = stash_spec(index);
     let untracked_parent_id = if let Some(id) = untracked_parent_id {
         id
     } else {
-        match stash_untracked_parent_id(&resolve_stash_commit(repo, index)?) {
+        match stash_untracked_parent_id(&resolve_stash_commit(repo, stash)?) {
             Some(id) => id,
             None => return Ok(None),
         }
@@ -357,14 +338,14 @@ fn stash_untracked_tree<'repo>(
     repo.find_commit(untracked_parent_id)
         .map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
-                "gix stash untracked parent {stash_spec}: {e}"
+                "gix stash untracked parent {stash}: {e}"
             )))
         })?
         .tree()
         .map(Some)
         .map_err(|e| {
             Error::new(ErrorKind::Backend(format!(
-                "gix stash untracked tree {stash_spec}: {e}"
+                "gix stash untracked tree {stash}: {e}"
             )))
         })
 }
@@ -450,9 +431,8 @@ fn tree_entry_fingerprints(
 fn stash_tracked_change_paths(
     repo: &gix::Repository,
     stash_commit: &gix::Commit<'_>,
-    index: usize,
 ) -> Result<FxHashSet<PathBuf>> {
-    let stash_spec = stash_spec(index);
+    let stash_spec = stash_commit.id;
 
     let Some(base_parent_id) = stash_commit.parent_ids().next().map(|id| id.detach()) else {
         return Ok(FxHashSet::default());
@@ -871,14 +851,20 @@ impl GixRepo {
         super::log::stash_reflog_entries(&repo)
     }
 
-    pub(super) fn stash_apply_impl(&self, index: usize) -> Result<()> {
-        let preflight = self.stash_apply_preflight(index);
+    fn stash_object_id(&self, commit: &CommitId) -> Result<gix::ObjectId> {
+        super::object_id_from_commit_id(commit, self.repo().object_hash())
+            .ok_or_else(|| Error::new(ErrorKind::Backend("Expected a full stash commit ID".into())))
+    }
+
+    pub(super) fn stash_apply_impl(&self, commit: &CommitId) -> Result<()> {
+        let stash = self.stash_object_id(commit)?;
+        let preflight = self.stash_apply_preflight(stash);
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("-c")
             .arg("core.quotePath=false")
             .arg("stash")
             .arg("apply")
-            .arg(stash_spec(index));
+            .arg(stash.to_string());
         let output = run_git_raw_output(cmd, "git stash apply")?;
 
         if output.status.success() {
@@ -891,7 +877,7 @@ impl GixRepo {
             StashUntrackedRestoreConflicts::default()
         } else {
             self.stash_untracked_restore_conflicts(
-                index,
+                stash,
                 preflight.untracked_parent_id,
                 &stdout,
                 &stderr,
@@ -906,7 +892,7 @@ impl GixRepo {
             // Best-effort merge markers for collided untracked files should never
             // mask the original stash-apply failure we want to surface.
             let _ = self
-                .merge_untracked_restore_conflicts_from_stash(index, untracked_restore_conflicts);
+                .merge_untracked_restore_conflicts_from_stash(stash, untracked_restore_conflicts);
         }
 
         let detail = stash_apply_failure_detail(&stdout, &stderr);
@@ -929,13 +915,20 @@ impl GixRepo {
         run_git_simple(cmd, "git stash drop")
     }
 
-    pub(super) fn stash_branch_impl(&self, name: &str, index: usize) -> Result<()> {
+    pub(super) fn stash_apply_on_new_branch_impl(
+        &self,
+        name: &str,
+        commit: &CommitId,
+    ) -> Result<()> {
         validate_ref_like_arg(name, "branch name")?;
+        // Git implicitly drops a stash named by position, even when a
+        // checkout hook has changed which entry occupies that position.
+        let stash = self.stash_object_id(commit)?;
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("stash")
             .arg("branch")
             .arg(name)
-            .arg(stash_spec(index));
+            .arg(stash.to_string());
         run_git_simple(cmd, "git stash branch")
     }
 
@@ -998,7 +991,7 @@ impl GixRepo {
 
     fn merge_untracked_restore_conflicts_from_stash(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         conflicts: StashUntrackedRestoreConflicts,
     ) -> Result<()> {
         let mut stashed_contents = conflicts.stashed_contents;
@@ -1008,7 +1001,7 @@ impl GixRepo {
             .any(|path| !stashed_contents.contains_key(path))
         {
             let repo = self.reopen_repo()?;
-            let tree = stash_untracked_tree(&repo, index, conflicts.untracked_parent_id)?;
+            let tree = stash_untracked_tree(&repo, stash, conflicts.untracked_parent_id)?;
             for path in &conflicts.paths {
                 if stashed_contents.contains_key(path) {
                     continue;
@@ -1078,12 +1071,12 @@ impl GixRepo {
 
     fn stash_untracked_restore_conflicts(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         untracked_parent_id: Option<gix::ObjectId>,
         stdout: &str,
         stderr: &str,
     ) -> StashUntrackedRestoreConflicts {
-        self.try_stash_untracked_restore_conflicts(index, untracked_parent_id)
+        self.try_stash_untracked_restore_conflicts(stash, untracked_parent_id)
             .unwrap_or_else(|_| {
                 StashUntrackedRestoreConflicts::from_output(stdout, stderr, untracked_parent_id)
             })
@@ -1091,11 +1084,11 @@ impl GixRepo {
 
     fn try_stash_untracked_restore_conflicts(
         &self,
-        index: usize,
+        stash: gix::ObjectId,
         untracked_parent_id: Option<gix::ObjectId>,
     ) -> Result<StashUntrackedRestoreConflicts> {
         let repo = self.reopen_repo()?;
-        let Some(tree) = stash_untracked_tree(&repo, index, untracked_parent_id)? else {
+        let Some(tree) = stash_untracked_tree(&repo, stash, untracked_parent_id)? else {
             return Ok(StashUntrackedRestoreConflicts {
                 untracked_parent_id,
                 ..Default::default()
@@ -1129,19 +1122,19 @@ impl GixRepo {
             .collect())
     }
 
-    fn stash_apply_preflight(&self, index: usize) -> StashApplyPreflight {
-        self.try_stash_apply_preflight(index).unwrap_or_default()
+    fn stash_apply_preflight(&self, stash: gix::ObjectId) -> StashApplyPreflight {
+        self.try_stash_apply_preflight(stash).unwrap_or_default()
     }
 
-    fn try_stash_apply_preflight(&self, index: usize) -> Result<StashApplyPreflight> {
+    fn try_stash_apply_preflight(&self, stash: gix::ObjectId) -> Result<StashApplyPreflight> {
         let worktree_overwrite_blockers = self.worktree_overwrite_blocker_paths()?;
         if worktree_overwrite_blockers.is_empty() {
             return Ok(StashApplyPreflight::default());
         }
 
         let repo = self.reopen_repo()?;
-        let stash_commit = resolve_stash_commit(&repo, index)?;
-        let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit, index)?;
+        let stash_commit = resolve_stash_commit(&repo, stash)?;
+        let tracked_change_paths = stash_tracked_change_paths(&repo, &stash_commit)?;
 
         let would_overwrite_worktree_changes = tracked_change_paths.iter().any(|restore_path| {
             worktree_overwrite_blockers

@@ -478,13 +478,13 @@ impl GitRepository for TrackingRepo {
         Ok(self.stashes.lock().unwrap().clone())
     }
 
-    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
-        self.record(format!("stash branch {name} {index}"));
+    fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash branch {name} {}", commit.as_ref()));
         Ok(())
     }
 
-    fn stash_apply(&self, index: usize) -> Result<()> {
-        self.record(format!("stash apply {index}"));
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash apply {}", commit.as_ref()));
         Ok(())
     }
 

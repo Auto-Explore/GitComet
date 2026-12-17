@@ -366,8 +366,11 @@ fn the_branch_prompt_follows_the_chosen_copy_of_a_stash_when_a_new_stash_arrives
             })
         })
     });
-    super::branch::wait_until("create branch from stash", || !repo.actions().is_empty());
-    assert_eq!(repo.actions(), ["stash branch restored 2"]);
+    super::branch::wait_until("create branch from stash", || repo.actions().len() >= 2);
+    assert_eq!(
+        repo.actions(),
+        ["stash branch restored bbbb", "stash drop 2"]
+    );
 }
 
 #[gpui::test]

@@ -906,7 +906,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1174,7 +1174,7 @@ fn append_gitignore_patterns_effect_creates_appends_and_dedupes() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1402,7 +1402,7 @@ fn checkout_conflict_base_effect_calls_repo_and_emits_finished() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1595,7 +1595,7 @@ fn accept_conflict_deletion_effect_calls_repo_and_emits_finished() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1794,7 +1794,7 @@ fn load_stashes_effect_truncates_results_to_limit() {
             cancellation.check_cancelled()?;
             Ok(result)
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1987,7 +1987,7 @@ fn stash_effect_requests_stash_reload_on_success() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -2094,24 +2094,106 @@ fn stash_effect_requests_stash_reload_on_success() {
     );
 }
 
+fn repo_with_two_stashes(main: &Path) {
+    fs::create_dir(main).unwrap();
+    run_git(main, &["init", "-q", "-b", "main"]);
+    run_git(main, &["config", "user.name", "Test"]);
+    run_git(main, &["config", "user.email", "test@example.com"]);
+    run_git(main, &["config", "commit.gpgsign", "false"]);
+    fs::write(main.join("tracked"), "base").unwrap();
+    run_git(main, &["add", "tracked"]);
+    run_git(main, &["commit", "-qm", "base"]);
+    for content in ["first", "second"] {
+        fs::write(main.join("tracked"), content).unwrap();
+        run_git(main, &["stash", "push", "-qm", "same message"]);
+    }
+}
+
+fn create_branch_from_stash(
+    backend: &Arc<dyn GitBackend>,
+    repo: Arc<dyn GitRepository>,
+    stash: crate::model::StashTarget,
+) -> Result<()> {
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(RepoId(1), repo);
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let (tx, rx) = std::sync::mpsc::channel();
+    schedule_effect_for_test(
+        &executor,
+        &executor,
+        backend,
+        &mut repos,
+        tx,
+        Effect::StashBranch {
+            repo_id: RepoId(1),
+            name: "restore".into(),
+            stash,
+        },
+    );
+    loop {
+        if let Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
+            action: RepoActionKind::StashBranch,
+            result,
+            ..
+        }) = recv_effect_message(&rx, Duration::from_secs(10)).unwrap()
+        {
+            return result;
+        }
+    }
+}
+
+#[test]
+fn stash_branch_drops_only_the_applied_stash() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    repo_with_two_stashes(&main);
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let repo = backend.open(&main).unwrap();
+    let entries = repo.stash_list(&CancellationToken::new()).unwrap();
+    let stash = crate::model::StashTarget::at(&entries, 1).unwrap();
+    create_branch_from_stash(&backend, repo.clone(), stash).unwrap();
+    assert_eq!(fs::read_to_string(main.join("tracked")).unwrap(), "first");
+    let remaining = repo.stash_list(&CancellationToken::new()).unwrap();
+    assert_eq!(remaining, entries[..1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn stash_branch_preserves_a_stash_inserted_by_the_checkout_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    repo_with_two_stashes(&main);
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let repo = backend.open(&main).unwrap();
+    let entries = repo.stash_list(&CancellationToken::new()).unwrap();
+    let stash = crate::model::StashTarget::at(&entries, 0).unwrap();
+    gitcomet_core::test_support::script::install_hook(
+        &main,
+        "post-checkout",
+        &format!(
+            "#!/bin/sh\ngit stash store -m injected {}\n",
+            entries[1].id.as_ref()
+        ),
+    );
+
+    let result = create_branch_from_stash(&backend, repo.clone(), stash);
+    assert_eq!(fs::read_to_string(main.join("tracked")).unwrap(), "second");
+    let remaining = repo.stash_list(&CancellationToken::new()).unwrap();
+    assert_eq!(remaining.len(), 3, "{remaining:?}");
+    assert_eq!(remaining[0].message.as_ref(), "injected");
+    assert_eq!(remaining[1].id, entries[0].id);
+    assert_eq!(remaining[2].id, entries[1].id);
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("applied but not dropped"), "{message}");
+}
+
 #[test]
 fn two_worktrees_popping_the_same_stash_leave_the_next_one_alone() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main");
     let linked = dir.path().join("linked");
-    fs::create_dir(&main).unwrap();
-    run_git(&main, &["init", "-q", "-b", "main"]);
-    run_git(&main, &["config", "user.name", "Test"]);
-    run_git(&main, &["config", "user.email", "test@example.com"]);
-    run_git(&main, &["config", "commit.gpgsign", "false"]);
-    fs::write(main.join("tracked"), "base").unwrap();
-    run_git(&main, &["add", "tracked"]);
-    run_git(&main, &["commit", "-qm", "base"]);
+    repo_with_two_stashes(&main);
     run_git(&main, &["worktree", "add", "--detach", "../linked", "HEAD"]);
-    for content in ["first", "second"] {
-        fs::write(main.join("tracked"), content).unwrap();
-        run_git(&main, &["stash", "push", "-qm", "same message"]);
-    }
 
     let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
     let primary = backend.open(&main).unwrap();
@@ -2164,7 +2246,7 @@ fn two_worktrees_popping_the_same_stash_leave_the_next_one_alone() {
 fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
     let (result, calls) = run_pop_with_stash_change(false);
     result.unwrap();
-    assert_eq!(calls, ["apply 3", "drop 3"]);
+    assert_eq!(calls, ["apply stash-3", "drop 3"]);
 }
 
 #[test]
@@ -2172,7 +2254,7 @@ fn pop_stash_does_not_drop_a_replacement_after_apply() {
     let (result, calls) = run_pop_with_stash_change(true);
     let error = result.unwrap_err().to_string();
     assert!(error.contains("applied but not dropped"), "{error}");
-    assert_eq!(calls, ["apply 3"]);
+    assert_eq!(calls, ["apply stash-3"]);
 }
 
 fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>) {
@@ -2269,8 +2351,11 @@ fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>
             }
             Ok(vec![entry])
         }
-        fn stash_apply(&self, index: usize) -> Result<()> {
-            self.calls.lock().unwrap().push(format!("apply {index}"));
+        fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("apply {}", commit.as_ref()));
             Ok(())
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
@@ -2452,8 +2537,11 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
             cancellation.check_cancelled()?;
             Ok(vec![stash_entry(7)])
         }
-        fn stash_apply(&self, index: usize) -> Result<()> {
-            self.calls.lock().unwrap().push(format!("apply {index}"));
+        fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("apply {}", commit.as_ref()));
             Err(Error::new(ErrorKind::Backend("apply failed".to_string())))
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
@@ -2556,7 +2644,7 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
         saw_finished_err,
         "expected pop stash effect to emit apply error completion"
     );
-    assert_eq!(*calls.lock().unwrap(), vec!["apply 7".to_string()]);
+    assert_eq!(*calls.lock().unwrap(), vec!["apply stash-7".to_string()]);
 }
 
 #[test]
@@ -2649,7 +2737,7 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
             cancellation.check_cancelled()?;
             Ok(vec![stash_entry(3)])
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
@@ -2843,7 +2931,7 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
             cancellation.check_cancelled()?;
             Ok(vec![stash_entry(4)])
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
@@ -4012,7 +4100,7 @@ fn pull_releases_the_object_store_before_its_refresh() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {

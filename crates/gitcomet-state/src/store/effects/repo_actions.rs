@@ -1099,21 +1099,26 @@ impl StashAction {
                     reload();
                     return Err(error);
                 }
+                let drop_applied = || {
+                    // A checkout hook or another Git client can move the
+                    // entry during apply. Only drop the slot we verified.
+                    check_stash(repo.as_ref(), &stash).map_err(|error| {
+                        Error::new(ErrorKind::Backend(format!(
+                            "Stash applied but not dropped. {error}"
+                        )))
+                    })?;
+                    repo.stash_drop(index)
+                };
                 let result = match self {
-                    StashAction::Apply => return repo.stash_apply(index),
+                    StashAction::Apply => return repo.stash_apply(&stash.key.id),
                     StashAction::Pop => {
-                        repo.stash_apply(index)?;
-                        // External Git clients can still change the stack during apply.
-                        check_stash(repo.as_ref(), &stash)
-                            .map_err(|error| {
-                                Error::new(ErrorKind::Backend(format!(
-                                    "Stash applied but not dropped. {error}"
-                                )))
-                            })
-                            .and_then(|()| repo.stash_drop(index))
+                        repo.stash_apply(&stash.key.id)?;
+                        drop_applied()
                     }
                     StashAction::Drop => repo.stash_drop(index),
-                    StashAction::Branch(name) => repo.stash_branch(&name, index),
+                    StashAction::Branch(name) => repo
+                        .stash_apply_on_new_branch(&name, &stash.key.id)
+                        .and_then(|()| drop_applied()),
                 };
                 reload();
                 result

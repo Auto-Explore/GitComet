@@ -1485,11 +1485,12 @@ pub trait GitRepository: Send + Sync {
     fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()>;
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
 
-    fn stash_apply(&self, index: usize) -> Result<()>;
+    /// Apply the captured stash commit even if the reflog changes during the operation.
+    fn stash_apply(&self, commit: &CommitId) -> Result<()>;
     fn stash_drop(&self, index: usize) -> Result<()>;
-    /// Creates branch `name` at the commit stash `index` was made on, checks
-    /// it out, applies the stash there and drops it (`git stash branch`).
-    fn stash_branch(&self, _name: &str, _index: usize) -> Result<()> {
+    /// Check out a new branch at the stash's base and apply it there.
+    /// Keep the reflog entry so the caller can verify its slot before dropping it.
+    fn stash_apply_on_new_branch(&self, _name: &str, _commit: &CommitId) -> Result<()> {
         Err(Error::new(ErrorKind::Unsupported(
             "creating a branch from a stash is not implemented for this backend",
         )))
