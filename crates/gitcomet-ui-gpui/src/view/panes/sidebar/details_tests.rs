@@ -263,18 +263,69 @@ fn a_double_click_runs_the_rows_action_and_leaves_the_row_under_the_pointer(
     assert!(stash_row(cx, 1).contains(&at), "still under the pointer");
 }
 
-/// GPUI paints SVGs as monochrome sprites. Check the actual paint at the
-/// icon slot, so a correctly coloured branch icon cannot hide a grey arrow.
+struct PaintedSidebar {
+    cx: gpui::HeadlessAppContext,
+    handle: gpui::WindowHandle<GitCometView>,
+    scale: f32,
+}
+
+impl PaintedSidebar {
+    fn open(
+        state: Arc<AppState>,
+        configure: impl FnOnce(&mut SidebarPaneView, &mut gpui::Context<SidebarPaneView>),
+    ) -> (Self, SidebarPresentation, AppTheme) {
+        let mut cx = gpui::HeadlessAppContext::with_asset_source(
+            Arc::new(gpui::TestTextSystem),
+            Arc::new(crate::assets::GitCometAssets::default()),
+        );
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        store.replace_snapshot_for_test(state.clone());
+        let handle = cx
+            .open_window(gpui::size(px(1100.0), px(1100.0)), |window, app| {
+                app.new(|cx| GitCometView::new(store, events, None, window, cx))
+            })
+            .unwrap();
+        let (list, theme, scale) = handle
+            .update(&mut cx, |view, window, cx| {
+                test_support::push_test_state(view, state, cx);
+                view.set_sidebar_collapsed(false, cx);
+                let list = view.sidebar_pane.update(cx, |pane, cx| {
+                    configure(pane, cx);
+                    pane.branch_sidebar_presentation_cached().unwrap()
+                });
+                (list, AppTheme::current(cx), window.scale_factor())
+            })
+            .unwrap();
+        cx.run_until_parked();
+        (Self { cx, handle, scale }, list, theme)
+    }
+
+    /// The test font paints no glyphs, so this checks the SVG's colour
+    /// even when the slot also contains a count.
+    fn assert_icon(&mut self, selector: String, expected: gpui::Rgba) -> gpui::Point<Pixels> {
+        use palette::IntoColor;
+        let slot = self
+            .cx
+            .debug_bounds(self.handle.into(), &selector)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{selector}"));
+        let sprites = self
+            .cx
+            .glyph_bounds(self.handle.into(), expected.into_color())
+            .unwrap();
+        let area = slot.scale(self.scale);
+        assert!(
+            sprites.iter().any(|b| area.contains(&b.center())),
+            "{selector} {slot:?} missing {expected:?}"
+        );
+        slot.center()
+    }
+}
+
 #[test]
 fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
     use crate::view::lane_colors::BranchLaneColors;
-    use palette::IntoColor;
 
-    let mut cx = gpui::HeadlessAppContext::with_asset_source(
-        Arc::new(gpui::TestTextSystem),
-        Arc::new(crate::assets::GitCometAssets::default()),
-    );
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let mut state = details_fixture();
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     let selected = "shared/topic-000000";
@@ -283,24 +334,9 @@ fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
     repo.history_state.selected_commit = Some(CommitId("a".into()));
     let lane = BranchLaneColors::for_repo(repo).branch(selected);
     let id = repo.id;
-    store.replace_snapshot_for_test(state.clone());
-    let handle = cx
-        .open_window(gpui::size(px(1100.0), px(1100.0)), |window, app| {
-            app.new(|cx| GitCometView::new(store, events, None, window, cx))
-        })
-        .unwrap();
-    let (list, theme, scale) = handle
-        .update(&mut cx, |view, window, cx| {
-            test_support::push_test_state(view, state, cx);
-            view.set_sidebar_collapsed(false, cx);
-            let list = view.sidebar_pane.update(cx, |pane, cx| {
-                pane.set_selected_branch(id, BranchMenuTarget::local(selected), None, cx);
-                pane.branch_sidebar_presentation_cached().unwrap()
-            });
-            (list, AppTheme::current(cx), window.scale_factor())
-        })
-        .unwrap();
-    cx.run_until_parked();
+    let (mut paint, list, theme) = PaintedSidebar::open(state, |pane, cx| {
+        pane.set_selected_branch(id, BranchMenuTarget::local(selected), None, cx);
+    });
     let branch = |branch: BranchMenuTarget| {
         list.rows
             .iter()
@@ -325,34 +361,71 @@ fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
         ),
         (tag, colors.icon),
     ] {
-        let assert_painted = |cx: &mut gpui::HeadlessAppContext, selector: String| {
-            let slot = cx
-                .debug_bounds(handle.into(), &selector)
-                .unwrap()
-                .unwrap_or_else(|| panic!("{selector}"));
-            let sprites = cx
-                .glyph_bounds(handle.into(), expected.into_color())
-                .unwrap();
-            let area = slot.scale(scale);
-            assert!(
-                sprites.iter().any(|b| area.contains(&b.center())),
-                "{selector} {slot:?} missing {expected:?}"
-            );
-            slot.center()
-        };
-        let position = assert_painted(&mut cx, format!("sidebar_item_glyph_{ix}"));
-        cx.update_window(handle.into(), |_, window, app| {
-            window.dispatch_event(
-                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                    position,
-                    ..Default::default()
-                }),
-                app,
-            );
-            let _ = window.draw(app);
-        })
-        .unwrap();
-        assert_painted(&mut cx, format!("sidebar_fold_closed_{ix}"));
+        let position = paint.assert_icon(format!("sidebar_item_glyph_{ix}"), expected);
+        paint
+            .cx
+            .update_window(paint.handle.into(), |_, window, app| {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position,
+                        ..Default::default()
+                    }),
+                    app,
+                );
+                let _ = window.draw(app);
+            })
+            .unwrap();
+        paint.assert_icon(format!("sidebar_fold_closed_{ix}"), expected);
+    }
+}
+
+#[test]
+fn expanded_worktrees_color_push_and_pull_arrows_by_direction() {
+    use gitcomet_core::domain::{BranchPublication, Upstream, UpstreamDivergence};
+
+    let (mut state, _) = two_worktree_state();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    let branches = Arc::make_mut(branches);
+    branches[0].name = "main".into();
+    branches[0].upstream = Some(Upstream {
+        remote: "origin".into(),
+        branch: "main".into(),
+    });
+    branches[0].divergence = Some(UpstreamDivergence {
+        ahead: 2,
+        behind: 1,
+    });
+    branches[1].name = "feature".into();
+    branches[1].publication = BranchPublication::Unpushed { commits: 3 };
+
+    let main = BranchMenuTarget::local("main");
+    let is_main = |row: &BranchSidebarRow| matches!(row, BranchSidebarRow::Branch { target, .. } if target == &main);
+    let (mut paint, list, theme) = PaintedSidebar::open(state, |pane, cx| {
+        let list = pane.branch_sidebar_presentation_cached().unwrap();
+        for (ix, row) in list.rows.iter().enumerate().rev() {
+            if matches!(row, BranchSidebarRow::WorktreeItem { .. }) || is_main(row) {
+                let toggle = DetailsToggle::for_row(ix, &list.row_keys[ix], row).unwrap();
+                pane.click_row_details(&toggle, cx);
+            }
+        }
+    });
+    let (current, linked) = worktree_indices(&list);
+    let branch = list.rows.iter().position(is_main).unwrap();
+    let colors = theme.colors.sidebar;
+    for (ix, direction, expected) in [
+        (current, "push", colors.success),
+        (current, "pull", colors.warning),
+        (linked, "push", colors.success),
+        (branch, "push", colors.secondary),
+        (branch, "pull", colors.secondary),
+    ] {
+        paint.assert_icon(
+            format!("sidebar_details_{direction}_badge_{}", ix + 1),
+            expected,
+        );
     }
 }
 

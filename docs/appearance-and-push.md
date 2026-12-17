@@ -176,7 +176,7 @@ on its pill in the log and on its sidebar row. Hover either to read the same
 state in words. Log pills show counts above 99 as 99+. The sidebar shows
 the full number.
 
-| Branch state | Shows |
+| Branch state | Log pill |
 | --- | --- |
 | Ahead of its upstream | Green ↑ and the commits to push |
 | Behind its upstream | Orange ↓ and the commits to pull |
@@ -186,11 +186,15 @@ the full number.
 | In sync, or nothing to push | The computer or cloud icon |
 
 A repository with no remote shows no counts. A local branch on the same commit
-as a remote branch of the same name shows as in sync. A worktree row in the
-sidebar shows its branch's arrows too.
+as a remote branch of the same name shows as in sync.
 
-In the sidebar, a branch with no upstream whose commits are all on a remote
-shows a struck-through cloud where the ↑ would be.
+In the sidebar, branch rows and collapsed worktrees show grey arrows and
+counts. Expand a worktree to see **green ↑** for commits to push and
+**orange ↓** for commits to pull. Beside **No upstream**, the green ↑ counts
+commits that are on no remote branch.
+
+When a branch has no upstream and all its commits are on remote branches,
+the sidebar shows a struck-through cloud in place of ↑.
 
 ### Badges in Commit details
 

@@ -1212,12 +1212,24 @@ impl SidebarRowContext {
     ) -> smallvec::SmallVec<[AnyElement; 3]> {
         use crate::view::branch_sidebar::SidebarUpstream;
         let theme = self.theme;
+        let colors = theme.colors.sidebar;
+        // A details row follows its owner. Only expanded worktrees use
+        // directional colours, including the ↑ beside “No upstream”.
+        let (push_color, pull_color) = match &self.rows[..=ix] {
+            [
+                ..,
+                BranchSidebarRow::WorktreeItem { .. },
+                BranchSidebarRow::ItemDetails { .. },
+            ] => (colors.success, colors.warning),
+            _ if upstream == SidebarUpstream::Tracked => (colors.secondary, colors.secondary),
+            _ => (colors.muted, colors.secondary),
+        };
         let mut marks = smallvec::SmallVec::new();
         if let Some(behind) = behind {
             marks.push(
                 self.divergence_badge(
                     "icons/arrow_down.svg",
-                    theme.colors.sidebar.secondary,
+                    pull_color,
                     behind,
                     Some(format!("{id}_pull_badge_{ix}")),
                 )
@@ -1226,16 +1238,10 @@ impl SidebarRowContext {
             );
         }
         if let Some(ahead) = ahead {
-            let color = match upstream {
-                SidebarUpstream::Tracked => theme.colors.sidebar.secondary,
-                SidebarUpstream::Untracked | SidebarUpstream::Unlinked | SidebarUpstream::Gone => {
-                    theme.colors.sidebar.muted
-                }
-            };
             marks.push(
                 self.divergence_badge(
                     "icons/arrow_up.svg",
-                    color,
+                    push_color,
                     ahead,
                     Some(format!("{id}_push_badge_{ix}")),
                 )
@@ -1252,7 +1258,7 @@ impl SidebarRowContext {
                     .flex_none()
                     .child(self.svg_icon(
                         gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH,
-                        theme.colors.sidebar.secondary,
+                        colors.secondary,
                         11.0,
                     ))
                     .gitcomet_tooltip(theme, "No upstream; every commit is on a remote".into())
@@ -1268,7 +1274,7 @@ impl SidebarRowContext {
                     .flex_none()
                     .child(self.svg_icon(
                         "icons/cloud_off.svg",
-                        with_alpha(theme.colors.sidebar.secondary, 0.7),
+                        with_alpha(colors.secondary, 0.7),
                         11.0,
                     ))
                     .gitcomet_tooltip(theme, "Its remote branch was deleted".into())

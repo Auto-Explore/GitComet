@@ -1500,10 +1500,10 @@ fn branch_sidebar_depth(depth: usize) -> BranchSidebarDepth {
 /// and pull marks read.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) enum SidebarUpstream {
-    /// It tracks a live upstream: counts are against it, in colour.
+    /// Counts are relative to the branch's live upstream.
     Tracked,
-    /// No upstream: an ahead count is commits on no remote, in grey. Also a
-    /// branch nothing was measured for, as in a repository with no remote.
+    /// With no upstream, the ahead count covers commits on no remote branch.
+    /// Also used when nothing was measured, as in a repository with no remote.
     #[default]
     Untracked,
     /// No upstream, and every commit is on some remote: a disconnected cloud
