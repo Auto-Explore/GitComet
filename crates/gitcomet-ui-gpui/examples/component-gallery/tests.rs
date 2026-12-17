@@ -318,6 +318,40 @@ fn usage_separates_nested_controls_and_ignores_test_code() {
 }
 
 #[test]
+fn usage_finds_later_setters_in_platform_code() {
+    let src = r#"
+        #[cfg(any(test, target_os = "linux"))]
+        fn mount() { field
+            .set_read_only(true, cx); }
+        #[cfg(not(any(test, feature = "benchmarks")))]
+        fn update() { field.set_read_only(false, cx); }
+        #[cfg(any(test, feature = "test-support"))]
+        fn probe() { field.set_read_only(true, cx); }
+        #[cfg(all(unix, test))]
+        fn helper() { field.set_read_only(true, cx); }
+    "#;
+    let mut buffer = Vec::new();
+    usage::scan(
+        &mut usage::parser().unwrap(),
+        "view.rs",
+        src,
+        &[".set_read_only"].into(),
+        &mut buffer,
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(buffer)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "view.rs:4\tmount\t.set_read_only\t(true, cx)\t",
+            "view.rs:6\tupdate\t.set_read_only\t(false, cx)\t",
+        ]
+    );
+}
+
+#[test]
 fn usage_keeps_source_files_separate_from_tests_and_examples() {
     assert!(usage::in_scope("crates/ui/src/view.rs"));
     assert!(!usage::in_scope(

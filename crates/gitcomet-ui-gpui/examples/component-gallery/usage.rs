@@ -52,12 +52,14 @@ pub fn in_scope(path: &str) -> bool {
         && !path.split('/').any(|name| {
             matches!(
                 name,
-                "test" | "tests" | "tests.rs" | "smoke_tests" | "smoke_tests.rs"
+                "test" | "tests" | "tests.rs" | "smoke_tests" | "smoke_tests.rs" | "benches"
             ) || name.starts_with("test_")
                 || name.starts_with("benchmarks")
                 || name.ends_with("_tests.rs")
                 || name.ends_with("_test.rs")
+                || name.ends_with("_test_support.rs")
                 || name.ends_with("_bench.rs")
+                || name.ends_with("_benchmark.rs")
         })
 }
 
@@ -92,6 +94,29 @@ struct Source<'a> {
     names: &'a HashSet<&'a str>,
 }
 
+fn requires_test(predicate: &str) -> bool {
+    let Some((kind, list)) = predicate.strip_suffix(')').and_then(|s| s.split_once('(')) else {
+        return matches!(
+            predicate,
+            "test" | "feature=\"test-support\"" | "feature=\"benchmarks\""
+        );
+    };
+    let mut depth = 0;
+    let mut terms = list.split_terminator(|ch| {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        ch == ',' && depth == 0
+    });
+    match kind {
+        "all" => terms.any(requires_test),
+        "any" => terms.all(requires_test),
+        _ => false,
+    }
+}
+
 impl Source<'_> {
     fn text(&self, node: Node<'_>) -> &str {
         &self.source[node.byte_range()]
@@ -105,9 +130,10 @@ impl Source<'_> {
                     let text = self.text(attr).split_whitespace().collect::<String>();
                     if text == "#[test]"
                         || text == "#[gpui::test]"
-                        || (text.starts_with("#[cfg(")
-                            && !text.contains("not(test)")
-                            && (text.contains("test") || text.contains("benchmarks")))
+                        || text
+                            .strip_prefix("#[cfg(")
+                            .and_then(|s| s.strip_suffix(")]"))
+                            .is_some_and(requires_test)
                     {
                         return true;
                     }
@@ -134,8 +160,7 @@ impl Source<'_> {
                 }
             }
             "call_expression" | "struct_expression" => {
-                if let Some(component) = self.component(node) {
-                    let line = node.start_position().row + 1;
+                if let Some((component, line)) = self.component(node) {
                     write!(
                         out,
                         "{}:{line}\t{function}\t{component}\t{}\t",
@@ -154,7 +179,7 @@ impl Source<'_> {
         Ok(())
     }
 
-    fn component(&self, node: Node<'_>) -> Option<&str> {
+    fn component(&self, node: Node<'_>) -> Option<(&str, usize)> {
         let mut name = node
             .child_by_field_name("function")
             .or_else(|| node.child_by_field_name("name"))?;
@@ -163,6 +188,14 @@ impl Source<'_> {
         }
         let normalized;
         let mut path = match name.kind() {
+            "field_expression" => {
+                let field = name.child_by_field_name("field")?;
+                let method = format!(".{}", self.text(field));
+                return Some((
+                    self.names.get(method.as_str())?,
+                    field.start_position().row + 1,
+                ));
+            }
             "identifier" | "type_identifier" => self.text(name),
             "scoped_identifier" | "scoped_type_identifier" => {
                 if let Some(prefix) = name.child_by_field_name("path")
@@ -181,7 +214,7 @@ impl Source<'_> {
         while !self.names.contains(path) {
             path = path.split_once("::")?.1;
         }
-        self.names.get(path).copied()
+        Some((self.names.get(path)?, node.start_position().row + 1))
     }
 
     fn arguments(&self, node: Node<'_>) -> String {

@@ -39,16 +39,25 @@ Run from the root of a Git checkout. Omit the names to include all the
 constructors and functions listed in the catalog.
 
 ```bash
+mkdir -p target
 cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage > target/component-usage.tsv
 cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage Button::new list_layout_button
 ```
 
 Each row gives the source location, enclosing function, matching name,
-arguments or struct fields, and directly chained methods. For example,
-to review each button that still overrides its persistent background, run
+arguments or struct fields, and directly chained methods. To review
+overrides in chains starting at the button constructor, run
 
 ```bash
 awk -F '\t' '$3 == "Button::new" && $5 ~ /\.selected_bg\(/' target/component-usage.tsv
+```
+
+Prefix a method with a dot to find it anywhere, including on an existing
+variable. The location points to the method itself. Check the receiver
+since unrelated types can have a method with the same name.
+
+```bash
+cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage .selected_bg .set_read_only .set_tab
 ```
 
 [The scanner](../crates/gitcomet-ui-gpui/examples/component-gallery/usage.rs)
@@ -61,14 +70,14 @@ Long argument lists and callbacks are abbreviated as `(…)`.
 These are source occurrences. One call can render many rows. A wrapped
 control can produce several matches. The scanner does not resolve types,
 expand macros, evaluate every `cfg`, follow aliases such as `Self::new` or
-trace setters applied later through a variable. Inspect the surrounding
+join later mutations to a constructor. Inspect the surrounding
 code before deleting a setting. In particular, a builder can return a new
 wrapper with its own interaction area.
 
 ## What callers change
 
-The baseline is `12283bbd6`, before the cleanup. The report found 1,030
-matching calls and struct literals in a scan of 1,134 source files. Counts
+The baseline is `12283bbd6`, before the cleanup. The report found 1,123
+matching calls and struct literals in a scan of 1,132 source files. Counts
 include the example extension's source and kit internals. The gallery
 itself lives under `examples` and is excluded.
 
@@ -111,7 +120,10 @@ counts overlap.
   and [commit form](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs).
   Removed three repeated selected-state fills in the [conflict resolver](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
   and [ignore prompt](../crates/gitcomet-ui-gpui/src/view/panels/popover/add_to_gitignore_prompt.rs).
-  Twelve explicit fills remain. The terminal selects with the open color.
+  Twelve direct constructor chains still override the fill. A separate
+  `.selected_bg` search finds one more on the [sidebar search overflow button](../crates/gitcomet-ui-kit/src/components/quick_search_bar.rs).
+  It uses a local variable and a sidebar-only style.
+  The terminal selects with the open color.
   The history badge has a purple tint. Two [diff menus](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs)
   use the pressed color while open.
 - Removed both `no_hover_border` calls from borderless buttons. The gallery
@@ -142,12 +154,28 @@ gallery page.
 | [Settings](../crates/gitcomet-ui-gpui/src/view/settings_window/rows.rs) | Most row types have a single direct constructor behind a host helper. The host supplies preferences and persistence. Option details may be inline, on a second line or a wrapping description. A summary prefix can hold a theme swatch. |
 | [Tabs and navigation](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) | One `TabBar` loops over repository tabs. Two `PanelHeader` and six `SegmentedControl` calls cover folded and adaptive labels. Three `panel_tab` callers use nested controls. Closing a tab must consume its own click. |
 | [Lists and scrolling](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs) | 45 vertical and 14 horizontal scrollbar constructors use several drivers. All three flow lists leave vertical movement to the containing stream. Two variable-height lists use measured heights. The [resolver](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs) binds a minimap to its scroll position. |
-| [Text and layout](../crates/gitcomet-ui-gpui/src/view/rows/file_list/changed_rows.rs) | Of 20 `TruncatedText` calls, ten set a profile and six supply highlights. Changed paths align their ellipses across visible rows. `FadingText` fades only clipped text. `trailing_fade` masks a tab label under an overlay. Twelve grip callers supply their own drag math. |
+| [Text and layout](../crates/gitcomet-ui-gpui/src/view/rows/file_list/changed_rows.rs) | Of 20 `TruncatedText::new` calls, ten set a profile and six supply highlights. Four more use `path` and two use `aligned_path` to align ellipses. `FadingText` fades only clipped text. `trailing_fade` masks a tab label under an overlay. Twelve grip callers supply their own drag math. |
 | [Badges and links](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_metadata.rs) | Author avatars can specify size. Repository badges may show initials or a behind count. Two file-row callers choose a large-file chip by storage type. Message details layer search hits onto links. The [hover card](../crates/gitcomet-ui-gpui/src/view/commit_message_hover.rs) uses static styling. |
 | [Feedback and states](../crates/gitcomet-ui-gpui/src/view/toast_host.rs) | Two toast and two progress-bar calls separate presentation from timing, dismissal and retry. Five `empty_state_message` calls omit a heading where the surrounding view supplies context. The kit gates `panel` and `pill` behind test support. |
 | [Icons](../crates/gitcomet-ui-gpui/src/view/chrome.rs) | 142 `svg_icon` and ten `svg_spinner` calls supply size and color. The gallery reads all 197 bundled icon paths and applies the kit's theme-specific file colors. |
 | [Terminal](../crates/gitcomet-ui-gpui/src/view/terminal_panel.rs) | The panel creates the backend, handles shortcuts and owns the process. The viewport accepts an injected buffer and paints selection and ANSI colors. |
 | [Media previews](../crates/gitcomet-ui-gpui/src/view/panes/diff/media.rs) | The diff and Documents hosts share the image toolbar and preview controls. They supply menu placement and actions. The image group maintains linked or independent zoom. Three `DiagramPreview` literals use pane or inline placement. |
+
+### Changes after construction
+
+Thirty `.set_read_only` calls illustrate why checking only a constructor
+can be misleading. [Documents](../crates/gitcomet-ui-gpui/src/view/documents.rs)
+locks the editor during loading and discard.
+[Commit rewording](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_reword.rs)
+changes editability during submission, recovery and dismissal. Treat these
+as state transitions when testing a shared text input.
+
+The [picker search field](../crates/gitcomet-ui-gpui/src/view/panels/popover/search_inputs.rs)
+uses `.set_tab` to switch between reporting Tab to the list and moving
+focus in a form. The editor preview demonstrates a third policy, inserting
+indentation. The [authentication prompt](../crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs)
+changes masking depending on whether the user is verifying a host.
+These settings describe the current task and need to stay with its owner.
 
 ### Next simplifications, in order
 
