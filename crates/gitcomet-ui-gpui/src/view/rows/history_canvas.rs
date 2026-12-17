@@ -691,24 +691,10 @@ fn history_row_is_selected_branch_tip(
         .any(|item| history_ref_is_selected_branch(&item.kind, selected_branch))
 }
 
-/// The commit summary carries the history's own selection.
+/// Match each summary to its graph node. A selected merge also emphasizes
+/// its direct parents, even when they are on other lanes.
 ///
-/// `related_to_selection` is `None` when no single commit is selected, and only
-/// then does the row render as ordinary body text. While a commit *is* selected
-/// the column splits in two: every row the selected commit's own graph lane runs
-/// through goes to the theme's emphasis foreground, and everything else drops to
-/// muted -- so that lane reads as a continuous run down the list.
-///
-/// A lane, not an ancestry walk: a merge's second parent lives on a lane of its
-/// own and washes out with the rest, even though the commit is genuinely an
-/// ancestor. That is what the graph draws, so it is what the highlight follows.
-///
-/// A row background tint was tried first and was far too intrusive: it washed
-/// most of the list and fought with the table's own shading for selection, HEAD
-/// and hover. Moving only the message text leaves all of that legible underneath.
-///
-/// The revealed branch tip keeps its branch colour when nothing is selected, so
-/// it still reads while the relation cache has not caught up.
+/// Without a graph highlight, only the revealed branch tip gets emphasis.
 fn history_summary_color(
     theme: AppTheme,
     is_selected_branch_tip: bool,

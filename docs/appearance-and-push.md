@@ -97,6 +97,11 @@ A detached worktree uses the checked-out commit ID in place of a branch
 name. Colours can repeat when the palette fills up. Highlighting a
 commit still follows its lane even when another lane has the same colour.
 
+With **Settings → Git Log → Highlight selected commit lane** enabled,
+selecting a merge also highlights each direct parent and the line to it.
+Lines from other merges into the same parent stay dim. Selecting an
+ordinary commit highlights only its own lane.
+
 The sidebar names each worktree after its checked-out branch. The worktree
 icon and the badge beside its local branch match the lane colour in the
 log. Both fade when you highlight another lane. The top bar’s worktree
@@ -153,9 +158,10 @@ letters fit on each side of the ellipsis. For example,
 end. Hover the row to read the full name.
 
 A branch icon marks a local branch and a cloud marks a remote branch.
-The sidebar uses one background for its tab bar, section headers, pinned
-items and list. The active tab keeps its outline. The selected row and
-its open details share the Git log's selection background.
+The sidebar heading, section headers, pinned items and list share one
+background. In the built-in themes, the tabs sit on a darker strip and
+the active tab has an outline. The selected row and its open details
+share the Git log's selection background.
 
 The active repository tab’s initials match the current worktree icon.
 Inactive tabs show a faded version of their own worktree colour.
@@ -343,7 +349,11 @@ commit. It leaves unloaded submodules alone. See
 
 Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
-Right-clicking that line keeps it highlighted while the menu is open.
+Right-click the top line or anywhere in the details to open the row’s menu
+at the pointer. The part you clicked stays highlighted while the menu is
+open. For a worktree with a local branch, the menu includes that branch’s
+actions.
+
 When you hover over a row or reach it with the keyboard, a chevron
 replaces its icon. It points right for a closed row and down for an open row.
 

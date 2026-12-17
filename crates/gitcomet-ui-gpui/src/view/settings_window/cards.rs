@@ -1529,10 +1529,6 @@ impl SettingsWindowView {
                 }),
             );
 
-        // "Lane", not "chain": what this dims is every lane but the
-        // selected commit's own. A merge's second parent sits on a
-        // lane of its own and washes out with the rest, so the old
-        // label promised an ancestry walk the graph no longer does.
         let highlight_commit_chain_row = self
             .toggle_row(
                 "settings_window_git_log_highlight_commit_chain",
