@@ -489,7 +489,7 @@ impl IndexedGraph {
         if let Some(old) = labels_reusable {
             graph.checkpoints = old.checkpoints.clone();
         } else {
-            graph.build_checkpoints(reusable, styled_geometry.is_none(), cancellation)?;
+            graph.build_checkpoints(reusable.is_none(), styled_geometry, cancellation)?;
         }
         cancellation.check_cancelled()?;
         Ok(graph)
@@ -497,17 +497,15 @@ impl IndexedGraph {
 
     fn build_checkpoints(
         &mut self,
-        reusable: Option<&Self>,
-        build_routes: bool,
+        build_lanes: bool,
+        styled_geometry: Option<&Self>,
         cancellation: &CancellationToken,
     ) -> Result<()> {
         let mut state = WalkState {
             walk: history_graph::GraphWalk::new(self.main),
             labels: SmallVec::new(),
         };
-        if reusable.is_none()
-            && let Some((_, color)) = self.main
-        {
+        if build_lanes && let Some((_, color)) = self.main {
             Arc::get_mut(&mut self.lane_spans)
                 .unwrap()
                 .columns
@@ -520,12 +518,14 @@ impl IndexedGraph {
         }
         self.checkpoints
             .reserve_exact(self.projection.len().div_ceil(CHECKPOINT_STRIDE));
-        let mut routes = build_routes.then(history_graph::MergeRouteBuilder::default);
-        let mut nodes = reusable.is_none().then(NodeRuns::default);
+        let mut routes = styled_geometry
+            .is_none()
+            .then(history_graph::MergeRouteBuilder::default);
+        let mut nodes = build_lanes.then(NodeRuns::default);
         for row in 0..self.projection.len() {
             if row.is_multiple_of(CHECKPOINT_STRIDE) {
                 cancellation.check_cancelled()?;
-                let saved = reusable.map(|old| &old.checkpoints[row / CHECKPOINT_STRIDE]);
+                let saved = styled_geometry.map(|old| &old.checkpoints[row / CHECKPOINT_STRIDE]);
                 self.checkpoints.push(state.checkpoint(saved));
             }
             if self
@@ -546,7 +546,7 @@ impl IndexedGraph {
             if let Some(routes) = &mut routes {
                 routes.visit(row, &transition, &state.walk);
             }
-            if reusable.is_some() {
+            if !build_lanes {
                 continue;
             }
             let spans = Arc::get_mut(&mut self.lane_spans).expect("new geometry");

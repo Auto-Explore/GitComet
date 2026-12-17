@@ -456,6 +456,42 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
 }
 
 #[test]
+fn publishing_a_branch_updates_the_incoming_edge_at_a_saved_checkpoint() {
+    let cancel = CancellationToken::new();
+    let (index, _) = IndexedHistoryFixture::index(CHECKPOINT_STRIDE + 2, 1, 20);
+    let head = index.commit_id(0).unwrap();
+    let branches = [branch("main", head.clone())];
+    let build = |remotes: &[RemoteBranch], previous: Option<&IndexedGraph>| {
+        IndexedGraph::build_reusing(
+            index.clone(),
+            &branches,
+            remotes,
+            &[],
+            Some("main"),
+            Some(head.as_ref()),
+            &cancel,
+            previous,
+        )
+        .unwrap()
+    };
+    let remote = RemoteBranch {
+        remote: "origin".into(),
+        name: "main".into(),
+        target: head.clone(),
+    };
+    let local = build(&[], None);
+    let published = build(&[remote], Some(&local));
+    let incoming_is_dotted = |graph: &IndexedGraph| {
+        let window = graph
+            .window(CHECKPOINT_STRIDE..CHECKPOINT_STRIDE + 1, &cancel)
+            .unwrap();
+        window.rows[0].lanes_now[0].dotted()
+    };
+    assert!(incoming_is_dotted(&local));
+    assert!(!incoming_is_dotted(&published));
+}
+
+#[test]
 fn checkpoint_windows_match_continuous_graph_and_attribution() {
     for (linear, width) in [(true, 1), (true, 2), (false, 83), (false, 512)] {
         let count = 4200;
