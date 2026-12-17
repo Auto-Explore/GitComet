@@ -84,6 +84,7 @@ fn close_tooltip() -> (SharedString, Vec<SharedString>) {
 }
 
 type BarCallback<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+type StepCallback<V> = Rc<dyn Fn(&mut V, bool, &mut Window, &mut Context<V>)>;
 type OptionsCallback<V> = Rc<dyn Fn(&mut V, SearchToggles, &mut Window, &mut Context<V>)>;
 
 /// What the bar's match label reports.
@@ -388,9 +389,33 @@ impl QuickSearchState {
 
 struct Navigation<V> {
     can_step: bool,
-    on_prev: BarCallback<V>,
-    on_next: BarCallback<V>,
+    on_step: StepCallback<V>,
 }
+
+struct MatchStep {
+    suffix: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    key: &'static str,
+    forward: bool,
+}
+
+const MATCH_STEPS: [MatchStep; 2] = [
+    MatchStep {
+        suffix: "prev",
+        icon: "icons/arrow_up.svg",
+        label: QUICK_SEARCH_PREV_MATCH_TOOLTIP,
+        key: "F2",
+        forward: false,
+    },
+    MatchStep {
+        suffix: "next",
+        icon: "icons/arrow_down.svg",
+        label: QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+        key: "F3",
+        forward: true,
+    },
+];
 
 /// Builder for the quick search bar. Element ids and debug selectors are
 /// derived from `id_prefix`: `{prefix}_input_slot`, `{prefix}_icon`,
@@ -473,13 +498,11 @@ impl<V: 'static> QuickSearchBar<V> {
     pub fn navigation(
         mut self,
         can_step: bool,
-        on_prev: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
-        on_next: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+        on_step: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         self.navigation = Some(Navigation {
             can_step,
-            on_prev: Rc::new(on_prev),
-            on_next: Rc::new(on_next),
+            on_step: Rc::new(on_step),
         });
         self
     }
@@ -655,8 +678,7 @@ impl<V: 'static> QuickSearchBar<V> {
         let Some(nav) = self.navigation.as_ref().filter(|nav| nav.can_step) else {
             return label.into_any_element();
         };
-        let prev = nav.on_prev.clone();
-        let next = nav.on_next.clone();
+        let on_step = Rc::clone(&nav.on_step);
         label
             .id(SharedString::from(format!("{}_step", self.id_prefix)))
             .cursor_pointer()
@@ -665,11 +687,7 @@ impl<V: 'static> QuickSearchBar<V> {
                 false,
                 ControlActivation::PreserveFocus,
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if event.modifiers().shift {
-                        prev(this, window, cx);
-                    } else {
-                        next(this, window, cx);
-                    }
+                    on_step(this, !event.modifiers().shift, window, cx);
                 }),
             )
             .into_any_element()
@@ -1060,32 +1078,18 @@ impl BarLayout {
                 .debug_selector(self.selector("match_label"))
                 .child(status.label()),
         );
-        for (suffix, icon, tooltip, key, on_step) in [
-            (
-                "prev",
-                "icons/arrow_up.svg",
-                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                "F2",
-                nav.on_prev.clone(),
-            ),
-            (
-                "next",
-                "icons/arrow_down.svg",
-                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                "F3",
-                nav.on_next.clone(),
-            ),
-        ] {
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
             bar = bar.child(
-                self.icon_button(suffix, icon, theme.colors.foreground.primary)
+                self.icon_button(step.suffix, step.icon, theme.colors.foreground.primary)
                     .disabled(!nav.can_step)
                     .on_click(theme, cx, move |this, _e, window, cx| {
-                        on_step(this, window, cx);
+                        on_step(this, step.forward, window, cx);
                     })
                     .flex_none()
                     .w(w.icon_button)
                     .h(w.row)
-                    .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()]),
+                    .gitcomet_tooltip_keyed(theme, step.label.into(), vec![step.key.into()]),
             );
         }
         bar
@@ -1203,29 +1207,15 @@ fn render_menu<V: 'static>(
         );
     }
     if let Some(nav) = navigation {
-        for (suffix, icon, label, key, on_step) in [
-            (
-                "prev",
-                "icons/arrow_up.svg",
-                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                "F2",
-                nav.on_prev,
-            ),
-            (
-                "next",
-                "icons/arrow_down.svg",
-                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                "F3",
-                nav.on_next,
-            ),
-        ] {
+        for step in MATCH_STEPS {
+            let on_step = Rc::clone(&nav.on_step);
             items.push(
-                ContextMenuEntry::new(id(suffix), label)
-                    .icon(ContextMenuIconSlot::Icon(icon.into()))
-                    .shortcut(Some(key.into()))
+                ContextMenuEntry::new(id(step.suffix), step.label)
+                    .icon(ContextMenuIconSlot::Icon(step.icon.into()))
+                    .shortcut(Some(step.key.into()))
                     .disabled(!nav.can_step)
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
-                        on_step(this, window, cx);
+                        on_step(this, step.forward, window, cx);
                     })
                     .into_any_element(),
             );
@@ -1288,11 +1278,7 @@ mod tests {
                         complete: true,
                     },
                 )
-                .navigation(
-                    true,
-                    |this, _, _| this.steps.push(false),
-                    |this, _, _| this.steps.push(true),
-                )
+                .navigation(true, |this, forward, _, _| this.steps.push(forward))
             };
             div()
                 .flex()

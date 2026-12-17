@@ -253,11 +253,6 @@ impl DetailsPaneView {
             status,
             components::QuickSearchStatus::Position { total, .. } if total > 0
         );
-        let step = move |forward: bool| {
-            move |this: &mut Self, window: &mut Window, cx: &mut gpui::Context<Self>| {
-                this.review_search_step(list, forward, window, cx);
-            }
-        };
         let bar = components::QuickSearchBar::new("review_search", &self.review_search_bar, status)
             .input(self.review_search_input.clone())
             .options(options, move |this: &mut Self, options, window, cx| {
@@ -271,7 +266,9 @@ impl DetailsPaneView {
                 window.focus(&focus, cx);
                 cx.notify();
             })
-            .navigation(can_step, step(false), step(true))
+            .navigation(can_step, move |this, forward, window, cx| {
+                this.review_search_step(list, forward, window, cx);
+            })
             .on_close(move |this, window, cx| this.close_review_search(list, window, cx))
             .render(AppTheme::current(cx), scale, cx);
         Some(

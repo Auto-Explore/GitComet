@@ -283,7 +283,7 @@ fn stash_search_follows_the_matched_line_between_full_and_collapsed(cx: &mut gpu
     cx.update(|window, app| {
         let before = preview.read(app).diff_list_offset().y;
         preview.update(app, |pane, cx| {
-            pane.diff_search_next_match();
+            pane.diff_search_step(true);
             cx.notify();
         });
         window.refresh();

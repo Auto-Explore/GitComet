@@ -225,7 +225,7 @@ impl DiffRenderer {
         let diff_search_subscription = cx.observe(&diff_search_input, move |this, input, cx| {
             if input.update(cx, |input, _| input.take_enter_pressed()) {
                 if this.diff_search_active {
-                    this.diff_search_next_match();
+                    this.diff_search_step(true);
                     cx.notify();
                 }
                 return;

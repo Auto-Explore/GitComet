@@ -657,11 +657,6 @@ impl SidebarPaneView {
         } else {
             input.into_any_element()
         };
-        let step = move |forward: bool| {
-            move |this: &mut Self, window: &mut Window, cx: &mut gpui::Context<Self>| {
-                this.sidebar_search_step(files, forward, window, cx);
-            }
-        };
         let bar = QuickSearchBar::new(
             if files {
                 "file_search"
@@ -691,7 +686,9 @@ impl SidebarPaneView {
             }
             cx.notify();
         })
-        .navigation(total > 0, step(false), step(true))
+        .navigation(total > 0, move |this, forward, window, cx| {
+            this.sidebar_search_step(files, forward, window, cx);
+        })
         .on_close(move |this, window, cx| this.close_sidebar_search(files, window, cx))
         .render(theme, scale, cx);
         let id = if files {

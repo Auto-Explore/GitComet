@@ -537,11 +537,7 @@ impl DiffRenderer {
             && !mods.platform
             && !mods.function
         {
-            if key == "f2" {
-                self.diff_search_prev_match();
-            } else {
-                self.diff_search_next_match();
-            }
+            self.diff_search_step(key == "f3");
             handled = true;
         }
 
@@ -1731,7 +1727,7 @@ impl DiffRenderer {
                 .render(theme),
             )
         }))
-        .newline(|this, window, cx| this.insert_diff_search_line_break(window, cx))
+        .newline(Self::insert_diff_search_line_break)
         .options(self.diff_search_options, Self::set_diff_search_options)
         .navigation(
             // The stream's matches are its sections', not this renderer's.
@@ -1739,18 +1735,13 @@ impl DiffRenderer {
                 Some(stream) => stream.read(cx).search_can_step(),
                 None => !self.diff_search_matches.is_empty(),
             },
-            |this, window, cx| {
-                this.diff_search_prev_match();
-                this.focus_diff_search_input(window, cx);
-                cx.notify();
-            },
-            |this, window, cx| {
-                this.diff_search_next_match();
+            |this, forward, window, cx| {
+                this.diff_search_step(forward);
                 this.focus_diff_search_input(window, cx);
                 cx.notify();
             },
         )
-        .on_close(|this, window, cx| this.close_diff_search(window, cx))
+        .on_close(Self::close_diff_search)
         .render(theme, ui_scale, cx)
         .with_animation(
             "diff_search_overlay_mount",

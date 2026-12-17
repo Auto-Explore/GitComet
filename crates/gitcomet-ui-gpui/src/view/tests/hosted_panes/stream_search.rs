@@ -118,11 +118,7 @@ fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppC
         cx.update(|_, app| {
             let renderer = view.read(app).diff_renderer.clone();
             renderer.update(app, |pane, cx| {
-                if forward {
-                    pane.diff_search_next_match();
-                } else {
-                    pane.diff_search_prev_match();
-                }
+                pane.diff_search_step(forward);
                 cx.notify();
             });
         });

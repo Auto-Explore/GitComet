@@ -457,7 +457,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.diff_search_active {
-            self.diff_search_prev_match();
+            self.diff_search_step(false);
             return true;
         }
         self.navigate_prev_diff_change(cx)
@@ -468,7 +468,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.diff_search_active {
-            self.diff_search_next_match();
+            self.diff_search_step(true);
             return true;
         }
         self.navigate_next_diff_change(cx)

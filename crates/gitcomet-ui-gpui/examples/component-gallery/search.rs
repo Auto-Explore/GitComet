@@ -159,11 +159,7 @@ impl Search {
                 this.search(cx);
                 window.focus(&this.query.read(cx).focus_handle(), cx);
             })
-            .navigation(
-                !self.matches.is_empty(),
-                |this, w, cx| this.step(false, w, cx),
-                |this, w, cx| this.step(true, w, cx),
-            )
+            .navigation(!self.matches.is_empty(), Self::step)
             .on_close(Self::close);
         let bar = match self.placement {
             Placement::Docked => bar,

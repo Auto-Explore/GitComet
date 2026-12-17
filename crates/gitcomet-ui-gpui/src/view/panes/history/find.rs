@@ -916,19 +916,16 @@ impl HistoryView {
         let can_step = self
             .history_find_matches()
             .is_some_and(|matches| !matches.visible.is_empty());
-        let step = |forward: bool| {
-            move |this: &mut Self, window: &mut Window, cx: &mut gpui::Context<Self>| {
-                this.history_find_step(forward, cx);
-                this.focus_history_find_input(window, cx);
-            }
-        };
 
         let panel = components::QuickSearchBar::<Self>::new("history_find", &bar, status)
             .floating()
             .input(input)
             .options(options, Self::set_history_find_options)
-            .navigation(can_step, step(false), step(true))
-            .on_close(|this, window, cx| this.close_history_find(window, cx))
+            .navigation(can_step, |this, forward, window, cx| {
+                this.history_find_step(forward, cx);
+                this.focus_history_find_input(window, cx);
+            })
+            .on_close(Self::close_history_find)
             .render(theme, ui_scale, cx)
             // The bar is shared and keyless; Shift-Enter in its input steps
             // back through history matches only here.

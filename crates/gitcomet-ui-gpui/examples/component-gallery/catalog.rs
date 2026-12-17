@@ -82,8 +82,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Diff search adds newline insertion, history supplies its own navigation, \
                   review search is docked and the sidebar has a dedicated focus ring. Each \
                   bar retains its own width and menu state.",
-        review: "Share the repeated search option and navigation wiring. Keep the search \
-                engines, progress and keyboard policies with their hosts.",
+        review: "The bar and matcher share search options. Buttons, the overflow menu \
+                and the sidebar count use the same direction callback. Hosts own matching and shortcuts.",
         build: |window, cx| cx.new(|cx| crate::search::Search::new(window, cx)).into(),
     },
     Page {
