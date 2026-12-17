@@ -517,6 +517,7 @@ mod tests {
     const PATH_B: &str = "aa/b/cccccccccccccc/dd/name_b.rs";
 
     struct TruncatedTextPathAlignmentTestView {
+        tooltip: gpui::Entity<TooltipHost>,
         group: PathTruncationAlignmentGroup,
         width: Pixels,
         font_size: Pixels,
@@ -524,8 +525,9 @@ mod tests {
     }
 
     impl TruncatedTextPathAlignmentTestView {
-        fn new() -> Self {
+        fn new(cx: &mut Context<Self>) -> Self {
             Self {
+                tooltip: cx.new(|_| TooltipHost::default()),
                 group: PathTruncationAlignmentGroup::default(),
                 width: px(190.0),
                 font_size: px(14.0),
@@ -544,12 +546,14 @@ mod tests {
                 .flex_col()
                 .child(
                     div()
+                        .debug_selector(|| "first_path".into())
                         .w(self.width)
                         .text_size(self.font_size)
                         .line_height(self.line_height)
                         .child(
                             TruncatedText::path(PATH_A, self.font_size)
                                 .path_alignment_group(group.clone())
+                                .full_text_tooltip(self.tooltip.downgrade())
                                 .render(cx),
                         ),
                 )
@@ -630,6 +634,29 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn path_tooltip_tracks_truncation_and_clears_on_leave(cx: &mut gpui::TestAppContext) {
+        let (view, cx) =
+            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
+        let current = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| view.read(app).tooltip.read(app).tooltip_text_for_test())
+        };
+        for (width, expected) in [(px(110.0), Some(PATH_A)), (px(600.0), None)] {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    view.width = width;
+                    cx.notify();
+                })
+            });
+            draw_once(cx);
+            let first = cx.debug_bounds("first_path").unwrap();
+            cx.simulate_mouse_move(first.center(), None, gpui::Modifiers::default());
+            assert_eq!(current(cx).as_deref(), expected);
+            cx.simulate_mouse_move(point(px(30.0), px(120.0)), None, gpui::Modifiers::default());
+            assert_eq!(current(cx), None);
+        }
+    }
+
     /// The rows line up in the frame that first draws them, and again in the
     /// first frame at a new width: the anchor used to arrive a frame late, so
     /// a resized list drew its paths unaligned and then shrank them.
@@ -637,7 +664,7 @@ mod tests {
     fn truncated_text_paths_align_in_the_frame_that_draws_them(cx: &mut gpui::TestAppContext) {
         clear_truncated_layout_cache_for_test();
         let (view, cx) =
-            cx.add_window_view(|_window, _cx| TruncatedTextPathAlignmentTestView::new());
+            cx.add_window_view(|_window, cx| TruncatedTextPathAlignmentTestView::new(cx));
 
         for width in [px(190.0), px(230.0)] {
             cx.update(|_window, app| {
