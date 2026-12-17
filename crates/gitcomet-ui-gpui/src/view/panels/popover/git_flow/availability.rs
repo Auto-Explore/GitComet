@@ -90,7 +90,7 @@ impl PausedCommand {
         }
     }
 
-    /// "Continue finish", "Abort update…".
+    /// "Continue finish", "Abort update".
     pub(in crate::view) fn noun(self) -> &'static str {
         match self {
             Self::Start => "start",

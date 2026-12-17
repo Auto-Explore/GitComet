@@ -6,7 +6,7 @@ GitComet sets up, starts, finishes, updates and integrates Git Flow branches its
 
 A repository uses Git Flow once `gitflow.version`, `gitflow.branch.master` or `gitflow.prefix.feature` is set in its Git configuration. With `gitflow.version` set, GitComet reads git-flow-next's keys; otherwise it reads git-flow AVH's keys and maps them onto the same branch types. Where the two key sets disagree, git-flow-next's keys win, as in git-flow-next.
 
-A **Git Flow** badge then appears in the action bar after the branch badge. On a topic branch it names the type, and the version for releases and hotfixes, such as **Feature** or **Release 1.4**. The badge opens the next-action menu: the recommended action first, then every other action available, then a **Start** entry for each type and **Git Flow settings…**.
+A **Git Flow** badge then appears in the action bar after the branch badge. On a topic branch it names the type, and the version for releases and hotfixes, such as **Feature** or **Release 1.4**. The badge opens the next-action menu: the recommended action first, then every other action available, then a **Start** entry for each type and **Git Flow settings**.
 
 | You are on | Recommended |
 | --- | --- |
@@ -20,7 +20,7 @@ A **Git Flow** badge then appears in the action bar after the branch badge. On a
 
 ## Set up and settings
 
-**Set up Git Flow…** is in the Local Branches section menu and the command palette. It is available once the repository has a commit. The dialog starts from a preset over the repository's production branch, the first of `production`, `main` and `master` that exists locally or on the remote:
+**Set up Git Flow** is in the Local Branches section menu and the command palette. It is available once the repository has a commit. The dialog starts from a preset over the repository's production branch, the first of `production`, `main` and `master` that exists locally or on the remote:
 
 - **Classic**: `main` and `develop`, with feature, bugfix, release, hotfix and support types.
 - **GitHub flow**: `main` and feature.
@@ -32,7 +32,7 @@ The dialog edits the base branches and a table of topic types: prefix, parent, s
 
 Saving writes git-flow-next's keys. When the setup has the classic shape, it also writes git-flow AVH's branch and prefix keys, so Sourcetree, git-flow AVH and git-flow-next keep working on the clone. A repository only AVH set up stays untouched until its settings are saved here.
 
-**Git Flow settings…** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
+**Git Flow settings** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
 
 ## Start
 
@@ -66,7 +66,7 @@ The remote is `gitflow.origin`, by default `origin`. Without that remote, the fe
 
 ## Finish
 
-**Finish `<type>` "`<name>`"…** is in the branch's menu, on its history label, in the badge's menu and in the palette as **Finish Current Branch**. The branch does not need to be checked out.
+**Finish `<type>` "`<name>`"** is in the branch's menu, on its history label, in the badge's menu and in the palette as **Finish Current Branch**. The branch does not need to be checked out.
 
 A branch finishes into its type's parent. A feature, bugfix or hotfix whose recorded base is an existing local branch finishes into that base instead, as in git-flow AVH; the update branches are then skipped.
 
@@ -151,9 +151,9 @@ A paused command belongs to its worktree; other worktrees don't see it. Its reco
 
 ## Update and integrate
 
-**Update from `<parent>`…**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push must force.
+**Update from `<parent>`**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push must force.
 
-**Integrate into `<parent>`…**, on a base branch with a parent such as GitLab flow's `main` → `staging` → `production`, and **Integrate Into Parent** in the palette, merges the base branch into its parent with a merge commit. It tags the parent when given a name, updates every base branch under the parent that auto-updates, the integrated one included, lands back on the base branch and pushes when asked. It never deletes a branch.
+**Integrate into `<parent>`**, on a base branch with a parent such as GitLab flow's `main` → `staging` → `production`, and **Integrate Into Parent** in the palette, merges the base branch into its parent with a merge commit. It tags the parent when given a name, updates every base branch under the parent that auto-updates, the integrated one included, lands back on the base branch and pushes when asked. It never deletes a branch.
 
 Both run Finish's checks and pause, continue and abort the same way.
 
@@ -182,7 +182,7 @@ Push, Checkout and Delete are plain Git actions in GitComet, so `publish`, `trac
 
 ## `.gitflow` and trust
 
-`.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. Git Flow settings… shows whether this clone matches it and lists the keys that differ.
+`.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. Git Flow settings shows whether this clone matches it and lists the keys that differ.
 
 - **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has.
 - **Save to .gitflow** writes the clone's shared keys to the file, for you to commit.

@@ -443,7 +443,7 @@ fn section_entry(
 fn the_local_branches_menu_offers_setup_then_settings(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         section_entry(cx, |_| {}),
-        ("Set up Git Flow…".to_owned(), false, None)
+        ("Set up Git Flow".to_owned(), false, None)
     );
 }
 
@@ -453,7 +453,7 @@ fn setup_waits_for_the_first_commit(cx: &mut gpui::TestAppContext) {
         section_entry(cx, |repo| repo.branches =
             Loadable::Ready(Arc::new(Vec::new()))),
         (
-            "Set up Git Flow…".to_owned(),
+            "Set up Git Flow".to_owned(),
             true,
             Some("Make the first commit, then set up Git Flow.".to_owned())
         )
@@ -465,7 +465,7 @@ fn a_set_up_repository_offers_its_settings(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         section_entry(cx, |repo| repo.git_flow =
             snapshot(&[("gitflow.branch.master", "main")])),
-        ("Git Flow settings…".to_owned(), false, None)
+        ("Git Flow settings".to_owned(), false, None)
     );
 }
 
@@ -474,7 +474,7 @@ fn a_bare_repository_refuses_git_flow(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         section_entry(cx, |repo| repo.repository_mode = Some(RepositoryMode::Bare)),
         (
-            "Set up Git Flow…".to_owned(),
+            "Set up Git Flow".to_owned(),
             true,
             Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.to_owned())
         )
@@ -588,12 +588,12 @@ fn the_shortcut_opens_the_next_action_menu_with_nothing_focused(cx: &mut gpui::T
     assert_eq!(
         menu_labels(&view, menu, cx),
         [
-            "Start hotfix…",
-            "Start feature…",
-            "Start bugfix…",
-            "Start release…",
-            "Start support…",
-            "Git Flow settings…",
+            "Start hotfix",
+            "Start feature",
+            "Start bugfix",
+            "Start release",
+            "Start support",
+            "Git Flow settings",
         ],
         "main recommends a hotfix first"
     );
@@ -614,7 +614,7 @@ fn a_type_folder_menu_offers_to_start_that_type(cx: &mut gpui::TestAppContext) {
     };
 
     let labels = menu_labels(&view, folder("feature"), cx);
-    assert!(labels.contains(&"Start feature…".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"Start feature".to_owned()), "{labels:?}");
     let labels = menu_labels(&view, folder("wip"), cx);
     assert!(
         !labels.iter().any(|label| label.starts_with("Start ")),

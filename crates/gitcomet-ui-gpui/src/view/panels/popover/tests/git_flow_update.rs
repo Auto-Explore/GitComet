@@ -267,13 +267,13 @@ fn the_branch_menus_offer_update_on_topics_and_integrate_on_bases_with_a_parent(
     assert_eq!(
         git_flow_entries(menu_labels(&view, branch_menu(FEATURE), cx)),
         [
-            "Finish feature \u{201c}login\u{201d}…",
-            "Update from develop…"
+            "Finish feature \u{201c}login\u{201d}",
+            "Update from develop"
         ]
     );
     assert_eq!(
         git_flow_entries(menu_labels(&view, branch_menu("develop"), cx)),
-        ["Integrate into main…"]
+        ["Integrate into main"]
     );
     assert!(git_flow_entries(menu_labels(&view, branch_menu("main"), cx)).is_empty());
 }
@@ -309,7 +309,7 @@ fn a_paused_update_names_itself_in_the_menu_and_the_controls(cx: &mut gpui::Test
         PopoverKind::git_flow(REPO, GitFlowPopoverKind::NextActionMenu),
         cx,
     );
-    assert_eq!(labels[..2], ["Continue update", "Abort update…"]);
+    assert_eq!(labels[..2], ["Continue update", "Abort update"]);
     assert!(
         git_flow_entries(menu_labels(&view, branch_menu(FEATURE), cx)).is_empty(),
         "no new command starts while one is paused"

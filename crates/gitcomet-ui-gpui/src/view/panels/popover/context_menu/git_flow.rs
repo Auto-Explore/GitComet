@@ -15,7 +15,7 @@ use gitcomet_state::model::{RepoId, RepoState};
 use gpui::SharedString;
 use rustc_hash::FxHashMap;
 
-/// "Set up Git Flow…", or "Git Flow settings…" once it is set up, with the
+/// "Set up Git Flow", or "Git Flow settings" once it is set up, with the
 /// reason when it is off.
 pub(super) fn section_entry(
     repo_id: RepoId,
@@ -24,13 +24,13 @@ pub(super) fn section_entry(
     let configured = repo.and_then(flow_config).is_some();
     let (label, icon, kind) = if configured {
         (
-            "Git Flow settings…",
+            "Git Flow settings",
             "icons/cog.svg",
             GitFlowPopoverKind::Settings,
         )
     } else {
         (
-            "Set up Git Flow…",
+            "Set up Git Flow",
             "icons/git_merge.svg",
             GitFlowPopoverKind::Setup,
         )
@@ -51,7 +51,7 @@ pub(super) fn section_entry(
 /// Heads what the badge suggests doing next.
 const RECOMMENDED: &str = "Recommended";
 
-/// "Start <type>…", opening the Start dialog on the type's start point with
+/// "Start <type>", opening the Start dialog on the type's start point with
 /// `name` typed, and why it is off in a bare repository.
 pub(super) fn start_entry(
     repo_id: RepoId,
@@ -61,7 +61,7 @@ pub(super) fn start_entry(
 ) -> (ContextMenuItem, Option<SharedString>) {
     let disabled = repo.is_bare();
     let entry = ContextMenuItem::Entry {
-        label: format!("Start {}…", type_label(&topic.id).to_lowercase()).into(),
+        label: format!("Start {}", type_label(&topic.id).to_lowercase()).into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: None,
         disabled,
@@ -75,7 +75,7 @@ pub(super) fn start_entry(
     )
 }
 
-/// "Finish <type> “<name>”…" for a branch Git Flow finishes; `None` for
+/// "Finish <type> “<name>”" for a branch Git Flow finishes; `None` for
 /// any other branch, and while a finish is paused here.
 fn finish_entry(
     repo_id: RepoId,
@@ -86,7 +86,7 @@ fn finish_entry(
     let (topic, short_name) = finishable_topic(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
         label: format!(
-            "Finish {} \u{201c}{short_name}\u{201d}…",
+            "Finish {} \u{201c}{short_name}\u{201d}",
             type_label(&topic.id).to_lowercase()
         )
         .into(),
@@ -104,7 +104,7 @@ fn finish_entry(
     })
 }
 
-/// "Update from <parent>…" for a branch Git Flow finishes; `None` for any
+/// "Update from <parent>" for a branch Git Flow finishes; `None` for any
 /// other branch, and while a command is paused here. The label names the
 /// type's parent; the dialog shows a recorded base once its facts load.
 fn update_entry(
@@ -115,7 +115,7 @@ fn update_entry(
     let repo = repo.filter(|repo| !git_flow_paused(repo))?;
     let (topic, _) = finishable_topic(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
-        label: format!("Update from {}…", topic.parent).into(),
+        label: format!("Update from {}", topic.parent).into(),
         icon: Some("icons/arrow_down.svg".into()),
         shortcut: None,
         disabled: false,
@@ -130,7 +130,7 @@ fn update_entry(
     })
 }
 
-/// "Integrate into <parent>…" for a base branch with a parent; `None` for
+/// "Integrate into <parent>" for a base branch with a parent; `None` for
 /// any other branch, and while a command is paused here.
 fn integrate_entry(
     repo_id: RepoId,
@@ -140,7 +140,7 @@ fn integrate_entry(
     let repo = repo.filter(|repo| !git_flow_paused(repo))?;
     let parent = integrate_parent(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
-        label: format!("Integrate into {}…", parent.name).into(),
+        label: format!("Integrate into {}", parent.name).into(),
         icon: Some("icons/arrow_up.svg".into()),
         shortcut: None,
         disabled: false,
@@ -199,11 +199,11 @@ fn continue_entry(
     Some((entry, unavailable.map(SharedString::from)))
 }
 
-/// "Abort finish…" and the like, or the discard of a record that can't be read.
+/// "Abort finish" and the like, or the discard of a record that can't be read.
 fn abort_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> ContextMenuItem {
     let label = match pause {
-        GitFlowPause::Paused { command, .. } => format!("Abort {}…", command.noun()),
-        GitFlowPause::Unreadable(_) => "Discard the Git Flow record…".to_owned(),
+        GitFlowPause::Paused { command, .. } => format!("Abort {}", command.noun()),
+        GitFlowPause::Unreadable(_) => "Discard the Git Flow record".to_owned(),
     };
     ContextMenuItem::Entry {
         label: label.into(),
@@ -272,7 +272,7 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
     ContextMenuModel::new(items).with_entry_tooltips(tooltips)
 }
 
-/// "Start <type>…" in the folder of a branch type's prefix, `feature/`.
+/// "Start <type>" in the folder of a branch type's prefix, `feature/`.
 pub(super) fn folder_start_entry(
     this: &PopoverHost,
     repo_id: RepoId,

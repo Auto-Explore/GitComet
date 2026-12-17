@@ -356,42 +356,42 @@ fn menu_for(
 #[gpui::test]
 fn the_next_action_menu_recommends_finish_then_continue_and_abort(cx: &mut gpui::TestAppContext) {
     let starts = [
-        "Start bugfix…",
-        "Start release…",
-        "Start hotfix…",
-        "Start support…",
+        "Start bugfix",
+        "Start release",
+        "Start hotfix",
+        "Start support",
     ];
     let with = |first: &[&str]| -> Vec<String> {
         first
             .iter()
             .chain(starts.iter())
-            .chain(["Git Flow settings…"].iter())
+            .chain(["Git Flow settings"].iter())
             .map(|label| (*label).to_owned())
             .collect()
     };
     assert_eq!(
         menu_for(classic_snapshot(), cx)[..3],
         [
-            "Finish feature \u{201c}login\u{201d}…",
-            "Update from develop…",
-            "Start feature…"
+            "Finish feature \u{201c}login\u{201d}",
+            "Update from develop",
+            "Start feature"
         ]
     );
     assert_eq!(
         menu_for(paused(Some(FlowPause::Merge)), cx),
-        with(&["Continue finish", "Abort finish…", "Start feature…"])
+        with(&["Continue finish", "Abort finish", "Start feature"])
     );
     assert_eq!(
         menu_for(paused(Some(FlowPause::Push)), cx)[..2],
-        ["Retry push", "Abort finish…"]
+        ["Retry push", "Abort finish"]
     );
     assert_eq!(
         menu_for(aborting(), cx)[..2],
-        ["Abort finish…", "Start feature…"]
+        ["Abort finish", "Start feature"]
     );
     assert_eq!(
         menu_for(unreadable(), cx)[..1],
-        ["Discard the Git Flow record…"]
+        ["Discard the Git Flow record"]
     );
 }
 
@@ -453,7 +453,7 @@ fn the_branch_menu_offers_finish_only_for_a_finishable_branch(cx: &mut gpui::Tes
 
     let labels = menu_labels(&view, menu(FEATURE), cx);
     assert!(
-        labels.contains(&"Finish feature \u{201c}login\u{201d}…".to_owned()),
+        labels.contains(&"Finish feature \u{201c}login\u{201d}".to_owned()),
         "{labels:?}"
     );
     let labels = menu_labels(&view, menu("develop"), cx);
