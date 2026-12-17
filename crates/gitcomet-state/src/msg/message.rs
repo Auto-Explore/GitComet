@@ -1891,6 +1891,10 @@ impl ContentBytes {
         &self.0
     }
 
+    pub fn into_bytes(self) -> std::sync::Arc<[u8]> {
+        self.0
+    }
+
     /// Nothing but whitespace.
     pub fn is_blank(&self) -> bool {
         self.0.iter().all(u8::is_ascii_whitespace)

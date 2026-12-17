@@ -1289,23 +1289,23 @@ impl GixRepo {
             &attributes,
             encoding,
         );
-        let (mut current, current_format) = match std::fs::read(self.spec.workdir.join(&repo_path))
-        {
-            Ok(bytes) => {
-                let (payload, format) = ConflictPayload::decode(
-                    Some(Arc::from(bytes)),
-                    None,
-                    SideKind::Worktree,
-                    &attributes,
-                    encoding,
-                );
-                (Some(payload), format)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (Some(ConflictPayload::Absent), None)
-            }
-            Err(_) => (None, None),
-        };
+        let (mut current, current_format) =
+            match gitcomet_core::filesystem::read_worktree_file_if_present(
+                &self.spec.workdir,
+                &repo_path,
+            )? {
+                Some(bytes) => {
+                    let (payload, format) = ConflictPayload::decode(
+                        Some(Arc::from(bytes)),
+                        None,
+                        SideKind::Worktree,
+                        &attributes,
+                        encoding,
+                    );
+                    (Some(payload), format)
+                }
+                None => (Some(ConflictPayload::Absent), None),
+            };
 
         let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
         let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);

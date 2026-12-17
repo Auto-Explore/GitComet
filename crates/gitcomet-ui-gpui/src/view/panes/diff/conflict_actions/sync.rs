@@ -31,6 +31,19 @@ impl DiffRenderer {
         self.conflict_resolver_invalidate_resolved_outline();
     }
 
+    fn defer_conflict_refresh(
+        &mut self,
+        repo_id: RepoId,
+        path: &std::path::Path,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.conflict_resolver.refresh_deferred =
+            self.conflict_resolver.matches_target(repo_id, path)
+                && (self.conflict_save_pending()
+                    || self.conflict_resolver_has_unrepresented_local_choices(cx));
+        self.conflict_resolver.refresh_deferred
+    }
+
     pub(in crate::view::panes::diff) fn sync_conflict_resolver(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -52,7 +65,6 @@ impl DiffRenderer {
             return;
         };
 
-        let path = path.clone();
         let trace_path = path.clone();
 
         let should_load = repo.conflict_state.conflict_file_path.as_ref() != Some(&path)
@@ -69,14 +81,9 @@ impl DiffRenderer {
             return;
         }
 
-        if self.conflict_resolver.matches_target(repo_id, &path)
-            && (self.conflict_save_pending()
-                || self.conflict_resolver_has_unrepresented_local_choices(cx))
-        {
-            self.conflict_resolver.refresh_deferred = true;
+        if self.defer_conflict_refresh(repo_id, &path, cx) {
             return;
         }
-        self.conflict_resolver.refresh_deferred = false;
 
         let source_hash = conflict_file_source_fingerprint(file);
 

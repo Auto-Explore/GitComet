@@ -1,6 +1,23 @@
 use super::*;
 use crate::git_cli::git_stdout;
 
+#[cfg(unix)]
+#[test]
+fn conflict_session_rejects_a_replaced_worktree_link() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init"]);
+    let ours = hash_blob(repo, b"ours\n");
+    let theirs = hash_blob(repo, b"theirs\n");
+    set_unmerged_stages(repo, "a.txt", None, Some(&ours), Some(&theirs));
+    let external = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(external.path(), b"private\n").unwrap();
+    std::os::unix::fs::symlink(external.path(), repo.join("a.txt")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    assert!(opened.conflict_session(Path::new("a.txt"), None).is_err());
+}
+
 #[test]
 fn status_and_conflict_stages_cover_all_conflict_kinds() {
     test_git_env::ensure_initialized();

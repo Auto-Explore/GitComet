@@ -1498,6 +1498,74 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+#[gpui::test]
+fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let exit = Arc::new(AtomicI32::new(-1));
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, b"external edit\n").unwrap();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
+    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).focused_retry_available()),
+        Some(false)
+    );
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
+#[gpui::test]
+fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let exit = Arc::new(AtomicI32::new(-1));
+    let file = dir.path().join("a.txt");
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.conflict_resolver_pick_at(
+                0,
+                crate::view::conflict_resolver::ConflictChoice::Ours,
+                cx,
+            );
+            pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
+            assert!(pane.conflict_save_pending());
+            pane.conflict_resolver_input.update(cx, |input, cx| {
+                let end = input.text().len();
+                input.replace_utf8_range(end..end, "later\n", cx);
+            });
+            pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(&file).unwrap(), b"ours\n");
+    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert_eq!(
+                pane.conflict_resolver_input.read(cx).text(),
+                "ours\nlater\n"
+            );
+            pane.retry_focused_save(cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit.load(Ordering::SeqCst), 0);
+    assert_eq!(std::fs::read(&file).unwrap(), b"ours\nlater\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 /// With `core.autocrlf=true` the stages hold LF and Git writes the working
 /// file with CRLF. A resolution built from the stages is saved with CRLF
 /// too, by Save and by the focused window's Save & close; saved as LF,
@@ -1528,13 +1596,7 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
                 pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
             });
         });
-        wait_for_main_pane_condition(
-            cx,
-            &view,
-            "write checked out line endings",
-            |pane| !pane.conflict_save_pending(),
-            |pane| format!("pending={}", pane.conflict_save_pending()),
-        );
+        wait_for_conflict_save(cx, &view);
     } else {
         let ops_before = store.snapshot().repos[0].ops_rev;
         click(cx, "conflict_save");

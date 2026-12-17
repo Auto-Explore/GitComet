@@ -153,7 +153,7 @@ fn semantic_conflict_navigation_handles_automatic_deltas_and_projection_rebuilds
 
     // A block click resets the semantic anchor before subsequent F2/F3/F7
     // traversal, even when another target was selected previously.
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_select_conflict(0, cx);
@@ -1046,11 +1046,12 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     let commit_id = CommitId("abcdef0011223394".into());
     let workdir = tempfile::tempdir().unwrap();
     let path = std::path::PathBuf::from("conflicted.rs");
-    let repo = simple_conflict_repo(repo_id, workdir.path(), &commit_id, path.as_path());
-    let Loadable::Ready(Some(file)) = &repo.conflict_state.conflict_file else {
+    let mut repo = simple_conflict_repo(repo_id, workdir.path(), &commit_id, path.as_path());
+    let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
         panic!("the fixture holds a conflict file");
     };
     std::fs::write(workdir.path().join(&path), file.current.as_deref().unwrap()).unwrap();
+    file.capture_disk_version(workdir.path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
     wait_for_main_pane_condition(
         cx,
@@ -1063,7 +1064,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
     let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
@@ -1099,7 +1100,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
         .debug_bounds("conflict_save_close")
         .expect("Save & close");
     cx.simulate_click(close.center(), Modifiers::default());
-    cx.run_until_parked();
+    wait_for_conflict_save(cx, &view);
     assert_eq!(
         exit_code.load(std::sync::atomic::Ordering::SeqCst),
         0,
@@ -1126,16 +1127,17 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     let sibling = workdir.path().join("a.txt");
     std::fs::create_dir(target.parent().unwrap()).unwrap();
     std::fs::write(&sibling, b"other conflict").unwrap();
-    let repo = simple_conflict_repo(
+    let mut repo = simple_conflict_repo(
         repo_id,
         workdir.path(),
         &CommitId("abcdef0011223396".into()),
         path,
     );
-    let Loadable::Ready(Some(file)) = &repo.conflict_state.conflict_file else {
+    let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
         panic!("missing conflict");
     };
     std::fs::write(&target, file.current.as_deref().unwrap()).unwrap();
+    file.capture_disk_version(workdir.path());
     apply_state(cx, &view, app_state_with_active_repo(repo));
     wait_for_main_pane_condition(
         cx,
@@ -1145,7 +1147,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
     let exit_code = Arc::new(AtomicI32::new(-1));
-    let renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.view_mode = GitCometViewMode::FocusedMergetool;
@@ -1167,9 +1169,8 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
             pane.focused_mergetool_save_and_exit(repo_id, path.to_owned(), cx);
         })
     });
-    wait_until(cx, "failed focused save", |_| {
-        exit_code.load(Ordering::SeqCst) == 2
-    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
     draw_and_drain_test_window(cx);
     let copy = workdir.path().join("export.txt");
     let save_as = cx.debug_bounds("conflict_save_as").expect("Save As");
@@ -1185,9 +1186,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
         });
     });
     cx.simulate_new_path_selection(|_| Some(copy.clone()));
-    wait_until(cx, "exported copy", |cx| {
-        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
-    });
+    wait_for_conflict_save(cx, &view);
     assert_eq!(exit_code.load(Ordering::SeqCst), 2);
     assert_eq!(
         std::fs::read(&copy).unwrap(),
@@ -1200,9 +1199,8 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     std::fs::remove_dir(&target).unwrap();
     std::fs::rename(&parked, &target).unwrap();
     cx.simulate_click(retry.center(), Modifiers::default());
-    wait_until(cx, "retried focused save", |_| {
-        exit_code.load(Ordering::SeqCst) == 0
-    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit_code.load(Ordering::SeqCst), 0);
     assert_eq!(
         std::fs::read(&target).unwrap(),
         b"context before\nours one\nmiddle context\nours two\n"
@@ -1263,10 +1261,15 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
 
     let repo_id = RepoId(70578);
     let commit_id = CommitId("abcdef0011223395".into());
-    let repo = simple_conflict_repo(repo_id, root, &commit_id, std::path::Path::new("notes.txt"));
-    apply_state(cx, &view, app_state_with_active_repo(repo));
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     for (path, checked_out) in cases {
+        let mut repo = simple_conflict_repo(repo_id, root, &commit_id, std::path::Path::new(path));
+        let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
+            panic!("missing conflict")
+        };
+        file.current_bytes = Some(std::fs::read(root.join(path)).unwrap().into());
+        file.capture_disk_version(root);
+        apply_state(cx, &view, app_state_with_active_repo(repo));
         let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
         cx.update(|_window, app| {
             diff_renderer.update(app, |pane, cx| {
@@ -1280,7 +1283,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
                 );
             });
         });
-        cx.run_until_parked();
+        wait_for_conflict_save(cx, &view);
         assert_eq!(
             exit_code.load(std::sync::atomic::Ordering::SeqCst),
             0,
@@ -1361,7 +1364,7 @@ fn markers_left_in_the_output_disable_the_bar_saves(cx: &mut gpui::TestAppContex
         },
         |pane| format!("path={:?}", pane.conflict_resolver.path),
     );
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
             for ix in 0..2 {
@@ -1483,7 +1486,7 @@ fn keys_on_a_read_only_view_of_a_conflicted_file_act_on_that_view(cx: &mut gpui:
         repo.diff_state.content_preview = content_preview;
         repo
     };
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     let press = |cx: &mut gpui::VisualTestContext, chord: &str| -> bool {
         let keystroke = gpui::Keystroke::parse(chord).expect("valid chord");
         cx.update(|window, app| {

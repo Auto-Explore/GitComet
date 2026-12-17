@@ -479,6 +479,7 @@ impl Default for ConflictState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConflictFile {
     pub path: RepoPath,
+    pub disk_version: Result<Option<gitcomet_core::filesystem::DiskVersion>, Arc<str>>,
     pub base_bytes: Option<Arc<[u8]>>,
     pub ours_bytes: Option<Arc<[u8]>>,
     pub theirs_bytes: Option<Arc<[u8]>>,
@@ -495,6 +496,7 @@ impl ConflictFile {
     pub fn empty(path: impl Into<RepoPath>) -> Self {
         Self {
             path: path.into(),
+            disk_version: Ok(None),
             base_bytes: None,
             ours_bytes: None,
             theirs_bytes: None,
@@ -522,6 +524,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -550,6 +553,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -559,6 +563,22 @@ impl ConflictFile {
             theirs,
             current,
         }
+    }
+
+    pub fn capture_disk_version(&mut self, workdir: &std::path::Path) {
+        let contents = self
+            .current_bytes
+            .as_deref()
+            .or_else(|| self.current.as_deref().map(str::as_bytes));
+        self.disk_version = contents
+            .map(|bytes| {
+                let relative = gitcomet_core::path_utils::validated_repo_relative_path(&self.path)?;
+                let path =
+                    gitcomet_core::path_utils::symlink_free_write_target(workdir, &relative)?;
+                gitcomet_core::filesystem::DiskVersion::from_loaded_bytes(&path, bytes)
+            })
+            .transpose()
+            .map_err(|error| error.to_string().into());
     }
 }
 

@@ -6,7 +6,7 @@ clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
 clock-calls gitcomet-ui-gpui 89 a Refresh click joins the refresh its window activation started
-diff-renderer-refs gitcomet-ui-gpui 1641 -
+diff-renderer-refs gitcomet-ui-gpui 1636 -
 enum-variants gitcomet-state::Effect 74 -
 enum-variants gitcomet-state::InternalMsg 81 -
 enum-variants gitcomet-state::Msg 235 FollowDiffToFirstRow carries the first visible file after a commit change so the reducer can validate the follow request.
@@ -15,7 +15,6 @@ fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 17
 fn-lines crates/gitcomet-conflict-resolver/src/word_highlight.rs::compute_three_way_word_highlights 187 -
 fn-lines crates/gitcomet-core/src/conflict_session/subchunk.rs::merge_line_hunks 170 -
 fn-lines crates/gitcomet-core/src/file_diff/edits.rs::myers_edits 186 -
-fn-lines crates/gitcomet-core/src/filesystem/engine.rs::execute 181 -
 fn-lines crates/gitcomet-core/src/filesystem/engine.rs::transfer_inner 210 -
 fn-lines crates/gitcomet-core/src/merge/plan.rs::trim_rows 214 -
 fn-lines crates/gitcomet-core/src/word_diff.rs::word_diff_ranges_with_bufs 203 -
@@ -38,7 +37,6 @@ fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 920 -
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 243 -
-fn-lines crates/gitcomet-state/src/store/effects/conflict_load.rs::schedule_load_conflict_file 171 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 182 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 618 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
@@ -137,9 +135,9 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs::render#2 599 
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot 225 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 259 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 334 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 438 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 437 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 611 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 610 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 301 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::schedule_conflict_resolved_outline_recompute 153 -
@@ -250,7 +248,7 @@ real-time-waits gitcomet-state 223 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 144 -
-struct-fields gitcomet-ui-gpui::DiffRenderer 344 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
+struct-fields gitcomet-ui-gpui::DiffRenderer 343 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
 struct-fields gitcomet-ui-gpui::GitCometView 171 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -

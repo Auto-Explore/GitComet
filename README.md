@@ -299,6 +299,11 @@ Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
 `--diff-algorithm` only for headless merges. The Git setup commands above work
 with existing Git merge and diff preferences.
 
+The focused editor stays open if it cannot write or delete the file. **Retry**
+checks the original file again. **Save As** exports a new copy and leaves the
+Git conflict unresolved. If another program changed the file, export your
+edits before reopening the conflict.
+
 #### Compatibility
 
 KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement.

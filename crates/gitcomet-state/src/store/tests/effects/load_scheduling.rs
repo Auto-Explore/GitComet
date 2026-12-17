@@ -339,6 +339,54 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
 }
 
 #[test]
+fn unreadable_conflict_output_is_not_an_absent_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_id = RepoId(9);
+    let path = PathBuf::from("output");
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(
+        repo_id,
+        Arc::new(UnsupportedRepo {
+            spec: RepoSpec {
+                workdir: dir.path().to_owned(),
+            },
+            delete_branch_calls: None,
+            cancel_delete_branch: None,
+            merge_ref_calls: None,
+        }),
+    );
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    let mut load = || {
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        schedule_effect_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            tx,
+            Effect::LoadConflictFile {
+                request: crate::model::ConflictLoadRequestId::default(),
+                repo_id,
+                path: path.clone(),
+                mode: crate::model::ConflictFileLoadMode::CurrentOnly,
+            },
+        );
+        executor.join();
+        let Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded { result, .. }) =
+            rx.recv().unwrap()
+        else {
+            panic!("missing load completion")
+        };
+        *result
+    };
+    assert!(load().unwrap().unwrap().current.is_none());
+    std::fs::create_dir(dir.path().join(&path)).unwrap();
+    assert!(load().is_err());
+    assert!(dir.path().join(&path).is_dir());
+}
+
+#[test]
 fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
     struct Backend;
     impl GitBackend for Backend {
@@ -538,6 +586,12 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             assert!(conflict_session.is_none());
             let file = result.unwrap().unwrap();
             assert_eq!(file.path, PathBuf::from("conflict.txt"));
+            assert_eq!(
+                file.disk_version,
+                Ok(Some(
+                    gitcomet_core::filesystem::DiskVersion::read(&base.join(&rel)).unwrap()
+                ))
+            );
             assert_eq!(file.base_bytes, None);
             assert_eq!(file.ours_bytes, None);
             assert_eq!(file.theirs_bytes, None);

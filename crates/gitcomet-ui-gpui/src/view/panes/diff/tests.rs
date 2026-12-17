@@ -1,8 +1,7 @@
 use super::{
-    ClearDiffSelectionAction, FocusedMergetoolOutput, RenderableConflictFile,
-    ResolvedOutputConflictMarker, ResolvedOutputSourceRevision, ResolvedOutputUnresolvedSpans,
-    VersionedCachedDiffStyledText, apply_conflict_choice_provenance_hints,
-    apply_focused_mergetool_output, apply_resolved_output_unresolved_highlights,
+    ClearDiffSelectionAction, RenderableConflictFile, ResolvedOutputConflictMarker,
+    ResolvedOutputSourceRevision, ResolvedOutputUnresolvedSpans, VersionedCachedDiffStyledText,
+    apply_conflict_choice_provenance_hints, apply_resolved_output_unresolved_highlights,
     apply_three_way_empty_base_provenance_hints, build_focused_mergetool_save_payload,
     build_resolved_output_conflict_markers,
     build_resolved_output_conflict_markers_from_block_ranges, clear_diff_selection_action,
@@ -32,6 +31,7 @@ use crate::view::conflict_resolver::{
 use crate::view::rows;
 use crate::view::{ConflictResolverUiState, GitCometViewMode};
 use gitcomet_core::domain::{CommitId, DiffTarget, FileSource, RepoSpec};
+use gitcomet_core::filesystem::MergeOutput;
 use gitcomet_state::model::{ConflictFile, Loadable, RepoId, RepoState};
 use palette::IntoColor;
 use std::path::{Path, PathBuf};
@@ -231,6 +231,34 @@ fn identical_current_and_projection_remain_interactive_without_stage_payloads() 
     ));
 }
 
+fn apply_focused_mergetool_output(
+    workdir: &Path,
+    path: &Path,
+    output: MergeOutput,
+) -> std::io::Result<()> {
+    use gitcomet_core::filesystem::{DiskVersion, Filesystem, ItemOutcome, Operation, Request};
+    let worktree = gitcomet_core::path_utils::canonicalize_or_original(workdir.to_owned());
+    let path = worktree.join(path);
+    let expected = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => Some(DiskVersion::read(&path)?),
+        Ok(_) => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let request = Request::new(Operation::ResolveConflict {
+        worktree,
+        path,
+        output,
+        expected,
+    });
+    let result = Filesystem::default().execute_checked(request, |_| Ok(()), |_| {});
+    match &result.items[0].outcome {
+        ItemOutcome::Completed => Ok(()),
+        ItemOutcome::Failed(error) => Err(std::io::Error::other(error.clone())),
+        other => panic!("unexpected merge outcome {other:?}"),
+    }
+}
+
 #[test]
 fn focused_mergetool_output_writes_exact_binary_bytes_and_creates_parent() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -239,7 +267,7 @@ fn focused_mergetool_output_writes_exact_binary_bytes_and_creates_parent() {
     apply_focused_mergetool_output(
         dir.path(),
         Path::new("nested/result.bin"),
-        FocusedMergetoolOutput::Write(bytes),
+        MergeOutput::Write(bytes.as_slice().into()),
     )
     .expect("write focused mergetool output");
 
@@ -255,20 +283,12 @@ fn focused_mergetool_delete_accepts_existing_and_missing_outputs() {
     let output = dir.path().join("result.txt");
     std::fs::write(&output, "merged").expect("seed output");
 
-    apply_focused_mergetool_output(
-        dir.path(),
-        Path::new("result.txt"),
-        FocusedMergetoolOutput::Delete,
-    )
-    .expect("delete focused mergetool output");
+    apply_focused_mergetool_output(dir.path(), Path::new("result.txt"), MergeOutput::Delete)
+        .expect("delete focused mergetool output");
     assert!(!output.exists());
 
-    apply_focused_mergetool_output(
-        dir.path(),
-        Path::new("result.txt"),
-        FocusedMergetoolOutput::Delete,
-    )
-    .expect("missing output is already deleted");
+    apply_focused_mergetool_output(dir.path(), Path::new("result.txt"), MergeOutput::Delete)
+        .expect("missing output is already deleted");
 }
 
 #[cfg(unix)]
@@ -285,7 +305,7 @@ fn focused_mergetool_output_refuses_to_leave_the_worktree() {
     apply_focused_mergetool_output(
         dir.path(),
         Path::new("conflict.txt"),
-        FocusedMergetoolOutput::Write(b"merged"),
+        MergeOutput::Write(b"merged".as_slice().into()),
     )
     .expect_err("a symlinked conflict path must be refused");
     assert_eq!(
@@ -293,12 +313,8 @@ fn focused_mergetool_output_refuses_to_leave_the_worktree() {
         "original"
     );
 
-    apply_focused_mergetool_output(
-        dir.path(),
-        Path::new("docs/note.txt"),
-        FocusedMergetoolOutput::Delete,
-    )
-    .expect_err("a symlinked parent must be refused");
+    apply_focused_mergetool_output(dir.path(), Path::new("docs/note.txt"), MergeOutput::Delete)
+        .expect_err("a symlinked parent must be refused");
     assert!(outside.path().join("note.txt").exists());
 }
 
@@ -310,7 +326,7 @@ fn focused_mergetool_output_reports_filesystem_failures() {
     let err = apply_focused_mergetool_output(
         dir.path(),
         Path::new("result"),
-        FocusedMergetoolOutput::Write(b"cannot replace a directory"),
+        MergeOutput::Write(b"cannot replace a directory".as_slice().into()),
     )
     .expect_err("directory target must fail");
 

@@ -1167,6 +1167,10 @@ impl DiffRenderer {
     ) -> Vec<gitcomet_core::filesystem::OperationId> {
         let mut completed = Vec::new();
         for result in &state.filesystem.completed {
+            if self.finish_focused_save(result, cx) {
+                completed.push(result.id);
+                continue;
+            }
             let Some(document) = self.editor_documents.pending().into_iter().find(|buffer| {
                 buffer
                     .read()

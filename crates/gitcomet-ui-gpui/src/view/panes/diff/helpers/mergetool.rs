@@ -1,11 +1,6 @@
 //! Focused-mergetool mode: exit codes, conflict load strategy, and saving
 //! the resolved output.
 
-#![allow(
-    clippy::disallowed_methods,
-    reason = "writes the focused mergetool's merged output"
-)]
-
 use super::*;
 use crate::view::conflict_resolver::ConflictSegment;
 
@@ -50,12 +45,6 @@ pub(in crate::view::panes::diff) fn conflict_strategy_needs_full_side_payloads(
     )
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view::panes::diff) enum FocusedMergetoolOutput<'a> {
-    Write(&'a [u8]),
-    Delete,
-}
-
 /// The conflict `side` of `path` as Git's checkout writes it: the stage's
 /// blob through the path's filters, line endings and working-tree encoding,
 /// none of which the blob in the index has.
@@ -89,33 +78,6 @@ pub(in crate::view::panes::diff) fn checked_out_conflict_side(
         Err(std::io::Error::other(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         ))
-    }
-}
-
-/// Apply a focused-mergetool result to the repository-relative `path`. Resolved
-/// here, not at the call sites, so none of them can write through a symlink.
-pub(in crate::view::panes::diff) fn apply_focused_mergetool_output(
-    workdir: &std::path::Path,
-    path: &std::path::Path,
-    output: FocusedMergetoolOutput<'_>,
-) -> std::io::Result<()> {
-    let relative = gitcomet_core::path_utils::validated_repo_relative_path(path)?;
-    let target = gitcomet_core::path_utils::symlink_free_write_target(workdir, &relative)?;
-    match output {
-        FocusedMergetoolOutput::Write(bytes) => {
-            if let Some(parent) = target
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-            {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&target, bytes)
-        }
-        FocusedMergetoolOutput::Delete => match std::fs::remove_file(&target) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(err),
-        },
     }
 }
 

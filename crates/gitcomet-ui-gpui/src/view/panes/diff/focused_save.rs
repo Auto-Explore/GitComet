@@ -1,13 +1,17 @@
 use super::helpers::{
-    FocusedMergetoolOutput, apply_focused_mergetool_output, build_focused_mergetool_save_payload,
-    checked_out_conflict_side, focused_mergetool_save_exit_code,
+    build_focused_mergetool_save_payload, checked_out_conflict_side,
+    focused_mergetool_save_exit_code,
 };
 use super::{
     DiffCommand, DiffRenderer, FOCUSED_MERGETOOL_EXIT_ERROR, FOCUSED_MERGETOOL_EXIT_SUCCESS,
 };
 use crate::kit::text_model::TextModelSnapshot;
 use crate::view::{RepoId, ThreeWayColumn, components, conflict_resolver};
-use gitcomet_core::filesystem::{OperationId, absolute_identity};
+use gitcomet_core::filesystem::{
+    DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
+    absolute_identity,
+};
+use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
 
@@ -42,6 +46,9 @@ enum FocusedSave {
     Pending {
         submission: Submission,
         id: OperationId,
+        snapshot: TextModelSnapshot,
+        format: Option<gitcomet_core::text_format::TextFormat>,
+        exporting: bool,
     },
 }
 
@@ -56,7 +63,11 @@ impl DiffRenderer {
             } => job,
         };
         self.active_repo().is_some_and(|repo| {
-            repo.id == submission.repo_id && Some(repo.lifetime()) == submission.lifetime
+            repo.id == submission.repo_id
+                && Some(repo.lifetime()) == submission.lifetime
+                && self
+                    .conflict_resolver
+                    .matches_target(repo.id, &submission.path)
         })
     }
 
@@ -224,7 +235,28 @@ impl DiffRenderer {
             return;
         };
         let workdir = repo.spec.workdir.clone();
-        let lifetime = repo.lifetime();
+        let expected = if export.is_some() {
+            None
+        } else {
+            let Some(file) = self
+                .conflict_resolver
+                .cached_loaded_file_for_target(submission.repo_id, &submission.path)
+            else {
+                self.focused_save_failed(
+                    submission,
+                    "Reload the conflict to check the original file.",
+                    cx,
+                );
+                return;
+            };
+            match file.disk_version.clone() {
+                Ok(version) => version,
+                Err(error) => {
+                    self.focused_save_failed(submission, error, cx);
+                    return;
+                }
+            }
+        };
         let contents = if submission.action == Action::Save {
             if export.is_none()
                 && (self
@@ -251,49 +283,21 @@ impl DiffRenderer {
         self.conflict_edits.focused = FocusedSave::Pending {
             submission: submission.clone(),
             id,
+            snapshot: self.conflict_resolver_input.read(cx).text_snapshot(),
+            format: self.conflict_resolver.output_save_format,
+            exporting: export.is_some(),
         };
         cx.notify();
-        let exporting = export.is_some();
-        let filesystem = self.store.filesystem();
-        let snapshot = self.conflict_resolver_input.read(cx).text_snapshot();
-        let format = self.conflict_resolver.output_save_format;
         cx.spawn(async move |view, cx| {
-            let result = crate::ui_runtime::background_compute(move || {
-                let path = &submission.path;
-                let contents = match submission.action {
-                    Action::Checkout(side) => {
-                        Some(checked_out_conflict_side(&workdir, path, side)?.into())
-                    }
-                    Action::Save | Action::Delete => contents,
-                };
-                if let Some(copy) = export {
-                    let copy = absolute_identity(&copy)?;
-                    if copy == workdir.join(path) {
-                        return Err(std::io::Error::other(
-                            "Choose a different name for the copy.",
-                        ));
-                    }
-                    let data =
-                        contents.ok_or_else(|| std::io::Error::other("No output to export"))?;
-                    filesystem.lock().unwrap_or_else(|e| e.into_inner()).save(
-                        &copy,
-                        data.as_bytes(),
-                        None,
-                        false,
-                    )?;
-                    return Ok(());
-                }
-                let output = match &contents {
-                    Some(bytes) => FocusedMergetoolOutput::Write(bytes.as_bytes()),
-                    None => FocusedMergetoolOutput::Delete,
-                };
-                apply_focused_mergetool_output(&workdir, path, output)
+            let operation = crate::ui_runtime::background_compute(move || {
+                prepare_focused_output(workdir, &submission, expected, contents, export)
             })
             .await;
             let _ = view.update(cx, |this, cx| {
                 let FocusedSave::Pending {
                     submission,
                     id: pending,
+                    ..
                 } = &this.conflict_edits.focused
                 else {
                     return;
@@ -301,40 +305,84 @@ impl DiffRenderer {
                 if *pending != id {
                     return;
                 }
-                let submission = submission.clone();
-                if !this
-                    .repositories()
-                    .iter()
-                    .any(|repo| repo.id == submission.repo_id && repo.lifetime() == lifetime)
-                {
+                if !this.holds_focused_output() {
                     this.conflict_edits.focused = FocusedSave::Idle;
+                    this.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
                     cx.notify();
                     return;
                 }
-                if let Err(error) = result {
-                    this.focused_save_failed(submission, error, cx);
-                } else if exporting {
-                    this.conflict_edits.focused = FocusedSave::Failed(submission);
-                    this.commands.defer(
-                        DiffCommand::Toast(
-                            components::ToastKind::Success,
-                            "Copy saved. The original conflict is still open.".into(),
-                        ),
-                        cx,
-                    );
-                    cx.notify();
-                } else if snapshot != this.conflict_resolver_input.read(cx).text_snapshot()
-                    || format != this.conflict_resolver.output_save_format
-                {
-                    this.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
-                } else {
-                    this.conflict_edits.focused = FocusedSave::Idle;
-                    this.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_SUCCESS);
-                    cx.quit();
+                match operation {
+                    Ok(operation) => {
+                        let request = Request::with_id(id, operation);
+                        this.store.dispatch(Msg::FilesystemRequest(request));
+                    }
+                    Err(error) => this.focused_save_failed(submission.clone(), error, cx),
                 }
             });
         })
         .detach();
+    }
+
+    pub(super) fn finish_focused_save(
+        &mut self,
+        result: &OperationResult,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let FocusedSave::Pending {
+            submission,
+            id,
+            snapshot,
+            format,
+            exporting,
+        } = &self.conflict_edits.focused
+        else {
+            return false;
+        };
+        if *id != result.id {
+            return false;
+        }
+        if !self.holds_focused_output() {
+            self.conflict_edits.focused = FocusedSave::Idle;
+            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
+            cx.notify();
+            return true;
+        }
+        let submission = submission.clone();
+        let changed = *snapshot != self.conflict_resolver_input.read(cx).text_snapshot()
+            || *format != self.conflict_resolver.output_save_format;
+        if !matches!(result.items.as_slice(), [item] if matches!(item.outcome, ItemOutcome::Completed))
+            || (submission.action != Action::Delete && result.saved_version.is_none())
+        {
+            let error = result
+                .items
+                .iter()
+                .find_map(|item| match &item.outcome {
+                    ItemOutcome::Failed(error) => Some(error.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("The operation was cancelled or not completed.");
+            self.focused_save_failed(submission, error, cx);
+        } else if *exporting {
+            self.conflict_edits.focused = FocusedSave::Failed(submission);
+            self.commands.defer(
+                DiffCommand::Toast(
+                    components::ToastKind::Success,
+                    "Copy saved. The original conflict is still open.".into(),
+                ),
+                cx,
+            );
+            cx.notify();
+        } else if changed {
+            if let Some(file) = &mut self.conflict_resolver.loaded_file {
+                file.disk_version = Ok(result.saved_version.clone());
+            }
+            self.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
+        } else {
+            self.conflict_edits.focused = FocusedSave::Idle;
+            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_SUCCESS);
+            cx.quit();
+        }
+        true
     }
 
     fn focused_save_failed(
@@ -355,4 +403,50 @@ impl DiffRenderer {
         );
         cx.notify();
     }
+}
+
+fn prepare_focused_output(
+    worktree: PathBuf,
+    submission: &Submission,
+    expected: Option<DiskVersion>,
+    contents: Option<ContentBytes>,
+    export: Option<PathBuf>,
+) -> std::io::Result<Operation> {
+    let relative = gitcomet_core::path_utils::validated_repo_relative_path(&submission.path)?;
+    let path = worktree.join(&relative);
+    let output = match submission.action {
+        Action::Checkout(side) => {
+            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, side)?.into())
+        }
+        Action::Save => MergeOutput::Write(
+            contents
+                .ok_or_else(|| std::io::Error::other("Missing resolved output"))?
+                .into_bytes(),
+        ),
+        Action::Delete => MergeOutput::Delete,
+    };
+    if let Some(copy) = export {
+        let copy = absolute_identity(&copy)?;
+        if copy == path {
+            return Err(std::io::Error::other(
+                "Choose a different name for the copy.",
+            ));
+        }
+        let MergeOutput::Write(contents) = output else {
+            return Err(std::io::Error::other("No output to export"));
+        };
+        return Ok(Operation::Save {
+            path: copy,
+            worktree: None,
+            contents,
+            expected: None,
+            overwrite: false,
+        });
+    }
+    Ok(Operation::ResolveConflict {
+        path,
+        worktree,
+        output,
+        expected,
+    })
 }

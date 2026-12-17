@@ -281,8 +281,10 @@ fn open_regular_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-pub fn read_regular_file_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let mut file = match open_regular_file(path) {
+pub fn read_worktree_file_if_present(root: &Path, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let relative = crate::path_utils::validated_repo_relative_path(path)?;
+    let target = crate::path_utils::symlink_free_write_target(root, &relative)?;
+    let mut file = match open_regular_file(&target) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),

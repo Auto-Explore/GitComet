@@ -124,7 +124,7 @@ impl DiffRenderer {
                 markdown_preview: false,
             };
         }
-        let file_preview_target = self.file_preview_target();
+        let file_preview_target = !self.holds_focused_output() && self.file_preview_target();
         let inline_submodule_diff = self.is_inline_submodule_diff_active();
         let submodule_summary = self.active_repo().is_some_and(|repo| {
             !matches!(
@@ -260,6 +260,12 @@ impl DiffRenderer {
         std::path::PathBuf,
         Option<gitcomet_core::domain::FileConflictKind>,
     )> {
+        if self.holds_focused_output() {
+            return Some((
+                self.conflict_resolver.path.clone()?,
+                self.conflict_resolver.conflict_kind,
+            ));
+        }
         if self.is_stream_section() || self.stream_body().is_some() {
             return None;
         }

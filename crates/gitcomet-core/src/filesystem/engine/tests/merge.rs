@@ -35,11 +35,11 @@ fn loaded_version_uses_the_supplied_bytes_and_rejects_non_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("merged");
     assert_eq!(
-        crate::filesystem::read_regular_file_if_present(&path).unwrap(),
+        crate::filesystem::read_worktree_file_if_present(dir.path(), Path::new("merged")).unwrap(),
         None
     );
     fs::write(&path, b"before").unwrap();
-    let bytes = crate::filesystem::read_regular_file_if_present(&path)
+    let bytes = crate::filesystem::read_worktree_file_if_present(dir.path(), Path::new("merged"))
         .unwrap()
         .unwrap();
     let expected = DiskVersion::read(&path).unwrap();
@@ -49,7 +49,10 @@ fn loaded_version_uses_the_supplied_bytes_and_rejects_non_files() {
         expected
     );
     assert_ne!(DiskVersion::read(&path).unwrap(), expected);
-    assert!(crate::filesystem::read_regular_file_if_present(dir.path()).is_err());
+    fs::create_dir(dir.path().join("folder")).unwrap();
+    assert!(
+        crate::filesystem::read_worktree_file_if_present(dir.path(), Path::new("folder")).is_err()
+    );
     assert!(DiskVersion::from_loaded_bytes(dir.path(), b"").is_err());
 }
 

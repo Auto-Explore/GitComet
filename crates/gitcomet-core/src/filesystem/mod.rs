@@ -10,7 +10,7 @@ pub use engine::{
     Filesystem, cleanup_on_shutdown, configure_journal_storage, global,
     sweep_leaked_journal_storage,
 };
-pub use io::{DiskVersion, absolute_identity, read_regular_file_if_present, validate_name};
+pub use io::{DiskVersion, absolute_identity, read_worktree_file_if_present, validate_name};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -188,7 +188,10 @@ pub struct Request {
 
 impl Request {
     pub fn new(operation: Operation) -> Self {
-        let id = OperationId::allocate();
+        Self::with_id(OperationId::allocate(), operation)
+    }
+
+    pub fn with_id(id: OperationId, operation: Operation) -> Self {
         Self {
             id,
             logical_id: id,

@@ -20,13 +20,7 @@ impl FocusedMergetoolConfig {
         };
         use std::io::{Error, ErrorKind};
         let root = strip_windows_verbatim_prefix(self.repo_path);
-        if root.symlink_metadata()?.file_type().is_symlink() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "worktree root is a symlink",
-            ));
-        }
-        let canonical = strip_windows_verbatim_prefix(root.canonicalize()?);
+        let canonical = gitcomet_core::path_utils::canonical_worktree_root(&root)?;
         let path = strip_windows_verbatim_prefix(self.conflicted_file_path);
         let relative = if path.is_absolute() {
             path.strip_prefix(&root)

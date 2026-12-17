@@ -84,7 +84,6 @@ pub(super) fn schedule_load_conflict_file(
         encoding,
     } = load;
     spawn_with_repo(executor, repos, repo_id, msg_tx, move |repo, msg_tx| {
-        let trace_path = path.clone();
         let load_full = matches!(mode, ConflictFileLoadMode::Full);
 
         let conflict_session_started = Instant::now();
@@ -95,7 +94,7 @@ pub(super) fn schedule_load_conflict_file(
         mergetool_trace::record_with(|| {
             MergetoolTraceEvent::new(
                 MergetoolTraceStage::LoadConflictSession,
-                Some(trace_path.clone()),
+                Some(path.clone()),
                 conflict_session_started.elapsed(),
             )
             .with_base(trace_payload_stats(
@@ -155,7 +154,7 @@ pub(super) fn schedule_load_conflict_file(
         mergetool_trace::record_with(|| {
             MergetoolTraceEvent::new(
                 MergetoolTraceStage::LoadConflictFileStages,
-                Some(trace_path.clone()),
+                Some(path.clone()),
                 stages_started.elapsed(),
             )
             .with_base(trace_side_stats(
@@ -172,62 +171,7 @@ pub(super) fn schedule_load_conflict_file(
             ))
         });
 
-        let current_started = Instant::now();
-        let (current_trace_stage, current_bytes, current) = if let Some((current_bytes, current)) =
-            session_ref.and_then(conflict_file_current_from_session)
-        {
-            (
-                MergetoolTraceStage::LoadCurrentReuse,
-                current_bytes,
-                current,
-            )
-        } else {
-            let current_bytes = std::fs::read(repo.spec().workdir.join(&path))
-                .ok()
-                .map(Arc::<[u8]>::from);
-            (MergetoolTraceStage::LoadCurrentRead, current_bytes, None)
-        };
-        let current_text = current.as_deref().or_else(|| {
-            current_bytes
-                .as_deref()
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        });
-        mergetool_trace::record_with(|| {
-            MergetoolTraceEvent::new(
-                current_trace_stage,
-                Some(trace_path),
-                current_started.elapsed(),
-            )
-            .with_current(trace_side_stats(current_bytes.as_deref(), current_text))
-        });
-        let result = if let Some(session) = session_ref {
-            stages.map(|opt| {
-                opt.map(|_| {
-                    crate::model::ConflictFile::from_shared_conflict_session(path.clone(), session)
-                })
-            })
-        } else {
-            stages.map(|opt| {
-                opt.map(|d| {
-                    let gitcomet_core::services::ConflictFileStages {
-                        path,
-                        base_bytes,
-                        ours_bytes,
-                        theirs_bytes,
-                        base,
-                        ours,
-                        theirs,
-                    } = d;
-                    crate::model::ConflictFile::from_loaded_stage_parts(
-                        path,
-                        (base_bytes, base),
-                        (ours_bytes, ours),
-                        (theirs_bytes, theirs),
-                        (current_bytes, current),
-                    )
-                })
-            })
-        };
+        let result = finish_conflict_read(&repo.spec().workdir, &path, session_ref, stages);
 
         send_or_log(
             &msg_tx,
@@ -240,4 +184,70 @@ pub(super) fn schedule_load_conflict_file(
             }),
         );
     });
+}
+
+fn finish_conflict_read(
+    workdir: &std::path::Path,
+    path: &std::path::Path,
+    session_ref: Option<&ConflictSession>,
+    stages: gitcomet_core::services::Result<Option<ConflictFileStages>>,
+) -> gitcomet_core::services::Result<Option<crate::model::ConflictFile>> {
+    let current_started = Instant::now();
+    let (current_trace_stage, current_bytes, current) = if let Some((current_bytes, current)) =
+        session_ref.and_then(conflict_file_current_from_session)
+    {
+        (
+            MergetoolTraceStage::LoadCurrentReuse,
+            current_bytes,
+            current,
+        )
+    } else {
+        let current_bytes =
+            gitcomet_core::filesystem::read_worktree_file_if_present(workdir, path)?
+                .map(Arc::<[u8]>::from);
+        (MergetoolTraceStage::LoadCurrentRead, current_bytes, None)
+    };
+    let current_text = current.as_deref().or_else(|| {
+        current_bytes
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    });
+    mergetool_trace::record_with(|| {
+        MergetoolTraceEvent::new(
+            current_trace_stage,
+            Some(path.to_owned()),
+            current_started.elapsed(),
+        )
+        .with_current(trace_side_stats(current_bytes.as_deref(), current_text))
+    });
+    let mut result = if let Some(session) = session_ref.filter(|s| s.current.is_some()) {
+        stages.map(|opt| {
+            opt.map(|_| crate::model::ConflictFile::from_shared_conflict_session(path, session))
+        })
+    } else {
+        stages.map(|opt| {
+            opt.map(|d| {
+                let gitcomet_core::services::ConflictFileStages {
+                    path,
+                    base_bytes,
+                    ours_bytes,
+                    theirs_bytes,
+                    base,
+                    ours,
+                    theirs,
+                } = d;
+                crate::model::ConflictFile::from_loaded_stage_parts(
+                    path,
+                    (base_bytes, base),
+                    (ours_bytes, ours),
+                    (theirs_bytes, theirs),
+                    (current_bytes, current),
+                )
+            })
+        })
+    }?;
+    if let Some(file) = &mut result {
+        file.capture_disk_version(workdir);
+    }
+    Ok(result)
 }

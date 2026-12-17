@@ -343,7 +343,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             ConflictPayload::Absent,
             ConflictPayload::Absent,
         );
-        let file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
+        let mut file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
             Path::new(FILE),
             &session,
         );
@@ -373,6 +373,9 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             .unwrap();
         assert!(!merged.status.success(), "the merge conflicts");
         let mut repo = opening_repo_state(repo_id, workdir.path());
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+        std::fs::remove_file(workdir.path().join(FILE)).unwrap();
+        file.capture_disk_version(root);
         set_test_file_status_with_conflict(
             &mut repo,
             FILE,
@@ -389,7 +392,6 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             })
         });
         cx.run_until_parked();
-        let _ = std::fs::remove_file(workdir.path().join(FILE));
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer
@@ -404,13 +406,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                     );
                 });
         });
-        wait_for_main_pane_condition(
-            cx,
-            &view,
-            "restore checked out bytes",
-            |pane| !pane.conflict_save_pending(),
-            |pane| format!("pending={}", pane.conflict_save_pending()),
-        );
+        wait_for_conflict_save(cx, &view);
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }

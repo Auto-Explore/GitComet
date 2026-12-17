@@ -1196,7 +1196,7 @@ fn checked_target(worktree: &Path, path: &Path) -> io::Result<PathBuf> {
 }
 
 fn checked_conflict_target(worktree: &Path, path: &Path) -> io::Result<PathBuf> {
-    if canonical_path(worktree)? != worktree {
+    if crate::path_utils::canonical_worktree_root(worktree)? != worktree {
         return Err(invalid("The conflict worktree changed while saving"));
     }
     checked_target(worktree, path)

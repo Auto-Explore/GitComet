@@ -421,6 +421,11 @@ pub(super) fn renderable_conflict_file(
     conflict_resolver: &ConflictResolverUiState,
     target_path: &std::path::Path,
 ) -> RenderableConflictFile {
+    if conflict_resolver.refresh_deferred
+        && let Some(file) = conflict_resolver.cached_loaded_file_for_target(repo.id, target_path)
+    {
+        return RenderableConflictFile::File(file.clone());
+    }
     match &repo.conflict_state.conflict_file {
         Loadable::Ready(Some(file)) if file.path == target_path => {
             RenderableConflictFile::File(file.clone())
