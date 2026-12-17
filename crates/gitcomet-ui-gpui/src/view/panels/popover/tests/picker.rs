@@ -2388,7 +2388,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
     let picker = cx.update(|_, app| view.read(app).popover_host.clone());
     let path = std::path::PathBuf::from("/work/zephyr");
     let entry = RepoPickerEntry::Closed(path.clone());
-    let alpha = std::path::PathBuf::from("/work/beta");
+    let other_path = std::path::PathBuf::from("/work/beta");
     let mut target = RepositorySettingsTarget {
         key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
         workdir: path.clone(),
@@ -2401,7 +2401,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
             host.cached_workspaces.clear();
             host.cached_pinned_repos.clear();
             host.cached_collapsed_picker_sections.clear();
-            host.cached_recent_repos = vec![path.clone(), alpha.clone()];
+            host.cached_recent_repos = vec![path.clone(), other_path];
             let rows = repo_picker::cached(host, "");
             assert_eq!(rows.filtered_payload(2), Some(&entry));
             host.repo_picker_selected_index = Some(2);
@@ -2409,24 +2409,47 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
         crate::view::repository_names::saved(&target, app);
     });
     cx.run_until_parked();
-    cx.update(|_,app| {
-        picker.update(app,|host,cx| {
-            let rows=repo_picker::cached(host,"");
-            assert_eq!(host.repo_picker_selected_index,Some(1));
-            assert_eq!(rows.filtered_payload(1),Some(&entry));
-            assert_eq!(rows.items[1].debug_display_text(),"Apollo · zephyr - /work/zephyr");
-            for query in ["apollo","zephyr","/work/zephyr"] {
-                assert_eq!(repo_picker::cached(host,query).filtered_payloads(),[entry.clone()]);
+    cx.update(|_, app| {
+        picker.update(app, |host, cx| {
+            let rows = repo_picker::cached(host, "");
+            assert_eq!(host.repo_picker_selected_index, Some(1));
+            assert_eq!(rows.filtered_payload(1), Some(&entry));
+            assert_eq!(
+                rows.items[1].debug_display_text(),
+                "Apollo · zephyr - /work/zephyr"
+            );
+            for query in ["apollo", "zephyr", "/work/zephyr"] {
+                assert_eq!(
+                    repo_picker::cached(host, query).filtered_payloads(),
+                    [entry.clone()]
+                );
             }
-            let model=host.repo_picker_row_menu_model(&entry);
-            assert!(model.items.iter().any(|item| matches!(item,
-                ContextMenuItem::Entry { action,disabled:false,.. }
-                if matches!(action.as_ref(),ContextMenuAction::OpenSettings(SettingsDestination::Repository(selected)) if selected==&path)
-            )));
-            picker_row_menu::open(host,picker_row_menu::PickerRowMenuTarget::Repo(entry.clone()),1,gpui::point(gpui::px(80.),gpui::px(90.)),cx);
+            let model = host.repo_picker_row_menu_model(&entry);
+            assert!(model.items.iter().any(|item| {
+                let ContextMenuItem::Entry {
+                    action,
+                    disabled: false,
+                    ..
+                } = item
+                else {
+                    return false;
+                };
+                matches!(
+                    action.as_ref(),
+                    ContextMenuAction::OpenSettings(SettingsDestination::Repository(selected))
+                        if selected == &path
+                )
+            }));
+            picker_row_menu::open(
+                host,
+                picker_row_menu::PickerRowMenuTarget::Repo(entry.clone()),
+                1,
+                gpui::point(gpui::px(80.), gpui::px(90.)),
+                cx,
+            );
         });
-        target.custom_name=None;
-        crate::view::repository_names::saved(&target,app);
+        target.custom_name = None;
+        crate::view::repository_names::saved(&target, app);
     });
     cx.run_until_parked();
     cx.update(|_, app| {
