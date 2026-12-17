@@ -159,7 +159,7 @@ impl WorktreeHead {
                 Loadable::Ready(head_branch) if head_branch != "HEAD" => {
                     return Self::Branch(SharedString::new(head_branch.as_str()));
                 }
-                Loadable::Ready(_) if detached => return Self::Detached,
+                Loadable::Ready(_) => return Self::Detached,
                 _ => {}
             }
         }

@@ -281,6 +281,11 @@ fn worktree_branch_badge_label_reports_detached_open_repo() {
         },
     );
     open_repo.head_branch = Loadable::Ready("HEAD".to_string());
+    assert_eq!(
+        worktree_branch_badge_label(Some(&listed), false, Some(&open_repo)).as_deref(),
+        Some("(detached)"),
+        "a filtered log may not contain the detached commit"
+    );
     open_repo.detached_head_commit = Some(commit_id("detached"));
 
     let label = worktree_branch_badge_label(Some(&listed), false, Some(&open_repo))
