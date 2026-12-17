@@ -599,6 +599,30 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
 }
 
 #[gpui::test]
+fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let mut row_size = None;
+    for (height, scrollable) in [(860., false), (460., true), (860., false)] {
+        cx.simulate_resize(size(px(620.), px(height)));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let row = cx.debug_bounds("settings_window_nav_general").unwrap();
+        assert_eq!(*row_size.get_or_insert(row.size), row.size);
+        let nav = cx.debug_bounds("settings_window_nav").unwrap();
+        assert_eq!(
+            nav.right() - row.right(),
+            components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+        );
+        assert_eq!(
+            cx.update(|_, app| settings.read(app).nav_scroll.max_offset().y > px(0.)),
+            scrollable
+        );
+    }
+}
+
+#[gpui::test]
 fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
     cx: &mut gpui::TestAppContext,
 ) {

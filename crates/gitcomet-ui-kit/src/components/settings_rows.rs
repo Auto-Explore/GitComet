@@ -635,6 +635,7 @@ pub fn settings_nav_item(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .flex_none()
         .px_2()
         .py_1()
         .flex()
@@ -659,9 +660,7 @@ pub fn settings_nav_item(
                 .text_size(theme.ui_text(14.0))
                 .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
                 .text_color(theme.colors.foreground.primary)
-                .line_clamp(1)
-                .whitespace_nowrap()
-                .overflow_hidden()
+                .truncate()
                 .child(label.into()),
         )
 }

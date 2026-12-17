@@ -29,12 +29,14 @@ pub(super) fn navigation(
     theme: AppTheme,
     scale: UiScale,
 ) -> Stateful<Div> {
+    let gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
     let list = div()
         .id("settings_window_nav_list")
         .debug_selector(|| "settings_window_nav_list".to_string())
-        .flex_1()
+        .h_full()
         .min_h(px(0.0))
         .w_full()
+        .pr(gutter)
         .overflow_y_scroll()
         .track_scroll(scroll)
         .flex()
@@ -65,7 +67,8 @@ pub(super) fn navigation(
         .flex()
         .flex_col()
         .gap_2()
-        .p_2()
+        .py_2()
+        .pl_2()
         .bg(theme.colors.surface.chrome)
         .child(
             div()
@@ -73,9 +76,22 @@ pub(super) fn navigation(
                 .debug_selector(|| "settings_window_nav_search".into())
                 .flex_none()
                 .w_full()
+                .pr(gutter)
                 .child(search.clone()),
         )
-        .child(list)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .child(restrict_scroll_to_vertical_axis(list))
+                .child(
+                    components::Scrollbar::new("settings_window_nav_scrollbar", scroll.clone())
+                        .always_visible()
+                        .render(theme),
+                ),
+        )
 }
 
 pub(super) fn page(
