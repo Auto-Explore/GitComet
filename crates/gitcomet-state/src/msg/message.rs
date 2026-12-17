@@ -273,6 +273,32 @@ pub struct ConflictRegionResolutionUpdate {
     pub resolution: gitcomet_core::conflict_session::ConflictRegionResolution,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorktreeSaveOutcome {
+    WriteFailed,
+    Written,
+    WrittenAndStaged,
+    WrittenButStageFailed,
+}
+
+impl Msg {
+    pub fn reject_worktree_save(&self) {
+        if let Self::SaveWorktreeFile {
+            completion: Some(reply),
+            ..
+        } = self
+        {
+            let _ = reply.try_send(WorktreeSaveOutcome::WriteFailed);
+        }
+    }
+}
+
+impl WorktreeSaveOutcome {
+    pub fn written(self) -> bool {
+        !matches!(self, Self::WriteFailed)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorktreeSaveBaseline {
     DeriveFromLoadedConflict,
@@ -1030,9 +1056,7 @@ pub enum Msg {
         contents: ContentBytes,
         expected_contents: WorktreeSaveBaseline,
         stage: bool,
-        /// Reports whether this exact write succeeded. A closed channel also
-        /// means failure; callers must not infer success from an idle queue.
-        completion: Option<smol::channel::Sender<bool>>,
+        completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
     },
     /// Append patterns to the repository-root `.gitignore`, creating it when
     /// absent. Patterns already present are skipped, so re-running is a no-op.

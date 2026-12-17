@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::model::ConflictFile;
-use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline};
+use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 /// Exercise a worker effect and feed all its replies through the reducer.
@@ -387,6 +387,25 @@ fn repository_refreshes_reload_selected_text_attributes_from_git() {
 }
 
 #[test]
+fn an_unavailable_save_effect_finishes_the_command_and_the_receipt() {
+    let (completion, receipt) = smol::channel::bounded(1);
+    let command = RepoCommandEffect::SaveWorktreeFile {
+        repo_id: RepoId(1),
+        path: "file".into(),
+        contents: "content".into(),
+        expected_contents: None,
+        stage: true,
+        completion: Some(completion),
+    };
+    let failure = command.failed(Error::new(ErrorKind::Unsupported("Git unavailable")));
+    assert!(matches!(
+        failure,
+        Some(crate::msg::InternalMsg::RepoCommandFinished { result: Err(_), .. })
+    ));
+    assert_eq!(receipt.try_recv(), Ok(WorktreeSaveOutcome::WriteFailed));
+}
+
+#[test]
 fn file_save_receipts_wait_for_execution_and_report_success_or_failure() {
     let directory = tempfile::tempdir().unwrap();
     let repo_id = RepoId(1);
@@ -400,7 +419,21 @@ fn file_save_receipts_wait_for_execution_and_report_success_or_failure() {
     .collect();
     let executor = super::super::executor::TaskExecutor::new(1);
     let backend: Arc<dyn GitBackend> = Arc::new(FailingBackend);
-    for (path, succeeds) in [("file.txt", true), ("../outside.txt", false)] {
+    for (path, stage, succeeds, outcome) in [
+        ("file.txt", false, true, WorktreeSaveOutcome::Written),
+        (
+            "../outside.txt",
+            false,
+            false,
+            WorktreeSaveOutcome::WriteFailed,
+        ),
+        (
+            "stage.txt",
+            true,
+            false,
+            WorktreeSaveOutcome::WrittenButStageFailed,
+        ),
+    ] {
         let (release, wait) = std::sync::mpsc::channel();
         // Saves run on the shared filesystem queue, not the repo executor.
         super::super::executor::FILESYSTEM_QUEUE.spawn(move || {
@@ -419,7 +452,7 @@ fn file_save_receipts_wait_for_execution_and_report_success_or_failure() {
                 path: PathBuf::from(path),
                 contents: "saved contents".to_string().into(),
                 expected_contents: None,
-                stage: false,
+                stage,
                 completion: Some(completion),
             }),
         );
@@ -436,8 +469,8 @@ fn file_save_receipts_wait_for_execution_and_report_success_or_failure() {
             }
             assert!(Instant::now() < deadline, "save completion");
         }
-        assert_eq!(received.try_recv(), Ok(succeeds));
-        if succeeds {
+        assert_eq!(received.try_recv(), Ok(outcome));
+        if outcome.written() {
             assert_eq!(
                 std::fs::read_to_string(directory.path().join(path)).unwrap(),
                 "saved contents"
@@ -797,7 +830,7 @@ fn save_with_an_absent_baseline_only_creates_a_still_absent_file() {
         assert_eq!(state.repos[0].ops_rev, 2);
         if file_appeared {
             assert_eq!(fs::read(&target).unwrap(), b"external file\n");
-            assert!(!saved);
+            assert_eq!(saved, WorktreeSaveOutcome::WriteFailed);
             assert!(
                 state.repos[0]
                     .feedback
@@ -807,7 +840,7 @@ fn save_with_an_absent_baseline_only_creates_a_still_absent_file() {
             );
         } else {
             assert_eq!(fs::read(&target).unwrap(), b"resolved\n");
-            assert!(saved);
+            assert_eq!(saved, WorktreeSaveOutcome::Written);
             assert_eq!(state.repos[0].feedback.last_error, None);
         }
     }
@@ -971,6 +1004,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
     let backend: Arc<dyn GitBackend> = Arc::new(Backend);
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
 
+    let (completion, receipt) = smol::channel::bounded(1);
     schedule_effect_for_test(
         &executor,
         &executor,
@@ -983,7 +1017,7 @@ fn save_worktree_file_effect_writes_and_can_stage() {
             expected_contents: None,
             contents: contents.to_string().into(),
             stage: true,
-            completion: None,
+            completion: Some(completion),
         }),
     );
 
@@ -1005,6 +1039,10 @@ fn save_worktree_file_effect_writes_and_can_stage() {
             assert!(result.is_ok());
             let on_disk = std::fs::read_to_string(base.join(&rel)).unwrap();
             assert_eq!(on_disk, contents);
+            assert_eq!(
+                receipt.try_recv(),
+                Ok(WorktreeSaveOutcome::WrittenAndStaged)
+            );
             let staged = repo.staged.lock().unwrap().clone();
             assert_eq!(staged, vec![rel.clone()]);
             saw_write_and_stage = true;

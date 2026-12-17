@@ -1,6 +1,6 @@
 use crate::model::{AppState, Loadable};
-use crate::msg::RepoCommandEffect;
 use crate::msg::{InternalMsg, Msg, RepoCommandKind};
+use crate::msg::{RepoCommandEffect, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::{DiffTarget, Upstream};
@@ -515,23 +515,25 @@ struct SaveWorktreeFileRequest {
     contents: crate::msg::ContentBytes,
     expected_contents: Option<std::sync::Arc<[u8]>>,
     stage: bool,
-    completion: Option<smol::channel::Sender<bool>>,
+    completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
 }
 
-struct SaveCompletion(Option<smol::channel::Sender<bool>>);
+struct SaveCompletion(Option<smol::channel::Sender<WorktreeSaveOutcome>>);
 
 impl SaveCompletion {
-    fn finish(mut self, succeeded: bool) {
+    fn finish(mut self, outcome: WorktreeSaveOutcome) {
         if let Some(sender) = self.0.take() {
-            let _ = sender.try_send(succeeded);
+            let _ = sender.try_send(outcome);
         }
     }
 }
 
 impl Drop for SaveCompletion {
     fn drop(&mut self) {
-        if let Some(sender) = self.0.take() {
-            let _ = sender.try_send(false);
+        if !std::thread::panicking()
+            && let Some(sender) = self.0.take()
+        {
+            let _ = sender.try_send(WorktreeSaveOutcome::WriteFailed);
         }
     }
 }
@@ -563,6 +565,7 @@ fn schedule_save_worktree_file(
             stage,
         },
         move |repo| {
+            let mut outcome = WorktreeSaveOutcome::WriteFailed;
             let result = (|| {
                 let mut filesystem = engine.lock().unwrap_or_else(|e| e.into_inner());
                 let (relative_path, full) =
@@ -574,8 +577,11 @@ fn schedule_save_worktree_file(
                     expected_contents.as_deref(),
                 )?;
                 if stage {
-                    let path_ref: &Path = &relative_path;
-                    repo.stage(&[path_ref])?;
+                    outcome = WorktreeSaveOutcome::WrittenButStageFailed;
+                    repo.stage(&[&relative_path])?;
+                    outcome = WorktreeSaveOutcome::WrittenAndStaged;
+                } else {
+                    outcome = WorktreeSaveOutcome::Written;
                 }
                 Ok(CommandOutput {
                     command: format!(
@@ -588,7 +594,7 @@ fn schedule_save_worktree_file(
                     exit_code: Some(0),
                 })
             })();
-            completion.finish(result.is_ok());
+            completion.finish(outcome);
             result
         },
     );

@@ -629,13 +629,8 @@ fn refuse_for_repository_requirement(
         }
         refused
     };
-    if refused
-        && let Msg::SaveWorktreeFile {
-            completion: Some(completion),
-            ..
-        } = msg
-    {
-        let _ = completion.try_send(false);
+    if refused {
+        msg.reject_worktree_save();
     }
     refused
 }
@@ -817,6 +812,7 @@ fn reduce_inner(
                 | Msg::RebaseContinue { .. }
         )
     {
+        msg.reject_worktree_save();
         return Vec::new();
     }
 

@@ -30,7 +30,7 @@ fn-lines crates/gitcomet-markdown/src/flatten.rs::apply_html 193 -
 fn-lines crates/gitcomet-perf/src/bin/perf_budget_report/report.rs::build_report_markdown 166 -
 fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 252 one row per message variant
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 718 -
-fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 464 -
+fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 463 -
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 291 -
 fn-lines crates/gitcomet-state/src/session/mod.rs::load_from_path 154 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
@@ -38,12 +38,12 @@ fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 920 -
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 243 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 182 -
-fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 618 -
+fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 598 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_worktree_dirty 173 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 540 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 447 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1574 -
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1567 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 312 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -

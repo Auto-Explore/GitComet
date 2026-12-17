@@ -475,6 +475,39 @@ fn queued_stage_rechecks_native_mode_before_touching_index() {
 }
 
 #[test]
+fn rejected_worktree_saves_deliver_a_failure_without_starting_an_action() {
+    for mode in [RepositoryMode::Bare, RepositoryMode::WorkingTree] {
+        let (mut repos, ids, mut state, repo_id) = fixture(mode);
+        if mode == RepositoryMode::WorkingTree {
+            state.git_runtime.availability =
+                gitcomet_core::process::GitExecutableAvailability::Unavailable {
+                    detail: "git missing".into(),
+                };
+        }
+        let (completion, saved) = smol::channel::bounded(1);
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::SaveWorktreeFile {
+                repo_id,
+                path: "tracked".into(),
+                contents: "content".into(),
+                expected_contents: crate::msg::WorktreeSaveBaseline::Absent,
+                stage: true,
+                completion: Some(completion),
+            },
+        );
+        assert!(effects.is_empty());
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+        assert_eq!(
+            saved.try_recv(),
+            Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+        );
+    }
+}
+
+#[test]
 fn queued_editor_save_rechecks_live_bare_handle_before_filesystem_write() {
     let dir = tempfile::tempdir().unwrap();
     run_git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -518,7 +551,10 @@ fn queued_editor_save_rechecks_live_bare_handle_before_filesystem_write() {
         result.unwrap_err().kind(),
         ErrorKind::BareUnsupported
     ));
-    assert!(!saved.try_recv().unwrap());
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        crate::msg::WorktreeSaveOutcome::WriteFailed
+    );
 }
 
 #[test]

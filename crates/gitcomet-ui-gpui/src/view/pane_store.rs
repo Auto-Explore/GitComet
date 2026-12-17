@@ -223,10 +223,10 @@ impl PaneStore {
 
     pub fn dispatch(&self, msg: impl Into<Msg>) {
         if self.read_only {
-            return;
+            return msg.into().reject_worktree_save();
         }
         let Some(store) = self.store.upgrade() else {
-            return;
+            return msg.into().reject_worktree_save();
         };
         let Some(binding) = self.binding else {
             store.dispatch(msg);
@@ -243,7 +243,7 @@ impl PaneStore {
             .iter()
             .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
         {
-            return;
+            return msg.into().reject_worktree_save();
         }
         // Checked against the live session, not only the drawn policy.
         let worktree = bound_worktree(&live, binding);
@@ -391,7 +391,7 @@ impl PaneStore {
                 return;
             }
             // Navigation and unrelated repository actions belong to the owner.
-            _ => return,
+            rejected => return rejected.reject_worktree_save(),
         };
         store.dispatch(Msg::DiffSession(session));
     }

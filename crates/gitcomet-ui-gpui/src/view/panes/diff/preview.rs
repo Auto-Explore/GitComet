@@ -2425,7 +2425,10 @@ impl DiffRenderer {
                     break;
                 };
                 let failed = if let Some(completion) = completion {
-                    completion.recv().await != Ok(true)
+                    !completion
+                        .recv()
+                        .await
+                        .is_ok_and(gitcomet_state::msg::WorktreeSaveOutcome::written)
                 } else {
                     false
                 };
@@ -2453,7 +2456,7 @@ impl DiffRenderer {
         file: &MarkdownTaskFile,
         result: Result<PreparedTaskWrite, &'static str>,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<smol::channel::Receiver<bool>> {
+    ) -> Option<smol::channel::Receiver<gitcomet_state::msg::WorktreeSaveOutcome>> {
         if self.current_task_file().as_ref() != Some(file) {
             return None;
         }

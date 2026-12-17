@@ -612,8 +612,10 @@ impl DiffRenderer {
             completion: Some(completion),
         });
         cx.spawn(async move |view, cx| {
-            if crate::ui_runtime::background_compute(move || completed.recv_blocking()).await
-                != Ok(true)
+            if !completed
+                .recv()
+                .await
+                .is_ok_and(gitcomet_state::msg::WorktreeSaveOutcome::written)
             {
                 return;
             }
