@@ -226,12 +226,11 @@ impl SettingsWindowView {
         }
 
         let ui_scale = self.row_scale(theme);
-        let mut list = self
-            .detail_container("settings_window_workspaces_list", theme)
-            .p(ui_scale.px(4.0));
+        let mut list = self.detail_container("settings_window_workspaces_list", theme);
         for workspace in &workspaces {
             let id = workspace.id;
             let item = crate::view::workspace_picker::workspace_picker_item(workspace);
+            let selected = self.selected_workspace == Some(id);
             let row_selector: SharedString = format!("settings_window_workspace_{id}").into();
             list = list.child(
                 components::picker_row(
@@ -243,14 +242,15 @@ impl SettingsWindowView {
                         selector_prefix: "settings_window",
                         key: components::PickerRowKey::Text(id.to_string().into()),
                         row_selector: Some(row_selector),
-                        selected: self.selected_workspace == Some(id),
-                        marked: false,
+                        selected,
+                        marked: selected,
                         match_range: None,
                         leading_icon: None,
                     },
                     None,
                     cx,
                 )
+                .rounded(px(0.0))
                 .on_activate(
                     false,
                     controls::ControlActivation::Action,
@@ -423,48 +423,45 @@ impl SettingsWindowView {
             let key = session::path_storage_key(path);
             let id: SharedString = format!("workspace_repository_settings_{key}").into();
             let workdir = path.clone();
-            let cog = components::inline_icon_button(
-                id,
-                theme,
-                scale.px(28.),
-                "icons/cog.svg",
-                scale.px(16.),
-                theme.disabled_color_if(unavailable, theme.colors.foreground.secondary),
-                !unavailable,
-            )
-            .debug_selector(move || format!("workspace_repository_settings_{index}"))
-            .gitcomet_tooltip(
-                theme,
-                if unavailable {
-                    "Repository unavailable"
-                } else {
-                    "Repository Settings"
-                }
-                .into(),
-            )
-            .on_activate(
-                unavailable,
-                controls::ControlActivation::Action,
-                move |_, window, cx| {
-                    let origin = window.window_handle();
-                    let path = workdir.clone();
-                    cx.defer(move |cx| repository::open(path, origin, cx));
-                },
-            );
+            let cog = div()
+                .id("repository_cog")
+                .debug_selector(move || format!("workspace_repository_settings_{index}"))
+                .flex_none()
+                .size(scale.px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(svg_icon(
+                    "icons/cog.svg",
+                    theme.disabled_color_if(unavailable, theme.colors.foreground.secondary),
+                    scale.px(16.),
+                ))
+                .gitcomet_tooltip(
+                    theme,
+                    if unavailable {
+                        "Repository unavailable"
+                    } else {
+                        "Repository Settings"
+                    }
+                    .into(),
+                );
             let info = div()
                 .min_w(px(0.))
                 .flex_1()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_0p5()
                 .child(
                     div()
                         .truncate()
                         .text_size(theme.ui_text(14.))
+                        .line_height(theme.ui_text(20.))
                         .child(name.clone()),
                 )
                 .child(
                     detail()
+                        .text_size(theme.ui_text(12.))
+                        .line_height(theme.ui_text(16.))
                         .id(SharedString::from(format!(
                             "workspace_repository_path_{key}"
                         )))
@@ -482,13 +479,30 @@ impl SettingsWindowView {
                 });
             list = list.child(
                 div()
+                    .id(id)
+                    .debug_selector(move || format!("workspace_repository_row_{index}"))
                     .w_full()
                     .min_w(px(0.))
+                    .min_h(SettingsOptionLayout::TwoLines.height(scale))
+                    .flex_none()
                     .px_2()
-                    .py_2()
+                    .py_1()
                     .flex()
                     .gap_2()
                     .items_center()
+                    .control_interaction(
+                        controls::InteractionStyle::new(theme),
+                        controls::InteractionState::default().disabled(unavailable),
+                    )
+                    .on_activate(
+                        unavailable,
+                        controls::ControlActivation::Action,
+                        move |_, window, cx| {
+                            let origin = window.window_handle();
+                            let path = workdir.clone();
+                            cx.defer(move |cx| repository::open(path, origin, cx));
+                        },
+                    )
                     .child(components::repository_initials_box(
                         theme,
                         scale,

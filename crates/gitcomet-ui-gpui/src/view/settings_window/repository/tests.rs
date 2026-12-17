@@ -106,8 +106,21 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
         assert!(names.target(other.path()).is_none());
         assert_eq!(names.target(dir.path()), Some(&target));
     });
+    let missing_row = settings.debug_bounds("workspace_repository_row_0").unwrap();
+    let available_row = settings.debug_bounds("workspace_repository_row_1").unwrap();
+    let action = settings
+        .debug_bounds("settings_window_workspace_open")
+        .unwrap();
+    assert_eq!(available_row.size.height, action.size.height);
+    assert_eq!(missing_row.bottom(), available_row.top());
+    assert!(
+        missing_row.size.height > available_row.size.height,
+        "the warning gets its own line"
+    );
     for (selector, expected) in [
         ("workspace_repository_settings_0", 0),
+        ("workspace_repository_row_0", 0),
+        ("workspace_repository_row_1", 1),
         ("workspace_repository_settings_1", 1),
     ] {
         let bounds = settings.debug_bounds(selector).unwrap();
