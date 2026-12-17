@@ -253,7 +253,10 @@ enum Placement {
 
 fn sidebar_tier(width: Pixels, scale: UiScale) -> QuickSearchTier {
     let panel = width + scale.px(SIDEBAR_INPUT_INSET_PX) * 2.0;
-    if panel >= scale.px(SIDEBAR_FULL_WIDTH_PX) {
+    // The match label grows with the UI font while the toggle buttons
+    // have fixed slots. Keep room for the query before showing them inline.
+    let extra_label = (scale.ui_text(LABEL_PX) - scale.px(LABEL_PX)).max(px(0.0));
+    if panel >= scale.px(SIDEBAR_FULL_WIDTH_PX) + extra_label {
         QuickSearchTier::NoNavigation
     } else if panel > scale.px(SIDEBAR_COMPACT_WIDTH_PX) {
         QuickSearchTier::Overflow
@@ -634,6 +637,9 @@ impl<V: 'static> QuickSearchBar<V> {
         let prefix = self.id_prefix.clone();
         let label = div()
             .debug_selector(move || format!("{prefix}_match_label"))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .text_ellipsis()
             .h(quick_search_row_height(ui_scale))
             .mx(ui_scale.px(4.0))
             .flex()
@@ -935,7 +941,12 @@ impl BarLayout {
             div()
                 .relative()
                 .flex_1()
-                .min_w(px(0.0))
+                // A long match count gives way before the query disappears.
+                .min_w(if sidebar {
+                    ui_scale.ui_text(36.0)
+                } else {
+                    px(0.0)
+                })
                 // One control row tall at least, the input centred on it.
                 .min_h(w.row)
                 .flex()

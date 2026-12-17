@@ -1592,6 +1592,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn invalid_sidebar_regex_leaves_room_to_edit_the_query(cx: &mut gpui::TestAppContext) {
+        gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+        let (pane, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        click(cx, "sidebar_search_toggle");
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.branch_search_options.regex = true;
+                cx.notify();
+            })
+        });
+        cx.simulate_keystrokes("a b [");
+        test_support::redraw(cx);
+        for size in [14, 24] {
+            for width in [200., 260., 319., 320., 360., 500.] {
+                cx.update(|_, app| {
+                    app.set_global(crate::appearance::Appearance {
+                        ui_font_size_px: size,
+                        ..Default::default()
+                    });
+                    view.update(app, |view, cx| {
+                        view.notify_font_preferences_changed(cx);
+                        test_support::set_sidebar_width_for_test(view, px(width), cx);
+                    });
+                    pane.update(app, |pane, cx| {
+                        assert_eq!(
+                            pane.sidebar_search_status(false, cx).0,
+                            QuickSearchStatus::InvalidRegex
+                        )
+                    });
+                });
+                test_support::redraw(cx);
+                test_support::redraw(cx);
+                let input = cx.debug_bounds("branch_filter_input_slot").unwrap();
+                let label = cx.debug_bounds("branch_filter_match_label").unwrap();
+                let close = cx.debug_bounds("branch_filter_close").unwrap();
+                let bar = cx.debug_bounds("branch_filter_slot").unwrap();
+                assert!(
+                    input.size.width >= px(size as f32 * 2.5),
+                    "unreadable input {input:?} at {size}/{width}"
+                );
+                assert!(input.right() <= label.left() && label.right() <= close.left());
+                assert!(close.right() <= bar.right());
+            }
+        }
+        cx.simulate_keystrokes("backspace");
+        test_support::redraw(cx);
+        cx.update(|_, app| assert_eq!(pane.read(app).branch_filter_query, "ab"));
+    }
+
+    #[gpui::test]
     fn sidebar_search_keeps_the_input_surface_and_lines_up_with_the_tree(
         cx: &mut gpui::TestAppContext,
     ) {
