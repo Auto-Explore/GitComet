@@ -16,7 +16,7 @@ use std::rc::Rc;
 pub(in super::super) struct RepoTabsBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
-    tab_colors: Vec<BranchLaneColorsCache>,
+    tab_colors: BranchLaneColorsCache,
     selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
@@ -358,7 +358,7 @@ impl RepoTabsBarView {
     }
 
     fn tab_initials(
-        cache: &mut BranchLaneColorsCache,
+        cache: &BranchLaneColorsCache,
         repo: &RepoState,
         label: &str,
         selected: Option<&SelectedLaneColors>,
@@ -585,7 +585,7 @@ impl RepoTabsBarView {
         let mut this = Self {
             store,
             state,
-            tab_colors: Vec::new(),
+            tab_colors: ui_model.read(cx).branch_lane_colors.clone(),
             selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
@@ -1003,8 +1003,6 @@ impl Render for RepoTabsBarView {
                 components::Tab::natural_width(content_width, tab_horizontal_padding)
             })
             .collect::<Vec<_>>();
-        self.tab_colors
-            .resize_with(self.state.repos.len(), BranchLaneColorsCache::default);
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, repo) in self.state.repos.iter().enumerate() {
             let repo_id = repo.id;
@@ -1171,7 +1169,7 @@ impl Render for RepoTabsBarView {
                         })
                         .when(show_initials, |d| {
                             d.child(Self::tab_initials(
-                                &mut self.tab_colors[ix],
+                                &self.tab_colors,
                                 repo,
                                 &label,
                                 is_active.then(|| self.selected_lanes.read(cx)),

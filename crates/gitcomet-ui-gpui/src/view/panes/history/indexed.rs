@@ -441,20 +441,9 @@ impl HistoryView {
         self.indexed.building.is_some() || self.indexed.pending.is_some()
     }
     fn index_key(&self, repo: &RepoState, index: &HistoryIndexHandle) -> HistoryBaseCacheRequest {
-        HistoryBaseCacheRequest {
-            repo_id: repo.id,
-            history_scope: repo.history_state.history_scope,
-            log_source: Arc::as_ptr(index) as usize,
-            history_author_filter: repo.history_state.history_author_filter.clone(),
-            history_focus: repo.history_state.history_focus.clone(),
-            head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: lane_colors::detached_head(repo).cloned(),
-            head_branch_target: Self::attached_head_target_for_repo(repo),
-            branches_rev: repo.branches_rev,
-            remote_branches: HistoryRemoteBranchesKey::of(repo),
-            stashes_rev: repo.stashes_rev,
-            graph_style: self.history_graph_refs(repo).style.clone(),
-        }
+        self.graph_refs
+            .get(repo)
+            .base_request(repo, Arc::as_ptr(index) as usize, true)
     }
 
     /// Release cold owners even while this pane is hidden and never renders.
@@ -465,7 +454,13 @@ impl HistoryView {
                 .iter()
                 .any(|repo| repo.id == *id && RetainedTab::can_retain(&retained.state, repo))
         });
-        if self.indexed.repo_id().is_some_and(|id| {
+        let current = self.indexed.repo_id();
+        self.graph_refs.retain(|id| {
+            Some(id) == self.state.active_repo
+                || Some(id) == current
+                || self.retained_indexed_tabs.contains_key(&id)
+        });
+        if current.is_some_and(|id| {
             self.state
                 .repos
                 .iter()
@@ -1039,7 +1034,7 @@ impl HistoryView {
         {
             return None;
         }
-        let refs = self.history_graph_refs(repo);
+        let refs = self.graph_refs.get(repo);
         let (row, color) = match self.history_navigation_selection(repo)? {
             HistoryPrimarySelection::Commit(id) => {
                 (shown.graph.projection.position(id.as_ref())?, None)

@@ -1411,6 +1411,11 @@ fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
                 .as_ref()
                 .expect("a warm tab must present its prepared graph on its first frame");
             assert!(Arc::ptr_eq(shown, &first));
+            let refs = history.graph_refs.get(history.active_repo().unwrap());
+            assert!(
+                Arc::ptr_eq(&shown.key.graph_style, &refs.style),
+                "a warm tab must avoid comparing every branch on each frame"
+            );
             assert!(std::rc::Rc::ptr_eq(
                 history.indexed.window.as_ref().unwrap(),
                 &first_window,

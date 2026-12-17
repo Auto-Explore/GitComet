@@ -28,8 +28,8 @@ fn worktrees_agree_on_branch_colours_even_when_the_palette_overflows() {
     let mut branches: Vec<_> = (0..=GRAPH_LANE_PALETTE_SIZE)
         .map(|ix| branch(&format!("feature/{ix}"), "a"))
         .collect();
-    let mut cache = BranchLaneColorsCache::default();
-    let mut colours = |id, head: &str, branches: &[Branch]| {
+    let cache = BranchLaneColorsCache::default();
+    let colours = |id, head: &str, branches: &[Branch]| {
         let mut repo = RepoState::new_opening(
             RepoId(id),
             RepoSpec {
@@ -71,7 +71,7 @@ fn checked_out_branches_stay_distinguishable_when_other_branches_fill_the_palett
     branches.extend((0..288).map(|ix| branch(&format!("backup/{ix}"), "old")));
     repo.branches = Loadable::Ready(Arc::new(branches));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![remote(names[0], "remote")]));
-    let mut cache = BranchLaneColorsCache::default();
+    let cache = BranchLaneColorsCache::default();
     let initial = cache.get(&repo);
     assert_eq!(initial.branch(names[0]), initial.branch(names[1]));
     let listed = names.map(|name| Worktree {
@@ -115,7 +115,18 @@ fn checked_out_branches_stay_distinguishable_when_other_branches_fill_the_palett
     reversed.reverse();
     repo.worktrees = Loadable::Ready(Arc::new(reversed));
     repo.worktrees_rev += 1;
-    assert_eq!(colors, cache.get(&repo));
+    assert!(
+        Arc::ptr_eq(&colors, &cache.get(&repo)),
+        "reordering worktrees must not reassign the same colours"
+    );
+    let mut changed = listed.to_vec();
+    changed[0].last_activity = Some(std::time::SystemTime::UNIX_EPOCH);
+    repo.worktrees = Loadable::Ready(Arc::new(changed));
+    repo.worktrees_rev += 1;
+    assert!(
+        Arc::ptr_eq(&colors, &cache.get(&repo)),
+        "a status refresh must not reassign the same colours"
+    );
 }
 
 #[test]

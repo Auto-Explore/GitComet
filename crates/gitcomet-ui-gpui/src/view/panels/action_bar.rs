@@ -372,7 +372,7 @@ impl ActionBarView {
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
-            branch_lane_colors: BranchLaneColorsCache::default(),
+            branch_lane_colors: ui_model.read(cx).branch_lane_colors.clone(),
             selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,

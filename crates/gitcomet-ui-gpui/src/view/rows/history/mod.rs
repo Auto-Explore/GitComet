@@ -100,7 +100,7 @@ impl HistoryView {
             this.history_cache.as_ref()
         }
         .filter(|cache| cache.base.request.repo_id == repo.id);
-        let refs = this.history_graph_refs(repo);
+        let refs = this.graph_refs.get(repo);
         let worktree_node_color_ix = history_worktree_node_color_ix(
             cache.map(|cache| cache.base.graph_rows.as_ref()),
             refs.colors.current_worktree(repo),

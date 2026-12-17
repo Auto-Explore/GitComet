@@ -880,7 +880,7 @@ impl SidebarPaneView {
             file_match_count_cache: Default::default(),
             section_locator_cache: Default::default(),
             sidebar_presentation_cache,
-            branch_lane_colors: Default::default(),
+            branch_lane_colors: ui_model.read(cx).branch_lane_colors.clone(),
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,

@@ -33,6 +33,7 @@ pub(super) struct AppUiModel {
     pub(super) publication: super::poller::PendingPublication,
     pub(super) preferences: UiPreferences,
     pub(super) documents: documents::buffers::DocumentOwner,
+    pub(super) branch_lane_colors: lane_colors::BranchLaneColorsCache,
     pub(super) selected_lanes: Entity<lane_colors::SelectedLaneColors>,
 }
 
@@ -60,6 +61,7 @@ impl AppUiModel {
             publication: Default::default(),
             preferences,
             documents: documents::buffers::DocumentOwner::new(store, cx),
+            branch_lane_colors: Default::default(),
             selected_lanes: cx.new(|_| Default::default()),
         }
     }
@@ -87,6 +89,7 @@ impl AppUiModel {
             return false;
         }
         if state.repos.len() < self.state.repos.len() {
+            self.branch_lane_colors.retain_open(&state.repos);
             self.selected_lanes
                 .update(cx, |colors, _| colors.retain_open(&state.repos));
         }

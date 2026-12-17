@@ -21,6 +21,7 @@ pub(in crate::view) mod annotations;
 mod cache_build;
 mod columns;
 pub(in crate::view) mod find;
+mod graph_refs;
 mod history_panel;
 mod indexed;
 pub(in crate::view) mod indexed_graph;
@@ -32,16 +33,6 @@ mod viewport;
 pub(in crate::view) use cache_build::build_history_page_graph;
 use cache_build::*;
 pub(in crate::view) use columns::*;
-
-pub(in crate::view) struct HistoryGraphRefs {
-    repo_id: RepoId,
-    branches_rev: u64,
-    worktrees_rev: u64,
-    remotes: HistoryRemoteBranchesKey,
-    lifetime: u64,
-    pub(in crate::view) colors: Arc<lane_colors::BranchLaneColors>,
-    style: Arc<HistoryGraphStyle>,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HistorySelectedListIndexCache {
@@ -777,7 +768,7 @@ pub(in super::super) struct HistoryView {
     pub(in crate::view) loading: loading::HistoryLoading,
     history_selected_lane_color_cache: Option<HistorySelectedLaneColorCache>,
     pub(in super::super) history_stash_ids_cache: Option<HistoryStashIdsCache>,
-    history_graph_refs_cache: std::cell::RefCell<Option<Arc<HistoryGraphRefs>>>,
+    pub(in crate::view) graph_refs: graph_refs::GraphRefsCache,
     history_worktree_chips_cache: Option<HistoryWorktreeChipsCache>,
     pub(in super::super) history_scroll: UniformListScrollHandle,
     pub(in super::super) history_panel_focus_handle: FocusHandle,
@@ -1234,7 +1225,9 @@ impl HistoryView {
             loading: Default::default(),
             history_selected_lane_color_cache: None,
             history_stash_ids_cache: None,
-            history_graph_refs_cache: Default::default(),
+            graph_refs: graph_refs::GraphRefsCache::new(
+                ui_model.read(cx).branch_lane_colors.clone(),
+            ),
             history_worktree_chips_cache: None,
             history_scroll: UniformListScrollHandle::default(),
             history_panel_focus_handle,
@@ -1346,76 +1339,18 @@ impl HistoryView {
         }
     }
 
-    fn attached_head_target_for_repo(repo: &RepoState) -> Option<CommitId> {
-        let Loadable::Ready(head_branch) = &repo.head_branch else {
-            return None;
-        };
-        if head_branch == "HEAD" {
-            return None;
-        }
-        let Loadable::Ready(branches) = &repo.branches else {
-            return None;
-        };
-        branches
-            .iter()
-            .find(|branch| branch.name == *head_branch)
-            .map(|branch| branch.target.clone())
-    }
-
-    pub(in crate::view) fn history_graph_refs(&self, repo: &RepoState) -> Arc<HistoryGraphRefs> {
-        let mut cache = self.history_graph_refs_cache.borrow_mut();
-        if let Some(cached) = cache.as_ref()
-            && cached.repo_id == repo.id
-            && cached.lifetime == repo.lifetime()
-            && cached.branches_rev == repo.branches_rev
-            && cached.worktrees_rev == repo.worktrees_rev
-            && cached.remotes.rev == repo.remote_branches_rev
-            && &cached.remotes.hidden == repo.history_hidden_remotes()
-            && cached.style.tip_colors.worktree == cached.colors.current_worktree(repo)
-        {
-            return cached.clone();
-        }
-        let colors = Arc::new(lane_colors::BranchLaneColors::for_repo(repo));
-        let style = HistoryGraphStyle::for_repo(repo, &colors);
-        let refs = Arc::new(HistoryGraphRefs {
-            repo_id: repo.id,
-            lifetime: repo.lifetime(),
-            branches_rev: repo.branches_rev,
-            worktrees_rev: repo.worktrees_rev,
-            remotes: HistoryRemoteBranchesKey::of(repo),
-            colors,
-            style: Arc::new(style),
-        });
-        *cache = Some(refs.clone());
-        refs
-    }
-
     fn history_base_cache_request_for_repo(
         &self,
         repo: &RepoState,
         page: &LogPage,
     ) -> HistoryBaseCacheRequest {
-        let current_branch = repo.history_state.history_scope.is_current_branch_mode();
-        HistoryBaseCacheRequest {
-            repo_id: repo.id,
-            history_scope: repo.history_state.history_scope,
-            // The cache owns the Arc, so the source's address cannot be reused
-            // while this key is live. A mutation must copy a shared page first.
-            log_source: std::ptr::from_ref(page) as usize,
-            history_author_filter: repo.history_state.history_author_filter.clone(),
-            history_focus: repo.history_state.history_focus.clone(),
-            head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: lane_colors::detached_head(repo).cloned(),
-            head_branch_target: Self::attached_head_target_for_repo(repo),
-            branches_rev: if current_branch { 0 } else { repo.branches_rev },
-            remote_branches: if current_branch {
-                HistoryRemoteBranchesKey::default()
-            } else {
-                HistoryRemoteBranchesKey::of(repo)
-            },
-            stashes_rev: repo.stashes_rev,
-            graph_style: self.history_graph_refs(repo).style.clone(),
-        }
+        // The cache owns the Arc, so the source's address cannot be reused
+        // while this key is live. A mutation must copy a shared page first.
+        self.graph_refs.get(repo).base_request(
+            repo,
+            std::ptr::from_ref(page) as usize,
+            !repo.history_state.history_scope.is_current_branch_mode(),
+        )
     }
 
     pub(in crate::view) fn ui_scale(&self) -> ui_scale::UiScale {
@@ -2250,7 +2185,7 @@ impl HistoryView {
         if self.selected_lanes.read(cx).is_settled(repo.id) {
             return;
         }
-        let refs = self.history_graph_refs(repo);
+        let refs = self.graph_refs.get(repo);
         let focus = history_lane_anchor(repo, &refs.colors)
             .and_then(|anchor| {
                 anchor.worktree_color.or_else(|| {
@@ -2304,7 +2239,7 @@ impl HistoryView {
                 LaneTone::Washed
             })
         };
-        let refs = self.history_graph_refs(repo);
+        let refs = self.graph_refs.get(repo);
         let worktree = refs.colors.current_worktree(repo).and_then(|color| {
             if repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own) {
                 return Some(LaneTone::Full);
@@ -2451,7 +2386,7 @@ impl HistoryView {
             return HistoryLaneHighlight::Resolved(None);
         }
         let repo_id = repo.id;
-        let anchor = history_lane_anchor(repo, &self.history_graph_refs(repo).colors);
+        let anchor = history_lane_anchor(repo, &self.graph_refs.get(repo).colors);
         let log_failed = matches!(repo.history_state.log, Loadable::Error(_));
         let Some(cache) = self
             .history_cache
