@@ -245,7 +245,9 @@ impl DiffRenderer {
 
     /// Formats of what the pane shows: `(old, new, editable)`, one side for
     /// a whole-file view.
-    fn shown_text_formats(&self) -> Option<(Option<SideTextFormat>, SideTextFormat, bool)> {
+    pub(super) fn shown_text_formats(
+        &self,
+    ) -> Option<(Option<SideTextFormat>, SideTextFormat, bool)> {
         match self.diff_surface().body {
             DiffBody::FileEditor => Some((None, self.file_editor_text_format()?, true)),
             DiffBody::FilePreview => Some((None, self.worktree_preview_text_format?, false)),
@@ -350,6 +352,9 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn set_default_tab_size(&mut self, size: u8, cx: &mut gpui::Context<Self>) {
+        if self.default_tab_size == size {
+            return;
+        }
         self.default_tab_size = size;
         cx.notify();
     }

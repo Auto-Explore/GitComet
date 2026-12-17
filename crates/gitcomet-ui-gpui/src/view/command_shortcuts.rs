@@ -59,6 +59,11 @@ fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
     ) && (cfg!(target_os = "macos")
         || keys.contains("shift")
         || keys.contains('?'));
+    // Alt+Shift+Up/Down select by paragraph in a macOS text field.
+    let text_inputs_keep_keys = matches!(
+        super::commands::Command::from_id(id),
+        Some(super::commands::Command::PreviousCommit | super::commands::Command::NextCommit)
+    );
     [
         // A negated context predicate does not match an empty context stack.
         // Bind globally, then disable just this action in protected contexts.
@@ -70,6 +75,8 @@ fn bindings(keys: &str, id: &str) -> [KeyBinding; 2] {
             unbind,
             Some(if terminal_action {
                 "!(!ContextMenu && !PopoverPrompt)"
+            } else if text_inputs_keep_keys {
+                "!(!Terminal && !ContextMenu && !PopoverPrompt && !TextInput)"
             } else {
                 "!(!Terminal && !ContextMenu && !PopoverPrompt)"
             }),
@@ -117,6 +124,19 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if window.window_handle() != self.window_handle {
+            if matches!(
+                super::commands::Command::from_id(id),
+                Some(
+                    super::commands::Command::PreviousCommit | super::commands::Command::NextCommit
+                )
+            ) && self.external_diff_accepts_keys(window, cx)
+                && !self.keystroke_types_character
+            {
+                self.execute_command(id, Some(window), cx);
+            }
+            return;
+        }
         if id == super::commands::Command::KeyboardShortcuts.id() {
             self.toggle_shortcut_help(window, cx);
             return;

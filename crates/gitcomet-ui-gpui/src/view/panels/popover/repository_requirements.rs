@@ -101,7 +101,7 @@ impl PopoverKind {
             | Self::FilesystemUnsavedEditsConfirm(_)
             | Self::CloseGuardConfirm(_)
             | Self::TerminalMenu { .. }
-            | Self::DiffActionMenu
+            | Self::DiffMenu(_)
             | Self::MergetoolSettingsMenu
             | Self::DiffHunkMenu { .. }
             | Self::WebLinkMenu { .. }
@@ -130,7 +130,6 @@ impl PopoverKind {
             | Self::TagMenu { .. }
             | Self::HistoryBranchFilter { .. }
             | Self::HistoryAuthorFilter { .. }
-            | Self::DiffContentModeSettings
             | Self::TextFormatMenu { .. }
             | Self::ChangeTrackingSettings
             | Self::UiScalePicker
@@ -331,6 +330,8 @@ impl PopoverHost {
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
+            | ContextMenuAction::SetDiffStream { .. }
+            | ContextMenuAction::SetDiffPlacement { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
             | ContextMenuAction::SetDiffCaseMode { .. }
             | ContextMenuAction::SetDiffEngineOverride { .. }
@@ -378,7 +379,7 @@ impl PopoverHost {
             .then_some(WORKING_TREE_REQUIRED_MESSAGE)
     }
 
-    fn repository_is_bare(&self, repo_id: RepoId) -> bool {
+    pub(super) fn repository_is_bare(&self, repo_id: RepoId) -> bool {
         self.state
             .repos
             .iter()

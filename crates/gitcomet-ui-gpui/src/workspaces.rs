@@ -667,11 +667,17 @@ pub(crate) fn update_window_environment<C>(
     });
 }
 
+pub(crate) enum WorkspaceWindow {
+    Main,
+    ExternalDiff,
+}
+
 /// Record bounds in memory only; `update_window_environment` or quit writes
 /// them. No observer shows placement, so this never notifies.
 pub(crate) fn record_window_placement<C>(
     cx: &mut C,
     window_id: WindowId,
+    window: WorkspaceWindow,
     placement: PortableWindowPlacement,
 ) where
     C: BorrowMut<App>,
@@ -687,9 +693,13 @@ pub(crate) fn record_window_placement<C>(
         else {
             return ((), Change::None);
         };
-        if replace_if_changed(&mut manager.workspaces[index].placement, placement) {
-            manager.placement_unsaved = true;
-        }
+        let workspace = &mut manager.workspaces[index];
+        manager.placement_unsaved |= match window {
+            WorkspaceWindow::Main => replace_if_changed(&mut workspace.placement, placement),
+            WorkspaceWindow::ExternalDiff => {
+                replace_if_changed(&mut workspace.layout.external_diff_window, Some(placement))
+            }
+        };
         ((), Change::None)
     });
 }

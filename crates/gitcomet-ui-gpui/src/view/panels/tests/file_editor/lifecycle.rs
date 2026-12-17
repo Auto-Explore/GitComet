@@ -1,6 +1,82 @@
 use super::*;
 
 #[gpui::test]
+fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let directory = tempfile::tempdir().unwrap();
+    let workdir = directory.path().canonicalize().unwrap();
+    let path = Path::new("edited.txt");
+    std::fs::write(workdir.join(path), "original").unwrap();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, editor_state(RepoId(1947), &workdir, path), cx);
+        });
+    });
+    let pane = cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_diff_placement(crate::view::DiffPlacement::ExternalWindow, cx);
+            let pane = &view.diff_renderer;
+            pane.update(cx, |pane, cx| {
+                pane.auto_save_file_edits = false;
+                pane.ensure_file_editor_loaded(cx);
+            });
+            pane.clone()
+        })
+    });
+    cx.run_until_parked();
+    let handle = cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .external_diff_window()
+            .unwrap()
+    });
+    let mut external = gpui::VisualTestContext::from_window(handle, cx);
+    external.update(|window, app| {
+        window.activate();
+        let _ = window.draw(app);
+    });
+    external.run_until_parked();
+    let input = external.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            let input = pane.file_editor_input.read(cx).focus_handle().clone();
+            window.focus(&input, cx);
+            pane.file_editor_input.update(cx, |input, cx| {
+                assert_eq!(input.text(), "original");
+                input.replace_utf8_range(0..0, "edited ", cx);
+            });
+            input
+        })
+    });
+    external.run_until_parked();
+    assert!(external.update(|window, _| input.is_focused(window)));
+    external.deactivate_window();
+    finish_editor_saves(&view, cx);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(path)).unwrap(),
+        "original"
+    );
+    external.update(|window, app| {
+        window.activate();
+        pane.update(app, |pane, _| pane.auto_save_file_edits = true);
+        window.focus(&input, app);
+    });
+    external.run_until_parked();
+    external.deactivate_window();
+    finish_editor_saves(&view, cx);
+    assert_eq!(
+        std::fs::read_to_string(workdir.join(path)).unwrap(),
+        "edited original"
+    );
+    assert!(!external.update(|window, _| input.is_focused(window)));
+}
+
+#[gpui::test]
 fn discarding_an_inactive_pending_save_never_restores_empty_edits(cx: &mut gpui::TestAppContext) {
     cx.skip_drawing();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));

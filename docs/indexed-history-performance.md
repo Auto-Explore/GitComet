@@ -20,9 +20,100 @@ while recomputing attribution. Progress and unrelated block completions retain
 the text/graph window and comparison cards. Tag visibility is part of the
 decoration key, including when the tag revision is zero.
 
-Coincident paths are coalesced per incoming, outgoing, elbow and synthetic-band
-pass. The winner is the final stroke in the original pass order, including
-selected-lane precedence and node-color overrides. Nodes retain their own layer.
+History lanes stay 28 design pixels apart at the default font size. The
+font and UI scale determine lane spacing and node size. Loading more history,
+scrolling and resizing the graph leave that spacing unchanged. Overflow
+lanes share one line at the right edge. When that line would touch a
+full-size author disc, it shares the last visible lane until there is
+room. Commit rows, worktrees, author hover targets and dotted ref leaders
+use the same device-pixel grid.
+
+Straight runs use quads. The painter combines matching runs above and
+below the row center before clipping and dashing them. A change of color
+or dash style keeps the two halves separate. At a junction, each half of
+a row orders the turns on each side by distance and draws a cubic curve
+per distinct destination.
+Consecutive turns of the same color reserve their vertex buffer together
+and share one path submission. Solid and dashed turns sample the same
+cubic. The painter takes more samples at higher display densities and
+near sharp bends. Tests check that the approximation stays within a
+quarter of a device pixel. The minimum vertical tangent grows with the
+square root of the span, up to the height of the half row. The other
+control point compensates to keep adjacent turns apart. At a crossing
+the painter cuts a six-pixel opening in the vertical line, widening it
+for steeper bends and thicker strokes. Both halves of the row share the
+cuts, so a crossing near the row center leaves the background visible
+on both sides of the curve. Joins keep their endpoints.
+
+Local lanes use eight logical pixels of ink and five of space. The
+pattern follows arc length around bends. At a row boundary its phase
+matches the straight lane, including across inserted worktree rows.
+The list position anchors the pattern so scrolling moves it with the graph.
+
+At integer display scales, a straight dashed run at least one period
+long uses one GPUI border quad. The quad spans complete dashes. A content
+mask clips it to the row and any crossing gaps. GPUI rounds the number
+of periods down and fits them to the quad. A small allowance in the
+requested gap keeps rounding from dropping a period. The fitted gap
+remains five pixels. At fractional scales the pitch can fall between
+device pixels, so the painter snaps each dash separately. Short runs
+also use individual rectangles.
+
+When a node shares the edge with an unrelated lane, the lane retains
+its color and stops four logical pixels short of the icon. The painter
+checks each half of the row independently. A real join above the icon
+or a merge into an existing lane below it still reaches the node.
+Worktree changes connect to their commit with a dashed line. When
+that connector also lands on the edge, it takes the lower half of the row.
+
+The painter offsets each sample along the normal and extends each edge
+by one device pixel. Each half of the stroke uses the signed inset `d`
+in device pixels, positive inside the stroke. GPUI's path shader evaluates
+`x² − y` divided by its gradient length. Sending `(d / 32, d)` keeps the
+x gradient above GPUI's solid-fill cutoff while placing the zero crossing
+at the stroke edge. This gives both edges a smooth one-pixel transition
+in the existing draw pass.
+
+When several branches share the edge, the selected branch takes precedence
+on both straight runs and curves.
+Nodes retain their own layer above the curves.
+
+Selection follows the logical column over its connected span of rows.
+Separate columns can share a palette entry or land on the same screen
+pixel. The painter checks the selected column directly before choosing
+the last eligible line at the edge. The sidebar matches the branch
+that owns the selected lane, even when its tip has scrolled out of view.
+
+For a cached commit, a binary search of the lane spans and a lookup in
+the shared branch decorations let the row and its lane change in the same
+frame. The worker resolves selections outside the cache. Returning to a
+cached row cancels an obsolete selection request for the same graph.
+
+The merge node keeps the receiving branch's color. Each line to a parent
+uses the color of that parent, even when it takes over a lane at a branch
+tip or sits outside the current window. The graph walk records the parent
+row, column and color of each merge path. When two branches use the same
+column on opposite sides of a merge, their highlights stop at the junction
+even if they share a color. When a line already leads to the parent in
+the same column, color and dash style, the first merge curves directly
+into it at the merge row. The graph reserves an unused gap between lanes
+for additional paths or a different color or dash style. A separate line
+turns into the parent at its own row, passing through any worktree rows.
+Only full gaps that clear both neighboring author discs can carry a
+separate line. When no such gap is available, the curve joins the existing
+line directly. The saved checkpoints, selection spans and branch labels
+keep the original lane identities.
+
+Selecting a merge highlights its own lane, its direct parents and the lines
+connecting them. On a side branch the highlight stops at the parent node.
+Selecting that parent directly highlights its lane back to the merge.
+The graph resolves a full lane only for the selection. For each additional
+parent it keeps the endpoint and the route from the selected merge. When
+merges share a parent, only the selected connection lights up, including
+where it joins a shared line in a narrow graph.
+The sidebar still follows the selected commit's branch. For narrow columns,
+the graph indexes merge lines that change columns at the parent, so the
+painter can keep a selected line at the edge without scanning hidden lanes.
 
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the
@@ -138,9 +229,27 @@ growth, rather than a measurement of the process RSS.
 --profile test --output OUTPUT` runs five alternating pairs of the ignored GPUI
 frame probe. It records binary hashes, the 20k-commit fixture, the 38-row viewport,
 100 frames per sample, draw and input/publication latency, and draw allocations.
-Use `--case 5261:28:100`, `5261:80:100`, `5261:240:100` and `5261:80:150` for
-minimum/default/wide graph cells and scaled UI; `--case` may be repeated. Compile
+At the standard font size, use `--case 5261:34:100`, `--case 5261:104:100`
+and `--case 5261:398:100` for the minimum, default and maximum graph widths.
+Use `--case 5261:104:150` to check the default at 150% UI scale. Compile
 both binaries before starting the samples.
+
+Set `GITCOMET_BENCH_GRAPH_MERGES=1` for both binaries to give every lane
+after the first a second parent in the first lane. Try `--case 8:239:100`
+for a busy graph with eight visible lanes or `--case 8:104:100` for the
+same history in a narrower column. Merge runs write sidecars under
+`indexed_history_merge_frames`. Leave the variable unset for parallel
+lanes. By default all tips are local and the graph draws dashed lines.
+Set `GITCOMET_BENCH_PUBLISHED=1` to put a remote ref on every tip and
+measure solid lines. Confirm both binaries support the requested fixture
+before comparing them. Older builds can silently ignore these variables.
+For solid lines, check that both sidecar paths prefix the column count
+with `published_`.
+
+Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the application.
+Add `GITCOMET_BENCH_NO_REFRESH=1` to measure a wheel event without forcing
+an extra window refresh.
+
 For archived-source builds, use separate `CARGO_TARGET_DIR` directories; the
 pairing scripts reject identical binaries and record their hashes.
 These measurements exercise GPUI

@@ -2317,6 +2317,66 @@ fn review_annex_repository_menu_shows_description_with_local_remote_name(
 }
 
 #[gpui::test]
+fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let id = RepoId(996);
+    let target = DiffTarget::working_tree("file.rs".into(), DiffArea::Unstaged);
+    let patch =
+        "diff --git a/file.rs b/file.rs\n--- a/file.rs\n+++ b/file.rs\n@@ -1 +1 @@\n-old\n+new\n";
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        let mut repo = opening_repo_state(id, &std::env::temp_dir());
+        repo.diff_state.diff_target = Some(target.clone());
+        repo.diff_state.diff = Loadable::Ready(Arc::new(
+            gitcomet_core::domain::Diff::from_unified(target, patch),
+        ));
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, id), cx)
+        });
+    });
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        let hunk = PopoverKind::DiffHunkMenu {
+            repo_id: id,
+            src_ix: 3,
+        };
+        let editor = PopoverKind::DiffEditorMenu {
+            context_actions: Vec::new(),
+            repo_id: Some(id),
+            area: DiffArea::Unstaged,
+            path: Some("file.rs".into()),
+            hunk_patch: Some(patch.into()),
+            hunks_count: 1,
+            lines_patch: Some(patch.into()),
+            discard_lines_patch: Some(patch.into()),
+            lines_count: 1,
+            copy_text: Some("new".to_owned()),
+            copy_target: None,
+        };
+        for (stage, edit) in [(true, true), (true, false), (false, false)] {
+            let mut policy = gitcomet_extension_api::DiffPanePolicy::default();
+            policy.allow_stage = stage;
+            policy.allow_edit = edit;
+            renderer.update(app, |pane, _| pane.store.set_policy(policy));
+            host.update(app, |host, cx| {
+                for kind in [&hunk, &editor] {
+                    let model = host.context_menu_model(kind, cx).unwrap();
+                    assert_eq!(context_menu_entry_disabled(&model, "Stage hunk"), !stage);
+                    assert_eq!(context_menu_entry_disabled(&model, "Discard hunk"), !edit);
+                    if matches!(kind, PopoverKind::DiffEditorMenu { .. }) {
+                        assert_eq!(context_menu_entry_disabled(&model, "Stage line"), !stage);
+                        assert_eq!(context_menu_entry_disabled(&model, "Discard line"), !edit);
+                        assert!(!context_menu_entry_disabled(&model, "Copy"));
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[gpui::test]
 fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::large_files::{LargeFileContent, LargeFilePointer, LargeFileSide};
     use gitcomet_state::model::{ForeignDiffOrigin, InlineSubmoduleDiffState};

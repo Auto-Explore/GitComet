@@ -40,6 +40,9 @@ impl Render for GitCometView {
         let next_window_size = window.viewport_size();
         let previous_window_width = self.last_window_size.width;
         let window_width_changed = previous_window_width != next_window_size.width;
+        if window_width_changed {
+            self.sync_cached_pane_widths_from_design();
+        }
         self.last_window_size = next_window_size;
         let metrics = crate::appearance::current(cx);
         if window_width_changed
@@ -257,11 +260,6 @@ impl Render for GitCometView {
             .unwrap_or(CursorStyle::Arrow);
 
         let center_content = gate_content.unwrap_or_else(|| self.center_content(window, cx));
-        let show_custom_window_chrome =
-            crate::linux_gui_env::LinuxGuiEnvironment::should_render_custom_window_chrome(
-                decorations,
-            );
-
         let mut body = div()
             .flex()
             .flex_col()
@@ -271,6 +269,7 @@ impl Render for GitCometView {
             // Any click anywhere hides visible tooltips (both gpui-managed
             // bubbles and the canvas-driven TooltipHost overlay).
             .capture_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
+                super::review_navigation::cancel_focus(cx);
                 tooltip::dismiss_tooltips_on_mouse_down(cx);
                 this.tooltip_host.update(cx, |host, cx| {
                     host.clear_tooltip(cx);
@@ -279,12 +278,12 @@ impl Render for GitCometView {
                     .update(cx, |host, cx| host.dismiss(cx));
             }));
 
-        if show_custom_window_chrome {
-            body = body.child(stable_cached_fixed_height_view(
-                self.title_bar.clone(),
-                crate::kit::window_chrome::TITLE_BAR_HEIGHT,
-            ));
-        }
+        // Even with a native caption the main bar owns the repository tabs,
+        // workspace picker and application menu.
+        body = body.child(stable_cached_fixed_height_view(
+            self.title_bar.clone(),
+            crate::kit::window_chrome::TITLE_BAR_HEIGHT,
+        ));
 
         body = body.child(center_content);
 
@@ -585,27 +584,6 @@ impl Render for GitCometView {
                 });
                 cx.stop_propagation();
             }))
-            .on_action(cx.listener(|this, _: &OpenActiveViewSearch, window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                // The search of the pane holding focus; the main slot's
-                // otherwise (History's, or the hosted diff pane of the
-                // extension view or overlay over it).
-                let handled = if this.sidebar_pane.read(cx).contains_focus(window, cx) {
-                    this.sidebar_pane
-                        .update(cx, |pane, cx| pane.open_search(window, cx))
-                } else if this.details_pane.read(cx).contains_focus(window, cx) {
-                    this.details_pane
-                        .update(cx, |pane, cx| pane.open_review_search(window, cx))
-                } else {
-                    false
-                } || this.open_main_slot_search(window, cx);
-                if handled {
-                    cx.stop_propagation();
-                }
-            }))
             .on_action(cx.listener(
                 |this, action: &super::command_shortcuts::RunBuiltinCommand, window, cx| {
                     this.run_builtin_shortcut(&action.id, window, cx);
@@ -689,129 +667,9 @@ impl Render for GitCometView {
                         cx.stop_propagation();
                     }
                 }),
-            )
-            .on_action(cx.listener(|this, _: &TextInputDiffPrevFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_text_input_adjacent_diff_file_navigation(-1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|this, _: &TextInputDiffNextFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_text_input_adjacent_diff_file_navigation(1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(
-                |this, _: &TextInputDiffPrevSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(false, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(false, NavKeyFocus::TextInput, cx);
-                    cx.stop_propagation();
-                },
-            ))
-            .on_action(cx.listener(
-                |this, _: &TextInputDiffNextSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(true, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(true, NavKeyFocus::TextInput, cx);
-                    cx.stop_propagation();
-                },
-            ))
-            .on_action(cx.listener(|this, _: &DiffPrevFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_adjacent_diff_file_navigation(-1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|this, _: &FocusNextReviewPane, _window, cx| {
-                this.defer_review_cycle(false, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(
-                cx.listener(|this, _: &FocusPreviousReviewPane, _window, cx| {
-                    this.defer_review_cycle(true, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(cx.listener(|this, _: &DiffNextFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_adjacent_diff_file_navigation(1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(
-                cx.listener(|this, _: &DiffPrevSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(false, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(false, NavKeyFocus::Elsewhere, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &DiffNextSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(true, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(true, NavKeyFocus::Elsewhere, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(cx.listener(|this, _: &DiffPrevChange, _window, cx| {
-                this.defer_diff_change_navigation(true, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|this, _: &DiffNextChange, _window, cx| {
-                this.defer_diff_change_navigation(false, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(
-                cx.listener(|this, _: &TextInputDiffPrevChange, _window, cx| {
-                    this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
-                        pane.navigate_prev_diff_change(cx)
-                    });
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &TextInputDiffNextChange, _window, cx| {
-                    this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
-                        pane.navigate_next_diff_change(cx)
-                    });
-                    cx.stop_propagation();
-                }),
             );
+
+        root = with_diff_actions(root, &cx.weak_entity());
 
         root = root.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
             this.last_mouse_pos = e.position;
@@ -934,10 +792,15 @@ impl Render for GitCometView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneDivider {
+    Menu(SidePane),
+    Panel(super::side_panels::PanelId),
+}
+
 impl GitCometView {
     pub(super) fn pane_resize_handle(
         &self,
-        theme: AppTheme,
         id: &'static str,
         handle: SidePane,
         cx: &gpui::Context<Self>,
@@ -949,26 +812,55 @@ impl GitCometView {
         if collapsed {
             return div().id(id).w(px(0.0)).h_full();
         }
-
-        // Only the details divider shows an idle hairline: it separates two
-        // regions inside the content card. The sidebar handle sits on the
-        // bare canvas and stays invisible until hovered or dragged.
-        let idle_line = matches!(handle, SidePane::Details);
         let dragging = self.pane_resize.is_some_and(|state| state.handle == handle);
+        self.vertical_divider(
+            id.into(),
+            PaneDivider::Menu(handle),
+            self.pane_resize_handle_width(),
+            dragging,
+            handle == SidePane::Details,
+            cx,
+        )
+    }
+
+    pub(super) fn side_panel_divider(
+        &self,
+        id: super::side_panels::PanelId,
+        feature: &str,
+        width: Pixels,
+        dragging: bool,
+        idle_line: bool,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let name = format!("side_panel_divider_{feature}").into();
+        self.vertical_divider(name, PaneDivider::Panel(id), width, dragging, idle_line, cx)
+    }
+
+    fn vertical_divider(
+        &self,
+        id: SharedString,
+        handle: PaneDivider,
+        width: Pixels,
+        dragging: bool,
+        idle_line: bool,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let selector = id.clone();
         div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .group(id)
-            .w(self.pane_resize_handle_width())
+            .id(id.clone())
+            .debug_selector(move || selector.to_string())
+            .group(id.clone())
+            .w(width)
             .h_full()
+            .flex_none()
             .cursor(CursorStyle::ResizeLeftRight)
             .child(components::resize_grip(
-                theme,
-                self.ui_scale_percent,
+                self.theme,
+                self.ui_scale(),
                 id,
                 components::ResizeGripAxis::Vertical,
                 dragging,
-                idle_line.then_some(theme.colors.stroke.subtle),
+                idle_line.then_some(self.theme.colors.stroke.default),
             ))
             .on_resize_drag(handle)
             .on_mouse_down(
@@ -977,78 +869,29 @@ impl GitCometView {
                     cx.stop_propagation();
                     crate::press_gesture::claim_press(cx);
                     crate::text_selection_owner::preserve(cx);
-                    // A drag cancels any running collapse animation.
-                    let committed = match handle {
-                        SidePane::Sidebar => this.sidebar_width,
-                        SidePane::Details => this.details_width,
-                    };
-                    let (width, anim_seq, animating) = this.side_pane_width_anim(handle);
-                    *anim_seq = anim_seq.wrapping_add(1);
-                    *animating = false;
-                    *width = committed;
-                    let minimum = match handle {
-                        SidePane::Sidebar => this.sidebar_min_width(),
-                        SidePane::Details => this.details_min_width(),
-                    };
-                    this.pane_resize = Some(
-                        PaneResizeState::new(
-                            handle,
-                            e.position.x,
-                            this.sidebar_width,
-                            this.details_width,
-                            this.last_window_size.width,
-                            this.sidebar_collapsed,
-                            this.details_collapsed,
-                        )
-                        .with_minimums(
-                            minimum,
-                            this.main_min_width(),
-                            this.pane_collapsed_width(),
-                        ),
-                    );
+                    match handle {
+                        PaneDivider::Panel(id) => this
+                            .repositories
+                            .side_panels
+                            .update(cx, |panels, _| panels.start_resize(id, e.position.x)),
+                        PaneDivider::Menu(menu) => this.start_menu_resize(menu, e.position.x, cx),
+                    }
                     cx.notify();
                 }),
             )
             .on_drag_move(
-                cx.listener(move |this, e: &gpui::DragMoveEvent<SidePane>, _w, cx| {
-                    let Some(state) = this.pane_resize else {
+                cx.listener(move |this, e: &gpui::DragMoveEvent<PaneDivider>, _w, cx| {
+                    if *e.drag(cx) != handle {
                         return;
+                    }
+                    let x = e.event.position.x;
+                    let changed = match handle {
+                        PaneDivider::Panel(id) => this
+                            .repositories
+                            .side_panels
+                            .update(cx, |panels, _| panels.drag(id, x)),
+                        PaneDivider::Menu(menu) => this.drag_menu(menu, x),
                     };
-                    if state.handle != *e.drag(cx) {
-                        return;
-                    }
-
-                    let total_w = this.last_window_size.width;
-                    let next_width = next_pane_resize_drag_width(
-                        &state,
-                        e.event.position.x,
-                        total_w,
-                        this.sidebar_collapsed,
-                        this.details_collapsed,
-                    );
-                    let mut changed = false;
-                    match state.handle {
-                        SidePane::Sidebar => {
-                            if this.sidebar_width != next_width {
-                                this.set_sidebar_width_from_pixels(next_width);
-                                changed = true;
-                            }
-                            if this.sidebar_render_width != next_width {
-                                this.sidebar_render_width = next_width;
-                                changed = true;
-                            }
-                        }
-                        SidePane::Details => {
-                            if this.details_width != next_width {
-                                this.set_details_width_from_pixels(next_width);
-                                changed = true;
-                            }
-                            if this.details_render_width != next_width {
-                                this.details_render_width = next_width;
-                                changed = true;
-                            }
-                        }
-                    }
                     if changed {
                         cx.notify();
                     }
@@ -1056,22 +899,93 @@ impl GitCometView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _e, _w, cx| {
-                    if this.pane_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, _, _, cx| this.end_pane_resize(handle, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _e, _w, cx| {
-                    if this.pane_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, _, _, cx| this.end_pane_resize(handle, cx)),
             )
+    }
+
+    fn end_pane_resize(&mut self, handle: PaneDivider, cx: &mut gpui::Context<Self>) {
+        let finished = match handle {
+            PaneDivider::Panel(id) => self
+                .repositories
+                .side_panels
+                .update(cx, |panels, _| panels.finish_resize(id)),
+            PaneDivider::Menu(menu) => self
+                .pane_resize
+                .take_if(|state| state.handle == menu)
+                .is_some(),
+        };
+        if finished {
+            self.schedule_ui_settings_persist(cx);
+            cx.notify();
+        }
+    }
+
+    fn start_menu_resize(&mut self, handle: SidePane, x: Pixels, cx: &App) {
+        // A drag cancels any running collapse animation.
+        let committed = match handle {
+            SidePane::Sidebar => self.sidebar_width,
+            SidePane::Details => self.details_width,
+        };
+        let (width, anim_seq, animating) = self.side_pane_width_anim(handle);
+        *anim_seq = anim_seq.wrapping_add(1);
+        *animating = false;
+        *width = committed;
+        let minimum = match handle {
+            SidePane::Sidebar => self.sidebar_min_width(),
+            SidePane::Details => self.details_min_width(),
+        };
+        let mut state = PaneResizeState::new(
+            handle,
+            x,
+            self.sidebar_width,
+            self.details_width,
+            self.last_window_size.width,
+            self.sidebar_collapsed,
+            self.details_collapsed,
+        )
+        .with_minimums(minimum, self.main_min_width(), self.pane_collapsed_width());
+        if let Some(room) = self.panel_owner().and_then(|owner| {
+            self.repositories
+                .side_panels
+                .read(cx)
+                .menu_resize_room(owner)
+        }) {
+            state.max_width = state.max_width.min(committed + room);
+        }
+        self.pane_resize = Some(state);
+    }
+
+    fn drag_menu(&mut self, menu: SidePane, x: Pixels) -> bool {
+        let Some(state) = self.pane_resize.filter(|state| state.handle == menu) else {
+            return false;
+        };
+        let width = next_pane_resize_drag_width(
+            &state,
+            x,
+            self.last_window_size.width,
+            self.sidebar_collapsed,
+            self.details_collapsed,
+        );
+        match menu {
+            SidePane::Sidebar
+                if self.sidebar_width != width || self.sidebar_render_width != width =>
+            {
+                self.set_sidebar_width_from_pixels(width);
+                self.sidebar_render_width = width;
+            }
+            SidePane::Details
+                if self.details_width != width || self.details_render_width != width =>
+            {
+                self.set_details_width_from_pixels(width);
+                self.details_render_width = width;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -1272,4 +1186,138 @@ impl GitCometView {
         );
         Some(prompt_banner(theme, form))
     }
+}
+
+/// The diff's key actions, on the root of every window that can show this
+/// window's diff: the main window and the diff's own.
+pub(super) fn with_diff_actions<E: gpui::InteractiveElement>(
+    element: E,
+    root: &WeakEntity<GitCometView>,
+) -> E {
+    fn listener<A: gpui::Action>(
+        root: &WeakEntity<GitCometView>,
+        handle: impl Fn(&mut GitCometView, &mut Window, &mut gpui::Context<GitCometView>) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        let root = root.clone();
+        move |_, window, cx| {
+            let _ = root.update(cx, |this, cx| {
+                handle(this, window, cx);
+                cx.stop_propagation();
+            });
+        }
+    }
+    fn adjacent_file(
+        this: &mut GitCometView,
+        direction: i8,
+        from_text_input: bool,
+        window: &Window,
+        cx: &mut gpui::Context<GitCometView>,
+    ) {
+        if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository)
+            || !show_diff_file_navigation(this.view_mode)
+        {
+            return;
+        }
+        if from_text_input {
+            this.defer_text_input_adjacent_diff_file_navigation(
+                direction,
+                window.window_handle(),
+                cx,
+            );
+        } else {
+            this.defer_adjacent_diff_file_navigation(direction, window.window_handle(), cx);
+        }
+    }
+    fn search_match(
+        this: &mut GitCometView,
+        forward: bool,
+        pressed_in: NavKeyFocus,
+        window: &mut Window,
+        cx: &mut gpui::Context<GitCometView>,
+    ) {
+        if !this.step_focused_pane_search(forward, window, cx) {
+            this.defer_search_match_navigation(forward, pressed_in, window, cx);
+        }
+    }
+    let search_root = root.clone();
+    element
+        .on_action(listener::<FocusNextReviewPane>(root, |this, window, cx| {
+            this.defer_review_cycle(false, window.window_handle(), cx)
+        }))
+        .on_action(listener::<FocusPreviousReviewPane>(
+            root,
+            |this, window, cx| this.defer_review_cycle(true, window.window_handle(), cx),
+        ))
+        .on_action(move |_: &OpenActiveViewSearch, window, cx| {
+            let _ = search_root.update(cx, |this, cx| {
+                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
+                    cx.stop_propagation();
+                    return;
+                }
+                let handled = if this.sidebar_pane.read(cx).contains_focus(window, cx) {
+                    this.sidebar_pane
+                        .update(cx, |pane, cx| pane.open_search(window, cx))
+                } else if this.details_pane.read(cx).contains_focus(window, cx) {
+                    this.details_pane
+                        .update(cx, |pane, cx| pane.open_review_search(window, cx))
+                } else {
+                    false
+                } || this.open_main_slot_search(window, cx);
+                if handled {
+                    cx.stop_propagation();
+                }
+            });
+        })
+        .on_action(listener::<TextInputDiffPrevFile>(
+            root,
+            |this, window, cx| adjacent_file(this, -1, true, window, cx),
+        ))
+        .on_action(listener::<TextInputDiffNextFile>(
+            root,
+            |this, window, cx| adjacent_file(this, 1, true, window, cx),
+        ))
+        .on_action(listener::<DiffPrevFile>(root, |this, window, cx| {
+            adjacent_file(this, -1, false, window, cx)
+        }))
+        .on_action(listener::<DiffNextFile>(root, |this, window, cx| {
+            adjacent_file(this, 1, false, window, cx)
+        }))
+        .on_action(listener::<TextInputDiffPrevSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, false, NavKeyFocus::TextInput, window, cx),
+        ))
+        .on_action(listener::<TextInputDiffNextSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, true, NavKeyFocus::TextInput, window, cx),
+        ))
+        .on_action(listener::<DiffPrevSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, false, NavKeyFocus::Elsewhere, window, cx),
+        ))
+        .on_action(listener::<DiffNextSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, true, NavKeyFocus::Elsewhere, window, cx),
+        ))
+        .on_action(listener::<DiffPrevChange>(root, |this, window, cx| {
+            this.defer_diff_change_navigation(true, window.window_handle(), cx)
+        }))
+        .on_action(listener::<DiffNextChange>(root, |this, window, cx| {
+            this.defer_diff_change_navigation(false, window.window_handle(), cx)
+        }))
+        .on_action(listener::<TextInputDiffPrevChange>(
+            root,
+            |this, window, cx| {
+                this.defer_diff_pane_action(window.window_handle(), cx, |pane, _window, cx| {
+                    pane.navigate_prev_diff_change(cx)
+                })
+            },
+        ))
+        .on_action(listener::<TextInputDiffNextChange>(
+            root,
+            |this, window, cx| {
+                this.defer_diff_pane_action(window.window_handle(), cx, |pane, _window, cx| {
+                    pane.navigate_next_diff_change(cx)
+                })
+            },
+        ))
 }

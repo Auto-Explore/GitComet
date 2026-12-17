@@ -765,18 +765,11 @@ impl DiffRenderer {
     /// Images always are; an SVG only while its toggle says Rendered, because
     /// Code is exactly the request to read (and edit) its source.
     pub(in crate::view) fn preview_is_picture(&self, path: &std::path::Path) -> bool {
-        if !crate::view::should_bypass_text_file_preview_for_path(path)
-            && !self.selected_content_is_image()
-        {
-            return false;
-        }
-        match crate::view::preview_path_rendered_kind(path) {
-            Some(RenderedPreviewKind::Svg) => {
-                self.rendered_preview_modes.get(RenderedPreviewKind::Svg)
-                    == RenderedPreviewMode::Rendered
-            }
-            _ => true,
-        }
+        shows_as_picture(
+            path,
+            self.selected_content_is_image(),
+            self.rendered_preview_modes,
+        )
     }
 
     /// Whether the selected file's bytes showed an image that its name does
@@ -1187,7 +1180,7 @@ impl DiffRenderer {
             .worktree_preview_visible_len()
             .unwrap_or(line_count)
             .max(1);
-        self.worktree_preview_list_built = self.list_built_now(row_count, window, cx);
+        self.file_scroll.preview_list = self.list_built_now(row_count, window, cx);
         self.apply_held_list_place(super::FileList::Preview, row_count);
         row_count
     }
@@ -1942,6 +1935,17 @@ impl DiffRenderer {
         self.input.present_file_side()
     }
 
+    pub(in crate::view) fn text_change_side(
+        &self,
+    ) -> Option<gitcomet_core::domain::DiffPreviewTextSide> {
+        self.one_sided_change_side().or_else(|| {
+            self.rendered_file_diff_loadable()?
+                .ready()?
+                .as_ref()?
+                .present_side()
+        })
+    }
+
     /// The selected file's path in the workdir when its change has only `side`.
     fn one_sided_change_abs_path(
         &self,
@@ -2128,7 +2132,7 @@ impl DiffRenderer {
         // A reload asked for by the disk notice keeps the reader's place, as
         // does one the preview holds its line across; everything else starts
         // at the top.
-        let restore_scroll_offset = self.worktree_preview_restore_scroll_offset.take();
+        let restore_scroll_offset = self.file_scroll.restore_preview_offset.take();
         if restore_scroll_offset.is_none() {
             self.reset_diff_horizontal_scroll_state();
             self.scroll_preview_to_top();
@@ -2533,3 +2537,22 @@ pub(in crate::view) fn toggle_task_marker(
 mod task_marker_tests;
 #[cfg(test)]
 mod tests;
+
+/// Whether `path` draws as a picture rather than as text: an image by its
+/// name or, `content_is_image`, by its bytes. An SVG is one only while
+/// `modes` shows it Rendered; Code is its source.
+pub(in crate::view) fn shows_as_picture(
+    path: &std::path::Path,
+    content_is_image: bool,
+    modes: RenderedPreviewModes,
+) -> bool {
+    if !crate::view::should_bypass_text_file_preview_for_path(path) && !content_is_image {
+        return false;
+    }
+    match crate::view::preview_path_rendered_kind(path) {
+        Some(RenderedPreviewKind::Svg) => {
+            modes.get(RenderedPreviewKind::Svg) == RenderedPreviewMode::Rendered
+        }
+        _ => true,
+    }
+}

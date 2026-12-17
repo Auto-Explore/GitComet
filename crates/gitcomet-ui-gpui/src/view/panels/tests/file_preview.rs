@@ -2000,6 +2000,76 @@ fn minified_json_preview_streams_visible_slice_for_giant_line(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn a_one_sided_commit_diff_keeps_its_commit_badge(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{DiffPreviewTextSide, FileStatusKind};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(194);
+    let workdir = tempfile::tempdir().expect("workdir");
+    let source = workdir.path().join("blob.txt");
+    std::fs::write(&source, "one\ntwo\n").expect("write the one-sided blob");
+    let commit_id = gitcomet_core::domain::CommitId("deadbeef".into());
+    for (revision, (kind, side, content_preview)) in [
+        (FileStatusKind::Deleted, DiffPreviewTextSide::Old, false),
+        (FileStatusKind::Added, DiffPreviewTextSide::New, false),
+        (FileStatusKind::Added, DiffPreviewTextSide::New, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                let mut repo = opening_repo_state(repo_id, workdir.path());
+                repo.diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::commit(
+                    commit_id.clone(),
+                    "notes.txt".into(),
+                ));
+                repo.diff_state.diff_state_rev = revision as u64 + 1;
+                repo.diff_state.content_preview = content_preview;
+                repo.diff_state.diff_preview_text_file =
+                    gitcomet_state::model::Loadable::Ready(Some(Arc::new(
+                        gitcomet_core::domain::DiffPreviewTextFile::new(source.clone(), side),
+                    )));
+                repo.history_state.commit_details = gitcomet_state::model::Loadable::Ready(
+                    Arc::new(gitcomet_core::domain::CommitDetails {
+                        id: commit_id.clone(),
+                        message: "change notes".to_string(),
+                        author_name: String::new(),
+                        author_email: String::new(),
+                        authored_at_unix: 0,
+                        committed_at: "2026-04-07T12:00:00Z".to_string(),
+                        committed_at_unix: 0,
+                        parent_ids: vec![],
+                        files: vec![gitcomet_core::domain::CommitFileChange::new(
+                            "notes.txt".into(),
+                            kind,
+                        )],
+                    }),
+                );
+                repo.history_state.commit_details_rev = revision as u64 + 1;
+                push_test_state(this, app_state_with_repo(repo, repo_id), cx);
+            });
+        });
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "the commit file drawn whole",
+            |pane| pane.is_file_preview_active(),
+            |pane| format!("preview={:?}", pane.worktree_preview),
+        );
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            cx.debug_bounds("diff_unselected_commit_badge").is_some(),
+            !content_preview,
+            "{kind:?}, opened as content: {content_preview}"
+        );
+    }
+}
+
+#[gpui::test]
 fn committed_deleted_minified_utf8_json_preview_streams_from_indexed_source(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -3882,4 +3952,54 @@ fn preview_recovers_a_document_dropped_by_the_shared_caches(cx: &mut gpui::TestA
         });
     }
     std::fs::remove_dir_all(&workdir).expect("cleanup preview workdir");
+}
+
+#[gpui::test]
+fn an_added_files_header_keeps_the_diff_mode_menu_and_the_layout_toggle(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(393);
+    let workdir = preview_fixture_workdir("preview_header_keeps_diff_controls");
+    let file = Path::new("added.ts");
+    let text = "export const added = 1;\n";
+    std::fs::write(workdir.join(file), text).expect("write the fixture file");
+
+    select_with_ready_untracked_preview(cx, &view, repo_id, &workdir, file, text);
+    draw_and_drain_test_window(cx);
+
+    // The stream's toggle lives in the mode menu, and the layout toggle sets
+    // the window's layout; the added file itself stays one canvas.
+    for control in ["diff_content_mode_header", "diff_inline", "diff_split"] {
+        assert!(
+            cx.debug_bounds(control).is_some(),
+            "{control} is in an added file's header"
+        );
+    }
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        window.focus(&renderer.read(app).diff_panel_focus_handle.clone(), app);
+    });
+    for (key, mode) in [
+        ("alt-s", DiffViewMode::Split),
+        ("alt-i", DiffViewMode::Inline),
+    ] {
+        cx.simulate_keystrokes(key);
+        draw_and_drain_test_window(cx);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert_eq!(pane.diff_view, mode, "{key}");
+            assert!(pane.is_file_preview_active());
+        });
+    }
+    let before = cx.update(|_, app| renderer.read(app).annotate_enabled);
+    cx.simulate_keystrokes("alt-b");
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).annotate_enabled),
+        !before
+    );
 }

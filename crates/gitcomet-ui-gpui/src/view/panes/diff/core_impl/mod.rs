@@ -1,7 +1,7 @@
 use super::helpers::*;
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
-use gitcomet_core::domain::{Diff, FileDiffImage, FileDiffText};
+use gitcomet_core::domain::{BlameSource, Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 use gitcomet_core::mergetool_trace::{
     self, MergetoolTraceEvent, MergetoolTraceSideStats, MergetoolTraceStage,
 };
@@ -17,51 +17,24 @@ pub(in crate::view) use engine::EngineNotice;
 pub(in crate::view) use init::DiffRendererInit;
 pub(in crate::view) use zero_row_notice::ZeroRowNotice;
 
-/// Resolve the file path and blame source for a diff target, or `None` for
-/// targets that do not support blame annotation (e.g. whole-commit diffs with no
-/// selected path).
-///
-/// Committed-file diffs blame the committed revision shown on the new side.
-/// Working-tree diffs blame the displayed new-side content for their area (see
-/// [`gitcomet_core::services::Repo::blame_worktree_file`]); lines not yet
-/// committed are surfaced as "Not Committed Yet". In both cases blame is
-/// computed against the exact content rendered on the new side, so the 1:1
-/// `new_line` mapping in the annotation column stays correct.
-fn blame_path_rev_for_target(
-    target: &DiffTarget,
-) -> Option<(std::path::PathBuf, gitcomet_core::domain::BlameSource)> {
-    use gitcomet_core::domain::BlameSource;
-    match target {
-        DiffTarget::WorkingTree { path, area, .. } => {
-            Some((path.clone(), BlameSource::WorkingTree(*area)))
-        }
-        DiffTarget::Commit {
-            commit_id, path, ..
-        } => Some((
-            path.clone(),
-            BlameSource::Revision(Some(commit_id.0.to_string())),
-        )),
-        DiffTarget::CommitRange {
-            to_commit_id,
-            path: Some(path),
-            ..
-        } => Some((
-            path.clone(),
-            match to_commit_id {
-                Some(to_commit_id) => BlameSource::Revision(Some(to_commit_id.0.to_string())),
-                // Working-tree tip: the new side is the worktree file.
-                None => BlameSource::WorkingTree(gitcomet_core::domain::DiffArea::Unstaged),
-            },
-        )),
-        _ => None,
-    }
-}
-
 pub(super) fn uniform_list_base_handle(handle: &UniformListScrollHandle) -> ScrollHandle {
     handle.0.borrow().base_handle.clone()
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn unselected_shown_commit<'a>(
+        repo: &RepoState,
+        target: Option<&'a DiffTarget>,
+    ) -> Option<&'a gitcomet_core::domain::CommitId> {
+        let Some(DiffTarget::Commit { commit_id, .. }) = target else {
+            return None;
+        };
+        let history = &repo.history_state;
+        (history.selected_commit.as_ref() != Some(commit_id)
+            && history.pending_diff_follow.is_none())
+        .then_some(commit_id)
+    }
+
     /// The diff bound to this pane, within the original repository snapshot.
     pub(in crate::view) fn bound_diff_state<'a>(
         &'a self,
@@ -93,6 +66,7 @@ impl DiffRenderer {
             }
             diff.diff_target_rev.hash(&mut hasher);
             diff.diff_state_rev.hash(&mut hasher);
+            diff.stream_scope.hash(&mut hasher);
             diff.diff_rev.hash(&mut hasher);
             diff.diff_file_rev.hash(&mut hasher);
         }
@@ -105,7 +79,7 @@ impl DiffRenderer {
                 .as_ref()
                 .map(|snapshot| snapshot.revision)
                 .hash(&mut hasher);
-            diff.diff_state_rev.hash(&mut hasher);
+            state.diff_selection_mode.hash(&mut hasher);
             // How the file is read: a new choice or new attributes re-read it.
             diff.text_override_rev.hash(&mut hasher);
             diff.text_attributes_rev.hash(&mut hasher);
@@ -115,6 +89,9 @@ impl DiffRenderer {
             // Entering or leaving the editor swaps the whole content body and
             // the toolbar; without this the pane would not re-render for it.
             diff.edit_mode.hash(&mut hasher);
+            Self::unselected_shown_commit(repo, diff.diff_target.as_ref())
+                .is_some()
+                .hash(&mut hasher);
             repo.conflict_state.conflict_rev.hash(&mut hasher);
             // The large-file card's buttons and "Where is it?" list.
             repo.annex_whereis_rev.hash(&mut hasher);
@@ -198,6 +175,50 @@ impl DiffRenderer {
                 crate::app::close_window_or_warn(window, cx)
             });
         });
+    }
+
+    /// A focused stream section passes the pane its review keys.
+    pub(in crate::view) fn review_keys_focused(&self, window: &Window, cx: &App) -> bool {
+        self.diff_panel_focus_handle.is_focused(window)
+            || (self.stream_body().is_some()
+                && self.diff_panel_focus_handle.contains_focused(window, cx))
+    }
+
+    pub(in crate::view) fn escape_returns_to_files(&self, window: &Window, cx: &App) -> bool {
+        self.hosted_decor.is_none()
+            && (self.effective_placement() == DiffPlacement::ExternalWindow
+                || (self.review_keys_focused(window, cx)
+                    && self
+                        .commands
+                        .navigation
+                        .as_ref()
+                        .is_some_and(|nav| nav.can_focus_review_files(window, cx))))
+    }
+
+    /// Escape's last steps, once the diff's search and inline submodule are
+    /// closed: from the focused diff to its files, or else close the diff.
+    /// A diff in a window of its own stays open, and Escape anywhere in that
+    /// window gives the keyboard back to the main window, at its files.
+    pub(in crate::view) fn escape_from_diff(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.escape_returns_to_files(window, cx) {
+            let window = window.window_handle();
+            self.commands
+                .defer(DiffCommand::FocusReviewFiles { window }, cx);
+            return true;
+        }
+        let Some(repo_id) = self
+            .active_repo_id()
+            .filter(|_| self.store.policy.escape_clears_target)
+        else {
+            return false;
+        };
+        self.clear_status_multi_selection(repo_id, cx);
+        self.close_diff_or_cancel(repo_id, window, cx);
+        true
     }
 
     pub(in crate::view) fn clear_diff_selection_or_exit(
@@ -375,19 +396,20 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+    fn live_side_panes_width(&self, cx: &App) -> Option<Pixels> {
         if self.hosted_decor.is_some() {
-            return;
+            return None;
         }
-        let Some(width) = self
-            .commands
+        self.commands
             .navigation
             .as_ref()
             .and_then(|nav| nav.side_panes_width(cx))
-        else {
-            return;
-        };
-        self.layout_side_panes_width = width;
+    }
+
+    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(width) = self.live_side_panes_width(cx) {
+            self.layout_side_panes_width = width;
+        }
     }
 
     pub(in crate::view) fn set_theme(&mut self, theme: AppTheme, cx: &mut gpui::Context<Self>) {
@@ -848,12 +870,11 @@ impl DiffRenderer {
 
 impl DiffRenderer {
     pub(in crate::view) fn clear_diff_text_query_overlay_cache(&mut self) {
-        self.diff_text_query_segments_cache.clear();
-        self.diff_text_query_cache_query = SharedString::default();
-        self.diff_text_query_cache_options = Default::default();
-        self.diff_text_query_cache_matcher_shared = None;
-        self.diff_text_query_cache_generation =
-            self.diff_text_query_cache_generation.wrapping_add(1);
+        self.query_overlay.segments.clear();
+        self.query_overlay.query = SharedString::default();
+        self.query_overlay.options = Default::default();
+        self.query_overlay.matcher = None;
+        self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
     }
 
     pub(in crate::view) fn invalidate_diff_text_query_overlay_cache(
@@ -861,15 +882,12 @@ impl DiffRenderer {
         query: &str,
         options: super::diff_search::DiffSearchOptions,
     ) {
-        if self.diff_text_query_cache_query.as_ref() != query
-            || self.diff_text_query_cache_options != options
-        {
-            self.diff_text_query_cache_query = query.to_string().into();
-            self.diff_text_query_cache_options = options;
-            self.diff_text_query_cache_matcher_shared =
+        if self.query_overlay.query.as_ref() != query || self.query_overlay.options != options {
+            self.query_overlay.query = query.to_string().into();
+            self.query_overlay.options = options;
+            self.query_overlay.matcher =
                 super::diff_search::diff_search_query_matcher(query, options).map(Arc::new);
-            self.diff_text_query_cache_generation =
-                self.diff_text_query_cache_generation.wrapping_add(1);
+            self.query_overlay.generation = self.query_overlay.generation.wrapping_add(1);
         }
     }
 
@@ -1013,6 +1031,49 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    /// The chosen placement, whether or not a diff is open.
+    pub(in crate::view) fn placement(&self) -> DiffPlacement {
+        self.placement
+    }
+
+    /// A stream stays open while a card has cleared the file selection.
+    pub(in crate::view) fn has_open_diff(&self) -> bool {
+        self.stream_body().is_some() || self.rendered_diff_target().is_some()
+    }
+
+    /// The placement in effect: full screen unless a diff is open in the
+    /// normal view.
+    pub(in crate::view) fn effective_placement(&self) -> DiffPlacement {
+        if self.view_mode == GitCometViewMode::Normal && self.has_open_diff() {
+            self.placement
+        } else {
+            DiffPlacement::FullScreen
+        }
+    }
+
+    /// A diff key pressed elsewhere in the main window. In a window of its
+    /// own the diff takes its keys there.
+    pub(crate) fn handle_diff_shortcut_from_outside(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.effective_placement() != DiffPlacement::ExternalWindow
+            && self.handle_diff_shortcut(keystroke, window, cx)
+    }
+
+    pub(in crate::view) fn set_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.placement != placement {
+            self.placement = placement;
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn set_annotate_enabled(
         &mut self,
         next: bool,
@@ -1034,20 +1095,56 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// Scaled pixel width of the annotation column at the current ui scale.
-    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
-        crate::ui_scale::design_px_from_percent(self.annotate_column_width, ui_scale_percent)
+    pub(in crate::view) fn annotate_column_limits(&self, ui_scale_percent: u32) -> (f32, f32) {
+        let scale = crate::ui_scale::UiScale::from_percent(ui_scale_percent)
+            .with_appearance(self.theme.metrics);
+        let surface = self.diff_surface();
+        let single = surface.file_preview || surface.file_editor;
+        let mode = if single {
+            DiffViewMode::Inline
+        } else {
+            self.diff_view
+        };
+        let available = (self.diff_columns_for(mode).row_widths()[0]
+            - self.hosted_people_column_width(scale))
+        .max(px(0.0));
+        let cells = if single || mode == DiffViewMode::Split {
+            LineNumberCells::One
+        } else {
+            LineNumberCells::Both
+        };
+        let text = cells.text_start(self.diff_show_line_numbers, scale)
+            + self.theme.editor_font_size(ui_scale_percent) * 2.0;
+        let maximum = (available - text).max(available * 0.5);
+        let unit = scale.scale_f32(1.0);
+        (
+            (f32::from(available * 0.4) / unit).min(rows::DIFF_ANNOTATION_MIN_WIDTH_PX),
+            (f32::from(maximum) / unit).min(rows::DIFF_ANNOTATION_MAX_WIDTH_PX),
+        )
     }
 
-    /// Whether the annotation column should be shown for the currently rendered
-    /// diff target. Requires the user toggle to be on AND the target to support
-    /// blame (committed-file and working-tree views — see
-    /// [`blame_path_rev_for_target`]).
+    pub(in crate::view) fn annotate_column_width_px(&self, ui_scale_percent: u32) -> Pixels {
+        let (min, max) = self.annotate_column_limits(ui_scale_percent);
+        crate::ui_scale::design_px_from_percent(
+            self.annotate_column_width.clamp(min, max),
+            ui_scale_percent,
+        )
+    }
+
+    pub(in crate::view) fn blame_side(&self) -> DiffPreviewTextSide {
+        self.one_sided_change_side()
+            .unwrap_or(DiffPreviewTextSide::New)
+    }
+
+    fn rendered_blame_target(&self) -> Option<(std::path::PathBuf, BlameSource)> {
+        self.rendered_diff_target()?.blame_target(self.blame_side())
+    }
+
     pub(in crate::view) fn annotation_active(&self) -> bool {
         self.annotate_enabled
             && self
                 .rendered_diff_target()
-                .and_then(blame_path_rev_for_target)
+                .and_then(DiffTarget::file_path)
                 .is_some()
             // Blame annotates stored lines, not the rows of a converted view.
             && !self.displays_converted_payload()
@@ -1059,10 +1156,7 @@ impl DiffRenderer {
     /// they still name the previous file — its annotations must not be painted
     /// over the new one's rows.
     pub(in crate::view) fn blame_matches_rendered_target(&self) -> bool {
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return false;
         };
         self.active_repo().is_some_and(|repo| {
@@ -1081,16 +1175,17 @@ impl DiffRenderer {
         force: bool,
         _cx: &mut gpui::Context<Self>,
     ) {
+        // The stream's files load their own blame; the pane shows none.
+        if self.stream_body().is_some() {
+            return;
+        }
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
         if self.displays_converted_payload() {
             return;
         }
-        let Some((path, source)) = self
-            .rendered_diff_target()
-            .and_then(blame_path_rev_for_target)
-        else {
+        let Some((path, source)) = self.rendered_blame_target() else {
             return;
         };
 
@@ -1259,6 +1354,9 @@ impl DiffRenderer {
             return;
         }
         self.remote_markdown_images.policy = next;
+        if let Some(stream) = &self.stream.view {
+            stream.update(cx, |stream, cx| stream.set_image_policy(next, cx));
+        }
         self.remote_markdown_images.approved_urls = Arc::default();
         self.remote_markdown_images.approval_revision = self
             .remote_markdown_images
@@ -2135,7 +2233,7 @@ impl DiffRenderer {
             self.rendered_preview_modes.end_markdown_budget_fallback();
             // So is a place kept for a reload: targets compare equal across
             // repositories.
-            self.worktree_preview_restore_scroll_offset = None;
+            self.file_scroll.restore_preview_offset = None;
         }
         if prev_diff_target != next_diff_target {
             self.clear_diff_selection_state();
@@ -2167,6 +2265,9 @@ impl DiffRenderer {
         );
 
         self.sync_conflict_resolver(cx);
+        if self.is_stream_section() {
+            self.sync_hosted_layout(None, cx);
+        }
         self.ensure_file_image_diff_cache(cx);
         if self.current_main_diff_supports_diff_content_toggle() {
             self.ensure_file_diff_cache(cx);
@@ -2280,8 +2381,8 @@ impl DiffRenderer {
             query_generation: 0,
             styled: value,
         });
-        if self.diff_text_query_segments_cache.len() > key {
-            self.diff_text_query_segments_cache[key] = None;
+        if self.query_overlay.segments.len() > key {
+            self.query_overlay.segments[key] = None;
         }
         self.diff_text_segments_cache[key]
             .as_ref()

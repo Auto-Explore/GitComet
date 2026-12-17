@@ -26,6 +26,10 @@ pub mod contributions;
 pub use annotations::*;
 pub mod files;
 pub use files::*;
+pub mod side_panels;
+pub use side_panels::{
+    SidePanelHandle, SidePanelLayout, SidePanelOwner, SidePanelPlacement, SidePanelRequest,
+};
 pub mod sidebar;
 pub use sidebar::*;
 pub mod host;

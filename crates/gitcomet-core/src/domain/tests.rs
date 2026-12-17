@@ -230,6 +230,21 @@ fn unified_reader_trims_crlf_line_endings() {
     assert_eq!(diff.lines[2].text.as_ref(), "+new");
 }
 
+#[test]
+fn file_side_presence_distinguishes_empty_text_from_an_absent_file() {
+    let path = PathBuf::from("a.txt");
+    let before = Some(String::new());
+    let after = Some("text\n".to_string());
+    let file = |old, new| FileDiffText::new(path.clone(), old, new).present_side();
+    assert_eq!(file(before.clone(), after.clone()), None);
+    assert_eq!(file(before.clone(), None), Some(DiffPreviewTextSide::Old));
+    assert_eq!(file(None, after), Some(DiffPreviewTextSide::New));
+    assert_eq!(file(None, None), None);
+    let source = FileDiffTextSource::new(path.clone());
+    let file = FileDiffText::new_sources(path, None, Some(source));
+    assert_eq!(file.present_side(), Some(DiffPreviewTextSide::New));
+}
+
 fn target(path: &str) -> DiffTarget {
     DiffTarget::working_tree(PathBuf::from(path), DiffArea::Unstaged)
 }

@@ -11,13 +11,13 @@ use crate::model::{
     AppState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoId,
     RepoState,
 };
-use crate::msg::{Effect, RepoCommandKind};
+use crate::msg::{Effect, RepoCommandKind, RepoExternalChange};
 use crate::msg::{ReferenceEffect, RepoCommandEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::{ConflictRegionResolution, ConflictResolverStrategy};
-use gitcomet_core::domain::{DiffTarget, FileConflictKind};
+use gitcomet_core::domain::{CommitId, DiffTarget, FileConflictKind};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, GitHooks, InteractiveRebaseEntry, PullMode,
@@ -1039,6 +1039,65 @@ fn selected_submodule_target_changed_by_command(
         .then(|| target.clone())
 }
 
+fn reload_after_partial_patch(
+    inputs: &ReducerInputs,
+    repo_state: &mut RepoState,
+    command: &RepoCommandKind,
+    extra_effects: &mut Vec<Effect>,
+) {
+    let change = match command {
+        RepoCommandKind::StageHunk | RepoCommandKind::UnstageHunk => RepoExternalChange::Index,
+        RepoCommandKind::ApplyWorktreePatch { .. } => RepoExternalChange::Worktree,
+        _ => return,
+    };
+    // Completion carries no path, and the user may have moved on. Refresh
+    // every session that reads the changed side, even without a watcher.
+    // Worktree writes already advance local_worktree_write_rev.
+    if change.index {
+        repo_state.record_external_diff_change(&change);
+    }
+    extra_effects.extend(super::diff_session::reload_worktree_sessions(
+        repo_state, &change, None,
+    ));
+    if repo_state.diff_state.stream_scope.is_some() {
+        return;
+    }
+    let Some(target) = repo_state.diff_state.diff_target.clone() else {
+        return;
+    };
+    let repo_id = repo_state.id;
+    // The annotation column is recomputed from the same content the diff
+    // shows, so staging/unstaging/patching must invalidate blame too.
+    invalidate_loaded_blame(repo_state);
+    if let Some(conflict_target) = selected_conflict_target(repo_state, &target) {
+        // Blanked, so there is nothing stale left to guard against.
+        repo_state.diff_state.diff_reload_in_flight = false;
+        repo_state.diff_state.clear_loads();
+        repo_state.diff_state.inline_submodule_diff = None;
+        repo_state.bump_diff_state_rev();
+        match conflict_target {
+            SelectedConflictTarget::Current => {
+                extra_effects.extend(start_current_conflict_target_reload(repo_state));
+            }
+            SelectedConflictTarget::Path(path) => {
+                extra_effects.extend(start_conflict_target_reload(repo_state, path));
+            }
+        }
+    } else {
+        let load_plan = selected_diff_load_plan(inputs, repo_state, &target);
+        // The diff target did not change — only its contents did — so the
+        // reload keeps showing what is already there. Blanking it would make
+        // the pane flash "Loading" on every staged hunk or line.
+        apply_selected_diff_load_plan_state_with_reload_mode(
+            repo_state,
+            load_plan,
+            DiffReloadMode::KeepLoaded,
+        );
+        repo_state.bump_diff_state_rev();
+        extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
+    }
+}
+
 pub(super) fn repo_command_finished(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -1283,57 +1342,29 @@ pub(super) fn repo_command_finished(
             }));
         }
     }
-    if matches!(
-        &command,
-        RepoCommandKind::StageHunk
-            | RepoCommandKind::UnstageHunk
-            | RepoCommandKind::ApplyWorktreePatch { .. }
-    ) && let Some(target) = repo_state.diff_state.diff_target.clone()
-    {
-        // The annotation column is recomputed from the same content the diff
-        // shows, so staging/unstaging/patching must invalidate blame too.
-        invalidate_loaded_blame(repo_state);
-        if let Some(conflict_target) = selected_conflict_target(repo_state, &target) {
-            // Blanked, so there is nothing stale left to guard against.
-            repo_state.diff_state.diff_reload_in_flight = false;
-            repo_state.diff_state.clear_loads();
-            repo_state.diff_state.inline_submodule_diff = None;
-            repo_state.bump_diff_state_rev();
-            match conflict_target {
-                SelectedConflictTarget::Current => {
-                    extra_effects.extend(start_current_conflict_target_reload(repo_state));
-                }
-                SelectedConflictTarget::Path(path) => {
-                    extra_effects.extend(start_conflict_target_reload(repo_state, path));
-                }
-            }
-        } else {
-            let load_plan = selected_diff_load_plan(inputs, repo_state, &target);
-            // The diff target did not change — only its contents did — so the
-            // reload keeps showing what is already there. Blanking it would make
-            // the pane flash "Loading" on every staged hunk or line.
-            apply_selected_diff_load_plan_state_with_reload_mode(
-                repo_state,
-                load_plan,
-                DiffReloadMode::KeepLoaded,
-            );
-            repo_state.bump_diff_state_rev();
-            extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
-        }
-    }
+    reload_after_partial_patch(inputs, repo_state, &command, &mut extra_effects);
     let mut effects = refresh_full_effects(repo_state, state.git_log_settings);
     effects.extend(extra_effects);
     if let Some(commit_id) = reselect {
-        effects.extend(super::effects::select_commit(state, repo_id, commit_id));
-        if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-            // This id has no row in the old history. Clear its row hints before
-            // the detail load captures the selection revision; the fresh page
-            // must not change that revision merely by clearing stale hints.
-            let mut selection = repo.history_state.multi_selection.clone();
-            selection.anchor_index = None;
-            selection.anchor_log_rev = None;
-            repo.set_commit_multi_selection(selection);
-        }
+        effects.extend(reselect_rewritten_commit(inputs, state, repo_id, commit_id));
+    }
+    effects
+}
+
+fn reselect_rewritten_commit(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    commit_id: CommitId,
+) -> Vec<Effect> {
+    let effects = super::effects::select_commit(inputs, state, repo_id, commit_id);
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        // A rewritten commit has no row in the old history. Drop its row hints
+        // before the detail load captures the selection revision.
+        let mut selection = repo.history_state.multi_selection.clone();
+        selection.anchor_index = None;
+        selection.anchor_log_rev = None;
+        repo.set_commit_multi_selection(selection);
     }
     effects
 }

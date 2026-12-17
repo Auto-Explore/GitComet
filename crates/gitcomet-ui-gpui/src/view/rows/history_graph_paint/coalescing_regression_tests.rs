@@ -32,18 +32,14 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
                         ] {
                             paint_straight_connector(from, to, stroke, colour, window);
                         }
-                        paint_node_to_lane(
+                        let (above, mut below) = HalfRow::pair(
+                            p(40.0, 10.0),
                             px(0.0),
-                            grid.snap(px(40.0 * scale)),
-                            grid.snap(px(40.0 * scale)),
-                            grid.snap(px(10.0 * scale)),
                             grid.snap(px(30.0 * scale)),
-                            px(4.0 * scale),
-                            stroke,
-                            colour,
-                            false,
-                            window,
+                            grid,
                         );
+                        below.turn(grid.snap(px(40.0 * scale)), colour, false, false);
+                        HalfRow::paint(&above, &below, window);
                         // Degenerate strokes contribute no geometry.
                         paint_straight_connector(p(5.0, 5.0), p(5.0, 5.0), px(1.6), colour, window);
                     },
@@ -134,18 +130,11 @@ fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContex
             gpui::canvas(
                 |_, _, _| (),
                 |_, (), window, _| {
-                    paint_node_to_lane(
-                        px(0.0),
-                        px(20.0),
-                        px(20.25),
-                        px(10.0),
-                        px(30.0),
-                        px(4.0),
-                        px(1.6),
-                        gpui::rgb(0xabcdef),
-                        false,
-                        window,
-                    );
+                    let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
+                    let (above, mut below) =
+                        HalfRow::pair(point(px(20.0), px(10.0)), px(0.0), px(30.0), grid);
+                    below.turn(px(20.25), gpui::rgb(0xabcdef), false, false);
+                    HalfRow::paint(&above, &below, window);
                 },
             )
             .w(px(60.0))
@@ -162,9 +151,8 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
 ) {
     use gitcomet_core::history_perf::{self, Work};
     let cx = cx.add_empty_window();
-    for pixels in [32.0, 80.0, 240.0] {
+    for (pixels, displayed) in [(32.0, 1), (80.0, 3), (104.0, 4), (240.0, 8), (398.0, 14)] {
         for band in [false, true] {
-            let mut counts = Vec::new();
             for width in [64, 512, 5261] {
                 let row = history_graph::GraphRow {
                     lanes_now: (0..width)
@@ -194,24 +182,27 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                             move |bounds, (), window, app| {
                                 let theme = AppTheme::gitcomet_dark();
                                 let background = gpui::rgba(0x202020ff);
-                                let selected = Some(SelectedLane::span(1, 0, 100));
+                                let selected = Some(&SelectedLane::span(1, 1, 0, 100));
                                 if band {
                                     paint_history_graph_band(
                                         theme,
                                         &row.lanes_now,
-                                        10,
+                                        &Arc::new(history_graph::MergeRoutes::default()).row(10),
                                         None,
                                         true,
                                         selected,
                                         BandNodePaint {
-                                            col: row.node_col,
-                                            color: lane_wash_color(
+                                            list_ix: 10,
+                                            col: width as u16,
+                                            color: node_lane(
                                                 theme,
+                                                usize::from(row.node_col),
                                                 row.node_color_ix,
                                                 10,
                                                 selected,
-                                            ),
-                                            exit_col: None,
+                                            )
+                                            .0,
+                                            exit_col: row.node_col,
                                         },
                                         false,
                                         theme.graph_fade_opacity,
@@ -221,10 +212,14 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         window,
                                     );
                                 } else {
+                                    let scale = ui_scale::UiScale::from_window(window)
+                                        .with_appearance(theme.metrics);
+                                    let grid = GraphGrid::new(window, scale);
+                                    let reveal = 1.0;
                                     paint_history_graph(
                                         theme,
                                         &row,
-                                        10,
+                                        &Default::default(),
                                         None,
                                         true,
                                         false,
@@ -233,24 +228,11 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                             theme, &row, 10, selected, background,
                                         ),
                                         &HistoryAuthorVm::new("Ada Lovelace".into()),
-                                        1.0,
+                                        reveal,
                                         0.0,
                                         bounds,
-                                        GraphGrid::new(
-                                            window,
-                                            ui_scale::UiScale::from_window(window),
-                                        ),
-                                        graph_node_bounds(
-                                            &row,
-                                            false,
-                                            1.0,
-                                            bounds,
-                                            GraphGrid::new(
-                                                window,
-                                                ui_scale::UiScale::from_window(window),
-                                            ),
-                                            ui_scale::UiScale::from_window(window),
-                                        ),
+                                        grid,
+                                        graph_node_bounds(&row, false, reveal, bounds, grid, scale),
                                         window,
                                         app,
                                     );
@@ -268,14 +250,19 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
-                counts.push(history_perf::count(Work::PaintSegmentQuad));
+                let edge_quads = if band {
+                    1 + 8 + 1
+                } else if displayed == 1 {
+                    0
+                } else {
+                    1
+                };
+                assert_eq!(
+                    history_perf::count(Work::PaintSegmentQuad),
+                    displayed - 1 + edge_quads,
+                    "pixels={pixels} band={band} width={width}"
+                );
             }
-            assert!(counts[0] > 0);
-            assert!(
-                counts.iter().all(|count| *count == counts[0]),
-                "pixels={pixels} band={band}: {counts:?}"
-            );
-            assert!(counts[0] <= 40, "bounded displayed geometry: {counts:?}");
         }
     }
 }
@@ -299,5 +286,44 @@ fn indexed_history_coincident_paths_keep_last_winning_color_in_each_pass() {
                 assert_eq!(Some(&item), expected.get(&geometry(item)));
             }
         }
+    }
+}
+
+#[gpui::test]
+fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::history_perf::{self, Work};
+    let cx = cx.add_empty_window();
+    for dotted in [false, true] {
+        let _capture = history_perf::capture();
+        cx.draw(
+            point(px(0.0), px(0.0)),
+            size(
+                gpui::AvailableSpace::Definite(px(250.0)),
+                gpui::AvailableSpace::Definite(px(40.0)),
+            ),
+            |_, _| {
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| {
+                        let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
+                        let (mut above, below) =
+                            HalfRow::pair(point(px(16.0), px(20.0)), px(0.0), px(40.0), grid);
+                        for col in 1..=7 {
+                            above.turn(
+                                px(16.0 + 28.0 * col as f32),
+                                gpui::rgb(0x67acbe),
+                                dotted,
+                                false,
+                            );
+                        }
+                        above.turn(px(240.0), gpui::rgb(0xabcdef), dotted, false);
+                        HalfRow::paint(&above, &below, window);
+                    },
+                )
+                .w(px(250.0))
+                .h(px(40.0))
+            },
+        );
+        assert_eq!(history_perf::count(Work::PaintPath), 2);
     }
 }

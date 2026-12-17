@@ -3,15 +3,16 @@
 use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
-    DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg, NewWindow,
-    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId, RepoPopoverKind,
-    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
-    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    DiffPlacement, DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg,
+    NewWindow, OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId,
+    RepoPopoverKind, ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit,
+    Window, WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
     head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
 use gitcomet_core::large_files::LargeFileCommand;
+use gitcomet_state::session;
 
 /// The palette's Git Flow commands, one per palette command.
 #[derive(Clone, Copy)]
@@ -241,38 +242,43 @@ impl GitCometView {
         }
     }
 
-    fn execute_builtin_command(
-        &mut self,
-        command: Command,
-        window: Option<&mut Window>,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    fn builtin_command_allowed(&mut self, command: Command, cx: &mut gpui::Context<Self>) -> bool {
+        let entry = command_palette::COMMANDS
+            .iter()
+            .find(|entry| entry.id == command.id());
         let action = match command {
             Command::OpenRepository
             | Command::SwitchRepository
             | Command::OpenWorkspace
             | Command::CloneRepository
             | Command::InitializeRepository => super::shell_policy::ShellAction::RepositoryEntry,
-            _ if command_palette::COMMANDS
-                .iter()
-                .any(|entry| entry.id == command.id() && entry.requires_repo) =>
-            {
+            _ if entry.is_some_and(|entry| entry.requires_repo) => {
                 super::shell_policy::ShellAction::Repository
             }
             _ => super::shell_policy::ShellAction::Application,
         };
         if !self.shell_action_allowed(action) {
-            return;
+            return false;
         }
-        if let Some(entry) = command_palette::COMMANDS
-            .iter()
-            .find(|entry| entry.id == command.id())
+        if let Some(entry) = entry
             && let Some(reason) = command_palette::command_unavailable_reason(
                 entry,
                 &self.command_palette_context(cx),
             )
         {
             self.push_toast(components::ToastKind::Warning, reason.to_owned(), cx);
+            return false;
+        }
+        true
+    }
+
+    fn execute_builtin_command(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.builtin_command_allowed(command, cx) {
             return;
         }
         match command {
@@ -308,11 +314,7 @@ impl GitCometView {
                     });
                 }
             }),
-            Command::ToggleFullscreen => cx.defer(|cx| {
-                if let Some(win) = cx.active_window() {
-                    let _ = win.update(cx, |_root, win, _cx| win.toggle_fullscreen());
-                }
-            }),
+            Command::ToggleFullscreen => cx.defer(crate::app::toggle_active_window_fullscreen),
             Command::IncreaseUiScale | Command::DecreaseUiScale | Command::ResetUiScale => {
                 let action: Box<dyn gpui::Action> = match command {
                     Command::IncreaseUiScale => Box::new(IncreaseUiScale),
@@ -392,6 +394,8 @@ impl GitCometView {
                     self.store.dispatch(Msg::LoadLfsLocks { repo_id });
                 }
             }
+            Command::PreviousCommit => self.select_adjacent_commit(-1, cx),
+            Command::NextCommit => self.select_adjacent_commit(1, cx),
             Command::PreviousRepoTab => {
                 self.activate_previous_repo_tab(cx);
             }
@@ -477,11 +481,29 @@ impl GitCometView {
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 self.install_linux_desktop_integration(cx);
             }
-            Command::ToggleSidebar => {
-                self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
-            }
-            Command::ToggleDetails => {
-                self.set_details_collapsed(!self.details_collapsed, cx);
+            Command::ToggleSidebar => self.set_sidebar_collapsed(!self.sidebar_collapsed, cx),
+            Command::ToggleDetails => self.set_details_collapsed(!self.details_collapsed, cx),
+            Command::DiffPanelFullScreen => self.set_diff_placement(DiffPlacement::FullScreen, cx),
+            Command::DiffPanelSplitAbove => self.set_diff_placement(DiffPlacement::SplitAbove, cx),
+            Command::DiffPanelSplitBelow => self.set_diff_placement(DiffPlacement::SplitBelow, cx),
+            Command::DiffPanelSplitLeft => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::SplitLeft),
+                cx,
+            ),
+            Command::DiffPanelSplitRight => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::SplitRight),
+                cx,
+            ),
+            Command::DiffPanelLeftEdge => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::LeftEdge),
+                cx,
+            ),
+            Command::DiffPanelRightEdge => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::RightEdge),
+                cx,
+            ),
+            Command::DiffPanelExternalWindow => {
+                self.set_diff_placement(DiffPlacement::ExternalWindow, cx)
             }
             Command::ToggleDiffView => {
                 let next = match self.diff_view_mode {

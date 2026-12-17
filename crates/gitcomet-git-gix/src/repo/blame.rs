@@ -52,7 +52,7 @@ fn tree_contains_path(repo: &gix::Repository, id: gix::ObjectId, path: &Path) ->
     let Ok(tree) = object.peel_to_tree() else {
         return false;
     };
-    matches!(tree.lookup_entry_by_path(path), Ok(Some(_)))
+    matches!(tree.lookup_entry_by_path(path), Ok(Some(entry)) if !entry.mode().is_tree())
 }
 
 /// Whether `path` exists in the tree of the current `HEAD`. Returns `false`
@@ -558,36 +558,16 @@ impl GixRepo {
     }
 
     /// Blame the working-tree content shown on the new side of a staged/unstaged
-    /// diff via `git blame --porcelain`. Unstaged blames the worktree file
-    /// directly; staged feeds the index blob to `--contents -` so attribution
-    /// matches the index content shown in the diff. Lines that do not (yet) exist
-    /// in committed history come back as "Not Committed Yet" entries.
+    /// diff via `git blame --porcelain`. Staged blobs and files renamed in the
+    /// index use `--contents -` against their path in HEAD. Lines outside
+    /// committed history come back as "Not Committed Yet" entries.
     pub(super) fn blame_worktree_file_impl(
         &self,
         path: &Path,
         area: DiffArea,
     ) -> Result<Vec<BlameLine>> {
-        // A file with no committed history (newly added / untracked) is absent
-        // from HEAD, so `git blame` fails with "no such path ... in HEAD". Every
-        // line is local, so synthesize the blame directly from the shown content
-        // (working tree for unstaged, the staged blob for staged).
         let repo = self.repo();
-        if !path_exists_at_head(&repo, path)? {
-            let contents = match area {
-                DiffArea::Unstaged => {
-                    let abs_path = self.spec.workdir.join(path);
-                    fs::read(&abs_path).map_err(|error| {
-                        Error::from(error)
-                            .with_context("read worktree blame content", Some(&abs_path))
-                    })?
-                }
-                DiffArea::Staged => staged_blob_for_blame(&repo, path)?,
-            };
-            return Ok(synthesize_uncommitted_blame(
-                &contents,
-                repo.object_hash().null(),
-            ));
-        }
+        let at_head = path_exists_at_head(&repo, path)?;
 
         let mut cmd = self.git_workdir_cmd();
         // `core.quotePath=false` leaves bytes outside ASCII raw in the porcelain
@@ -598,25 +578,51 @@ impl GixRepo {
             .arg("--no-textconv")
             .arg("--porcelain");
 
-        let output = match area {
+        if area == DiffArea::Unstaged && at_head {
+            cmd.arg("--").arg(path);
+            return Ok(parse_blame_porcelain(
+                &run_git_capture_bytes(cmd, "git blame --porcelain")?,
+                path,
+            ));
+        }
+        let contents = match area {
+            DiffArea::Staged => staged_blob_for_blame(&repo, path)?,
             DiffArea::Unstaged => {
-                cmd.arg("--").arg(path);
-                run_git_capture_bytes(cmd, "git blame --porcelain")?
-            }
-            DiffArea::Staged => {
-                let contents = staged_blob_for_blame(&repo, path)?;
-                cmd.arg("--contents").arg("-").arg("--").arg(path);
-                run_git_with_stdin_capture(
-                    cmd,
-                    contents,
-                    "git blame --contents",
-                    git_command_timeout(),
-                    None,
-                )?
+                let abs_path = self.spec.workdir.join(path);
+                fs::read(&abs_path).map_err(|error| {
+                    Error::from(error).with_context("read worktree blame content", Some(&abs_path))
+                })?
             }
         };
-
-        Ok(parse_blame_porcelain(&output, path))
+        let source = if !at_head && gix_index_stage_exists(&repo, path, 0)? {
+            self.staged_rename_source(path)
+        } else {
+            None
+        };
+        if !at_head && source.is_none() {
+            return Ok(synthesize_uncommitted_blame(
+                &contents,
+                repo.object_hash().null(),
+            ));
+        }
+        cmd.args(["--contents", "-", "--"])
+            .arg(source.as_deref().unwrap_or(path));
+        let output = run_git_with_stdin_capture(
+            cmd,
+            contents,
+            "git blame --contents",
+            git_command_timeout(),
+            None,
+        )?;
+        let mut lines = parse_blame_porcelain(&output, path);
+        if let Some(source) = source {
+            for line in &mut lines {
+                if line.prior_commit.is_some() {
+                    line.source_path = Some(source.clone());
+                }
+            }
+        }
+        Ok(lines)
     }
 
     pub(super) fn checkout_conflict_side_impl(

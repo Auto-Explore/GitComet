@@ -110,6 +110,20 @@ Each file-history opening issues a [`FileHistoryRequestId`](../crates/gitcomet-s
 
 Conflict loads issue a separate [`ConflictLoadRequestId`](../crates/gitcomet-state/src/model/diff.rs). The conflict owner begins each load and accepts only completions matching its current identity and path. Admission precedes session restoration and autosolve, so an earlier same-path load cannot consume a pending restore or replace a newer full conflict load with provisional content.
 
+`AppState.diff_selection_mode` shows History's selected diff alone or as a [diff stream](../crates/gitcomet-state/src/model/diff_stream.rs) of every file in its list. In stream mode, admission records the `StreamScope` that `RepoState::stream_scope` gives the target: a status area, a commit's files or a comparison's. A conflict, a submodule, a content view or a file outside every list gets no scope and loads as usual, so a submodule keeps its summary.
+
+While a selection has a scope, it holds no content: both ways into the reducer (`reduce_prepared` and the store's inline tab switch) withhold every effect that would load it, whichever path planned it, and reset what it marked as loading. Turning the stream on releases what the selection had loaded, and a single-file read that completes afterwards is dropped.
+
+Selections the user asks for bump `selection_request_rev`; the stream's reports of the file being viewed do not. A report carries the request its frame had seen and is dropped once a later request, a dismissal or another list has superseded it. A report for a file the stream shows as a card (a conflict, a submodule) selects nothing and clears the selection, so no file action reaches the file viewed before it.
+
+Staging or discarding the selected file clears the selection and keeps the scope. Everything else that closes the diff drops it: a dismissal, a commit, a reset or another command that clears the selection, and a reopen. A tab switch drops a commit's scope with the details that held its file list, and the retained diff loads in the single-file view.
+
+The stream remembers encoding, line ending and tab size overrides by path for the lifetime of the list. Selecting a file restores its settings, even if its section unloaded. An encoding change reloads the sections showing that file. Hosted panes keep their own settings.
+
+`DiffStreamMsg::Window` closes sessions and then opens or retargets the requested files in one reduction. The viewport queues visible files first, followed by nearby files. Each session has its own generation and cancellation token. Closing a section stops its pending reads and suppresses replies for that generation.
+
+The [session worker](../crates/gitcomet-state/src/store/effects/diff_session.rs) can read up to eight adjacent unstaged patches in one Git process. The [Git reader](../crates/gitcomet-git-gix/src/repo/diff/unstaged.rs) matches each patch to the requested path and returns them in request order. Ambiguous headers, non-UTF-8 data, decoding overrides and truncated output fall back to individual reads. The other parts of each file, including its text and images, still use the same readers as a single-file diff.
+
 [`RepoLoadsInFlight`](../crates/gitcomet-state/src/model/loads.rs) coalesces ordinary loads by `LoadKind`. Repository load epochs, log sequences, and line-statistics generations identify different kinds of stale work. Log walks, linked-worktree scans, and line statistics keep their own completion protocols. These loads check the current epoch or request when accepting a completion.
 
 The worker's private [`RepositoryRuntimes`](../crates/gitcomet-state/src/store/repository_runtime.rs) pairs backend connections, ordinary repository load scopes, and linked-worktree cache leases with each model repository lifetime. These live resources belong to the worker. Calls within the same load epoch reuse an active scope; replacing it cancels the previous scope while retaining the connection and lease. Removing a repository retires the owner; disposal outside the state write lock revokes the lease, releases cache ownership, and cancels its load scope. The [repository resource budget](repository-resource-budget.md) also retires the owners of inactive tabs that are neither warm nor pinned. Those tabs stay open with their lifetime, and their next open resumes it. Tasks retaining a lease cannot repopulate a cache after its owner closes. Signature verification and history find retain independent cancellation protocols.
@@ -126,6 +140,76 @@ The reusable [`TextInput`](../crates/gitcomet-ui-kit/src/text_input.rs) owns tex
 
 [`ContextMenuEntry`](../crates/gitcomet-ui-kit/src/components/context_menu.rs) receives an explicit asset path and `ContextMenuTone`. Git action names and English-label inference belong to the host's [menu presentation policy](../crates/gitcomet-ui-gpui/src/view/menu_presentation.rs); supplied assets take precedence over inferred icons. TextInput and settings-hosted menus share the entry's disabled gate, focus preservation and activation on completed clicks. Settings closes its menu and restores focus before invoking the action.
 
+## Resizable side panels
+
+The repository window's [side panel layout](../crates/gitcomet-ui-gpui/src/view/side_panels.rs)
+places any GPUI view beside the main canvas. `SplitLeft` and `SplitRight`
+share the canvas above the bottom panel. `LeftEdge` and `RightEdge` span the
+content row outside the sidebar and Details. Multiple features can share any
+position. The newest panel sits closest to the canvas. Dragging its divider
+takes space from the canvas or gives it back. The intervening panels and
+menus move with the divider and keep their widths.
+
+The [workspace layout](../crates/gitcomet-state/src/session/workspaces.rs)
+stores a feature's last side placement and four independent widths in design
+units. The layout reserves saved widths and shares the remaining space among
+the canvas and panels without a saved width. A narrow window temporarily
+compresses the columns. Only a user drag changes a saved width.
+[History's diff](../crates/gitcomet-ui-gpui/src/view/diff_side_panel.rs)
+uses the same layout. Its existing placement preference also covers full
+screen, above, below and the external window.
+
+### Opening a panel from an extension
+
+Use a stable `ContributionId` for each feature. Panels with the same feature ID
+share preferences across repositories in a workspace, even when they belong
+to different views. The [side panel API](../crates/gitcomet-extension-api/src/side_panels.rs)
+takes an `AnyView`, so a review diff can use `pane.view()` and a custom view
+can use `entity.into()`. The extension controls the center. Mount each view
+in one place at a time.
+
+```rust
+use gitcomet_extension_api::{SidePanelOwner, SidePanelPlacement, SidePanelRequest, ViewTarget};
+
+let layout = host.side_panel_layout(&feature, cx)?;
+let placement = layout.placement.unwrap_or(SidePanelPlacement::SplitRight);
+let owner = SidePanelOwner::View(ViewTarget::Extension(review_view_id));
+let request = SidePanelRequest::new(feature, owner, placement, pane.view());
+let panel = host.open_side_panel(&repository, request, cx)?;
+```
+
+Keep the returned handle to call `panel.move_to(placement, cx)` or
+`panel.close(cx)`. `panel.placement(cx)` returns `None` after close. Dropping
+the handle leaves the panel open. A panel follows the repository and owning
+view, including `ViewTarget::History`, or a
+`SidePanelOwner::CanvasOverlay(overlay_id)`. Switching away hides it. Closing
+the repository, dropping the owning overlay or closing the window releases
+it. A second request for the same feature or view under the same owner is
+rejected.
+
+For content that changes in place, keep an `Entity` in the extension and pass
+`entity.clone().into()` to the request. Update that entity and call
+`cx.notify()` to switch the child views it renders. The panel retains its
+position and width. Moving the panel also preserves the entity.
+
+Use `with_focus` on the request to choose a control for `F6`. Otherwise,
+`F6` focuses a hosted diff in the panel when available, preferring the one
+used most recently. A panel with no hosted diff receives focus itself.
+
+The [Changes example](../crates/gitcomet-extension-example/src/changes/side_panels.rs)
+moves a live hosted diff and a separate review log independently. Its
+[diff event handler](../crates/gitcomet-extension-example/src/changes.rs)
+closes the side panel on `DiffPaneEvent::TargetChanged(None)`. Each extension
+chooses what to show when a hosted pane clears its target.
+
+To navigate to History and open its diff, use
+`host.open_history_diff(&repository, target, Some(placement), cx)`. Pass
+`None` to keep History's current choice. This queues navigation through the
+window's usual checks for unsaved edits. History can show files in the
+repository's own working tree. For a linked working tree, use
+`host.create_diff_pane` and mount its view in a panel. The extension API's
+fake host records panel operations in `HostRequest`.
+
 ## Documents and diff presentation
 
 Each `WindowHost` shares one [`DocumentOwner`](../crates/gitcomet-ui-gpui/src/view/documents/buffers.rs) among its panes. The repository window's [UI model](../crates/gitcomet-ui-gpui/src/view/app_model.rs) creates the owner used by repository editors, standalone documents, and hosted diff panes. The [settings host](../crates/gitcomet-ui-gpui/src/view/settings_window/extension_host.rs) supplies its own owner with read-only services. A `BufferId` identifies an editing session independently of its path; disk identity and version track the file being edited. Dirty text, format choices, content fingerprints, and pending writes belong to the buffer. Save completion matches the operation and compares the current fingerprint with the submitted one, preserving edits made after the write was submitted.
@@ -136,6 +220,10 @@ Repository editor saves capture their repository lifetime and require a working 
 
 The [row dispatcher](../crates/gitcomet-ui-gpui/src/view/rows/diff.rs) prepares shared render-pass inputs and delegates to [file rows](../crates/gitcomet-ui-gpui/src/view/rows/diff/file_rows.rs), [patch rows](../crates/gitcomet-ui-gpui/src/view/rows/diff/patch_rows.rs) and [blame presentation](../crates/gitcomet-ui-gpui/src/view/rows/diff/blame_presentation.rs). Branch helpers receive the renderer, visible range and GPUI context explicitly. The [canvas element](../crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs) owns row layout and painting; its private modules own annotations, stage gutters, streamed text and pointer interaction around the shared geometry.
 
+An added or deleted file keeps the editor background and marks its margin in green or red. The renderer uses the file status, the presence of each side and the file headers in a multi-file patch. An empty side still counts as a file, so an edit that adds only lines to an existing file keeps its normal highlights. Rendered Markdown uses the same rule for paragraphs and tables.
+
+Blame follows the newer side except for a deletion, where it reads the file shown on the old side. An unstaged deletion reads the index, a staged deletion reads HEAD, and a commit or comparison reads its first parent or base. Each contiguous blame block shares a label. The first visible rows position the label and its click targets at the top of the visible block until the next block takes its place.
+
 [`MainPaneView`](../crates/gitcomet-ui-gpui/src/view/panes/main.rs) retains its history and diff child views and composes interactive rebase and cherry-pick setup for the repository window. [Hosted diff panes](../crates/gitcomet-ui-gpui/src/view/hosted/diff_pane.rs) use the same renderer for their session or snapshot; pop-outs remain bound to their originating window host. Hosted presentation options are supplied separately from repository binding, and snapshots use read-only services. Repository window actions and popovers pass through typed commands in the host's [weak command adapter](../crates/gitcomet-ui-gpui/src/view/diff_commands.rs), while each renderer retains its selection, scroll, search, and presentation caches.
 
 Hosted panes accept source context actions targeted at the clicked side and line, or the selection containing that line. The action captures its source revision and is discarded if that source or the available actions change before invocation. `text_for_range` reads that explicit source range independently of the active selection. `DiffPane::set_views` hosts an extension's own views at a line; each is identified by its entity, so it keeps its state and measured size across replacements. A `DiffHostedView::block` reserves rows between lines, an `end_of_line` view sits after the line's text on the line's row, and an `over` view floats over the text beside the line in a layer clipped to its column. Their keys and presses stay their own. Block rows coexist with review insets while source copying, searching and navigation continue to use document rows, and a block view growing above the top line keeps that line in place. Replacing the source removes the views. Setting the target a pane shows or is loading again, rename source included, preserves the views, selection and loading state, while a closed pane opens it again; insets and annotations are managed explicitly by the extension. Hosted file lists accept `FileListHeaderItem` controls beside the native grouping and sorting controls, and `FileList::set_filter` takes the query with a quick search bar's match case, whole word and regex options; a filter chip's query is matched with the default options. `ShellEvent::MainViewChanged` identifies main-view navigation independently of the generic `ViewChanged` events emitted by details and sidebar switches, so extensions can end view-scoped work without cancelling it when a panel tab changes.
@@ -143,6 +231,64 @@ Hosted panes accept source context actions targeted at the clicked side and line
 The sidebar holds an on-demand [file history tab](../crates/gitcomet-ui-gpui/src/view/panes/file_history.rs) bound to one file. It drives the main diff through the existing `ShowFileChangesAtCommit` and `OpenFileAtCommit` messages and follows later diff target changes.
 
 The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.rs) places Branches, Files, History and registered `SidebarTabDescriptor` contributions in one shared segmented control. The active label stays full; inactive labels truncate and then collapse to icons. Sidebar and details tab contributions without an icon use `icons/box.svg`. The same measured control determines the sidebar's minimum width, including its active tools, so pane resizing cannot hide tabs. Selection and tab visibility changes invalidate the parent layout before drawing. A larger minimum widens the sidebar; a smaller minimum leaves its current width intact until resized.
+
+### Diff stream
+
+**Layout.** In stream mode the [diff stream](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream.rs) is the diff renderer's body (`DiffBody::Stream`), so the pane keeps its header and bottom bar. Each file has a compact heading above its session-bound renderer. The top heading stays pinned until the next one pushes it out.
+
+Inactive headings use the diff canvas background and the staging area's thin horizontal dividers. The selected heading [fades](../crates/gitcomet-ui-gpui/src/view/rows/selection.rs) to the same highlight as the selected row in the file list. The transition follows the file as its heading becomes pinned. Reduced motion makes the change immediate.
+
+A [`flow_uniform_list`](../crates/gitcomet-ui-kit/src/flow_uniform_list.rs) reserves the height of each section and builds just the visible rows. The stream retains renderers near the viewport and tracks their indices. Each newly opened session gets a fresh `DiffViewId` so that late replies cannot reach a reopened file. The stream reuses the list of section positions until a measurement, display setting or list change affects it. Wheel events pass through pinned headings and horizontal scrollbars to the scroller.
+
+When the reader drags the vertical scrollbar by a viewport or more between frames, the headings and selected path keep following the thumb. The stream waits to open new file sessions until the reader releases the thumb or 100 ms pass without another such jump. Wheel scrolling, keyboard navigation and a running search continue to load files as usual.
+
+The stream pins each overflowing column's [horizontal scrollbar](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/scrollbars.rs) to the bottom of the visible part of its file. The bar moves below the last row when the end of the file comes into view. Wrapped lines need no horizontal scrollbar.
+
+Each section keeps its last measured height after its renderer unloads. The stream [estimates](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/geometry.rs) each unread file independently from its line counts and display settings. Added, deleted and untracked files have no unchanged lines to account for. A rendered Markdown document shares the stream's vertical scroll handle. The stream estimates its height from the document blocks before the first layout and then uses their measured height. Pictures and diagrams reserve a viewport while they load. Each image section has its own preview controls. Files without extensions use the same image signature check as the single-file view.
+
+**List.** The stream walks the list the selected file sits in. With no selected file, or one that has left the status, it keeps the list it already walks, as long as the repository, its lifetime and the scope are the same; otherwise it walks the scope's own list. The sections are rebuilt only when what the list is read from changes (`ListInputs`: the backing slice, its line stats, the submodule list, HEAD's gitlinks and the drawn order), so a session's reply rebuilds nothing. A commit's or comparison's list that is not loaded is unavailable, not empty: the stream keeps the files it had.
+
+**Selection.** An explicit selection increments `selection_request_rev` and scrolls the file to the top. The stream reports the file being viewed with `DiffStreamMsg::Viewed`. It follows the last file pressed or reached with a keyboard step while any of it is visible, then follows the file at the top. The scroll anchor keeps the same source line visible when lines wrap or files above change height. Scrolling up into the previous file anchors the next visible heading while the previous file loads. End keeps the bottom visible until the user moves away.
+
+When the stream moves the selection (a scroll's report or a step into the next file), `DiffCommand::FollowStreamFile` has the status list show that file and drop a single selected row, which would otherwise keep the highlight; a selection of several files stays. A commit's or comparison's list follows through `DiffCommand::RevealCommitFile`.
+
+A file revealed for a request stays selected until the user scrolls or presses elsewhere, since it may sit below the top at the list's end. The hold ends when that file leaves the list.
+
+Each working-tree file's heading, including the pinned heading, offers Stage or Unstage for that file alone. The bottom bar and Space still act on a multi-file selection. Conflicts and submodules keep their own card actions.
+
+Unstaging a rename resets both paths in the index. If that would also unstage another file because a file and directory traded places, the user must select those changes together.
+
+The pane keeps the stream visible while the status refreshes, even if staging cleared the selection. The file that takes a departed file's place becomes the viewed one. A status list left with no files ends the stream.
+
+**Keys and settings.** The pane's change and file keys drive the stream. A change step starts in the viewed file and can cross into the neighbouring file. Once the file loads, the step focuses its first or last change so the section draws the change outline. The pane also handles staging, unstaging, discarding and opening the editor for the viewed file. Escape closes the search or moves to the file list.
+
+The [file controls](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/controls.rs) appear in regular and pinned headings. Clicking the filename, copy icon or unused heading space copies the filename without its directory and leaves the selection in place. Right-clicking opens the same file menu as the corresponding status, commit or comparison row. When space is tight, the view controls move into a View menu. At the narrowest widths, View and Edit use icons to leave room for the filename.
+
+Each file follows the window's layout and content mode until the reader chooses Inline or Split, or Collapsed or Full, for that file. Blame is opt-in per file. Alt+I, Alt+S and Alt+B act on the viewed file. SVG, diagram and Markdown headings switch between the rendered preview and its source. Choosing a Markdown preview also selects Full. The section keeps these choices by path within the current stream, including when its renderer unloads. Markdown image approvals stay with the file and are cleared when the remote image policy changes.
+
+The window supplies scroll sync, wrap, line numbers, the diff engine, the default tab size and whitespace settings. The bottom bar shows the viewed text file's encoding, line endings and tab size. Split sections scroll sideways together within each file when horizontal sync is enabled. Dragging the split divider changes the split ratio for the whole stream.
+
+The blame column stays beside the code during horizontal scrolling. The current block's annotation stays at the top of the visible rows until the next block takes its place. Its resize grip sits halfway down the visible part of that file, between the pinned heading and the end of the visible rows. Each file keeps its own column width when it scrolls out of view.
+
+**Search.** Each loaded section searches the query on a worker and highlights its own matches. The stream scans up to eight more files at once, with a combined budget of 5,000 changed lines when line counts are available. Larger diffs are read individually. Known pictures and rendered diagrams outside the viewport need no search session. The bar reports the focused match, total matches and number of matching files (`QuickSearchStatus::Stream`). A step past a file's last match selects the next file with a match.
+
+What a search reads of each kind of file:
+
+- A long diff behind its card is read, and a step onto a match in it asks for the diff.
+- A conflicted file is the merge tool's and is not searched.
+- A submodule has no text and is not searched.
+- Pictures and rendered diagrams count no matches. SVG and diagram source text is searchable, as are rendered Markdown documents.
+- A file that is reloading is counted once the reload lands, not from the rows it is replacing.
+
+A regular expression that does not compile is reported once by the stream and reads no file. A file that recounts its rows focuses no match of its own, so a reload never moves the stream.
+
+A count stands for the content and display it was taken under. The counts are dropped for another stream (even over the same paths), another layout, content mode, wrap, whitespace comparison or engine, a file whose listing changed, and the working-tree paths the watcher reports changed. A change that names no paths (an index or git-state change, the app's own write, a worktree change too broad to list) drops them all.
+
+**Cards.** Three kinds of file show a card in place of a diff and open no session: a conflicted file, whose Resolve selects it for the merge tool (`Msg::SelectConflictDiff` ends the stream's scope); a submodule the loaded state knows, whose Show summary selects it for the single-file view; and a diff past `STREAM_DEFERRED_CHANGED_LINES`, until its Show diff is pressed. Change steps pass over cards. A loaded file whose body is not rows (a notice) gets a fixed height.
+
+**Edit.** The file heading and Alt+E use the viewed file's [editing rules](../crates/gitcomet-ui-gpui/src/view/panes/diff/file_editor.rs). The editor opens the working-tree copy. Bare repositories, deleted working-tree files, pictures and cards have no Edit action. Switching an SVG to Code makes its source editable. The main heading omits Edit while the stream is visible.
+
+Edit selects the file and opens the editor. The stream closes its live diff sessions while the editor is open. Returning to the same repository and file list restores the view settings for each remaining file and opens fresh sessions near the viewport.
 
 ## Branch sidebar list
 

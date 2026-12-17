@@ -360,14 +360,8 @@ impl DetailsPaneView {
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let menu = PopoverKind::ChangeFileMenu {
-                            repo_id,
-                            target: (*target_for_menu).clone(),
-                            kind,
-                            is_submodule,
-                        };
                         this.open_popover_at(
-                            menu.invoked_by(change_file_menu_invoker(repo_id, &target_for_menu)),
+                            change_file_menu(repo_id, &target_for_menu, kind, is_submodule),
                             e.position,
                             window,
                             cx,
@@ -742,14 +736,8 @@ impl DetailsPaneView {
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let kind = PopoverKind::ChangeFileMenu {
-                            repo_id,
-                            target: (*target_for_menu).clone(),
-                            kind: change_kind,
-                            is_submodule,
-                        };
                         this.open_popover_at(
-                            kind.invoked_by(change_file_menu_invoker(repo_id, &target_for_menu)),
+                            change_file_menu(repo_id, &target_for_menu, change_kind, is_submodule),
                             e.position,
                             window,
                             cx,
@@ -794,6 +782,21 @@ fn select_file_list_row(
         modifiers,
     );
     modifiers.shift || modifiers.control || modifiers.platform
+}
+
+pub(in crate::view) fn change_file_menu(
+    repo_id: RepoId,
+    target: &DiffTarget,
+    kind: FileStatusKind,
+    is_submodule: bool,
+) -> PopoverRequest {
+    PopoverKind::ChangeFileMenu {
+        repo_id,
+        target: target.clone(),
+        kind,
+        is_submodule,
+    }
+    .invoked_by(change_file_menu_invoker(repo_id, target))
 }
 
 fn change_file_menu_invoker(repo_id: RepoId, target: &DiffTarget) -> SharedString {

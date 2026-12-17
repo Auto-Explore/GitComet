@@ -1443,3 +1443,125 @@ fn a_session_records_the_one_side_its_change_has() {
         "a side change reloads the session: {landed:?}"
     );
 }
+
+/// The diff stream opens and closes the sessions near its viewport in one
+/// reduction; their loads queue in the order the window lists them.
+#[test]
+fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
+    let (mut repos, ids, mut state, repo_id) = setup();
+    let lifetime = state.repos[0].lifetime();
+    let (dropped, kept, first, second) = (
+        DiffViewId::next(),
+        DiffViewId::next(),
+        DiffViewId::next(),
+        DiffViewId::next(),
+    );
+    for (view, path) in [(dropped, "dropped.rs"), (kept, "kept.rs")] {
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::DiffSession(DiffSessionMsg::Open {
+                repo_id,
+                lifetime,
+                view,
+                target: worktree(path),
+                request: None,
+            }),
+        );
+    }
+
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        crate::diff_session::DiffStreamMsg::Window {
+            repo_id,
+            lifetime,
+            open: vec![
+                (first, worktree("first.rs")),
+                (second, worktree("second.rs")),
+                (kept, worktree("retargeted.rs")),
+            ],
+            close: vec![dropped],
+        }
+        .into(),
+    );
+
+    let sessions = &state.repos[0].diff_sessions;
+    assert!(!sessions.contains_key(&dropped));
+    assert_eq!(sessions[&first].target, worktree("first.rs"));
+    assert_eq!(sessions[&second].target, worktree("second.rs"));
+    assert_eq!(sessions[&kept].target, worktree("retargeted.rs"));
+    let loads: Vec<DiffViewId> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::DiffSession(work) => Some(work.view),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loads, vec![first, second, kept]);
+}
+
+#[test]
+fn a_stream_probes_extensionless_files_without_showing_text_as_an_image() {
+    let (mut repos, ids, mut state, repo_id) = setup();
+    let lifetime = state.repos[0].lifetime();
+    for (name, bytes, picture) in [
+        ("drawing", b"\x89PNG\r\n\x1a\n".as_slice(), true),
+        ("LICENSE", b"ordinary text".as_slice(), false),
+    ] {
+        let view = DiffViewId::next();
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            crate::diff_session::DiffStreamMsg::Window {
+                repo_id,
+                lifetime,
+                open: vec![(view, worktree(name))],
+                close: vec![],
+            }
+            .into(),
+        );
+        let load = session_effect(&effects);
+        assert!(matches!(
+            load.work,
+            DiffSessionWork::Content {
+                file_text: true,
+                image: true,
+                ..
+            }
+        ));
+        let session = &state.repos[0].diff_sessions[&view];
+        assert!(matches!(session.diff_file_image, Loadable::NotLoaded));
+        let image = gitcomet_core::domain::FileDiffImage {
+            path: name.into(),
+            new: Some(bytes.to_vec()),
+            ..Default::default()
+        };
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::DiffSession(DiffSessionMsg::Loaded {
+                repo_id,
+                lifetime,
+                view,
+                generation: load.generation,
+                content: DiffSessionContent::Image(Ok(Some(image))),
+            }),
+        );
+        let session = &state.repos[0].diff_sessions[&view];
+        assert!(!session.pending.image);
+        assert_eq!(session.selected_content_is_image(), picture);
+        assert_eq!(
+            matches!(session.diff_file_image, Loadable::Ready(Some(_))),
+            picture
+        );
+        assert_eq!(
+            matches!(session.diff_file_image, Loadable::NotLoaded),
+            !picture
+        );
+    }
+}

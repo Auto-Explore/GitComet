@@ -6,7 +6,7 @@
 
 use super::canvas_overlays::{announce, leave_later};
 use super::command_palette::{CommandEntry, Needs};
-use super::extension_panels::handle_key;
+use super::extension_panels::{RepoKey, handle_key, repo_key};
 use super::nav_timeline_host::history_visit_data::SharedHistoryVisits;
 use super::*;
 use crate::kit::components::Shortcut;
@@ -24,6 +24,8 @@ use gpui::{Action, KeyBinding, WindowId};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::rc::Rc;
+
+mod side_panel_host;
 
 type WindowExtensions = Rc<std::cell::RefCell<Vec<Box<dyn WindowExtension>>>>;
 
@@ -331,6 +333,7 @@ struct HostWindow {
     state: Rc<std::cell::RefCell<Arc<AppState>>>,
     theme: Rc<std::cell::Cell<AppTheme>>,
     observers: Rc<StateObservers>,
+    side_panels: WeakEntity<super::side_panels::SidePanels>,
     bottom_panels: super::extension_panels::SharedBottomPanels,
     canvas_overlays: super::canvas_overlays::SharedCanvasOverlays,
     /// What extensions keep with History visits, shared with the window's navigation.
@@ -646,6 +649,55 @@ impl WindowHostImpl for HostWindow {
                         _ => return,
                     };
                     root.navigate_to_view(&repository, index, place, window, cx);
+                });
+            });
+        });
+        Ok(())
+    }
+
+    fn side_panel_layout(
+        &self,
+        feature: &gitcomet_extension_api::ContributionId,
+        cx: &App,
+    ) -> Result<gitcomet_extension_api::SidePanelLayout, HostError> {
+        Ok(self
+            .panels()?
+            .read(cx)
+            .layouts
+            .get(&feature.to_string())
+            .copied()
+            .unwrap_or_default())
+    }
+
+    fn open_side_panel(
+        &self,
+        repository: &RepositoryHandle,
+        request: gitcomet_extension_api::SidePanelRequest,
+        cx: &mut App,
+    ) -> Result<gitcomet_extension_api::SidePanelHandle, HostError> {
+        self.mount_side_panel(repository, request, cx)
+    }
+
+    fn open_history_diff(
+        &self,
+        repository: &RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<gitcomet_extension_api::SidePanelPlacement>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        if self.kind != gitcomet_core::identity::WindowKind::Main {
+            return Err(HostError::Unsupported);
+        }
+        let view = self.view.clone();
+        let handle = self.window_handle;
+        let repository = repository.clone();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |root, cx| {
+                    let action =
+                        super::nav_timeline_host::HistoryAction::OpenDiff { target, placement };
+                    root.navigate_to_history(&repository, action, window, cx);
                 });
             });
         });
@@ -1016,6 +1068,12 @@ impl WindowHostImpl for HostWindow {
         let index = self.canvas_overlay_index(overlay)?;
         let host = self.host()?;
         let key = handle_key(repository);
+        self.remove_panels(
+            |_, owner| {
+                owner.repo == key && owner.slot == super::repository_views::MainSlot::Overlay(index)
+            },
+            cx,
+        );
         let taken = self.canvas_overlays.borrow_mut().take(key, index);
         let Some((shown, repository)) = taken else {
             return Ok(());
@@ -1467,7 +1525,7 @@ impl WindowHostImpl for HostWindow {
         cx: &mut App,
     ) -> Result<gitcomet_extension_api::PopOutWindow, HostError> {
         self.live()?;
-        super::pop_out::open(self.host()?, self.window_id, title, content, on_closed, cx)
+        super::pop_out::open(self.window_id, title, content, on_closed, cx)
     }
 
     fn open_url(&self, url: &str, cx: &mut App) -> Result<(), HostError> {
@@ -1543,16 +1601,21 @@ impl ExtensionWindow {
         state: Arc<AppState>,
         theme: AppTheme,
         diff_environment: super::hosted::environment::DiffPaneEnvironment,
-        kind: gitcomet_core::identity::WindowKind,
+        view_mode: GitCometViewMode,
         history_visits: SharedHistoryVisits,
+        side_panels: WeakEntity<super::side_panels::SidePanels>,
         cx: &mut gpui::Context<GitCometView>,
     ) -> Option<Self> {
+        use gitcomet_core::identity::WindowKind;
+        let kind = match view_mode {
+            GitCometViewMode::Normal => WindowKind::Main,
+            GitCometViewMode::FocusedMergetool => WindowKind::FocusedMergetool,
+            GitCometViewMode::FocusedDiff => WindowKind::FocusedDiff,
+        };
         // The focused difftool hosts its own pane, so it has a host even
         // without extensions.
-        let registry = registry(cx).or_else(|| {
-            (kind == gitcomet_core::identity::WindowKind::FocusedDiff)
-                .then(|| Rc::new(Registry::default()))
-        })?;
+        let registry = registry(cx)
+            .or_else(|| (kind == WindowKind::FocusedDiff).then(|| Rc::new(Registry::default())))?;
         let external_editor = Rc::default();
         let terminals: SharedTerminals = Rc::default();
         let terminal_target = Rc::new(std::cell::Cell::new(super::TerminalButtonTarget::default()));
@@ -1603,6 +1666,7 @@ impl ExtensionWindow {
             state: Rc::clone(&state),
             theme: Rc::clone(&theme),
             observers: Rc::clone(&observers),
+            side_panels,
             bottom_panels: Rc::clone(&bottom_panels),
             canvas_overlays: Rc::clone(&canvas_overlays),
             history_visits,
@@ -1662,7 +1726,7 @@ impl ExtensionWindow {
     /// holding focus, else the one engaged with most recently.
     pub(in crate::view) fn diff_pane_for_keys(
         &self,
-        scope: &gpui::FocusHandle,
+        in_scope: impl Fn(&gpui::FocusHandle) -> bool,
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
@@ -1675,8 +1739,7 @@ impl ExtensionWindow {
                 let pane = pane.read(cx);
                 let renderer = pane.renderer()?.clone();
                 let focus = renderer.read(cx).diff_panel_focus_handle.clone();
-                scope
-                    .contains(&focus, window)
+                in_scope(&focus)
                     .then(|| (focus.contains_focused(window, cx), pane.engaged(), renderer))
             })
             .max_by_key(|(focused, engaged, _)| (*focused, *engaged))
@@ -1703,7 +1766,12 @@ impl ExtensionWindow {
 
     /// Publishes the view's latest state to extension handles and schedules
     /// one notification for its observers, if any.
-    pub(in crate::view) fn set_state(&self, state: &Arc<AppState>, cx: &mut App) {
+    pub(in crate::view) fn set_state(
+        &self,
+        state: &Arc<AppState>,
+        changed_repositories: Option<&FxHashSet<RepoKey>>,
+        cx: &mut App,
+    ) {
         if Arc::ptr_eq(&self.state.borrow(), state) {
             return;
         }
@@ -1712,22 +1780,17 @@ impl ExtensionWindow {
         if !self.instances.borrow().is_empty() {
             let handle = |repo: &RepoState| repository_handle(self.host.id(), repo);
             let mut events = Vec::new();
-            for old in &previous.repos {
-                if !state
-                    .repos
-                    .iter()
-                    .any(|repo| repo.id == old.id && repo.lifetime() == old.lifetime())
-                {
-                    events.push(ShellEvent::RepositoryClosed(handle(old)));
+            if let Some(open) = changed_repositories {
+                for old in &previous.repos {
+                    if !open.contains(&repo_key(old)) {
+                        events.push(ShellEvent::RepositoryClosed(handle(old)));
+                    }
                 }
-            }
-            for repo in &state.repos {
-                if !previous
-                    .repos
-                    .iter()
-                    .any(|old| repo.id == old.id && repo.lifetime() == old.lifetime())
-                {
-                    events.push(ShellEvent::RepositoryOpened(handle(repo)));
+                let previous_keys: FxHashSet<_> = previous.repos.iter().map(repo_key).collect();
+                for repo in &state.repos {
+                    if !previous_keys.contains(&repo_key(repo)) {
+                        events.push(ShellEvent::RepositoryOpened(handle(repo)));
+                    }
                 }
             }
             if previous.active_repo != state.active_repo {

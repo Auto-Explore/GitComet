@@ -616,21 +616,17 @@ index 1111111..2222222 100644
     let mixed_row = shown[1];
     let renderer = diff_renderer(cx, &view);
     let changed_words = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            view.update(app, |_, cx| {
-                renderer.update(cx, |pane, _cx| {
-                    let words = |pane: &mut DiffRenderer, region, line: &str| {
-                        pane.file_diff_split_word_ranges(mixed_row, region)
-                            .iter()
-                            .map(|range| line[range.clone()].to_string())
-                            .collect::<Vec<_>>()
-                    };
-                    (
-                        words(pane, DiffTextRegion::SplitLeft, "SELECT name FROM users"),
-                        words(pane, DiffTextRegion::SplitRight, "select email FROM users"),
-                    )
-                })
-            })
+        renderer.update(cx, |pane, _cx| {
+            let words = |pane: &mut DiffRenderer, region, line: &str| {
+                pane.file_diff_split_word_ranges(mixed_row, region)
+                    .iter()
+                    .map(|range| line[range.clone()].to_string())
+                    .collect::<Vec<_>>()
+            };
+            (
+                words(pane, DiffTextRegion::SplitLeft, "SELECT name FROM users"),
+                words(pane, DiffTextRegion::SplitRight, "select email FROM users"),
+            )
         })
     };
     assert_eq!(
@@ -643,10 +639,8 @@ index 1111111..2222222 100644
     );
 
     cx.update(|window, app| {
-        view.update(app, |_, cx| {
-            renderer.update(cx, |pane, cx| {
-                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
-            });
+        renderer.update(app, |pane, cx| {
+            pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
         });
         let _ = window.draw(app);
     });

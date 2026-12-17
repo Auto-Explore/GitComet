@@ -65,6 +65,10 @@ impl LinuxGuiLaunchEnvironment {
             && !self.disable_x11_fallback
     }
 
+    fn prefer_wslg_x11(self, wayland: impl FnOnce() -> bool, x11: impl FnOnce() -> bool) -> bool {
+        self.is_wsl && self.has_x11_display && wayland() && x11()
+    }
+
     fn fallback_action_after_failed_wayland_preflight(self) -> LinuxWaylandFallbackAction {
         if self.has_x11_display {
             LinuxWaylandFallbackAction::RelaunchUnderX11
@@ -148,6 +152,13 @@ pub(crate) fn maybe_relaunch_with_linux_x11_fallback(mode: &AppMode) -> Option<i
         return None;
     }
 
+    // Only the X11 backend lets us restore a window through WSLg itself.
+    // Repositioning its Windows proxy leaves pointer input at the old origin.
+    use gitcomet_core::platform::wslg;
+    if env.prefer_wslg_x11(wslg::wayland, wslg::x11) {
+        return Some(relaunch_under_x11());
+    }
+
     let err = match linux_wayland_preflight() {
         Ok(()) => return None,
         Err(err) => err,
@@ -160,7 +171,13 @@ pub(crate) fn maybe_relaunch_with_linux_x11_fallback(mode: &AppMode) -> Option<i
 
     match env.fallback_action_after_failed_wayland_preflight() {
         LinuxWaylandFallbackAction::ExitWithError => Some(exit_code::ERROR),
-        LinuxWaylandFallbackAction::RelaunchUnderX11 => Some(relaunch_under_x11_fallback()),
+        LinuxWaylandFallbackAction::RelaunchUnderX11 => {
+            eprintln!(
+                "Relaunching {} under X11 fallback.",
+                gitcomet_core::identity::current().display_name()
+            );
+            Some(relaunch_under_x11())
+        }
     }
 }
 
@@ -177,7 +194,7 @@ fn app_mode_uses_gpui(mode: &AppMode) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn relaunch_under_x11_fallback() -> i32 {
+fn relaunch_under_x11() -> i32 {
     use std::io::Write as _;
     use std::os::unix::process::CommandExt as _;
 
@@ -185,11 +202,6 @@ fn relaunch_under_x11_fallback() -> i32 {
         eprintln!("Failed to locate the current executable for X11 fallback relaunch.");
         return exit_code::ERROR;
     };
-
-    eprintln!(
-        "Relaunching {} under X11 fallback.",
-        gitcomet_core::identity::current().display_name()
-    );
 
     // The process's own arguments, not the ones a library caller passed:
     // the relaunched executable runs its `main` again.
@@ -373,9 +385,21 @@ mod tests {
     }
 
     #[test]
-    fn wslg_sessions_preflight_wayland_when_available() {
+    fn prefer_x11_only_when_both_displays_belong_to_wslg() {
         let env = LinuxGuiLaunchEnvironment::from_sources(true, true, true, false, false);
-        assert!(env.should_preflight_wayland(true));
+        assert!(env.prefer_wslg_x11(|| true, || true));
+        assert!(!env.prefer_wslg_x11(|| false, || true));
+        assert!(!env.prefer_wslg_x11(|| true, || false));
+        let native = LinuxGuiLaunchEnvironment {
+            is_wsl: false,
+            ..env
+        };
+        assert!(!native.prefer_wslg_x11(|| unreachable!(), || unreachable!()));
+        let wayland_only = LinuxGuiLaunchEnvironment {
+            has_x11_display: false,
+            ..env
+        };
+        assert!(!wayland_only.prefer_wslg_x11(|| unreachable!(), || unreachable!()));
     }
 
     #[test]

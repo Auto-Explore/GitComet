@@ -876,7 +876,7 @@ fn test_cross_repo_reveal_finishes_in_the_visit_committed_by_activation() {
     let ids = history_ids(3);
     let (mut timeline, [origin]) = visited([view(A, "review")]);
     let activation = timeline.prepare_new(history(B, ids[0]));
-    timeline.accept_history_reveal(activation.request).unwrap();
+    timeline.accept_history_jump(activation.request).unwrap();
     let landing = timeline.current_id().unwrap();
 
     let group = timeline
@@ -897,7 +897,7 @@ fn test_later_input_at_the_same_visit_cancels_the_deferred_reveal() {
     let ids = history_ids(2);
     let (mut timeline, [origin]) = visited([view(A, "review")]);
     let activation = timeline.prepare_new(history(B, ids[0]));
-    timeline.accept_history_reveal(activation.request).unwrap();
+    timeline.accept_history_jump(activation.request).unwrap();
     let landing = timeline.current_id().unwrap();
 
     timeline.interrupt();
@@ -917,7 +917,7 @@ fn test_an_ordinary_open_and_an_acknowledged_reveal_cannot_resume_a_jump() {
     assert_eq!(timeline.continue_accepted_history(direct.request), None);
 
     let reveal = timeline.prepare_new(history(A, ids[1]));
-    timeline.accept_history_reveal(reveal.request).unwrap();
+    timeline.accept_history_jump(reveal.request).unwrap();
     timeline.acknowledge(Some(reveal.request));
     assert_eq!(timeline.continue_accepted_history(reveal.request), None);
 }

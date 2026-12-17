@@ -210,6 +210,7 @@ the main canvas. An open diff preview stays open.
 | Next / previous pane | `F6`, `Shift-F6` | `F6`, `Shift-F6` | Visible panes only; terminal input and modal dialogs keep focus. |
 | Graph: focus changed files | `Enter` | `Enter` | Opens the details pane if hidden. |
 | Graph: show working-copy changes | `Escape` | `Escape` | Closes the active search first; otherwise replaces Commit details with Unstaged/Staged while keeping the graph selection. |
+| Previous / next commit | `Option-Shift-Up`, `Option-Shift-Down` | `Alt-Shift-Up`, `Alt-Shift-Down` | Also the ↑ and ↓ buttons in the Commit details header. Passes over uncommitted-changes rows; works while the diff hides the graph and keeps the diff open. Does nothing from a commit the graph does not list (for example one a filter hides), or while a text field has focus. |
 | File list: previous / next row | `Up`, `Down` | `Up`, `Down` | Previews files and keeps focus in the list. |
 | File list: previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | Uses the visible list height. |
 | File list: first / last row | `Home`, `End` | `Home`, `End` | Stops at the ends. |
@@ -223,6 +224,70 @@ Review a commit with `Enter` → `Up`/`Down` → `Enter`, then use `Up`/`Down`
 through its changes and files. `Escape` returns one level at a time:
 diff → files → graph → working-copy details. Navigation preserves the last
 diff position when returning to the same file and waits for pending loads.
+
+An open commit diff follows the selection to another commit. It shows the same
+file there, following a rename, or else the first file row the Commit details
+list draws. When the diff shows a commit other than the selected one, its header
+shows that commit's short SHA; click it to select that commit.
+
+### Diff panel placement
+
+Use the panel button beside the settings cog in the diff header to choose where
+the diff appears.
+
+- **Full screen** shows the diff in place of History. This is the default.
+- **Split above** puts the diff above History.
+- **Split below** puts the diff below History.
+- **Split left** and **Split right** put the diff next to History, between the
+  sidebar and Details. Both panes sit above the terminal or reflog.
+- **Left edge** puts the diff outside the sidebar. **Right edge** puts it
+  outside Details. An edge panel spans the height between the action and status
+  bars.
+- **External window** opens the diff in its own window and keeps History in the
+  main window. Use the same panel button in the diff window to move it back.
+
+The button's icon shows the current choice. You can also search for “Diff Panel”
+in the command palette to choose any of the eight placements.
+
+Drag the divider to resize a panel. Widening a side panel takes space from
+History and keeps the menus at their current widths. If the window becomes
+too narrow, the panes shrink in place and regain their preferred sizes when
+space returns. Each workspace remembers the diff placement, a shared height
+for the two horizontal dividers, and a separate width for each of the four
+side positions. Extension panels have their own settings and can share a
+position with the diff.
+
+Closing the external window closes the diff. The next diff opens in a new
+window at the position and size saved for the workspace, or over the main
+window on first use. A window closed in full screen comes back at its normal
+size and position.
+
+When reviewing a commit with the external window open, you can move between
+the two windows with the keyboard.
+
+- `Enter` in History focuses the changed files. Use `Up` and `Down` to preview
+  a file while keeping the keyboard in the list.
+- `Enter` on a changed file brings the diff's window forward with the keyboard
+  in the diff.
+- `Escape` in the diff's window closes its search or menu first. Otherwise it
+  brings the main window forward with the keyboard on the changed files, or on
+  History when no file can take it. The diff's window stays open. Use its
+  close button to dismiss it.
+
+Your window manager decides whether GitComet can bring a window forward. If it
+marks the other window for attention, switch to it with your window manager's
+shortcut.
+
+When History and the diff are both visible, these shortcuts apply.
+
+- `F6` follows the visible panes from left to right, visiting stacked panes
+  from top to bottom. `Shift-F6` walks back.
+- `Cmd-F` / `Ctrl-F` and `F2`/`F3` search whichever of the two holds focus.
+- Returning to History with `Escape`, revealing a commit or selecting the
+  uncommitted-changes row leaves a regular commit diff open. Leaving a
+  comparison or a linked working tree closes its preview.
+- With History focused, `S` and `U` cannot change the diff. In a split or edge
+  panel, `F7` and `Shift-F7` move focus to the next or previous change.
 
 ## Picker shortcuts
 

@@ -61,6 +61,54 @@ impl DetailsPaneView {
         self.status_sections_view(cx)
     }
 
+    fn commit_step_buttons(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [Stateful<Div>; 2] {
+        let ui_scale = self.ui_scale();
+        let (can_step_previous, can_step_next) = self.commit_step_availability;
+        let mut step_button =
+            |id: &'static str,
+             icon: &'static str,
+             direction: i8,
+             enabled: bool,
+             tooltip: &'static str,
+             command: crate::view::commands::Command| {
+                components::nav_arrow_button(id, icon, theme, ui_scale, enabled)
+                    .on_click(theme, cx, move |this, _e, _window, cx| {
+                        this.select_adjacent_commit(direction, cx);
+                    })
+                    .debug_selector(move || id.to_string())
+                    .gitcomet_tooltip_keyed(
+                        theme,
+                        tooltip.into(),
+                        crate::view::command_palette::shortcut_label(command)
+                            .into_iter()
+                            .map(Into::into)
+                            .collect(),
+                    )
+            };
+        [
+            step_button(
+                "commit_details_previous_commit",
+                "icons/chevron_up.svg",
+                -1,
+                can_step_previous,
+                "Previous commit",
+                crate::view::commands::Command::PreviousCommit,
+            ),
+            step_button(
+                "commit_details_next_commit",
+                "icons/chevron_down.svg",
+                1,
+                can_step_next,
+                "Next commit",
+                crate::view::commands::Command::NextCommit,
+            ),
+        ]
+    }
+
     /// One selected commit: its header, metadata, message, and files.
     fn single_commit_details_view(
         &mut self,
@@ -76,14 +124,11 @@ impl DetailsPaneView {
             .as_ref()
             .is_some_and(|s| s.repo_id == repo_id && s.commit_id == selected_id && s.show_loading);
 
-        let is_stash = self.commit_is_stash(&selected_id);
-        let header_title: SharedString = if is_stash {
-            "Stash details"
+        let (header_title, close_tooltip) = if self.commit_is_stash(&selected_id) {
+            ("Stash details", "Close stash details")
         } else {
-            "Commit details"
-        }
-        .into();
-
+            ("Commit details", "Close commit details")
+        };
         let header = div()
             .flex()
             .items_center()
@@ -100,6 +145,7 @@ impl DetailsPaneView {
                     .debug_selector(|| "commit_details_heading".to_string())
                     .child(header_title),
             )
+            .children(self.commit_step_buttons(theme, cx))
             .child(
                 components::Button::new("commit_details_close", "")
                     .start_slot(
@@ -114,15 +160,7 @@ impl DetailsPaneView {
                     .on_click(theme, cx, |this, _e, window, cx| {
                         this.close_review_details(window, cx);
                     })
-                    .gitcomet_tooltip(
-                        theme,
-                        if is_stash {
-                            "Close stash details"
-                        } else {
-                            "Close commit details"
-                        }
-                        .into(),
-                    ),
+                    .gitcomet_tooltip(theme, close_tooltip.into()),
             );
 
         let active_commit_details = self.active_repo().map(|repo| {

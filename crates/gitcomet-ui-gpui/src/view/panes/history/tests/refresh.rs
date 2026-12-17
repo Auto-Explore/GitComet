@@ -212,7 +212,7 @@ fn interior_reorder_updates_the_graph_and_clicks_use_the_displayed_source(
     assert_eq!(top(cx, &view), before);
 }
 
-fn dirty(path: &str, head: &str) -> WorktreeDirtySummary {
+pub(super) fn dirty(path: &str, head: &str) -> WorktreeDirtySummary {
     WorktreeDirtySummary {
         path: PathBuf::from(path),
         head: Some(CommitId(head.into())),
@@ -459,12 +459,13 @@ pub(in super::super) fn indexed_fixture(
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
 ) {
-    indexed_fixture_with_width(count, 1)
+    indexed_fixture_with_width(count, 1, false)
 }
 
 fn indexed_fixture_with_width(
     count: usize,
     width: usize,
+    merge_into_first: bool,
 ) -> (
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
@@ -485,10 +486,13 @@ fn indexed_fixture_with_width(
     let mut commits = Vec::new();
     for row in 0..count {
         let id = raw(count - row);
-        let parents: Vec<_> = (row + width < count)
-            .then(|| raw(count - row - width))
-            .into_iter()
-            .collect();
+        let mut parents = smallvec::SmallVec::<[_; 2]>::new();
+        if row + width < count {
+            parents.push(raw(count - row - width));
+            if merge_into_first && width > 1 && !row.is_multiple_of(width) {
+                parents.push(raw(count - row - width + row % width));
+            }
+        }
         builder
             .push(&id, parents.iter().map(|id| id.as_slice()), false)
             .unwrap();
@@ -790,6 +794,58 @@ fn three_commit_page() -> Arc<LogPage> {
     ))
 }
 
+#[gpui::test]
+fn sidebar_tracks_the_owner_of_a_selected_lane_even_when_colors_collide(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::{BranchLaneColors, LaneTone};
+    use gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE;
+    let mut branches = (0..=GRAPH_LANE_PALETTE_SIZE)
+        .map(|ix| branch(&format!("feature-{ix:02}"), "off-page"))
+        .collect::<Vec<_>>();
+    let colors = BranchLaneColors::new(&branches, &[], Some("dev"));
+    let last = branches.len() - 1;
+    let other = branches[..last]
+        .iter()
+        .position(|branch| colors.local(&branch.name) == colors.local(&branches[last].name))
+        .unwrap();
+    branches[last].target = CommitId("curves".into());
+    branches[other].target = CommitId("merge".into());
+    let curved = branches[last].name.clone();
+    let flow = branches[other].name.clone();
+    branches.push(branch("dev", "main"));
+    let page = Arc::new(log_page(
+        vec![
+            commit("merge", &["flow-parent", "main"], "merge"),
+            commit("curves", &["edge-fix"], "curves"),
+            commit("edge-fix", &["base"], "edge fix"),
+            commit("main", &["base"], "main"),
+            commit("flow-parent", &["base"], "flow parent"),
+            commit("base", &[], "base"),
+        ],
+        None,
+    ));
+    let (view, cx, mut state, store) = mount(cx, page);
+    state.repos[0].head_branch = Loadable::Ready("dev".into());
+    state.repos[0].head_branch_rev += 1;
+    state.repos[0].branches = Loadable::Ready(Arc::new(branches));
+    state.repos[0].branches_rev += 1;
+    for (anchor, owner, other) in [
+        ("curves", &curved, &flow),
+        ("merge", &flow, &curved),
+        ("edge-fix", &curved, &flow),
+    ] {
+        state.repos[0].history_state.selected_commit = Some(CommitId(anchor.into()));
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+        wait_until(cx, "selected branch badge", |cx| {
+            let focus = published_lane(cx, RepoId(1));
+            LaneTone::beside(owner, &focus) == LaneTone::Full
+                && LaneTone::beside(other, &focus) == LaneTone::Washed
+        });
+    }
+}
+
 /// The sidebar fades its badges by the lane the log publishes. A tab's log
 /// rebuilds after a switch; publishing "no lane" meanwhile drew the badges at
 /// full colour for a frame before they washed out again.
@@ -844,7 +900,6 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
 fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::view::lane_colors::HEAD_LANE_COLOR;
     let (view, cx, mut state, store) = mount(cx, three_commit_page());
     let mut other = other_tab(&state);
     other.head_branch = Loadable::Ready("main".into());
@@ -863,7 +918,7 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     );
     assert_eq!(
         published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR)
+        LaneFocus::Lane(Some("main".into()))
     );
 
     wait_until(cx, "second tab's log", |cx| {
@@ -871,7 +926,7 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     });
     assert_eq!(
         published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR),
+        LaneFocus::Lane(Some("main".into())),
         "the built log highlights the lane that was guessed"
     );
 }
@@ -1865,6 +1920,50 @@ fn graph_column_width_holds_through_bootstrap_and_indexed_publish(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn cached_indexed_selection_paints_the_lane_with_its_row(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = indexed_fixture_with_width(600, 2, false);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    install_index(&mut state, index);
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("flow".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("flow", commits[0].id.as_ref()),
+        branch("curves", commits[1].id.as_ref()),
+    ]));
+    repo.branches_rev += 1;
+    repo.history_state.selected_commit = Some(commits[0].id.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "indexed rows", |cx| {
+        cx.debug_bounds("indexed_history_viewport").is_some()
+    });
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.clone();
+        history.update(app, |history, cx| {
+            let window = history.indexed.window.as_ref().unwrap();
+            let rows = window.cache.base.graph_rows.clone();
+            assert_ne!(rows[0].node_col, rows[1].node_col);
+            for (ix, name) in [(1, "curves"), (2, "flow"), (3, "curves")] {
+                state.repos[0].history_state.selected_commit = Some(commits[ix].id.clone());
+                state.repos[0].history_state.selected_commit_rev += 1;
+                history.state = Arc::new(state.clone());
+                history.prepare_indexed_window(cx);
+                let window = history.indexed.window.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&rows, &window.cache.base.graph_rows));
+                let selection = window.selected_lane.as_ref().unwrap();
+                assert_eq!(selection.lane.primary.col, rows[ix].node_col);
+                assert_eq!(selection.branch.as_deref(), Some(name));
+            }
+            history.history_highlight_commit_chain = false;
+            history.prepare_indexed_window(cx);
+            let window = history.indexed.window.as_ref().unwrap();
+            assert!(window.selected_lane.is_none());
+        });
+    });
+}
+
+#[gpui::test]
 fn indexed_history_unrelated_updates_reuse_text_and_graph_windows(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(5000);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
@@ -2164,8 +2263,22 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     cx.update(|app| {
         crate::ui_scale::set_default(app, scale);
     });
-    let (index, commits) = indexed_fixture_with_width(20_000, width);
+    let merges = std::env::var_os("GITCOMET_BENCH_GRAPH_MERGES").is_some();
+    let published = std::env::var_os("GITCOMET_BENCH_PUBLISHED").is_some();
+    let (index, commits) = indexed_fixture_with_width(20_000, width, merges);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
+    if published {
+        let tips = commits
+            .iter()
+            .take(width)
+            .enumerate()
+            .map(|(lane, commit)| {
+                remote_branch("origin", &format!("branch-{lane}"), commit.id.as_ref())
+            })
+            .collect();
+        state.repos[0].remote_branches = Loadable::Ready(Arc::new(tips));
+        state.repos[0].remote_branches_rev += 1;
+    }
     cx.update(|window, _| {
         // Test windows bypass the application's window creation hook.
         crate::ui_scale::apply_to_window(window, scale);
@@ -2232,6 +2345,9 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     });
     let (size, viewport, height) = cx.update(|window, app| {
         let history = view.read(app).main_pane.read(app).history_view.read(app);
+        let indexed = history.indexed.window.as_ref().unwrap();
+        let graph = &indexed.cache.base.graph_rows;
+        assert!(!graph.is_empty() && graph.iter().all(|row| row.node_dotted != published));
         let scroll = history.scroll_interaction.borrow();
         let logical = scroll.logical.as_ref().unwrap();
         (
@@ -2312,6 +2428,8 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
             "release"
         }),
     );
+    metrics.insert("merge_into_first".into(), serde_json::json!(merges));
+    metrics.insert("published".into(), serde_json::json!(published));
     metrics.insert("warm_draw_p95_ms".into(), serde_json::json!(draws[95]));
     metrics.insert(
         "draw_ms_p50_p95_p99".into(),
@@ -2326,8 +2444,14 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         serde_json::json!(paths.iter().max()),
     );
     allocations.append_to_payload(&mut metrics);
+    let suite = if merges {
+        "indexed_history_merge_frames"
+    } else {
+        "indexed_history_frames"
+    };
+    let style = if published { "published_" } else { "" };
     let report = gitcomet_perf::sidecar::PerfSidecarReport::new(
-        format!("indexed_history_frames/{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
+        format!("{suite}/{style}{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
         metrics,
     );
     gitcomet_perf::sidecar::write_criterion_sidecar(&report).unwrap();

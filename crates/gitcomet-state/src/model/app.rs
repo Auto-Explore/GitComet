@@ -1,8 +1,8 @@
 //! App-wide state: settings, prompts, and notifications.
 
 use super::{
-    CloneOpState, CommitRequest, NAV_HISTORY_CAP, NavRequestId, NavigationResult, NavigationTarget,
-    NavigationVisit, NavigationVisitKind, RepoId, RepoState,
+    CloneOpState, CommitRequest, DiffSelectionMode, NAV_HISTORY_CAP, NavRequestId,
+    NavigationResult, NavigationTarget, NavigationVisit, NavigationVisitKind, RepoId, RepoState,
 };
 use crate::msg::RepoCommandKind;
 use gitcomet_core::domain::SignatureFormats;
@@ -160,6 +160,7 @@ pub struct AppState {
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
     pub repos: Vec<RepoState>,
     pub active_repo: Option<RepoId>,
+    pub diff_selection_mode: DiffSelectionMode,
     /// The latest window acknowledgement and its position in the visit journal.
     pub nav_ack: Option<NavRequestId>,
     pub nav_ack_through: u64,

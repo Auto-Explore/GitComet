@@ -458,6 +458,13 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffContentMode {
         mode: DiffContentMode,
     },
+    /// Shows every file of the list in one scrolling stream, or one at a time.
+    SetDiffStream {
+        on: bool,
+    },
+    SetDiffPlacement {
+        placement: DiffPlacement,
+    },
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },

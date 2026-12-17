@@ -510,7 +510,12 @@ impl DetailsPaneView {
     ) {
         let diff_renderer = self.diff_renderer.clone();
         cx.defer(move |cx| {
-            let _ = diff_renderer.update(cx, |_pane, cx| cx.notify());
+            let _ = diff_renderer.update(cx, |pane, cx| {
+                if let Some(stream) = pane.stream_body() {
+                    stream.update(cx, |stream, cx| stream.refresh_list(cx));
+                }
+                cx.notify();
+            });
         });
     }
 
@@ -887,6 +892,28 @@ impl DetailsPaneView {
         let order = self.active_status_section_order(repo.id, section)?;
         let entries = StatusSectionEntries::from_repo_with_order(repo, section, order)?;
         entries.iter().position(|entry| entry.path == path)
+    }
+
+    /// Scrolls `section`'s list to show `path`, expanding what hides it.
+    pub(in crate::view) fn reveal_status_path(
+        &mut self,
+        section: StatusSection,
+        path: &std::path::Path,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(position) = self.status_path_display_position(section, path) else {
+            return;
+        };
+        let index = self
+            .reveal_status_row(section, position, cx)
+            .unwrap_or(position);
+        let scroll = match section {
+            StatusSection::CombinedUnstaged | StatusSection::Unstaged => &self.unstaged_scroll,
+            StatusSection::Untracked => &self.untracked_scroll,
+            StatusSection::Staged => &self.staged_scroll,
+        };
+        scroll.scroll_to_item_strict(index, gpui::ScrollStrategy::Center);
+        cx.notify();
     }
 
     /// Expand whatever hides the file at drawn-order `position`, and return its

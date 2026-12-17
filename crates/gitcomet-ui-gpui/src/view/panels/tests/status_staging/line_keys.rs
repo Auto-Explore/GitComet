@@ -57,6 +57,9 @@ enum Focus {
     StatusList,
     /// The commit message field: its own text input.
     CommitMessage,
+    /// History, shown beside the diff in a split.
+    HistoryBesideDiff,
+    MainWithExternalDiff,
 }
 
 /// Draws until the diff reloaded after S and the next block is outlined.
@@ -66,20 +69,21 @@ fn wait_for_stage_advance(
     store: &AppStore,
     case: &str,
 ) {
+    let diff = diff_renderer(cx, view);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         wait_for(cx, view, store, case, |repo| {
             !repo.diff_state.diff_reload_in_flight && repo.local_actions_in_flight == 0
         });
         let done = cx.update(|_, app| {
-            let pane = view.read(app).diff_renderer.read(app);
+            let pane = diff.read(app);
             pane.diff_stage_advance.is_none() && pane.live_focused_change_block().is_some()
         });
         if done {
             return;
         }
         let debug = cx.update(|_, app| {
-            let pane = view.read(app).diff_renderer.read(app);
+            let pane = diff.read(app);
             format!(
                 "advance={:?} revs=({}, {}) caches=({}, {}) inflight={:?} lists_file={} focused={:?} anchor={:?}",
                 pane.diff_stage_advance,
@@ -325,6 +329,26 @@ fn press_in(
                     .focus_handle();
                 window.focus(&handle, app);
             }
+            Focus::HistoryBesideDiff => {
+                view.update(app, |root, cx| {
+                    root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+                });
+                let handle = view
+                    .read(app)
+                    .main_pane
+                    .read(app)
+                    .history_view
+                    .read(app)
+                    .history_panel_focus_handle
+                    .clone();
+                window.focus(&handle, app);
+            }
+            Focus::MainWithExternalDiff => {
+                view.update(app, |root, cx| {
+                    root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+                });
+                window.blur(app);
+            }
         }
     });
     // After the focus, as a real right-click lands wherever focus is. Each
@@ -418,6 +442,15 @@ fn press_in(
     }
     draw_and_drain_test_window(cx);
     cx.update(|window, app| {
+        if focus == Focus::MainWithExternalDiff {
+            assert!(
+                view.read(app)
+                    .main_pane
+                    .read(app)
+                    .external_diff_window()
+                    .is_some()
+            );
+        }
         let pane = view.read(app).diff_renderer.read(app);
         let outlined = pane.live_focused_change_block().is_some();
         let diff_focused = pane.diff_panel_focus_handle.is_focused(window);
@@ -765,6 +798,42 @@ fn line_keys_act_on_the_block_f3_outlined(cx: &mut gpui::TestAppContext) {
                 assert_eq!(pressed.worktree, worktree, "{case}");
             }
         }
+    }
+}
+
+/// Keys pressed in History, split beside the diff, belong to History: S and
+/// U never act on the diff's outlined block below it.
+#[gpui::test]
+fn line_keys_pressed_in_history_above_the_diff_act_on_nothing(cx: &mut gpui::TestAppContext) {
+    for key in ["s", "u"] {
+        let pressed = press(
+            cx,
+            DiffArea::Unstaged,
+            DiffViewMode::Inline,
+            Select::Navigated(0),
+            Focus::HistoryBesideDiff,
+            key,
+        );
+        assert!(!pressed.acted, "{key} in History must not act on the diff");
+        assert_eq!(pressed.index, BASE, "{key}");
+        assert_eq!(pressed.worktree, EDITED, "{key}");
+    }
+}
+
+#[gpui::test]
+fn line_keys_in_the_main_window_leave_the_detached_diff_alone(cx: &mut gpui::TestAppContext) {
+    for key in ["s", "u"] {
+        let pressed = press(
+            cx,
+            DiffArea::Unstaged,
+            DiffViewMode::Inline,
+            Select::Navigated(0),
+            Focus::MainWithExternalDiff,
+            key,
+        );
+        assert!(!pressed.acted, "{key} reached the detached diff");
+        assert_eq!(pressed.index, BASE, "{key}");
+        assert_eq!(pressed.worktree, EDITED, "{key}");
     }
 }
 

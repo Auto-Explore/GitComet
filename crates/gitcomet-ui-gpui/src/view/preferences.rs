@@ -27,6 +27,29 @@ pub(super) struct WindowPreferences {
     pub(super) sidebar_width: Option<u32>,
     pub(super) details_width: Option<u32>,
     pub(super) sidebar_collapsed: bool,
+    pub(super) diff_placement: DiffPlacement,
+    /// Design units.
+    pub(super) history_split_height: Option<u32>,
+    pub(super) external_diff_window: Option<session::PortableWindowPlacement>,
+}
+
+impl From<&session::UiSession> for WindowPreferences {
+    fn from(session: &session::UiSession) -> Self {
+        Self {
+            width: session.window_width,
+            height: session.window_height,
+            sidebar_width: session.sidebar_width,
+            details_width: session.details_width,
+            sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
+            diff_placement: session
+                .diff_placement
+                .as_deref()
+                .and_then(DiffPlacement::from_key)
+                .unwrap_or_default(),
+            history_split_height: session.history_split_height,
+            external_diff_window: session.external_diff_window.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -79,6 +102,8 @@ pub(super) struct FileListPreferences {
 pub(super) struct DiffPreferences {
     pub(super) scroll_sync: DiffScrollSync,
     pub(super) content_mode: DiffContentMode,
+    /// Every file of the list stacked in one stream, not one at a time.
+    pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) case_mode: DiffCaseMode,
     pub(super) engine: DiffEngine,
@@ -96,6 +121,7 @@ impl Default for DiffPreferences {
         Self {
             scroll_sync: DiffScrollSync::default(),
             content_mode: DiffContentMode::default(),
+            stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
             case_mode: DiffCaseMode::default(),
             engine: DiffEngine::default(),
@@ -122,6 +148,7 @@ impl DiffPreferences {
                 .as_deref()
                 .and_then(DiffContentMode::from_key)
                 .unwrap_or_default(),
+            stream: session.diff_stream.unwrap_or(false),
             whitespace_mode: session
                 .diff_whitespace_mode
                 .as_deref()
@@ -419,13 +446,7 @@ pub(super) struct UiPreferences {
 impl UiPreferences {
     pub(super) fn from_session(session: &session::UiSession) -> Self {
         Self {
-            window: WindowPreferences {
-                width: session.window_width,
-                height: session.window_height,
-                sidebar_width: session.sidebar_width,
-                details_width: session.details_width,
-                sidebar_collapsed: session.sidebar_collapsed.unwrap_or(false),
-            },
+            window: WindowPreferences::from(session),
             appearance: AppearancePreferences {
                 metrics: crate::session_ui::appearance(session),
                 theme_mode: session

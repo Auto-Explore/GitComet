@@ -1337,6 +1337,57 @@ impl DiffTarget {
             Self::CommitRange { path, .. } => path.as_deref(),
         }
     }
+
+    pub fn blame_target(&self, side: DiffPreviewTextSide) -> Option<(PathBuf, BlameSource)> {
+        use DiffPreviewTextSide::{New, Old};
+        let path = self.file_path()?;
+        let path = match side {
+            Old => self.old_file_path().unwrap_or(path),
+            New => path,
+        };
+        let source = match (self, side) {
+            (Self::WorkingTree { area, .. }, New) => BlameSource::WorkingTree(*area),
+            (
+                Self::WorkingTree {
+                    area: DiffArea::Unstaged,
+                    ..
+                },
+                Old,
+            ) => BlameSource::WorkingTree(DiffArea::Staged),
+            (
+                Self::WorkingTree {
+                    area: DiffArea::Staged,
+                    ..
+                },
+                Old,
+            ) => BlameSource::Revision(None),
+            (Self::Commit { commit_id, .. }, Old) => {
+                BlameSource::Revision(Some(format!("{}^1", commit_id.as_ref())))
+            }
+            (Self::Commit { commit_id, .. }, New)
+            | (
+                Self::CommitRange {
+                    from_commit_id: commit_id,
+                    ..
+                },
+                Old,
+            )
+            | (
+                Self::CommitRange {
+                    to_commit_id: Some(commit_id),
+                    ..
+                },
+                New,
+            ) => BlameSource::Revision(Some(commit_id.as_ref().to_string())),
+            (
+                Self::CommitRange {
+                    to_commit_id: None, ..
+                },
+                New,
+            ) => BlameSource::WorkingTree(DiffArea::Unstaged),
+        };
+        Some((path.to_path_buf(), source))
+    }
 }
 
 /// A worktree path as targets, sessions and watches compare it: lexical
@@ -1883,6 +1934,16 @@ pub struct FileDiffText {
 }
 
 impl FileDiffText {
+    pub fn present_side(&self) -> Option<DiffPreviewTextSide> {
+        let old = self.old.is_some() || self.old_source.is_some() || self.old_large.is_some();
+        let new = self.new.is_some() || self.new_source.is_some() || self.new_large.is_some();
+        match (old, new) {
+            (true, false) => Some(DiffPreviewTextSide::Old),
+            (false, true) => Some(DiffPreviewTextSide::New),
+            _ => None,
+        }
+    }
+
     /// A side shows a large-file payload or converted text, not the lines
     /// Git stores.
     pub fn displays_converted_payload(&self) -> bool {

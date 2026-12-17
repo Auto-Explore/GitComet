@@ -278,41 +278,44 @@ pub(super) fn parse_unified_hunk_header_for_display(text: &str) -> Option<Parsed
     })
 }
 
-pub(super) fn compute_diff_file_stats(
-    diff: &[impl UnifiedDiffLine],
-) -> Vec<Option<(usize, usize)>> {
-    let mut stats: Vec<Option<(usize, usize)>> = vec![None; diff.len()];
+#[derive(Clone, Copy, Default)]
+pub(super) struct PatchFileStats {
+    pub(super) header: usize,
+    pub(super) added: usize,
+    pub(super) removed: usize,
+    pub(super) side: Option<gitcomet_core::domain::DiffPreviewTextSide>,
+}
 
-    let mut current_file_header_ix: Option<usize> = None;
-    let mut adds = 0usize;
-    let mut removes = 0usize;
+pub(super) fn compute_diff_file_stats(diff: &[impl UnifiedDiffLine]) -> Vec<PatchFileStats> {
+    use gitcomet_core::domain::{DiffLineKind, DiffPreviewTextSide};
 
+    let mut files = Vec::new();
     for (ix, line) in diff.iter().enumerate() {
-        let is_file_header = matches!(line.kind(), gitcomet_core::domain::DiffLineKind::Header)
-            && line.text().starts_with("diff --git ");
-
-        if is_file_header {
-            if let Some(header_ix) = current_file_header_ix.take() {
-                stats[header_ix] = Some((adds, removes));
-            }
-            current_file_header_ix = Some(ix);
-            adds = 0;
-            removes = 0;
+        if line.kind() == DiffLineKind::Header && line.text().starts_with("diff --git ") {
+            files.push(PatchFileStats {
+                header: ix,
+                ..Default::default()
+            });
             continue;
         }
-
+        let Some(file) = files.last_mut() else {
+            continue;
+        };
         match line.kind() {
-            gitcomet_core::domain::DiffLineKind::Add => adds += 1,
-            gitcomet_core::domain::DiffLineKind::Remove => removes += 1,
+            DiffLineKind::Add => file.added += 1,
+            DiffLineKind::Remove => file.removed += 1,
+            DiffLineKind::Header => {
+                let text = line.text();
+                if text.starts_with("new file mode ") || text == "--- /dev/null" {
+                    file.side = Some(DiffPreviewTextSide::New);
+                } else if text.starts_with("deleted file mode ") || text == "+++ /dev/null" {
+                    file.side = Some(DiffPreviewTextSide::Old);
+                }
+            }
             _ => {}
         }
     }
-
-    if let Some(header_ix) = current_file_header_ix {
-        stats[header_ix] = Some((adds, removes));
-    }
-
-    stats
+    files
 }
 
 pub(super) fn compute_diff_file_for_src_ix(diff: &[impl UnifiedDiffLine]) -> Vec<Option<Arc<str>>> {

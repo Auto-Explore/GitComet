@@ -1234,17 +1234,11 @@ pub(in crate::view) fn worktree_preview_bar_color(
     this: &DiffRenderer,
     theme: AppTheme,
 ) -> Option<gpui::Rgba> {
-    let highlight_deleted_file = this.deleted_file_preview_abs_path().is_some();
-    let highlight_new_file = this.untracked_worktree_preview_path().is_some()
-        || this.added_file_preview_abs_path().is_some()
-        || this.diff_preview_is_new_file;
-    if highlight_deleted_file {
-        Some(theme.colors.status.danger.foreground)
-    } else if highlight_new_file {
-        Some(theme.colors.status.success.foreground)
-    } else {
-        None
-    }
+    let side = this.one_sided_change_side().or_else(|| {
+        (this.diff_preview_is_new_file || this.untracked_worktree_preview_path().is_some())
+            .then_some(gitcomet_core::domain::DiffPreviewTextSide::New)
+    })?;
+    Some(crate::view::rows::whole_file_bar_color(theme, side))
 }
 
 /// What a markdown row's styling takes from the theme: the syntax styles of
@@ -1378,11 +1372,17 @@ pub(in crate::view) fn markdown_preview_code_background(theme: AppTheme) -> gpui
 pub(in crate::view) fn markdown_preview_row_background(
     theme: AppTheme,
     row: &MarkdownPreviewRow,
+    highlight_changes: bool,
 ) -> Option<gpui::Rgba> {
     use MarkdownChangeHint as Hint;
     use MarkdownPreviewRowKind as Kind;
 
-    match row.change_hint {
+    let hint = if highlight_changes {
+        row.change_hint
+    } else {
+        Hint::None
+    };
+    match hint {
         Hint::Added => Some(with_alpha(
             theme.colors.status.success.foreground,
             if theme.is_dark { 0.18 } else { 0.12 },
