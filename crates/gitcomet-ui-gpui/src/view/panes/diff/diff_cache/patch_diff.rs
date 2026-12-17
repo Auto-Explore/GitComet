@@ -1,15 +1,10 @@
 use super::super::*;
 use crate::view::diff_utils::diff_content_line_text;
+use gitcomet_core::diff::UnifiedLineNumbers;
 use gitcomet_core::domain::DiffRowProvider;
 use smallvec::SmallVec;
 
 pub(in crate::view) const PATCH_DIFF_PAGE_SIZE: usize = 256;
-
-#[derive(Clone, Copy, Debug, Default)]
-struct DiffLineNumberState {
-    old_line: Option<u32>,
-    new_line: Option<u32>,
-}
 
 pub(crate) struct PagedPatchDiffRowsSliceIter<'a> {
     provider: &'a PagedPatchDiffRows,
@@ -66,7 +61,7 @@ impl Iterator for PagedPatchDiffRowsSliceIter<'_> {
 pub(in crate::view) struct PagedPatchDiffRows {
     pub(super) diff: Arc<gitcomet_core::domain::Diff>,
     page_size: usize,
-    page_start_states: std::sync::Mutex<Vec<DiffLineNumberState>>,
+    page_start_states: std::sync::Mutex<Vec<UnifiedLineNumbers>>,
     pages: std::sync::Mutex<FxHashMap<usize, Arc<[AnnotatedDiffLine]>>>,
 }
 
@@ -76,12 +71,12 @@ impl PagedPatchDiffRows {
         Self {
             diff,
             page_size,
-            page_start_states: std::sync::Mutex::new(vec![DiffLineNumberState::default()]),
+            page_start_states: std::sync::Mutex::new(vec![UnifiedLineNumbers::default()]),
             pages: std::sync::Mutex::new(FxHashMap::default()),
         }
     }
 
-    fn ensure_page_start_state(&self, page_ix: usize) -> Option<DiffLineNumberState> {
+    fn ensure_page_start_state(&self, page_ix: usize) -> Option<UnifiedLineNumbers> {
         let page_count = self.diff.lines.len().div_ceil(self.page_size);
         if page_ix >= page_count {
             return None;
@@ -99,7 +94,7 @@ impl PagedPatchDiffRows {
             let start = prev_ix * self.page_size;
             let end = (start + self.page_size).min(self.diff.lines.len());
             for line in &self.diff.lines[start..end] {
-                state = Self::advance_state(state, line);
+                state.advance(line);
             }
             states.push(state);
         }
@@ -116,81 +111,15 @@ impl PagedPatchDiffRows {
         })
     }
 
-    fn parse_hunk_start(text: &str) -> Option<(u32, u32)> {
-        let text = text.strip_prefix("@@")?.trim_start();
-        let text = text.split("@@").next()?.trim();
-        let mut it = text.split_whitespace();
-        let old = it.next()?.strip_prefix('-')?;
-        let new = it.next()?.strip_prefix('+')?;
-        let old_start = old.split(',').next()?.parse::<u32>().ok()?;
-        let new_start = new.split(',').next()?.parse::<u32>().ok()?;
-        Some((old_start, new_start))
-    }
-
-    fn advance_state(
-        mut state: DiffLineNumberState,
-        line: &gitcomet_core::domain::DiffLine,
-    ) -> DiffLineNumberState {
-        if line.text.raw_bytes().starts_with(b"\\") {
-            return state;
-        }
-        match line.kind {
-            gitcomet_core::domain::DiffLineKind::Hunk => {
-                if let Some((old_start, new_start)) = Self::parse_hunk_start(line.text.as_ref()) {
-                    state.old_line = Some(old_start);
-                    state.new_line = Some(new_start);
-                } else {
-                    state.old_line = None;
-                    state.new_line = None;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Context => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Remove => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Add => {
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Header => {}
-        }
-        state
-    }
-
     fn build_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
         let (start, end) = self.page_bounds(page_ix)?;
         let mut state = self.ensure_page_start_state(page_ix)?;
-        let mut rows = Vec::with_capacity(end - start);
-
-        for line in &self.diff.lines[start..end] {
-            let (old_line, new_line) = match line.kind {
-                _ if line.text.raw_bytes().starts_with(b"\\") => (None, None),
-                gitcomet_core::domain::DiffLineKind::Context => (state.old_line, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Remove => (state.old_line, None),
-                gitcomet_core::domain::DiffLineKind::Add => (None, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Header
-                | gitcomet_core::domain::DiffLineKind::Hunk => (None, None),
-            };
-            rows.push(AnnotatedDiffLine {
-                kind: line.kind,
-                text: line.text.clone(),
-                old_line,
-                new_line,
-            });
-            state = Self::advance_state(state, line);
-        }
-
-        Some(Arc::from(rows))
+        Some(
+            self.diff.lines[start..end]
+                .iter()
+                .map(|line| state.annotate(line))
+                .collect(),
+        )
     }
 
     fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
@@ -813,6 +742,64 @@ mod tests {
             |ix| super::super::is_unified_no_newline_marker(&diff.lines[ix].text),
             |_| false,
         )
+    }
+
+    #[test]
+    fn unified_header_compatibility_across_display_paging_and_planning() {
+        for (text, expected) in [
+            ("@@ -8 +9 @@", Some((8_u32, 1, 9_u32, 1))),
+            ("@@ -12,4 +15,5 @@ heading", Some((12, 4, 15, 5))),
+            ("@@ -0,0 +1,2 @@", Some((0, 0, 1, 2))),
+            ("@@ -3,0 +4,2 @@", Some((3, 0, 4, 2))),
+            ("@@@ -1,2 -4,2 +7,3 @@@ title", None),
+            ("@@ -1,2 +3,4", None),
+            ("@@ -1,x +3,4 @@", None),
+            ("@@ -1,2,3 +4 @@", None),
+            ("@@ -1 +2 extra @@", None),
+            ("@@ -1 @@", None),
+            ("@@ -4294967295,0 +1,1 @@", Some((u32::MAX, 0, 1, 1))),
+            ("@@ -4294967296,0 +1,1 @@", None),
+        ] {
+            let display = parse_unified_hunk_header_for_display(text);
+            assert_eq!(
+                display.map(|h| (
+                    h.old_start_line,
+                    h.old_line_count,
+                    h.new_start_line,
+                    h.new_line_count
+                )),
+                expected,
+                "{text}"
+            );
+            let slice = |line: u32, count: u32| {
+                let start = if count == 0 { line } else { line - 1 } as usize;
+                start..start + count as usize
+            };
+            assert_eq!(
+                gitcomet_core::diff::two_way_hunk_ranges(text.as_bytes()),
+                expected.map(|(a, b, c, d)| [slice(a, b), slice(c, d)]),
+                "{text}"
+            );
+            let change = if expected.is_some_and(|(_, count, _, _)| count == 0) {
+                "+new"
+            } else {
+                "-old\n+new"
+            };
+            let diff = Arc::new(Diff::from_unified(
+                DiffTarget::working_tree("example".into(), DiffArea::Unstaged),
+                &format!("{text}\n{change}\n"),
+            ));
+            let paged = PagedPatchDiffRows::new(diff.clone(), 1);
+            let eager = gitcomet_core::diff::annotate_unified(&diff);
+            for (ix, row) in eager.iter().enumerate() {
+                assert_eq!(&paged.row_at(ix).unwrap(), row, "{text} row {ix}");
+            }
+            assert_eq!(
+                eager.last().unwrap().new_line,
+                expected.map(|(_, _, start, _)| start),
+                "{text}"
+            );
+        }
     }
 
     #[test]
