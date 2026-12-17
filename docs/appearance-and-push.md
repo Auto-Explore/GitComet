@@ -279,8 +279,8 @@ this space beside the worktree badge so the badge stays put.
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
 compare, copy or drop it. If a refresh changes which stash occupies that
-slot, GitComet closes the menu or drop confirmation. Select the stash again
-to continue.
+slot, GitComet closes the menu or drop confirmation. A picker with actionable
+rows also closes if the list changes. Select the stash again to continue.
 
 **Create branch from stash…** follows the selected stash even if a newer
 stash changes its number while you name the branch. If GitComet can no

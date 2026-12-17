@@ -16,6 +16,7 @@ fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&Popo
     };
     let repo_id = match kind {
         PopoverKind::StashMenu { repo_id, .. }
+        | PopoverKind::StashPickerPrompt { repo_id, .. }
         | PopoverKind::StashDropConfirm { repo_id, .. }
         | PopoverKind::StashBranchPrompt { repo_id, .. } => *repo_id,
         _ => return false,
@@ -30,6 +31,11 @@ fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&Popo
         return false;
     }
     match kind {
+        // A picker cursor is an index into a filtered list. Once actionable
+        // rows change, Enter must not inherit the new occupant of that index.
+        PopoverKind::StashPickerPrompt { .. } => previous.stashes.ready().is_some_and(|rows| {
+            !rows.is_empty() && !previous.stash_targets().eq(current.stash_targets())
+        }),
         PopoverKind::StashBranchPrompt { stash, .. } => current
             .stashes
             .ready()

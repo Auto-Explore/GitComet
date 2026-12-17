@@ -308,27 +308,32 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
+    /// Keep the typed name while the reflog is loading. The host dismisses
+    /// the prompt if the next complete list no longer identifies the stash.
+    fn stash_branch_target(&self) -> Option<(RepoId, StashTarget)> {
+        let PopoverKind::StashBranchPrompt { repo_id, stash } = self.popover.as_ref()? else {
+            return None;
+        };
+        let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
+        Some((*repo_id, repo.resolve_stash(stash)?))
+    }
+
     pub(in crate::view::panels::popover) fn can_submit_stash_branch(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        matches!(self.popover, Some(PopoverKind::StashBranchPrompt { .. }))
+        self.stash_branch_target().is_some()
             && self.create_branch_input.read_with(cx, |input, _| {
                 is_submittable_branch_name(input.text().trim())
             })
     }
 
-    /// Branches from the prompt's stash, found again by its reflog entry. Popping
-    /// or dropping another stash since the prompt opened renumbers it.
     pub(in crate::view::panels::popover) fn submit_stash_branch(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(PopoverKind::StashBranchPrompt {
-            repo_id, mut stash, ..
-        }) = self.popover.clone()
-        else {
+        let Some((repo_id, stash)) = self.stash_branch_target() else {
             return;
         };
         let name = self
@@ -337,29 +342,7 @@ impl PopoverHost {
         if !is_submittable_branch_name(&name) {
             return;
         }
-        let index = self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .and_then(|repo| repo.resolve_stash(&stash))
-            .map(|entry| entry.index);
         self.dismiss_inline_popover(window, cx);
-        let Some(index) = index else {
-            let root = self.root_view.clone();
-            cx.defer(move |cx| {
-                let _ = root.request(
-                    RootRequest::Toast(
-                        components::ToastKind::Warning,
-                        "This stash no longer exists.".to_owned(),
-                    ),
-                    None,
-                    cx,
-                );
-            });
-            return;
-        };
-        stash.index = index;
         self.store.dispatch(Msg::StashBranch {
             repo_id,
             name,

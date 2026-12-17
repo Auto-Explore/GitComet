@@ -413,6 +413,85 @@ fn pop_refuses_another_stash_at_the_same_index_before_refresh(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn the_stash_picker_does_not_transfer_a_keyboard_choice_to_a_new_occupant(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-slot");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let entries = vec![stash(0, "aa", "first"), stash(1, "bb", "chosen")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Pop,
+                },
+                window,
+                cx,
+            );
+            view.popover_host.update(cx, |host, _| {
+                host.stash_picker_prompt_selected_index = Some(1)
+            });
+        })
+    });
+    let updated = vec![
+        stash(0, "cc", "third"),
+        stash(1, "aa", "first"),
+        stash(2, "bb", "chosen"),
+    ];
+    *repo.stashes.lock().unwrap() = updated.clone();
+    replace_stashes(&view, cx, updated);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(!host.is_open(), "a changed list requires a fresh choice");
+    });
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
+fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::TestAppContext) {
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-branch-loading");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let chosen = stash(0, "aa", "chosen");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    open_stash_branch(&view, cx, repo_id, &chosen);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = view.store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.stashes = Loadable::Loading;
+            repo.stashes_rev += 1;
+            crate::view::test_support::push_test_state(view, state, cx);
+        });
+    });
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.create_branch_input
+                .update(cx, |input, cx| input.set_text("restored", cx));
+            host.submit_stash_branch(window, cx);
+            assert!(host.is_open());
+            assert!(!host.can_submit_stash_branch(cx));
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+    assert!(backend.actions().is_empty());
+    replace_stashes(&view, cx, vec![chosen]);
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            assert!(host.can_submit_stash_branch(cx));
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+}
+
+#[gpui::test]
 fn removing_one_indistinguishable_stash_cancels_the_branch_prompt(cx: &mut gpui::TestAppContext) {
     let (store, events, _, _workdir) =
         super::branch::create_tracking_store("stash-branch-ambiguous");
