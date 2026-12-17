@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 #[derive(Default)]
 pub(super) struct TestTasks {
+    #[cfg(test)]
+    pub(super) after_publication: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     state: Mutex<(usize, Vec<mpsc::Sender<()>>)>,
 }
 

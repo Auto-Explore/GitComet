@@ -21,7 +21,7 @@ pub(super) fn schedule(
             });
         }
         PersistenceEffect::PersistSession { recent, .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             // The queue must not retain an AppState (history, diffs, previews).
@@ -38,7 +38,7 @@ pub(super) fn schedule(
             });
         }
         PersistenceEffect::PersistRecentRepo { workdir, .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -70,7 +70,7 @@ pub(super) fn schedule(
             }) {
                 return;
             }
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -98,7 +98,7 @@ pub(super) fn schedule(
             if updates.is_empty() {
                 return;
             }
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -112,7 +112,7 @@ pub(super) fn schedule(
         PersistenceEffect::PersistRepoHistoryAuthorFilter {
             workdir, author, ..
         } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {
@@ -126,7 +126,7 @@ pub(super) fn schedule(
             });
         }
         PersistenceEffect::PersistRepoHistoryFocus { workdir, focus, .. } => {
-            let Some(session_file_path) = session::default_session_file_path() else {
+            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
                 return;
             };
             session_persist_executor.spawn(move || {

@@ -413,6 +413,17 @@ impl WorkerLoopContext<'_> {
             gitcomet_core::op_trace::duration_ns(reduce_duration),
             publication,
         );
+        #[cfg(test)]
+        if let Some(after_publication) = self
+            .thread_msg_tx
+            .test_tasks
+            .after_publication
+            .lock()
+            .unwrap()
+            .take()
+        {
+            after_publication();
+        }
         // Reducers also close repositories indirectly (for example, after
         // removing a worktree). Dispose the retired owners here,
         // outside the state lock and before any replacement work is scheduled.
@@ -450,6 +461,99 @@ impl WorkerLoopContext<'_> {
         drop(state);
         self.handle_effects(repos, effects);
         self.park_cold_repositories(repos);
+    }
+
+    /// With no window left to notify, apply accepted tab commands in order
+    /// solely to produce their session updates. Keep the normal reducers,
+    /// but do not open backends, start watchers or schedule fresh Git work.
+    fn persist_retiring_tabs(
+        &self,
+        repos: &mut RepositoryRuntimes,
+        id_alloc: &AtomicU64,
+        msg: Msg,
+    ) {
+        let (msg, inputs) =
+            PreparedReduction::for_worker(msg, self.thread_state, repos).into_parts();
+        let effects = {
+            let mut state = self.thread_state.write().unwrap_or_else(|e| e.into_inner());
+            reduce_prepared(&inputs, repos, id_alloc, Arc::make_mut(&mut state), msg)
+        };
+        repos.release_retired();
+        for effect in effects {
+            if matches!(effect, crate::msg::Effect::Persistence(_)) {
+                schedule_effect(
+                    self.executors,
+                    self.thread_state,
+                    self.backend,
+                    repos,
+                    self.thread_msg_tx.clone(),
+                    effect,
+                );
+            }
+        }
+    }
+
+    fn prepare_repo_loads(&mut self, repos: &mut RepositoryRuntimes, msg: &Msg) {
+        match msg {
+            Msg::RestoreSession { .. } => {
+                repo_load_trace::trace!(
+                    "restore_session cancelling_all_repo_load_tokens count={}",
+                    repos.load_scope_count()
+                );
+                self.repo_monitors.stop_all();
+                repos.cancel_all_loads();
+            }
+            Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
+                self.repo_monitors.stop(*repo_id);
+                if let Some(token) = repos.take_load_scope(repo_id) {
+                    repo_load_trace::trace!(
+                        "close_repo cancelling_repo_load_token repo_id={:?} load_epoch={}",
+                        repo_id,
+                        token.load_epoch
+                    );
+                    token.cancel();
+                }
+            }
+            Msg::CloseRepos { repo_ids, .. } => {
+                for repo_id in repo_ids {
+                    self.repo_monitors.stop(*repo_id);
+                    if let Some(token) = repos.take_load_scope(repo_id) {
+                        repo_load_trace::trace!(
+                            "close_repos cancelling_repo_load_token repo_id={:?} load_epoch={}",
+                            repo_id,
+                            token.load_epoch
+                        );
+                        token.cancel();
+                    }
+                }
+            }
+            Msg::RepoActivated { repo_id } => {
+                repo_load_trace::trace!(
+                    "repo_activated repo_id={:?} monitor_running={}",
+                    repo_id,
+                    self.repo_monitors.is_running(*repo_id)
+                );
+            }
+            Msg::Internal(crate::msg::InternalMsg::RepoLoadFinished {
+                repo_id,
+                load_epoch,
+                message,
+            }) if matches!(
+                message.as_ref(),
+                crate::msg::InternalMsg::RepoOpenedErr { .. }
+            ) && repos
+                .load_scope(repo_id)
+                .is_some_and(|token| token.load_epoch == *load_epoch) =>
+            {
+                repo_load_trace::trace!(
+                    "repo_opened_err removing_repo_load_token repo_id={:?} load_epoch={}",
+                    repo_id,
+                    load_epoch
+                );
+                repos.take_load_scope(repo_id);
+            }
+            _ => {}
+        }
     }
 
     fn reduce_message(&mut self, repos: &mut RepositoryRuntimes, id_alloc: &AtomicU64, msg: Msg) {
@@ -766,10 +870,10 @@ fn flush_session_updates(
 }
 
 impl AppStore {
-    /// On application exit, let live stores schedule their pending effects,
+    /// On exit, let live and retiring stores schedule their accepted tab changes,
     /// then drain the shared session writer, including work from closed windows.
     pub fn flush_session_updates() {
-        let workers = repository_registry::subscribers()
+        let workers = repository_registry::workers()
             .into_iter()
             .map(|(_, sender)| sender);
         let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
@@ -810,6 +914,11 @@ impl AppStore {
         let (command_tx, command_rx) = mpsc::channel::<StoreWorkerCommand>();
         let store_id = StoreInstanceId::next();
         let store_alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let registration = repository_registry::subscribe(
+            store_id.get(),
+            Arc::downgrade(&store_alive),
+            command_tx.clone(),
+        );
         let msg_tx = StoreWorkerSender::new(
             command_tx,
             Arc::clone(&store_alive),
@@ -962,7 +1071,8 @@ impl AppStore {
                     }
                 };
 
-                if !thread_msg_tx.is_alive() {
+                let retiring = !thread_msg_tx.is_alive();
+                if retiring && !msg.activates_repository() && !matches!(msg, Msg::ReorderRepoTabs { .. } | Msg::RestoreSession { .. }) {
                     continue;
                 }
                 if is_feedback_acknowledgement(&msg) {
@@ -1008,67 +1118,6 @@ impl AppStore {
                     );
                 }
 
-                match &msg {
-                    Msg::RestoreSession { .. } => {
-                        repo_load_trace::trace!(
-                            "restore_session cancelling_all_repo_load_tokens count={}",
-                            repos.load_scope_count()
-                        );
-                        repo_monitors.stop_all();
-                        repos.cancel_all_loads();
-                    }
-                    Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
-                        repo_monitors.stop(*repo_id);
-                        if let Some(token) = repos.take_load_scope(repo_id) {
-                            repo_load_trace::trace!(
-                                "close_repo cancelling_repo_load_token repo_id={:?} load_epoch={}",
-                                repo_id,
-                                token.load_epoch
-                            );
-                            token.cancel();
-                        }
-                    }
-                    Msg::CloseRepos { repo_ids, .. } => {
-                        for repo_id in repo_ids {
-                            repo_monitors.stop(*repo_id);
-                            if let Some(token) = repos.take_load_scope(repo_id) {
-                                repo_load_trace::trace!(
-                                    "close_repos cancelling_repo_load_token repo_id={:?} load_epoch={}",
-                                    repo_id,
-                                    token.load_epoch
-                                );
-                                token.cancel();
-                            }
-                        }
-                    }
-                    Msg::RepoActivated { repo_id } => {
-                        repo_load_trace::trace!(
-                            "repo_activated repo_id={:?} monitor_running={}",
-                            repo_id,
-                            repo_monitors.is_running(*repo_id)
-                        );
-                    }
-                    Msg::Internal(crate::msg::InternalMsg::RepoLoadFinished {
-                        repo_id,
-                        load_epoch,
-                        message,
-                    }) if matches!(
-                        message.as_ref(),
-                        crate::msg::InternalMsg::RepoOpenedErr { .. }
-                    ) && repos
-                        .load_scope(repo_id)
-                        .is_some_and(|token| token.load_epoch == *load_epoch) =>
-                    {
-                        repo_load_trace::trace!(
-                            "repo_opened_err removing_repo_load_token repo_id={:?} load_epoch={}",
-                            repo_id,
-                            load_epoch
-                        );
-                        repos.take_load_scope(repo_id);
-                    }
-                    _ => {}
-                }
-
                 let mut worker_ctx = WorkerLoopContext {
                     dispatch_epoch,
                     commit_identity: &thread_commit_identity,
@@ -1093,6 +1142,12 @@ impl AppStore {
                     deferred_acknowledgements: &mut deferred_acknowledgements,
                     auto_fetch_inputs: &mut auto_fetch_inputs,
                 };
+
+                if retiring {
+                    worker_ctx.persist_retiring_tabs(&mut repos, &id_alloc, msg);
+                    continue;
+                }
+                worker_ctx.prepare_repo_loads(&mut repos, &msg);
 
                 match msg {
                     Msg::SetActiveRepo { repo_id } => {
@@ -1201,6 +1256,11 @@ impl AppStore {
                 }
             }
 
+            // A flush concurrent with Shutdown either observes no worker
+            // (all writes queued), or waits for the receiver to release its
+            // barrier before draining the writer.
+            drop(registration);
+            drop(command_rx);
             repos.clear();
             for repo in &thread_state.read().unwrap_or_else(|e| e.into_inner()).repos {
                 repo.history_state.cancel_pending_reads();

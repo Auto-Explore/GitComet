@@ -21,11 +21,32 @@ struct Subscriber {
 
 static STORES: LazyLock<Mutex<HashMap<u64, Subscriber>>> = LazyLock::new(Mutex::default);
 
+impl Subscriber {
+    fn is_live(&self) -> bool {
+        self.alive
+            .upgrade()
+            .is_some_and(|alive| alive.load(Ordering::Acquire))
+    }
+}
+
+/// A window stops receiving broadcasts on public handle drop. Its worker
+/// remains part of the exit barrier until it has scheduled its last write.
+pub(super) struct Registration(u64);
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        STORES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.0);
+    }
+}
+
 pub(super) fn subscribe(
     id: u64,
     alive: Weak<AtomicBool>,
     sender: mpsc::Sender<StoreWorkerCommand>,
-) {
+) -> Registration {
     STORES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -37,29 +58,22 @@ pub(super) fn subscribe(
                 repositories: Vec::new(),
             },
         );
+    Registration(id)
 }
 
-pub(super) fn unsubscribe(id: u64) {
-    STORES
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(&id);
-}
-
-fn retain_live(stores: &mut HashMap<u64, Subscriber>) {
-    stores.retain(|_, subscriber| {
-        subscriber
-            .alive
-            .upgrade()
-            .is_some_and(|alive| alive.load(Ordering::Acquire))
-    });
+pub(super) fn workers() -> Vec<(u64, mpsc::Sender<StoreWorkerCommand>)> {
+    senders(|_| true)
 }
 
 pub(super) fn subscribers() -> Vec<(u64, mpsc::Sender<StoreWorkerCommand>)> {
-    let mut stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
-    retain_live(&mut stores);
+    senders(Subscriber::is_live)
+}
+
+fn senders(include: impl Fn(&Subscriber) -> bool) -> Vec<(u64, mpsc::Sender<StoreWorkerCommand>)> {
+    let stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
     stores
         .iter()
+        .filter(|(_, subscriber)| include(subscriber))
         .map(|(id, subscriber)| (*id, subscriber.sender.clone()))
         .collect()
 }
@@ -81,10 +95,10 @@ pub(super) fn update_repositories(id: u64, state: &AppState, repos: &RepositoryR
 }
 
 pub(super) fn repository_targets() -> Vec<RepositoryTarget<Arc<dyn GitRepository>>> {
-    let mut stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
-    retain_live(&mut stores);
+    let stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
     stores
         .values()
+        .filter(|subscriber| subscriber.is_live())
         .flat_map(|subscriber| &subscriber.repositories)
         .map(|target| RepositoryTarget {
             root: target.root.clone(),

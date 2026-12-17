@@ -185,3 +185,67 @@ fn shutdown_waits_for_the_worker_before_draining_its_last_session_write() {
     });
     writer.join();
 }
+
+#[test]
+fn exit_drains_published_and_queued_tab_changes_from_a_retiring_store() {
+    use crate::store::{AppStore, StoreExecutorPool, repository_registry, tests::FailingBackend};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let path = root.join("session.json");
+    let _guard = session::push_test_session_file_path_override(path.clone());
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    let mut state = AppState::test_default();
+    let paths = [root.join("left"), root.join("middle"), root.join("right")];
+    for (i, workdir) in paths.iter().enumerate() {
+        state.repos.push(RepoState::new_opening(
+            RepoId(i as u64 + 1),
+            RepoSpec {
+                workdir: workdir.clone(),
+            },
+        ));
+    }
+    state.active_repo = Some(RepoId(1));
+    session::persist_from_state(&state).unwrap();
+    store.replace_snapshot_for_test(Arc::new(state));
+    let id = store.msg_tx.store_id().get();
+    let (published, wait) = mpsc::channel();
+    let (release, paused) = mpsc::channel();
+    *store.msg_tx.test_tasks.after_publication.lock().unwrap() = Some(Box::new(move || {
+        published.send(()).unwrap();
+        let _ = paused.recv();
+    }));
+    store.dispatch(Msg::CloseRepo { repo_id: RepoId(2) });
+    wait.recv().unwrap();
+    assert_eq!(store.snapshot().repos.len(), 2);
+    store.dispatch(Msg::CloseRepo { repo_id: RepoId(3) });
+    drop(store);
+
+    // Normal subscribers must already ignore the dead window. Exit, however,
+    // must find it even after a broadcast has inspected the registry.
+    assert!(
+        !repository_registry::subscribers()
+            .iter()
+            .any(|(key, _)| *key == id)
+    );
+    let (_, worker) = repository_registry::workers()
+        .into_iter()
+        .find(|(key, _)| *key == id)
+        .expect("lost the retiring store before its final effects were queued");
+    let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+    // Hand the worker over to flush, then release the paused reduction
+    // only after flush posted its barrier, without a wall-clock race.
+    let workers = std::iter::once(worker).chain(std::iter::from_fn(|| {
+        release.send(()).unwrap();
+        None
+    }));
+    crate::store::flush_session_updates(workers, &writer);
+    let saved = session::load_from_path(&path);
+    assert_eq!(saved.open_repos, paths[..1]);
+    assert_eq!(saved.recent_repos, [paths[2].clone(), paths[1].clone()]);
+    assert!(
+        !repository_registry::workers()
+            .iter()
+            .any(|(key, _)| *key == id)
+    );
+}

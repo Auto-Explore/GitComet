@@ -214,7 +214,6 @@ impl StoreWorkerSender {
         auto_fetch: Arc<super::auto_fetch::AutoFetchCoordinator>,
         filesystem: &'static std::sync::Mutex<gitcomet_core::filesystem::Filesystem>,
     ) -> Self {
-        super::repository_registry::subscribe(store_id.get(), Arc::downgrade(&alive), tx.clone());
         let subscriber_tx = tx.clone();
         let subscriber_alive = Arc::downgrade(&alive);
         preferences.subscribe(
@@ -249,7 +248,9 @@ impl StoreWorkerSender {
     pub(super) fn for_test_msg_sender(tx: mpsc::Sender<Msg>) -> Self {
         Self {
             inner: StoreWorkerSenderInner::MsgForTest(tx),
-            preferences: super::repository_preferences::PreferenceHub::new(None),
+            preferences: super::repository_preferences::PreferenceHub::new(
+                crate::session::default_session_file_path(),
+            ),
             auto_fetch: super::auto_fetch::AutoFetchCoordinator::new(),
             auto_fetch_allowed: Arc::new(AtomicBool::new(true)),
             filesystem: super::isolated_filesystem(),
@@ -510,7 +511,6 @@ impl StoreWorkerSender {
         }
         self.preferences.unsubscribe(self.store_id.get());
         self.auto_fetch.unsubscribe(self.store_id.get());
-        super::repository_registry::unsubscribe(self.store_id.get());
 
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
