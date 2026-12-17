@@ -1190,7 +1190,6 @@ impl DiffRenderer {
                         cx,
                     );
                 })
-                .debug_selector(|| "diff_placement".to_string())
                 .gitcomet_tooltip(theme, format!("Diff panel: {}", placement.label()).into()),
         )
     }
@@ -1244,7 +1243,6 @@ impl DiffRenderer {
         };
         let button = components::Button::new(id, "Blame")
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled(unavailable)
             .selected(self.annotate_enabled && !unavailable)
             .selected_bg(selected_bg);
@@ -1319,14 +1317,12 @@ impl DiffRenderer {
 
         components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled(disabled)
             .selected(editing)
             .selected_bg(selected_bg)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 this.toggle_file_editor(window, cx);
             })
-            .debug_selector(|| "diff_edit".to_string())
             .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
     }
 
@@ -1554,8 +1550,7 @@ impl DiffRenderer {
             })
             .on_click(theme, cx, |this, _e, _window, cx| {
                 this.reload_file_from_disk_notice(cx);
-            })
-            .debug_selector(|| "file_disk_notice_reload".to_string());
+            });
         let dismiss_button = components::Button::new(
             "file_disk_notice_dismiss",
             if discards_edits {
@@ -1567,8 +1562,7 @@ impl DiffRenderer {
         .style(components::ButtonStyle::Outlined)
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.dismiss_file_disk_notice(cx);
-        })
-        .debug_selector(|| "file_disk_notice_dismiss".to_string());
+        });
 
         Some(
             div()
@@ -2280,8 +2274,7 @@ impl DiffRenderer {
                 .on_click(theme, cx, |this, _e, window, cx| {
                     this.approve_all_remote_markdown_images(cx);
                     this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                })
-                .debug_selector(|| "markdown_preview_load_all_remote_images".to_string()),
+                }),
             );
         }
 
@@ -2299,7 +2292,6 @@ impl DiffRenderer {
                     .on_click(theme, cx, |this, _e, window, cx| {
                         this.toggle_diff_search(window, cx)
                     })
-                    .debug_selector(|| "diff_search_toggle".to_string())
                     .gitcomet_tooltip_keyed(theme, tooltip, keys),
             );
         }
@@ -2348,7 +2340,6 @@ impl DiffRenderer {
                             cx,
                         );
                     })
-                    .debug_selector(move || cog_id.to_string())
                     .gitcomet_tooltip(theme, cog_tooltip.into()),
             );
         }
@@ -2370,7 +2361,6 @@ impl DiffRenderer {
                             this.close_diff_or_cancel(repo_id, window, cx);
                             cx.notify();
                         })
-                        .debug_selector(|| "diff_close".to_string())
                         .gitcomet_tooltip_keyed(
                             theme,
                             "Close diff".into(),

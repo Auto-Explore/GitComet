@@ -1103,8 +1103,7 @@ impl ToastHost {
                 theme,
                 cx,
                 dispatch(|repo_id| Msg::StartRepoMaintenance { repo_id }),
-            )
-            .debug_selector(move || format!("maintenance_start_{}", repo_id.0));
+            );
         let later = components::Button::new(
             format!("maintenance_later_{}", repo_id.0),
             "Remind me later",
@@ -1115,8 +1114,7 @@ impl ToastHost {
             theme,
             cx,
             dispatch(|repo_id| Msg::SnoozeRepoMaintenance { repo_id }),
-        )
-        .debug_selector(move || format!("maintenance_later_{}", repo_id.0));
+        );
 
         let content = div()
             .debug_selector(move || format!("maintenance_recommendation_{}", repo_id.0))
@@ -1398,8 +1396,7 @@ impl ToastHost {
                     );
                 });
             });
-        })
-        .debug_selector(move || format!("operation_progress_details_{}", operation_id.0));
+        });
 
         let root_view = self.root_view.clone();
         let stop_button = components::Button::new(
@@ -1422,8 +1419,7 @@ impl ToastHost {
                 None,
                 cx,
             );
-        })
-        .debug_selector(move || format!("operation_progress_stop_{}", operation_id.0));
+        });
 
         div()
             .flex_none()
@@ -1652,8 +1648,7 @@ impl ToastHost {
             .style(components::ButtonStyle::Outlined)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 this.open_error_details(id, window, cx);
-            })
-            .debug_selector(move || format!("toast_error_show_{id}"));
+            });
         let review = notice
             .actions
             .iter()
@@ -1675,7 +1670,6 @@ impl ToastHost {
                             });
                         });
                     })
-                    .debug_selector(move || format!("toast_error_review_{id}"))
             });
         div()
             .flex()
@@ -1823,8 +1817,7 @@ impl Render for ToastHost {
                         .style(components::ButtonStyle::Transparent)
                         .on_click(theme, cx, move |this, _e, window, cx| {
                             this.open_error_details(first_hidden, window, cx);
-                        })
-                        .debug_selector(|| "toast_more_errors".to_string()),
+                        }),
                 )
                 .into_any_element()
         });
@@ -1844,7 +1837,6 @@ impl Render for ToastHost {
                     .on_click(theme, cx, move |this, _e: &ClickEvent, _w, cx| {
                         this.dismiss_toast(toast_id, dismiss_behavior.clone(), cx);
                     })
-                    .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
                 let (input, is_code_message) = match &t.body {

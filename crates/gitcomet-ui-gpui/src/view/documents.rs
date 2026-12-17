@@ -1018,7 +1018,6 @@ impl StandaloneBuffer {
             .when(!self.image && !self.loading(), |controls| {
                 controls.child(
                     components::Button::new("document_wrap", "Wrap")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .selected(self.wrap)
                         .on_click(theme, cx, |this, _, _, cx| {
@@ -1037,7 +1036,6 @@ impl StandaloneBuffer {
             })
             .child(
                 components::Button::new("document_edit", if unsaved { "Edit •" } else { "Edit" })
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .selected(self.editing)
                     .disabled(if self.editing { edit_locked } else { !can_edit })
@@ -1070,7 +1068,6 @@ impl StandaloneBuffer {
             controls = controls
                 .child(
                     components::Button::new("document_discard", "Discard")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .disabled(!self.dirty() || self.saving().is_some())
                         .on_click(theme, cx, |this, _, _, cx| this.discard(cx))
@@ -1087,7 +1084,6 @@ impl StandaloneBuffer {
         controls = controls
             .child(
                 components::Button::new("document_save_as", "Save As…")
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .disabled(
                         self.image || self.loading() || (self.version().is_none() && !self.dirty()),

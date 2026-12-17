@@ -469,8 +469,7 @@ impl Render for GitCometView {
             .disabled(is_validating)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.try_auth_prompt_submit(cx);
-            })
-            .debug_selector(|| "auth_prompt_confirm".to_string());
+            });
 
             let cancel_button = components::Button::new("auth_prompt_cancel", "Cancel")
                 .style(components::ButtonStyle::Outlined)

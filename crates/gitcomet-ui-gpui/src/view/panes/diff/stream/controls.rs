@@ -476,9 +476,7 @@ impl DiffStreamView {
                 section.renderer()?.read(cx).blame_button(name, theme, bg)
             } else {
                 (
-                    components::Button::new(name, action.label())
-                        .borderless()
-                        .style(components::ButtonStyle::Subtle),
+                    components::Button::new(name, action.label()).borderless(),
                     "Load all remote images in this file".into(),
                     vec![],
                 )

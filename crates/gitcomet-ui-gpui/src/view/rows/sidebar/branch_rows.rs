@@ -31,7 +31,6 @@ pub(in crate::view) fn more_actions_button(
     };
     components::Button::new(id, "")
         .borderless()
-        .style(components::ButtonStyle::Subtle)
         .open(open)
         .selected_bg(with_alpha(
             theme.colors.sidebar.accent,

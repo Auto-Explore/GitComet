@@ -381,7 +381,6 @@ pub(super) fn panel(
                         .on_click(theme, cx, |this, _, window, cx| {
                             this.dismiss_prompt_popover(window, cx);
                         })
-                        .debug_selector(|| "stash_close".to_string())
                         .gitcomet_tooltip(theme, "Close".into()),
                 ),
         )

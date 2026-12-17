@@ -110,28 +110,24 @@ pub(super) fn panel(
             .child(
                 components::Button::new("filesystem_conflict_skip", "Skip")
                     .style(components::ButtonStyle::Outlined)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Skip))
-                    .debug_selector(|| "filesystem_conflict_skip".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Skip)),
             )
             .when(prompt.can_merge, |buttons| {
                 buttons.child(
                     components::Button::new("filesystem_conflict_merge", "Merge")
                         .style(components::ButtonStyle::Outlined)
-                        .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Merge))
-                        .debug_selector(|| "filesystem_conflict_merge".to_string()),
+                        .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Merge)),
                 )
             })
             .child(
                 components::Button::new("filesystem_conflict_replace", "Replace")
                     .style(components::ButtonStyle::Danger)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Replace))
-                    .debug_selector(|| "filesystem_conflict_replace".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::Replace)),
             )
             .child(
                 components::Button::new("filesystem_conflict_keep_both", "Keep both")
                     .style(components::ButtonStyle::Filled)
-                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::KeepBoth))
-                    .debug_selector(|| "filesystem_conflict_keep_both".to_string()),
+                    .on_click(theme, cx, resolve(prompt_id, ConflictChoice::KeepBoth)),
             ),
         cx,
     )

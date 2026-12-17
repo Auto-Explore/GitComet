@@ -39,8 +39,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The action bar sets the open state from its active menu. Browse history \
                   supplies its own tint. Busy keeps an action available for cancellation \
                   unless the caller also disables it.",
-        review: "Let open menus inherit the standard fill. Keep the history tint and the \
-                separate busy and disabled flags.",
+        review: "Buttons inherit Subtle styling, the standard open fill and a test \
+                selector matching the ID. Bounds wrappers can have their own selector.",
         build: |_, cx| cx.new(|_| Buttons::default()).into(),
     },
     Page {
@@ -54,8 +54,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Diff actions supply availability and shortcuts. The framed style uses a \
                   primary icon and a subtle button inside a separate border. Pull and Push \
                   use the borderless split style in the action bar.",
-        review: "Delegate the disabled check to Button. Keep the frame’s disabled colors \
-                and test each half of a split button separately.",
+        review: "Button handles activation for each half of a split action. A framed \
+                action also dims its outer border and fill when disabled.",
         build: |_, cx| cx.new(|_| crate::actions::Actions::default()).into(),
     },
     Page {

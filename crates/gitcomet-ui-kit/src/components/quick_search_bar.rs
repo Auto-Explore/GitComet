@@ -813,8 +813,7 @@ impl<V: 'static> QuickSearchBar<V> {
                             .h(w.icon_button)
                             .mt(((w.row - w.icon_button) / 2.0).max(px(0.0)))
                     })
-                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
-                    .debug_selector(layout.selector("close")),
+                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys),
             );
         }
 
@@ -860,7 +859,6 @@ impl BarLayout {
         Button::new(self.id(suffix), "")
             .start_slot(svg_icon(icon, color, self.ui_scale.px(14.0)))
             .borderless()
-            .style(ButtonStyle::Subtle)
     }
 
     fn option_selected_bg(&self) -> gpui::Rgba {
@@ -1002,8 +1000,7 @@ impl BarLayout {
                     theme,
                     "Insert a newline: search across several lines".into(),
                     vec!["Shift+Enter".into()],
-                )
-                .debug_selector(self.selector("newline")),
+                ),
             );
         }
         if let Some((options, on_toggle)) = options {
@@ -1012,7 +1009,6 @@ impl BarLayout {
                 bar = bar.child(
                     Button::new(self.id(toggle.suffix), toggle.label)
                         .borderless()
-                        .style(ButtonStyle::Subtle)
                         .selected((toggle.get)(options))
                         .selected_bg(self.option_selected_bg())
                         .selection_outline(!sidebar)
@@ -1038,8 +1034,7 @@ impl BarLayout {
                                     theme.colors.sidebar.secondary
                                 })
                         })
-                        .gitcomet_tooltip(theme, toggle.tooltip.into())
-                        .debug_selector(self.selector(toggle.suffix)),
+                        .gitcomet_tooltip(theme, toggle.tooltip.into()),
                 );
             }
         }
@@ -1096,8 +1091,7 @@ impl BarLayout {
                     .flex_none()
                     .w(w.icon_button)
                     .h(w.row)
-                    .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()])
-                    .debug_selector(self.selector(suffix)),
+                    .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()]),
             );
         }
         bar

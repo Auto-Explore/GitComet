@@ -340,7 +340,6 @@ impl DiffRenderer {
             this.store.dispatch(Msg::ViewerNavBack { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_back".to_string())
         .gitcomet_tooltip(theme, "Back to previous file version".into());
 
         let forward_btn = components::nav_arrow_button(
@@ -354,7 +353,6 @@ impl DiffRenderer {
             this.store.dispatch(Msg::ViewerNavForward { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_forward".to_string())
         .gitcomet_tooltip(theme, "Forward to next file version".into());
 
         // Keep the revision badge and its history arrows together.

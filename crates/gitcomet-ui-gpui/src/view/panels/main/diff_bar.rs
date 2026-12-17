@@ -339,7 +339,6 @@ impl DiffRenderer {
                             cx.notify();
                         }
                     })
-                    .debug_selector(move || id.to_string())
                     .gitcomet_tooltip_keyed(theme, label.into(), keys)
             };
             let position = nav.position.map(|(index, count)| {

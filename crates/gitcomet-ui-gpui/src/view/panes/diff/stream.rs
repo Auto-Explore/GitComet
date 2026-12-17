@@ -1606,7 +1606,6 @@ impl DiffStreamView {
         let commands = self.environment.services.commands.clone();
         let button = components::Button::new(button_id, label)
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .render(self.theme, scale);
         Some(
             controls::heading_button(button, scale)

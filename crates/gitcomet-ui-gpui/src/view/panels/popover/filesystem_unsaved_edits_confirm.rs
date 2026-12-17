@@ -54,8 +54,7 @@ pub(super) fn panel(
                             theme,
                             cx,
                             resolve(prompt_id, FilesystemUnsavedEditsChoice::Discard),
-                        )
-                        .debug_selector(|| "filesystem_unsaved_edits_discard".to_string()),
+                        ),
                 )
                 .child(
                     components::Button::new("filesystem_unsaved_edits_save", "Save")
@@ -64,8 +63,7 @@ pub(super) fn panel(
                             theme,
                             cx,
                             resolve(prompt_id, FilesystemUnsavedEditsChoice::Save),
-                        )
-                        .debug_selector(|| "filesystem_unsaved_edits_save".to_string()),
+                        ),
                 ),
             cx,
         )

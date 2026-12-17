@@ -417,7 +417,6 @@ impl PopoverHost {
                         let selected = this.context_menu_selected_ix == Some(ix);
                         components::Button::new(format!("pin_overflow_entry_{ix}"), label)
                             .borderless()
-                            .style(components::ButtonStyle::Subtle)
                             .selected(selected)
                             .on_click(theme, cx, move |this, _, window, cx| {
                                 this.sidebar_pane.update(cx, |pane, cx| {

@@ -188,7 +188,6 @@ impl DetailsPaneView {
             };
         let commit = components::Button::new("commit", commit_label)
             .start_slot(start_slot("commit_spinner", "commit_button_icon"))
-            .style(components::ButtonStyle::Subtle)
             .disabled(!can_submit_commit)
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit(false, cx);
@@ -204,7 +203,6 @@ impl DetailsPaneView {
                 "commit_push_spinner",
                 "commit_and_push_button_icon",
             ))
-            .style(components::ButtonStyle::Subtle)
             .disabled(!can_submit_commit)
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit(true, cx);
@@ -310,7 +308,6 @@ impl DetailsPaneView {
                 )
                 .debug_selector(|| "previous_commit_messages_icon".to_string()),
             )
-            .style(components::ButtonStyle::Subtle)
             .open(previous_messages_active)
             .disabled(self.active_repo_id().is_none())
             .on_click(theme, cx, move |this, e, window, cx| {

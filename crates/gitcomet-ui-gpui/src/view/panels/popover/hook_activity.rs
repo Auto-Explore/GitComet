@@ -723,8 +723,7 @@ fn operation_detail(
                         command.to_string(),
                         crate::clipboard::CopySource::HookActivity,
                     );
-                })
-                .debug_selector(move || format!("hook_activity_copy_command_{}", operation_id.0)),
+                }),
             )
         })
         .when(active, |actions| {
@@ -744,8 +743,7 @@ fn operation_detail(
                         repo_id,
                         operation_id,
                     });
-                })
-                .debug_selector(move || format!("hook_activity_stop_{}", operation_id.0)),
+                }),
             )
         });
 
@@ -955,7 +953,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.minimize_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_minimize".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = minimize_tooltip_host_for_move.update(cx, |host, cx| {
@@ -995,7 +992,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, _window, cx| {
             this.close_hook_activity(cx)
         })
-        .debug_selector(|| "hook_activity_close".to_string())
         .on_mouse_move(
             cx.listener(move |_this, event: &MouseMoveEvent, _window, cx| {
                 let _ = close_tooltip_host_for_move.update(cx, |host, cx| {

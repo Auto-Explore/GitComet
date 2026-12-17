@@ -526,7 +526,6 @@ pub(super) fn panel(
                     help.rebuild_rows();
                     cx.notify();
                 })
-                .debug_selector(move || format!("shortcut_help_category_{index}"))
                 .w_full()
                 .flex_shrink_0()
                 .justify_start()

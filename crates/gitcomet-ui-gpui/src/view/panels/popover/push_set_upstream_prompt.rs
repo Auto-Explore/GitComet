@@ -152,7 +152,6 @@ pub(super) fn panel(
                     window.focus(&focus, cx);
                     toggle_remote_menu(this, cx);
                 })
-                .debug_selector(|| "push_upstream_remote_selector".to_string())
                 .key_context("PushUpstreamRemoteSelector")
                 .on_action(
                     cx.listener(|this, _: &PushUpstreamRemoteOpenOrSelect, _window, cx| {
@@ -299,8 +298,7 @@ pub(super) fn panel(
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, |this, _e, _w, cx| {
                         this.submit_push_set_upstream(cx);
-                    })
-                    .debug_selector(|| "push_upstream_go".to_string()),
+                    }),
                 ),
         )
 }

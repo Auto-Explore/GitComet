@@ -823,7 +823,6 @@ impl MainPaneView {
                 theme.colors.foreground.secondary,
                 scaled_px(12.0),
             ))
-            .style(components::ButtonStyle::Subtle)
             .no_focus()
             .disabled(display_pos == 0)
             .on_click_handler(
@@ -853,7 +852,6 @@ impl MainPaneView {
                 theme.colors.foreground.secondary,
                 scaled_px(12.0),
             ))
-            .style(components::ButtonStyle::Subtle)
             .no_focus()
             .disabled(display_pos + 1 >= entry_count)
             .on_click_handler(

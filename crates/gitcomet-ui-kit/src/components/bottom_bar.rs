@@ -43,7 +43,6 @@ pub fn nav_arrow_button(
     let icon_selector = format!("{id}_icon");
     Button::new(id, "")
         .borderless()
-        .style(ButtonStyle::Subtle)
         .start_slot(svg_icon(icon, color, scale.px(14.0)).debug_selector(move || icon_selector))
         .disabled(!enabled)
 }
@@ -101,16 +100,12 @@ impl BarButton {
         } else {
             theme.colors.foreground.secondary
         };
-        let mut button = Button::new(self.id, self.label)
-            .style(if self.primary {
-                ButtonStyle::Filled
-            } else {
-                ButtonStyle::Subtle
-            })
-            .disabled(!self.enabled);
-        if !self.primary {
-            button = button.borderless();
-        }
+        let button = Button::new(self.id, self.label).disabled(!self.enabled);
+        let mut button = if self.primary {
+            button.style(ButtonStyle::Filled)
+        } else {
+            button.borderless()
+        };
         if let Some(icon) = self.icon {
             button = button.start_slot(svg_icon(icon, text, scale.px(14.0)));
         }

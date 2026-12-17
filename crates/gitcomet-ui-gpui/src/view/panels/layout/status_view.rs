@@ -648,7 +648,6 @@ impl DetailsPaneView {
             "stage_all",
             status_action_all_label(v.unstaged.labels, "Stage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight)
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -676,7 +675,6 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Stage", selected),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight)
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -728,7 +726,6 @@ impl DetailsPaneView {
             id,
             status_action_count_label(state.labels, "Discard", selected),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight)
         .on_click(theme, cx, move |this, e, window, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -769,7 +766,6 @@ impl DetailsPaneView {
             "stage_all_untracked",
             status_action_all_label(v.untracked.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight || v.untracked.count == 0)
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -803,7 +799,6 @@ impl DetailsPaneView {
             "stage_all_split_unstaged",
             status_action_all_label(v.split_unstaged.labels, "Stage all"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight || v.split_unstaged.count == 0)
         .on_click(theme, cx, move |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -834,7 +829,6 @@ impl DetailsPaneView {
             "unstage_all",
             status_action_all_label(v.staged.labels, "Unstage all changes"),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight)
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {
@@ -863,7 +857,6 @@ impl DetailsPaneView {
             "unstage_selected",
             status_action_count_label(v.staged.labels, "Unstage", selected_staged),
         )
-        .style(components::ButtonStyle::Subtle)
         .disabled(v.local_actions_in_flight)
         .on_click(theme, cx, |this, _e, _w, cx| {
             let Some(repo_id) = this.active_repo_id() else {

@@ -940,7 +940,6 @@ impl DiffRenderer {
                                     .child(
                                         components::Button::new("conflict_preview_text", "Text")
                                             .borderless()
-                                            .style(components::ButtonStyle::Subtle)
                                             .selected(preview_mode == ConflictResolverPreviewMode::Text)
                                             .on_click(theme, cx, |this, _e, _w, cx| {
                                                 this.conflict_resolver.resolver_preview_mode =
@@ -962,7 +961,6 @@ impl DiffRenderer {
                                                 .unwrap_or("Preview"),
                                         )
                                         .borderless()
-                                        .style(components::ButtonStyle::Subtle)
                                         .selected(
                                             preview_mode == ConflictResolverPreviewMode::Preview,
                                         )

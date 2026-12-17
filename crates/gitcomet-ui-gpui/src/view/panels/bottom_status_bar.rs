@@ -290,7 +290,6 @@ impl BarItemOwner for BottomStatusBarView {
                         scaled_px(14.0),
                     ))
             }))
-            .style(components::ButtonStyle::Subtle)
             .borderless()
             .open(zoom_picker_active)
             .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
@@ -409,7 +408,6 @@ impl BarItemOwner for BottomStatusBarView {
         let hook_activity_button = components::Button::new("bottom_hook_activity", "")
             .selected(keep_minimized)
             .start_slot(activity_icon)
-            .style(components::ButtonStyle::Subtle)
             .borderless()
             .disabled(active_repo_id.is_none())
             .on_click(theme, cx, move |this, _e, window, cx| {
@@ -432,8 +430,7 @@ impl BarItemOwner for BottomStatusBarView {
                 } else {
                     "Git activity".into()
                 },
-            )
-            .debug_selector(|| "bottom_hook_activity".to_string());
+            );
 
         // Branding strip: the edition badge moved down here from the title bar,
         // where it crowded the repository tabs.
@@ -609,7 +606,6 @@ impl BarItemOwner for BottomStatusBarView {
                         .unwrap_or_else(|| "Files: waiting · Cancel".into()),
                 )
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .on_click(theme, cx, |this, _, _, cx| {
                     let _ =
                         this.root_view
@@ -637,7 +633,6 @@ impl BarItemOwner for BottomStatusBarView {
                 ))
                 .selected(documents_shown)
                 .open(picker_open)
-                .style(components::ButtonStyle::Subtle)
                 .borderless()
                 .on_click_with_bounds(theme, cx, |this, _, bounds, window, cx| {
                     let _ = this.root_view.request(
@@ -658,15 +653,13 @@ impl BarItemOwner for BottomStatusBarView {
                     theme.colors.foreground.secondary,
                     scaled_px(16.0),
                 ))
-                .style(components::ButtonStyle::Subtle)
                 .borderless()
                 .on_click(theme, cx, |this, _, window, cx| {
                     let _ =
                         this.root_view
                             .request(RootRequest::ToggleShortcutHelp, Some(window), cx);
                 })
-                .gitcomet_tooltip(theme, "Keyboard shortcuts".into())
-                .debug_selector(|| "bottom_keyboard_shortcuts".into()),
+                .gitcomet_tooltip(theme, "Keyboard shortcuts".into()),
         );
         items.push(BuiltinBarItem::Zoom, zoom_button);
         let branding = div()

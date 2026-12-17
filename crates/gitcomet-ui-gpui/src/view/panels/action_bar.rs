@@ -791,7 +791,6 @@ impl BarItemOwner for ActionBarView {
                     .is_some_and(|id| id.as_ref() == invoker.as_ref());
                 components::Button::new("historical_browse_badge", label)
                     .start_slot(icon("icons/history.svg", purple))
-                    .style(components::ButtonStyle::Subtle)
                     .text_color(purple)
                     .bg(with_alpha(purple, 0.12))
                     .hover_bg(with_alpha(purple, if theme.is_dark { 0.22 } else { 0.18 }))
@@ -936,7 +935,6 @@ impl BarItemOwner for ActionBarView {
             components::Button::new("worktree_badge", label.clone())
                 .truncate_label()
                 .start_slot(icon("icons/git_worktree.svg", head_icon_color))
-                .style(components::ButtonStyle::Subtle)
                 .open(is_active)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
@@ -962,7 +960,6 @@ impl BarItemOwner for ActionBarView {
                 components::Button::new("branch_badge", label)
                     .truncate_label()
                     .start_slot(icon("icons/git_branch.svg", head_icon_color))
-                    .style(components::ButtonStyle::Subtle)
                     .open(is_active)
                     .disabled(repo.is_bare())
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
@@ -1010,7 +1007,6 @@ impl BarItemOwner for ActionBarView {
                 components::Button::new("upstream_badge", label)
                     .truncate_label()
                     .start_slot(icon("icons/cloud.svg", badge_color))
-                    .style(components::ButtonStyle::Subtle)
                     .text_color(if has_upstream {
                         theme.colors.foreground.primary
                     } else {
@@ -1058,8 +1054,7 @@ impl BarItemOwner for ActionBarView {
                 spinner(("pull_spinner", active_repo_key), pull_color)
             } else {
                 icon("icons/arrow_down.svg", pull_color).into()
-            })
-            .style(components::ButtonStyle::Subtle);
+            });
         if pull_count > 0 {
             pull_main = pull_main.end_slot(count_badge(pull_count, pull_color));
         }
@@ -1080,7 +1075,6 @@ impl BarItemOwner for ActionBarView {
         };
         let pull_menu = components::Button::new("pull_menu", "")
             .start_slot(icon("icons/chevron_down.svg", pull_menu_icon_color))
-            .style(components::ButtonStyle::Subtle)
             .open(pull_picker_active);
 
         let pull = div()
@@ -1137,8 +1131,7 @@ impl BarItemOwner for ActionBarView {
                 spinner(("push_spinner", active_repo_key), push_color)
             } else {
                 icon("icons/arrow_up.svg", push_color).into()
-            })
-            .style(components::ButtonStyle::Subtle);
+            });
         if push_count > 0 {
             push_main = push_main.end_slot(count_badge(push_count, push_color));
         }
@@ -1159,7 +1152,6 @@ impl BarItemOwner for ActionBarView {
         };
         let push_menu = components::Button::new("push_menu", "")
             .start_slot(icon("icons/chevron_down.svg", push_menu_icon_color))
-            .style(components::ButtonStyle::Subtle)
             .open(push_picker_active);
 
         let push = div()
@@ -1220,7 +1212,6 @@ impl BarItemOwner for ActionBarView {
         let stash = div().debug_selector(|| "stash".to_string()).child(
             components::Button::new("stash", action_label("Stash"))
                 .start_slot(icon(crate::view::icons::STASH_ICON_PATH, icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .open(stash_prompt_active)
                 .disabled(!can_stash)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
@@ -1251,7 +1242,6 @@ impl BarItemOwner for ActionBarView {
         let create_branch = div().debug_selector(|| "create_branch".to_string()).child(
             components::Button::new("create_branch", action_label("Branch"))
                 .start_slot(icon("icons/git_branch.svg", icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .open(create_branch_active)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     if let Some(repo_id) = this.state.active_repo {
@@ -1313,7 +1303,6 @@ impl BarItemOwner for ActionBarView {
             items.push(
                 BuiltinBarItem::RepositoryMode,
                 components::Button::new("repository_mode_badge", "Git Bare")
-                    .style(components::ButtonStyle::Subtle)
                     .open(is_active)
                     .busy(busy)
                     .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
@@ -1510,7 +1499,6 @@ impl BarItemOwner for ActionBarView {
         let terminal = div().debug_selector(|| "terminal".to_string()).child(
             components::Button::new("terminal", action_label("Terminal"))
                 .start_slot(icon("icons/terminal.svg", icon_primary))
-                .style(components::ButtonStyle::Subtle)
                 .selected(terminal_is_open)
                 .selected_bg(components::control_open_background(theme))
                 .disabled(self.active_repo_id().is_none())

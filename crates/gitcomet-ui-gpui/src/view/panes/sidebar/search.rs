@@ -172,12 +172,10 @@ impl SidebarPaneView {
             ))
             .borderless()
             .square(tool_size)
-            .style(components::ButtonStyle::Subtle)
             .on_click(theme, cx, |this, _, window, cx| {
                 this.toggle_search(window, cx)
             })
             .gitcomet_tooltip_keyed(theme, tooltip, keys)
-            .debug_selector(move || id.to_owned())
             .into_any_element()
     }
 
@@ -881,7 +879,6 @@ impl SidebarPaneView {
         };
         components::Button::new("collapsed_popover_locator", "")
             .borderless()
-            .style(components::ButtonStyle::Subtle)
             .disabled(!available)
             .start_slot(icons::svg_icon(
                 "icons/locate.svg",
@@ -902,7 +899,6 @@ impl SidebarPaneView {
                 }
                 .into(),
             )
-            .debug_selector(|| "collapsed_popover_locator".to_owned())
             .into_any_element()
     }
 

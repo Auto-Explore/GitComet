@@ -329,7 +329,6 @@ fn detail(
         .child(div().flex_1())
         .child(
             components::Button::new(format!("error_details_dismiss_{id}"), "Dismiss")
-                .style(components::ButtonStyle::Subtle)
                 .on_click(theme, cx, move |this, _e, window, cx| {
                     dismiss(this, Some(id), window, cx);
                 })
@@ -337,12 +336,13 @@ fn detail(
         )
         .when(error_count > 1, |actions| {
             actions.child(
-                components::Button::new("error_details_dismiss_all", "Dismiss all")
-                    .style(components::ButtonStyle::Subtle)
-                    .on_click(theme, cx, move |this, _e, window, cx| {
+                components::Button::new("error_details_dismiss_all", "Dismiss all").on_click(
+                    theme,
+                    cx,
+                    move |this, _e, window, cx| {
                         dismiss(this, None, window, cx);
-                    })
-                    .debug_selector(|| "error_details_dismiss_all".to_string()),
+                    },
+                ),
             )
         });
 
@@ -522,7 +522,6 @@ pub(super) fn panel(
         .on_click(theme, cx, |this, _e, window, cx| {
             this.close_popover_and_restore_focus(window, cx);
         })
-        .debug_selector(|| "error_details_close".to_string())
         .gitcomet_tooltip(theme, "Close; the errors stay until dismissed".into());
 
     let body = match selected {

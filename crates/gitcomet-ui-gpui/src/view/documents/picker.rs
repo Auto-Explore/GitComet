@@ -334,7 +334,6 @@ impl DocumentPicker {
                         theme.colors.foreground.secondary,
                         scaled_px(14.0),
                     ))
-                    .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .on_click(theme, cx, |this, _, window, cx| this.browse(window, cx))
                     .gitcomet_tooltip(theme, "Choose any file to view or edit".into()),
@@ -342,7 +341,6 @@ impl DocumentPicker {
             .when(has_unsaved, |footer| {
                 footer.child(
                     components::Button::new("documents_save_all", "Save All")
-                        .style(components::ButtonStyle::Subtle)
                         .borderless()
                         .on_click(theme, cx, |this, _, _, cx| {
                             let _ = this.root.update(cx, |root, cx| {

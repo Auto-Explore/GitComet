@@ -261,7 +261,6 @@ impl DetailsPaneView {
         .on_click(theme, cx, move |this, _, window, cx| {
             this.toggle_review_search(list, window, cx);
         })
-        .debug_selector(move || format!("{id_prefix}_search_button"))
         .gitcomet_tooltip_keyed(theme, search_tooltip, search_keys);
 
         div()

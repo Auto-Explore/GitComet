@@ -2246,7 +2246,6 @@ impl SidebarPaneView {
                     .child(
                         components::Button::new("branch_sidebar_focus_banner_stop", "Stop focus")
                             .borderless()
-                            .style(components::ButtonStyle::Subtle)
                             .on_click(theme, cx, move |_this, _e, _w, _cx| {
                                 store.dispatch(HistoryFilterMsg::SetFocus {
                                     repo_id,
@@ -2803,7 +2802,6 @@ fn unsaved_file_row(
         .child(
             components::Button::new(SharedString::from(format!("unsaved_discard_{ix}")), "")
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .start_slot(super::super::icons::svg_icon(
                     "icons/undo.svg",
                     theme.colors.foreground.secondary,

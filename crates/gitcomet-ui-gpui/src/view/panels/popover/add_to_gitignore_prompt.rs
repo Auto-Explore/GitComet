@@ -49,7 +49,6 @@ fn scope_picker(
         pill = pill.child(
             components::Button::new(scope_button_id(scope), scope_label(scope))
                 .borderless()
-                .style(components::ButtonStyle::Subtle)
                 .selected(scope == selected)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     this.set_add_to_gitignore_scope(scope, cx);

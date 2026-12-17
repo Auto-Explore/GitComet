@@ -1392,7 +1392,6 @@ impl HistoryView {
             theme,
         )
         .borderless()
-        .style(components::ButtonStyle::Subtle)
         .disabled(scope_repo_id.is_none())
         .on_click_handler(
             theme,
@@ -1401,8 +1400,7 @@ impl HistoryView {
         )
         .w(chip_height)
         .h(chip_height)
-        .gitcomet_tooltip_keyed(theme, find_tooltip, find_keys)
-        .debug_selector(|| "history_find_toggle".to_string());
+        .gitcomet_tooltip_keyed(theme, find_tooltip, find_keys);
 
         let mut header = div()
             .relative()

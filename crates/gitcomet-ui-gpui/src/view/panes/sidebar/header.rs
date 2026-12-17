@@ -148,7 +148,6 @@ impl SidebarPaneView {
         components::Button::new("sidebar_explorer_settings", "")
             .borderless()
             .square(tool_size)
-            .style(components::ButtonStyle::Subtle)
             .open(explorer_settings_open)
             .disabled(explorer_settings.is_none())
             .selected_bg(with_alpha(
@@ -172,7 +171,6 @@ impl SidebarPaneView {
                 }
             })
             .gitcomet_tooltip(theme, "Files settings".into())
-            .debug_selector(|| "sidebar_explorer_settings".to_string())
             .into_any_element()
     }
 
@@ -232,7 +230,6 @@ impl SidebarPaneView {
         components::Button::new(id, "")
             .borderless()
             .square(tool_size)
-            .style(components::ButtonStyle::Subtle)
             .disabled(!enabled)
             .start_slot(crate::view::icons::svg_icon(
                 "icons/locate.svg",
@@ -251,7 +248,6 @@ impl SidebarPaneView {
                 }
             })
             .gitcomet_tooltip_keyed(theme, tooltip, keys)
-            .debug_selector(move || id.to_string())
             .into_any_element()
     }
 

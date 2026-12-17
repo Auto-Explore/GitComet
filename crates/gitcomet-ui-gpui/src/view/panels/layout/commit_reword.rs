@@ -464,7 +464,6 @@ impl DetailsPaneView {
         .on_click(theme, cx, |this, _e, window, cx| {
             this.cancel_commit_reword(window, cx);
         })
-        .debug_selector(|| "commit_reword_cancel".to_string())
         .gitcomet_tooltip_keyed(
             theme,
             if paused {
@@ -505,7 +504,6 @@ impl DetailsPaneView {
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit_reword(cx);
             })
-            .debug_selector(|| "commit_reword_update".to_string())
             .gitcomet_tooltip_keyed(
                 theme,
                 blocker.unwrap_or(tooltip).into(),
