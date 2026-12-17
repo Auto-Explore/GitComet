@@ -107,7 +107,10 @@ fn home_search_finds_aliases_and_paths_and_keeps_keyboard_selection(cx: &mut gpu
     };
     search(cx, "phoenix");
     cx.update(|_, app| {
-        assert_eq!(home.read(app).rows.repositories, [existing.clone()]);
+        assert_eq!(
+            home.read(app).rows.repositories,
+            std::slice::from_ref(&existing)
+        );
         let target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
             key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
             workdir: path.clone(),
