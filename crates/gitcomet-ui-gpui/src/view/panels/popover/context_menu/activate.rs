@@ -83,7 +83,7 @@ impl PopoverHost {
             let _ = host.update(cx, |host, cx| match result {
                 Ok(DifftoolOutcome::Launched) => {}
                 Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
-                    "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff.",
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Global Settings → Diff.",
                     cx,
                 ),
                 Err(error) => host.push_toast(

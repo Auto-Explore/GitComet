@@ -1,8 +1,8 @@
 # Repository settings
 
-Choose **Repository Settings** in the application menu to edit the active repository. The command appears directly below **Settings**, which opens **GitComet Global Settings**. With no active repository, the repository command is disabled.
+Choose **Repository Settings** in the application menu to edit the active repository. The command appears directly below **Global Settings**. With no active repository, the repository command is disabled.
 
-To edit a different checkout, open **Settings → Workspaces**, select a workspace, and click the cog on a repository row. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings…**. This works for open, pinned, and recently closed repositories.
+To edit a different checkout, open **Global Settings → Workspaces**, select a workspace, and click the cog on a repository row. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings…**. This works for open, pinned, and recently closed repositories.
 
 Repository Settings opens in a separate window. You can edit names in saved workspaces without opening them. If a checkout is unavailable, restore access to the folder and return to Workspace Settings to refresh the list.
 

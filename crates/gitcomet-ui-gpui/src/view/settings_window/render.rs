@@ -276,7 +276,7 @@ impl SettingsWindowView {
                     )
                     .text_size(theme.ui_text(14.0))
                     .text_color(theme.colors.accent.foreground)
-                    .child("< Settings")
+                    .child("< Global Settings")
                     .on_activate(
                         false,
                         controls::ControlActivation::Action,

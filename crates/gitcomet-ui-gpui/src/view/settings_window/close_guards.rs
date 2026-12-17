@@ -51,7 +51,7 @@ impl SettingsWindowView {
             if scope == CloseScope::Application {
                 "Quit application?"
             } else {
-                "Close Settings?"
+                "Close Global Settings?"
             },
             move |_, cx| {
                 cx.new(|_| SettingsClosePrompt {

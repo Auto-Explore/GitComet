@@ -26,7 +26,9 @@ fn open_app_menu(
 }
 
 #[gpui::test]
-fn app_menu_lists_repository_settings_directly_after_settings(cx: &mut gpui::TestAppContext) {
+fn app_menu_lists_repository_settings_directly_after_global_settings(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = open_app_menu(cx);
     let global = cx.debug_bounds("app_menu_settings").unwrap();
     let repository = cx.debug_bounds("app_menu_repository_settings").unwrap();
@@ -50,10 +52,10 @@ fn assert_settings_entries(
         let host = view.read(app).popover_host.read(app);
         let model = super::super::app_menu::model(host);
         let pair = model.items.windows(2).find(|pair| {
-            matches!(&pair[0], ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == "Settings")
+            matches!(&pair[0], ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == "Global Settings")
         }).unwrap();
         let ContextMenuItem::Entry { label, disabled, action, .. } = &pair[1] else {
-            panic!("expected a repository settings entry after Settings");
+            panic!("expected Repository Settings after Global Settings");
         };
         assert_eq!(label.as_ref(), "Repository Settings");
         assert_eq!(*disabled, repository_disabled);
@@ -206,7 +208,7 @@ fn app_menu_owns_keyboard_focus_and_escape_dismisses_it(cx: &mut gpui::TestAppCo
                 .read(app)
                 .context_menu_selected_ix,
             Some(1),
-            "Tab should select Settings"
+            "Tab should select Global Settings"
         );
     });
 

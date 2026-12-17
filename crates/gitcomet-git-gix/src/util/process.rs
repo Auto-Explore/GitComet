@@ -270,7 +270,7 @@ pub(super) fn add_lfs_failure_hint(mut detail: String, id: GitFailureId) -> Stri
     let name = gitcomet_core::identity::current().display_name();
     let hint: std::borrow::Cow<'static, str> = match id {
         GitFailureId::LfsNotInstalled => format!(
-            "Git LFS is not installed where Git can find it. Install git-lfs, then run `git lfs install`. Settings > Executables shows whether {name} can see it."
+            "Git LFS is not installed where Git can find it. Install git-lfs, then run `git lfs install`. Global Settings > Executables shows whether {name} can see it."
         )
         .into(),
         GitFailureId::LfsObjectMissing => "An LFS object could not be downloaded. Check that the remote has it (`git lfs fetch --all`) and that you can authenticate to its LFS server.".into(),

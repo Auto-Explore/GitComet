@@ -348,7 +348,10 @@ impl DiffRenderer {
                 return (width.columns.clamp(1, max), source);
             }
         }
-        (self.default_tab_size.clamp(1, max), "Settings")
+        (
+            self.default_tab_size.clamp(1, max),
+            crate::menu_labels::GLOBAL_SETTINGS,
+        )
     }
 
     pub(in crate::view) fn set_default_tab_size(&mut self, size: u8, cx: &mut gpui::Context<Self>) {

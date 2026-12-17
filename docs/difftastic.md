@@ -4,7 +4,7 @@ GitComet offers two diff engines: **Line by line** and **Difftastic**. Difftasti
 
 ## Choosing an engine
 
-Select **Settings → Diff → Diff Engine** to change the global default. The diff viewer's cog offers **Use default**, **Line by line**, and **Difftastic**. A viewer override survives file navigation, stays local to that viewer, and resets when the viewer closes. It is not saved with the session.
+Select **Global Settings → Diff → Diff Engine** to change the global default. The diff viewer's cog offers **Use default**, **Line by line**, and **Difftastic**. A viewer override survives file navigation, stays local to that viewer, and resets when the viewer closes. It is not saved with the session.
 
 The engine is independent of presentation:
 
@@ -40,7 +40,7 @@ These actions preserve unrelated edits, line endings, and missing final newlines
 
 GitComet uses [Difftastic `73772ca`](https://github.com/Wilfred/difftastic/commit/73772cae1be347af12d8628220679253bab589d8) from December 3, 2026, an unreleased 0.73.0 snapshot. It supports Python 3.15 lazy imports. Its lower graph limit reduces peak memory use and can cause heavily edited files to fall back to line-by-line comparison sooner than in 0.72.0.
 
-Difftastic and its grammars are listed under **Settings → Links → Open source licenses**. The [vendoring notes](../vendor/README.md#difftastic) record the exact revision and upgrade procedure.
+Difftastic and its grammars are listed under **Global Settings → Links → Open source licenses**. The [vendoring notes](../vendor/README.md#difftastic) record the exact revision and upgrade procedure.
 
 ## Runtime contract
 

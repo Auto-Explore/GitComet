@@ -245,7 +245,10 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
                 crate::menu_labels::COMMAND_PALETTE.to_string(),
                 ToggleCommandPalette.name().to_string(),
             ),
-            ("Settings".to_string(), OpenSettings.name().to_string(),),
+            (
+                "Global Settings".to_string(),
+                OpenSettings.name().to_string()
+            ),
             (
                 "Repository Settings".to_string(),
                 OpenRepositorySettings.name().to_string(),

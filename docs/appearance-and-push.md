@@ -1,6 +1,6 @@
 # Appearance and push options
 
-In **Settings → Appearance**, choose **Compact**, **Comfortable** or **Spacious**
+In **Global Settings → Appearance**, choose **Compact**, **Comfortable** or **Spacious**
 density. Comfortable is the default. Each step adds space around controls and
 increases button, menu and list-row targets for pointer and trackpad use;
 Spacious continues the same step further again. Density changes spacing only —
@@ -18,7 +18,7 @@ Font sizes are saved separately and apply immediately across open windows:
 Use the minus/plus buttons or type a whole-number value. Reset affects only that
 font size. UI scale remains a separate multiplier for the whole window.
 
-UI scale is per window. **Default UI scale** in Settings → General is the scale
+UI scale is per window. **Default UI scale** in Global Settings → General is the scale
 new windows open at. In a main window, zoom it on its own with Ctrl/Cmd +, - and
 0, Ctrl/Cmd + scroll, or the zoom button in its status bar; Ctrl/Cmd 0 or the
 menu's **Reset Zoom** returns it to the default. The external diff window and
@@ -28,7 +28,7 @@ until it closes; only the default is saved.
 Window title bars are the one exception to all three. A title bar shares its row
 with the operating system's own window controls, which do not resize, so the
 bar, its buttons and the repository tabs hold a single size at every density,
-font size and UI scale. The Settings window, the external diff window and
+font size and UI scale. The Global Settings window, the external diff window and
 extension pop-outs have the same fixed bar, and on macOS the traffic lights are
 centred on it. The window frame's resize border is not part of this and still
 follows the UI scale.
@@ -41,7 +41,7 @@ of code. It tries the selected UI or editor font first, then your fallback fonts
 in order, then the bundled Plex Sans Arabic, Plex Math, and Noto Sans CJK
 faces, followed by the operating system's fallback fonts.
 
-Open **Settings → Appearance → Typography → Fallback fonts** to search and add
+Open **Global Settings → Appearance → Typography → Fallback fonts** to search and add
 fonts, move a font up or down, or remove it. Changes apply in open windows and
 are saved across restarts. An unavailable font stays in the list and is used
 again when you install it.
@@ -66,7 +66,7 @@ installing a font. [Noto font downloads](https://fonts.google.com/noto)
 
 ## Comment style
 
-**Settings → Diff → Render comments as italic** draws code comments, documentation
+**Global Settings → Diff → Render comments as italic** draws code comments, documentation
 comments included, in italics wherever GitComet highlights code. Comments are
 upright by default. Both styles use regular weight, like the rest of the code.
 The diff viewer and merge tool cog menus and the command palette's
@@ -75,7 +75,7 @@ Changes apply immediately across open windows and are saved across restarts.
 
 ## Git log graph
 
-**Settings → Git Log → Show graph gradient** controls the lane-colored fade beside
+**Global Settings → Git Log → Show graph gradient** controls the lane-colored fade beside
 the graph. It is on by default. Changes apply immediately across open windows
 and are saved across restarts. Turning it off keeps the graph, commit color
 borders, branch colors, and history mode intact.

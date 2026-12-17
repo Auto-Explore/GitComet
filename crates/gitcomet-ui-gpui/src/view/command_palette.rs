@@ -124,9 +124,8 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::WorkingTree => ctx
             .is_bare
             .then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE),
-        Needs::ExternalEditor => {
-            (!ctx.external_editor).then_some("Choose an external code editor in Settings first")
-        }
+        Needs::ExternalEditor => (!ctx.external_editor)
+            .then_some("Choose an external code editor in Global Settings first"),
         Needs::Merge => (!ctx.merging).then_some("Only available while a merge is in progress"),
         Needs::Sequencer => {
             if !ctx.sequencer {
@@ -778,7 +777,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::OpenSettings.id(),
-        label: "Open Settings",
+        label: crate::menu_labels::OPEN_GLOBAL_SETTINGS,
         shortcut: Shortcut::Secondary(","),
         category: "Window",
         keywords: "",
@@ -1969,6 +1968,18 @@ mod tests {
             ..ctx
         };
         assert_eq!(unavailable_reason(Needs::Sequencer, &idle), None);
+    }
+
+    #[test]
+    fn global_settings_is_findable_with_or_without_the_scope() {
+        for query in ["global settings", "open settings"] {
+            let matches = filtered_commands(false, query);
+            let command = matches
+                .first()
+                .expect("expected the global settings command");
+            assert_eq!(command.id, Command::OpenSettings.id());
+            assert_eq!(command.label(), "Open Global Settings");
+        }
     }
 
     #[test]

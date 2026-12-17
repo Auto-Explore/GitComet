@@ -201,7 +201,7 @@ pub(super) fn macos_app_menus_with_options(
             name: name.to_string().into(),
             items: vec![
                 MenuItem::action(crate::menu_labels::COMMAND_PALETTE, ToggleCommandPalette),
-                MenuItem::action(crate::menu_labels::SETTINGS, OpenSettings),
+                MenuItem::action(crate::menu_labels::GLOBAL_SETTINGS, OpenSettings),
                 MenuItem::action(
                     crate::menu_labels::REPOSITORY_SETTINGS,
                     OpenRepositorySettings,

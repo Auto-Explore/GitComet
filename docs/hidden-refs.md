@@ -7,7 +7,7 @@ default.
 
 ## Settings
 
-In **Settings → Git log → Hidden refs**, **Hide tool and bookkeeping refs** is on
+In **Global Settings → Git log → Hidden refs**, **Hide tool and bookkeeping refs** is on
 by default. Turn it off to walk every ref again. With it on, each namespace has
 its own switch:
 

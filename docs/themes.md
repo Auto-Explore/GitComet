@@ -8,8 +8,8 @@ GitComet loads custom themes from JSON bundle files in your per-user themes dire
 
 ## Built-in Themes
 
-Pick a theme in **Settings → Appearance**. Each workspace can also override it
-in **Settings → Workspaces**, so windows of different workspaces are easy to
+Pick a theme in **Global Settings → Appearance**. Each workspace can also override it
+in **Global Settings → Workspaces**, so windows of different workspaces are easy to
 tell apart. **Automatic** follows the system appearance with GitComet Light and
 GitComet Dark.
 
@@ -257,9 +257,9 @@ The bundle root supports:
 Each theme entry accepts an optional `graph_fade_opacity` number from `0` to `1`.
 Omitting it preserves the default opacity of `0.10`. Set it to `0` for a flat
 graph background while keeping graph lines, commit dots, lane colors, and commit
-color borders. Invalid values reject the theme with a diagnostic in Settings.
+color borders. Invalid values reject the theme with a diagnostic in Global Settings.
 
-**Settings → Git Log → Show graph gradient** must be on for the theme's opacity
+**Global Settings → Git Log → Show graph gradient** must be on for the theme's opacity
 to apply. Turning it off disables the gradient for every theme, including
 workspace theme overrides. This token is independent of `colors.shadow`.
 
@@ -356,7 +356,7 @@ These values are numeric and control the corner radius used by major UI elements
 - Built-in system themes stay embedded in the GitComet binary and are not loaded from the custom themes directory.
 - GitComet loads custom `.json` files from the themes directory, but ignores files whose basename matches a bundled system theme file such as `gitcomet.json`. Every bundled file name is reserved this way, including `github.json`, `nord.json` and `catppuccin.json`.
 - Custom themes can add new theme keys, but they cannot override built-in system theme keys. Any runtime theme entry that reuses a built-in key is ignored.
-- A file that cannot be read or parsed is ignored and reported with its path and reason. So are files skipped for a reserved file name and themes skipped for a built-in key: **Settings → Appearance** lists each one under the theme tiles.
+- A file that cannot be read or parsed is ignored and reported with its path and reason. So are files skipped for a reserved file name and themes skipped for a built-in key: **Global Settings → Appearance** lists each one under the theme tiles.
 - GitComet validates the structure and types of custom themes, but does not
   measure, warn about, reject, or alter their colors based on contrast.
 - GitComet does not expose a separate machine-readable JSON Schema file today; the implementation in [`crates/gitcomet-ui-kit/src/theme.rs`](../crates/gitcomet-ui-kit/src/theme.rs) is the source of truth.

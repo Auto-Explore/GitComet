@@ -303,17 +303,15 @@ impl GitCometView {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let settings_tooltip: SharedString = "Open settings".into();
-
         components::interstitial_cta_button(
             "git_unavailable_open_settings",
-            "Open Settings",
+            crate::menu_labels::OPEN_GLOBAL_SETTINGS,
             "icons/cog.svg",
             true,
             self.theme,
             crate::ui_scale::UiScale::from_percent(self.ui_scale_percent),
         )
-        .gitcomet_tooltip(self.theme, settings_tooltip)
+        .gitcomet_tooltip(self.theme, crate::menu_labels::OPEN_GLOBAL_SETTINGS.into())
         .on_activate(
             false,
             controls::ControlActivation::Action,
