@@ -1268,8 +1268,10 @@ impl GitCometView {
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)
             }
-            PreferenceChange::SidebarHiddenSections(hidden) => {
-                self.set_sidebar_hidden_sections_preference(hidden, cx)
+            PreferenceChange::SidebarHiddenSections => {
+                if let Some(hidden) = panes::hidden_sections::current_hidden_sections(cx) {
+                    self.set_sidebar_hidden_sections_preference(hidden, cx);
+                }
             }
             PreferenceChange::ResetHistoryColumnWidths => self.reset_history_column_widths(cx),
             PreferenceChange::GitRuntime(runtime) => {

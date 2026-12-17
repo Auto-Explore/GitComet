@@ -220,7 +220,9 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
         .into_iter()
         .map(|section| section.key.to_string())
         .collect();
-    cx.update(|_window, app| hidden_sections::publish_hidden_sections(Arc::new(every), app));
+    cx.update(|_window, app| {
+        hidden_sections::publish_hidden_sections(Arc::new(every.clone()), app)
+    });
     cx.run_until_parked();
     crate::view::test_support::redraw(cx);
     assert_eq!(
@@ -250,7 +252,45 @@ fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestApp
                 .unwrap(),
             SettingsCategory::Sidebar
         );
+        assert_eq!(
+            settings
+                .read_with(app, |view, _| (*view.sidebar_hidden_sections).clone())
+                .unwrap(),
+            every,
+            "a newly opened settings window can restore the sections"
+        );
     });
+}
+
+#[gpui::test]
+fn sidebar_changes_are_cumulative_before_the_window_broadcast(cx: &mut gpui::TestAppContext) {
+    let (main, cx) = main_window(cx);
+    let stashes = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    cx.update(|_, app| {
+        main.read(app).sidebar_pane.clone().update(app, |pane, cx| {
+            pane.hide_section(stashes, cx);
+            pane.hide_section(tags, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let hidden = main.read(app).sidebar_pane.read(app).hidden_sections();
+        assert_eq!(
+            **hidden,
+            BTreeSet::from([tags.to_owned(), stashes.to_owned()])
+        );
+    });
+}
+
+#[gpui::test]
+fn newly_opened_windows_use_unpersisted_sidebar_changes(cx: &mut gpui::TestAppContext) {
+    let key = branch_sidebar::stash_section_storage_key();
+    cx.update(|app| {
+        hidden_sections::publish_hidden_sections(Arc::new(BTreeSet::from([key.to_owned()])), app)
+    });
+    let (main, cx) = main_window(cx);
+    assert!(!sidebar_rows(cx, &main).0);
 }
 
 #[test]

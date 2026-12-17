@@ -1371,20 +1371,19 @@ impl SettingsWindowView {
         shown: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut hidden = (*self.sidebar_hidden_sections).clone();
+        let mut hidden = crate::view::panes::hidden_sections::current_hidden_sections(cx)
+            .unwrap_or_else(|| Arc::clone(&self.sidebar_hidden_sections));
+        let sections = Arc::make_mut(&mut hidden);
         let changed = if shown {
-            hidden.remove(key)
+            sections.remove(key)
         } else {
-            hidden.insert(key.to_owned())
+            sections.insert(key.to_owned())
         };
         if !changed {
             return;
         }
-        self.sidebar_hidden_sections = Arc::new(hidden);
-        crate::view::panes::hidden_sections::publish_hidden_sections(
-            Arc::clone(&self.sidebar_hidden_sections),
-            cx,
-        );
+        self.sidebar_hidden_sections = Arc::clone(&hidden);
+        crate::view::panes::hidden_sections::publish_hidden_sections(hidden, cx);
         cx.notify();
     }
 
@@ -1395,10 +1394,11 @@ impl SettingsWindowView {
         change: &PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let PreferenceChange::SidebarHiddenSections(hidden) = change
-            && self.sidebar_hidden_sections != *hidden
+        if let PreferenceChange::SidebarHiddenSections = change
+            && let Some(hidden) = crate::view::panes::hidden_sections::current_hidden_sections(cx)
+            && self.sidebar_hidden_sections != hidden
         {
-            self.sidebar_hidden_sections = Arc::clone(hidden);
+            self.sidebar_hidden_sections = hidden;
             cx.notify();
         }
     }

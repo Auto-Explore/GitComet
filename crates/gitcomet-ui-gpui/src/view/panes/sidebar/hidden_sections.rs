@@ -87,23 +87,31 @@ fn hidden_sections_writer() -> &'static PreferenceWriter {
     WRITER.get_or_init(Default::default)
 }
 
-/// Saves `hidden` and applies it in every main window and in Settings, once
-/// the caller's update is over: the caller is a view of one of them.
+/// Window updates and disk writes are asynchronous. New windows and edits
+/// made before either completes must see the latest selection.
+struct HiddenSections(Arc<BTreeSet<String>>);
+impl gpui::Global for HiddenSections {}
+
+pub(in crate::view) fn current_hidden_sections(cx: &App) -> Option<Arc<BTreeSet<String>>> {
+    cx.try_global::<HiddenSections>()
+        .map(|hidden| Arc::clone(&hidden.0))
+}
+
 pub(in crate::view) fn publish_hidden_sections(hidden: Arc<BTreeSet<String>>, cx: &mut App) {
-    let saved = (*hidden).clone();
+    cx.set_global(HiddenSections(Arc::clone(&hidden)));
     let writer = hidden_sections_writer().clone();
     let sequence = writer.next();
     cx.background_spawn(async move {
         let _ = writer.persist(sequence, || {
             crate::session_writes::persist_ui_settings(session::UiSettings {
-                sidebar_hidden_sections: Some(saved),
+                sidebar_hidden_sections: Some((*hidden).clone()),
                 ..session::UiSettings::default()
             })
         });
     })
     .detach();
     crate::view::preference_sync::apply_to_windows_after_this_update(
-        PreferenceChange::SidebarHiddenSections(hidden),
+        PreferenceChange::SidebarHiddenSections,
         cx,
     );
 }
@@ -154,9 +162,10 @@ impl SidebarPaneView {
 
     /// Hides the section with `key` in every repository and window.
     pub(in crate::view) fn hide_section(&mut self, key: &str, cx: &mut gpui::Context<Self>) {
-        let mut hidden = (*self.hidden_sections).clone();
-        if hidden.insert(key.to_owned()) {
-            publish_hidden_sections(Arc::new(hidden), cx);
+        let mut hidden =
+            current_hidden_sections(cx).unwrap_or_else(|| Arc::clone(&self.hidden_sections));
+        if Arc::make_mut(&mut hidden).insert(key.to_owned()) {
+            publish_hidden_sections(hidden, cx);
         }
     }
 

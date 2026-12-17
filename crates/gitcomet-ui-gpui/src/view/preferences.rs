@@ -444,7 +444,15 @@ pub(super) struct UiPreferences {
 }
 
 impl UiPreferences {
-    pub(super) fn from_session(session: &session::UiSession) -> Self {
+    pub(super) fn for_window(session: &session::UiSession, cx: &gpui::App) -> Self {
+        let mut preferences = Self::from_session(session);
+        if let Some(hidden) = super::panes::hidden_sections::current_hidden_sections(cx) {
+            preferences.sidebar.hidden_sections = hidden;
+        }
+        preferences
+    }
+
+    fn from_session(session: &session::UiSession) -> Self {
         Self {
             window: WindowPreferences::from(session),
             appearance: AppearancePreferences {
