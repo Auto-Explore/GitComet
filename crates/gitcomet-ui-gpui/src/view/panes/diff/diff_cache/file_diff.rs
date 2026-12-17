@@ -1882,6 +1882,7 @@ fn build_file_diff_plan_from_patch(
             },
         );
 
+        let mut changed = false;
         let mut old_ix = old.start;
         let mut new_ix = new.start;
         let mut pending_old_start = None;
@@ -1928,6 +1929,7 @@ fn build_file_diff_plan_from_patch(
                     new_ix = new_ix.saturating_add(1);
                 }
                 gitcomet_core::domain::DiffLineKind::Remove => {
+                    changed = true;
                     if pending_old_start.is_none() {
                         pending_old_start = Some(old_ix);
                     }
@@ -1935,6 +1937,7 @@ fn build_file_diff_plan_from_patch(
                     old_ix = old_ix.saturating_add(1);
                 }
                 gitcomet_core::domain::DiffLineKind::Add => {
+                    changed = true;
                     if pending_new_start.is_none() {
                         pending_new_start = Some(new_ix);
                     }
@@ -1954,7 +1957,7 @@ fn build_file_diff_plan_from_patch(
             pending_new_start,
             pending_new_len,
         );
-        if old_ix != old.end || new_ix != new.end {
+        if !changed || old_ix != old.end || new_ix != new.end {
             return None;
         }
         old_cursor = old_ix;

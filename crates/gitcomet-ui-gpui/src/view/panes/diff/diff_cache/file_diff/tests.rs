@@ -68,6 +68,10 @@ fn check_zero_context(old: &str, new: &str, inserting: bool, index: usize, unifi
         DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
         unified,
     );
+    assert!(
+        build_file_diff_plan_from_patch(&patch, old.lines().count(), new.lines().count()).is_some(),
+        "{unified}"
+    );
     let result = build_file_diff_cache_rebuild_with_patch(
         &file,
         Path::new("."),
@@ -138,17 +142,19 @@ fn check_zero_context(old: &str, new: &str, inserting: bool, index: usize, unifi
 fn an_invalid_hunk_falls_back_to_comparing_sources() {
     use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};
     let file = FileDiffText::new("new".into(), Some("A\nB\n".into()), Some("A\nX\n".into()));
-    for header in [
-        "@@ -0 +0 @@",
-        "@@ -1 +1",
-        "@@ -1,2 +1,2 @@",
-        "@@ -1 +2 @@",
-        "@@ -9 +9 @@",
-        "@@@ -1 -2 +1 @@@",
+    for (header, body) in [
+        ("@@ -1,0 +1,0 @@", ""),
+        ("@@ -1 +1 @@", " A\n"),
+        ("@@ -0 +0 @@", "-B\n+X\n"),
+        ("@@ -1 +1", "-B\n+X\n"),
+        ("@@ -1,2 +1,2 @@", "-B\n+X\n"),
+        ("@@ -1 +2 @@", "-B\n+X\n"),
+        ("@@ -9 +9 @@", "-B\n+X\n"),
+        ("@@@ -1 -2 +1 @@@", "-B\n+X\n"),
     ] {
         let patch = Diff::from_unified(
             DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
-            &format!("{header}\n-B\n+X\n"),
+            &format!("{header}\n{body}"),
         );
         let result = build_file_diff_cache_rebuild_with_patch(
             &file,
