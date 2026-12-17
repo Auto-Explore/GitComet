@@ -1332,7 +1332,8 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
 
     let repo_id = RepoId(22);
-    let branch_name = "feature/awesome".to_string();
+    let branch_name = "refs/heads/feature".to_string();
+    let full = format!("refs/heads/{branch_name}");
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_local_branch_menu_merge",
         std::process::id()
@@ -1422,7 +1423,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
@@ -1437,7 +1438,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == full
                     )
         )));
 
@@ -1460,11 +1461,16 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
         }
+
+        assert!(model.items.iter().any(|entry| matches!(entry,
+            ContextMenuItem::Entry { action, .. } if matches!(&**action,
+                ContextMenuAction::OpenPopover { kind: PopoverKind::RebaseOntoConfirm { onto, .. } } if onto == &full)
+        )));
 
         let create_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Create branch" => {

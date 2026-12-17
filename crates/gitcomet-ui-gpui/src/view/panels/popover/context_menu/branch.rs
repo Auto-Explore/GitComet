@@ -35,11 +35,12 @@ pub(super) fn items(
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let name = target.display_name();
     let tip = repo.and_then(|repo| crate::view::rows::sidebar::branch_commit_id(repo, target));
-    // A custom fetch refspec can rename a remote-tracking ref. Local operations
-    // use its loaded tip, while pull and delete use the original remote and branch.
+    // Keep revision arguments distinct from display names. A local branch
+    // can itself be named refs/heads/x, and a custom fetch refspec can
+    // rename a remote-tracking ref. Pull and delete use the original names.
     let reference = match target {
-        BranchMenuTarget::Local { .. } => Some(name.as_str()),
-        BranchMenuTarget::Remote { .. } => tip.as_ref().map(CommitId::as_ref),
+        BranchMenuTarget::Local { .. } => Some(format!("refs/heads/{name}")),
+        BranchMenuTarget::Remote { .. } => tip.as_ref().map(|id| id.as_ref().to_owned()),
     };
     let (header, checkout) = match target {
         BranchMenuTarget::Local { name } => (
@@ -68,7 +69,7 @@ pub(super) fn items(
     ];
     // A click can outlive a prune. Never resolve a missing remote by
     // display name, which may now identify an unrelated local branch.
-    if let Some(reference) = reference {
+    if let Some(reference) = reference.as_deref() {
         items.push(branch_entry(
             "Create branch",
             "icons/plus.svg",
@@ -76,12 +77,7 @@ pub(super) fn items(
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::CreateBranchFromRefPrompt {
                     repo_id,
-                    // Creating a branch resolves its start as a revision.
-                    // A short name could select a same-named tag first.
-                    target: match target {
-                        BranchMenuTarget::Local { name } => format!("refs/heads/{name}"),
-                        BranchMenuTarget::Remote { .. } => reference.to_owned(),
-                    },
+                    target: reference.to_owned(),
                     source_selectable: false,
                     name_prefix: String::new(),
                 },
@@ -110,7 +106,15 @@ pub(super) fn items(
     let head = repo.and_then(|r| r.head_branch.ready()).map(String::as_str);
     let is_current = matches!(target, BranchMenuTarget::Local { name } if head == Some(name));
     if !is_current {
-        push_integration_entries(&mut items, this, repo_id, repo, target, &name, reference);
+        push_integration_entries(
+            &mut items,
+            this,
+            repo_id,
+            repo,
+            target,
+            &name,
+            reference.as_deref(),
+        );
     }
     match target {
         BranchMenuTarget::Local { name } => items.push(branch_entry(

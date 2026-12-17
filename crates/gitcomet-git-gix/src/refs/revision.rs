@@ -50,23 +50,34 @@ pub(crate) fn resolve_required<'r>(repo: &'r gix::Repository, spec: &str) -> Res
         .ok_or_else(|| failure(format!("revision {spec:?} not found")))
 }
 
-/// The argument that makes Git resolve `name`, a local branch listed by its
-/// short name, to that branch.
+/// Keep a selected local branch unambiguous through merge, squash and rebase.
+/// Prefer the short name for Git's own wording ("Merge branch 'topic'") only
+/// when Git resolves it to that branch. A tag may take precedence otherwise.
 ///
-/// Git resolves a short name through `<name>`, `refs/<name>` and
-/// `refs/tags/<name>` before `refs/heads/<name>`, so a tag that shares a
-/// branch's name - and a remote can supply tags - would be used instead.
-/// When Git would resolve `name` to the branch anyway it is returned as is,
-/// which keeps Git's own wording ("Merge branch 'topic'"). Anything that is
-/// not a local branch, such as a commit id, passes through unchanged.
-pub(crate) fn local_branch_rev_arg(repo: &gix::Repository, name: &str) -> Result<String> {
+/// A qualified local ref must still exist. After a prune even a name like
+/// 'refs/heads/topic' can resolve to a tag named 'refs/heads/topic'.
+pub(crate) fn local_branch_rev_arg(repo: &gix::Repository, reference: &str) -> Result<String> {
+    let local = reference.strip_prefix("refs/heads/");
+    let name = local.unwrap_or(reference);
+    let revision_like = name == "@"
+        || name.starts_with("refs/")
+        || (name.len() == repo.object_hash().len_in_hex() && is_hex(name));
+    if local.is_none() && revision_like {
+        return Ok(reference.to_owned());
+    }
     let full = format!("refs/heads/{name}");
-    if name.starts_with("refs/") || gix::refs::FullName::try_from(full.as_str()).is_err() {
-        return Ok(name.to_owned());
+    if gix::refs::FullName::try_from(full.as_str()).is_err() {
+        return Ok(reference.to_owned());
     }
     let refs = view(repo)?;
     if refs.find_exact(&full)?.is_none() {
-        return Ok(name.to_owned());
+        if local.is_some() {
+            return Err(failure(format!("branch {name:?} not found")));
+        }
+        return Ok(reference.to_owned());
+    }
+    if revision_like {
+        return Ok(full);
     }
     let resolves_to_branch = refs
         .find(name)?
