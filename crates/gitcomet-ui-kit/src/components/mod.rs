@@ -63,7 +63,9 @@ pub use interstitial::{INTERSTITIAL_CARD_MAX_WIDTH_PX, interstitial, interstitia
 pub use list_layout::{ListLayout, list_layout_button};
 pub use modal::{modal_scrim, modal_surface, popover_surface};
 pub use navigation::{BarTab, selectable_field};
-pub use painted_when::{PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds};
+pub use painted_when::{
+    PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds, painted_when_in_view,
+};
 pub use panel_header::{PanelHeader, PanelHeaderMeasure};
 pub use panel_tab::{on_nested_control_click, panel_tab, panel_tab_close, panel_tab_text_color};
 /// Public field type of [`PickerPromptLayout::headers`], carried out of the

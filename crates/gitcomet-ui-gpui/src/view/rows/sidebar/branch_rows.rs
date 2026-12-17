@@ -849,7 +849,7 @@ impl SidebarRowContext {
             } => {
                 let action = action.clone();
                 let selector = format!("{id}_button_{ix}");
-                div()
+                let button = div()
                     .id(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
                     .flex_none()
@@ -877,8 +877,8 @@ impl SidebarRowContext {
                             cx.stop_propagation();
                             action.invoke(cx);
                         },
-                    )
-                    .into_any_element()
+                    );
+                components::painted_when_in_view(button).into_any_element()
             }
             _ => div().into_any_element(),
         }

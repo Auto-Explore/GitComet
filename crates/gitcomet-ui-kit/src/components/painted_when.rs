@@ -10,7 +10,7 @@ use gpui::{
 pub fn painted_when(visible: impl Fn() -> bool + 'static, child: impl IntoElement) -> PaintedWhen {
     PaintedWhen {
         child: Some(child.into_any_element()),
-        visible: Box::new(move |_| visible()),
+        visible: Box::new(move |_, _| visible()),
     }
 }
 
@@ -28,14 +28,27 @@ pub fn painted_when_bounds(
 ) -> PaintedWhen {
     PaintedWhen {
         child: Some(child.into_any_element()),
-        visible: Box::new(visible),
+        visible: Box::new(move |bounds, _| visible(bounds)),
     }
 }
+
+/// Keep a fully clipped control out of the hit-test tree and tab order.
+/// The control still participates in layout, so it can reappear on resize.
+pub fn painted_when_in_view(child: impl IntoElement) -> PaintedWhen {
+    PaintedWhen {
+        child: Some(child.into_any_element()),
+        visible: Box::new(|bounds, window| {
+            !bounds.intersect(&window.content_mask().bounds).is_empty()
+        }),
+    }
+}
+
+type Visibility = dyn Fn(Bounds<Pixels>, &Window) -> bool;
 
 pub struct PaintedWhen {
     child: Option<AnyElement>,
     /// Asked with the child's own bounds.
-    visible: Box<dyn Fn(Bounds<Pixels>) -> bool>,
+    visible: Box<Visibility>,
 }
 
 impl Element for PaintedWhen {
@@ -70,7 +83,7 @@ impl Element for PaintedWhen {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let visible = (self.visible)(bounds);
+        let visible = (self.visible)(bounds, window);
         if visible {
             child.prepaint(window, cx);
         }

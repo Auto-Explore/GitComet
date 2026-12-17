@@ -805,7 +805,8 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
 /// What a coding-agent and a pull-request extension add to the fixture: an
 /// agent session row before the local branches, and on every built-in row a
 /// detail and a pull request number.
-struct Extended;
+#[derive(Default)]
+struct Extended(Rc<Cell<usize>>);
 
 const AGENT: &str = "sidebar_contribution_0_0";
 
@@ -818,10 +819,13 @@ impl gitcomet_extension_api::Extension for Extended {
         use gitcomet_extension_api::*;
         let text = |text: &str| SidebarSpan::text(text.to_owned(), SidebarTone::Secondary);
         let noop = || HostedAction::new("Open", |_| {});
+        let clicks = self.0.clone();
         r.sidebar_provider(
             "agents",
             SidebarProvider::new(SlotSignal::default(), move |_, _| {
                 let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+                let clicks = clicks.clone();
+                let copy = HostedAction::new("Copy", move |_| clicks.set(clicks.get() + 1));
                 let session = SidebarRow::new("session", "fix-the-sidebar-row-layout", noop())
                     .with_icon("icons/box.svg")
                     .with_icon_tone(SidebarTone::Success)
@@ -832,7 +836,7 @@ impl gitcomet_extension_api::Extension for Extended {
                             .with(text("· Claude Code · ~/git/a-long-project-folder")),
                     )
                     .with_trailing(SidebarSpan::text("#1234", SidebarTone::Success))
-                    .with_trailing(SidebarSpan::button("icons/copy.svg", "Copy", noop()))
+                    .with_trailing(SidebarSpan::button("icons/copy.svg", "Copy", copy))
                     .with_menu(move |_| vec![HostedMenuItem::action(noop())]);
                 vec![
                     SidebarSectionRows::new("agents", "Agents", vec![session])
@@ -876,6 +880,58 @@ impl gitcomet_extension_api::Extension for Extended {
     }
 }
 
+#[gpui::test]
+fn wrapped_extension_buttons_leave_the_tab_order(cx: &mut gpui::TestAppContext) {
+    let count = Rc::new(Cell::new(0));
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended(count.clone()))]);
+    // Give the row its own window. Its copy button is the only tab stop.
+    struct SingleRow(Entity<SidebarPaneView>, usize, Pixels);
+    impl Render for SingleRow {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let at = self.1;
+            let row = self.0.update(cx, |pane, cx| {
+                SidebarPaneView::render_branch_sidebar_rows(pane, at..at + 1, window, cx)
+            });
+            div().w_full().h(self.2).children(row)
+        }
+    }
+    fit.at(WIDE);
+    let at = fit.row(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }));
+    let pane = fit
+        .cx
+        .update(|_, app| fit.view.read(app).sidebar_pane.clone());
+    let (_, cx) = fit.cx.add_window_view(|_, _| SingleRow(pane, at, fit.line));
+    for (width, visible) in [(WIDE, true), (200., false), (WIDE, true)] {
+        cx.simulate_resize(gpui::size(px(width), px(100.)));
+        test_support::redraw(cx);
+        let row = cx.debug_bounds(AGENT).expect("row");
+        let button = cx.debug_bounds("sidebar_contribution_0_0_spans_button_1");
+        assert_eq!(button.is_some_and(|b| b.top() < row.bottom()), visible);
+        cx.update(|window, app| {
+            window.blur(app);
+            window.focus_next(app);
+            assert_eq!(window.focused(app).is_some(), visible, "Tab at {width}px");
+        });
+        test_support::redraw(cx);
+        let before = count.get();
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                }),
+                cx,
+            );
+        });
+        test_support::redraw(cx);
+        assert_eq!(count.get(), before + usize::from(visible));
+    }
+}
+
 /// A contributed row is one line at every width: its label, its detail as a
 /// note, its trailing spans, then its time in the short form at the row's
 /// end. Short of room the note is cut, then left out, before the label loses
@@ -884,7 +940,7 @@ impl gitcomet_extension_api::Extension for Extended {
 fn a_narrow_contributed_row_cuts_then_drops_its_note_before_its_label(
     cx: &mut gpui::TestAppContext,
 ) {
-    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended::default())]);
     let part = |name: &str| format!("{AGENT}_{name}");
     let note_text = part("detail_text_0");
 
@@ -952,7 +1008,7 @@ fn a_narrow_contributed_row_cuts_then_drops_its_note_before_its_label(
 fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
     cx: &mut gpui::TestAppContext,
 ) {
-    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended::default())]);
     let worktree = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
     let branch = fit.row(|row| {
         matches!(
@@ -1069,7 +1125,7 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
 fn a_decorations_note_outlasts_the_rows_own_on_stash_submodule_and_tag_rows(
     cx: &mut gpui::TestAppContext,
 ) {
-    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended::default())]);
     let tag = fit.row(|row| matches!(row, BranchSidebarRow::TagItem { .. }));
     let submodule = fit.row(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }));
     // (row, name, the extension's note, the row's own notes, the extension's
