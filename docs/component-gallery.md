@@ -87,9 +87,9 @@ itself lives under `examples` and is excluded.
 
 ### Buttons
 
-There are **293** direct `Button::new` calls across the host (270), example
-extension (16), kit (6) and media crate (1). Of those, 250 chain `style`
-immediately or later in the same expression.
+The baseline contains **293** direct `Button::new` calls across the host
+(270), example extension (16), kit (6) and media crate (1). Of those, 250
+chain `style` immediately or later in the same expression.
 
 | Style choice | Calls | What to compare in the gallery |
 | --- | ---: | --- |
@@ -138,6 +138,20 @@ awk -F '\t' '$3 == "Button::new" && $4 ~ /^\("/ && $5 ~ /\.on_click\(/ {
 
 ### Changes made here
 
+- The [shortcut renderer](../crates/gitcomet-ui-kit/src/components/shortcut_keys.rs)
+  draws 16-pixel keycaps at 100% zoom in every density. Find **Shortcut keys**
+  under **Actions and bars**. The command palette, shortcut reference, picker
+  and home screen use `shortcut_keys_compact`. Menu entries use `.shortcut(...)`
+  and tooltips use `.gitcomet_tooltip_keyed(...)`. They share the separator
+  between alternative bindings. Row counts and the current commit marker
+  remain plain text. `ButtonSlot::keys(label, foreground, None)` inherits
+  zoom and disabled styling from the button. The last argument can name
+  the hint for a UI test. All 20 calls to `hotkey_hint` now use that slot.
+- The [conflict toolbar](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
+  builds six navigation buttons with one shared constructor. Each action
+  still supplies its own shortcuts, icon, availability and click handler.
+  This brings the current scan to 288 direct `Button::new` calls and 137
+  `svg_icon` calls.
 - Removed ten repeated open-state fills in the [action bar](../crates/gitcomet-ui-gpui/src/view/panels/action_bar.rs),
   [zoom control](../crates/gitcomet-ui-gpui/src/view/panels/bottom_status_bar.rs)
   and [commit form](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs).
@@ -180,7 +194,7 @@ gallery page.
 | [Text and layout](../crates/gitcomet-ui-gpui/src/view/rows/file_list/changed_rows.rs) | Of 20 `TruncatedText::new` calls, ten set a profile and six supply highlights. Four more use `path` and two use `aligned_path` to align ellipses. `FadingText` fades only clipped text. `trailing_fade` masks a tab label under an overlay. Twelve grip callers supply their own drag math. |
 | [Badges and links](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_metadata.rs) | Author avatars can specify size. Repository badges may show initials or a behind count. Two file-row callers choose a large-file chip by storage type. Message details layer search hits onto links. The [hover card](../crates/gitcomet-ui-gpui/src/view/commit_message_hover.rs) uses static styling. |
 | [Feedback and states](../crates/gitcomet-ui-gpui/src/view/toast_host.rs) | Two toast and two progress-bar calls separate presentation from timing, dismissal and retry. Five `empty_state_message` calls omit a heading where the surrounding view supplies context. The kit gates `panel` and `pill` behind test support. |
-| [Icons](../crates/gitcomet-ui-gpui/src/view/chrome.rs) | 142 `svg_icon` and ten `svg_spinner` calls supply size and color. The gallery reads all 197 bundled icon paths and applies the kit's theme-specific file colors. |
+| [Icons](../crates/gitcomet-ui-gpui/src/view/chrome.rs) | The baseline has 142 `svg_icon` and ten `svg_spinner` calls that supply size and color. The gallery reads all 197 bundled icon paths and applies the kit's theme-specific file colors. |
 | [Terminal](../crates/gitcomet-ui-gpui/src/view/terminal_panel.rs) | The panel creates the backend, handles shortcuts and owns the process. The viewport accepts an injected buffer and paints selection and ANSI colors. |
 | [Media previews](../crates/gitcomet-ui-gpui/src/view/panes/diff/media.rs) | The diff and Documents hosts share the image toolbar and preview controls. They supply menu placement and actions. The image group maintains linked or independent zoom. Three `DiagramPreview` literals use pane or inline placement. |
 

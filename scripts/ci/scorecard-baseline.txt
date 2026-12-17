@@ -88,7 +88,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs::commit_b
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/comparison.rs::range_comparison_view 275 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/worktree_uncommitted.rs::worktree_uncommitted_view 260 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/binary_conflict.rs::render_binary_conflict_resolver 394 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::conflict_toolbar_full_controls 237 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_markdown_preview_column 152 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_resolver_pane 1636 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/decision_conflict.rs::render_decision_conflict_resolver 218 -
@@ -99,10 +98,10 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1059 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 658 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 243 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 187 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 185 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 324 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_view 336 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_view 335 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1446 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/annex.rs::section_model 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/branch_group.rs::model 188 -
