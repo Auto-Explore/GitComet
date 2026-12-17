@@ -1935,6 +1935,17 @@ fn translucent_row_selection_is_resolved_once_over_the_log_canvas() {
 }
 
 #[test]
+fn bundled_sidebars_use_the_window_frame_color() {
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        assert_eq!(
+            theme.colors.sidebar.background, theme.colors.surface.chrome,
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn sidebar_defaults_follow_the_custom_theme_even_with_a_partial_sidebar_palette() {
     for key in [DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY] {
         let mut fixture = test_theme_bundle_value(key);

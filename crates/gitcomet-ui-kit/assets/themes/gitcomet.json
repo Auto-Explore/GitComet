@@ -14,8 +14,7 @@
           "input": "#ffffffff"
         },
         "sidebar": {
-          "background": "#f2f2f3ff",
-          "tab_track": "#e5e6e9ff",
+          "tab_track": "#d2d7e0ff",
           "foreground": "#191e26ff",
           "secondary": "#525c6aff",
           "muted": "#606774ff",
@@ -311,7 +310,6 @@
           "input": "#2a2d37ff"
         },
         "sidebar": {
-          "background": "#1b1e25ff",
           "tab_track": "#15181eff",
           "muted": "#a0a9baff",
           "heading": "#b0b9c9ff",

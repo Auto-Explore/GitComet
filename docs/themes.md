@@ -303,10 +303,11 @@ GitComet rejects files with misspelled tokens.
 - `graph_lane_palette` and `graph_lane_hues` are optional
 
 `surface.canvas` fills the central content area. `surface.chrome` fills
-the title, action and status bars. The expanded sidebar uses
-`sidebar.background` for both its heading and its body. The Files heading
-keeps its historical tint while browsing a commit. `sidebar.tab_track`
-fills the strip behind the tabs in both side panels.
+the title, action and status bars. In all bundled themes the sidebar
+heading and body match this frame color. Custom themes can override both
+with `sidebar.background`. The Files heading keeps its historical tint
+while browsing a commit. `sidebar.tab_track` fills the strip behind the
+tabs in both side panels.
 
 The Git log and sidebar share `sidebar.selected_background`. GitComet
 blends translucent colors over `surface.canvas` once so the selection looks

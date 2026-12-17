@@ -85,23 +85,23 @@ fn sidebar_tabs_sit_on_a_recessed_track_above_the_panel(cx: &mut gpui::TestAppCo
     use crate::kit::test_support::painted_control_quads as paint;
 
     let (view, cx) = open_view(cx);
-    for (theme, panel, track, selected) in [
-        (AppTheme::gitcomet_dark(), 0x1b1e25, 0x15181e, 0x232731),
-        (AppTheme::gitcomet_light(), 0xf2f2f3, 0xe5e6e9, 0xffffff),
+    for (theme, track, selected) in [
+        (AppTheme::gitcomet_dark(), 0x15181e, 0x232731),
+        (AppTheme::gitcomet_light(), 0xd2d7e0, 0xffffff),
     ] {
         cx.update(|_, app| view.update(app, |view, cx| view.set_theme(theme, cx)));
         test_support::redraw(cx);
         for (selector, color) in [
-            ("sidebar_pane", panel),
-            ("sidebar_header", panel),
-            ("sidebar_view_toggle", track),
-            ("sidebar_tab_branches", selected),
+            ("sidebar_pane", theme.colors.surface.chrome),
+            ("sidebar_header", theme.colors.surface.chrome),
+            ("sidebar_view_toggle", gpui::rgb(track)),
+            ("sidebar_tab_branches", gpui::rgb(selected)),
         ] {
             assert!(
                 paint(cx, selector)
                     .iter()
-                    .any(|(fill, _)| *fill == gpui::rgb(color).into()),
-                "{selector} should use #{color:06x}"
+                    .any(|(fill, _)| *fill == color.into()),
+                "{selector} should use {color:?}"
             );
         }
         let header = cx.debug_bounds("sidebar_header").unwrap();
