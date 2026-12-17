@@ -3,8 +3,9 @@
 
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, TopicType};
-use crate::git_flow::facts::{BranchWorktree, FlowFacts, LocalBranch};
+use crate::git_flow::facts::{FlowFacts, LocalBranch, WorktreeFacts};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch};
+use std::path::Path;
 
 /// The type `type_id` and its local branch `branch`, which must be of that
 /// type.
@@ -49,22 +50,23 @@ pub(crate) fn worktree_blockers(facts: &FlowFacts) -> Vec<FlowBlocker> {
     blockers
 }
 
-/// The branch's own worktree is dirty or has a Git operation in progress.
+/// Identify which checkout needs attention when a command spans worktrees.
 pub(crate) fn branch_worktree_blockers(
     branch: &str,
-    worktree: &BranchWorktree,
+    path: &Path,
+    worktree: &WorktreeFacts,
 ) -> Vec<FlowBlocker> {
     let mut blockers = Vec::new();
-    if !worktree.state.clean {
+    if !worktree.clean {
         blockers.push(FlowBlocker::BranchWorktreeDirty {
             branch: branch.to_owned(),
-            worktree: worktree.path.clone(),
+            worktree: path.to_owned(),
         });
     }
-    if let Some(operation) = worktree.state.operation {
+    if let Some(operation) = worktree.operation {
         blockers.push(FlowBlocker::BranchWorktreeBusy {
             branch: branch.to_owned(),
-            worktree: worktree.path.clone(),
+            worktree: path.to_owned(),
             operation,
         });
     }

@@ -19,6 +19,13 @@ use std::path::PathBuf;
 /// The type `gitflow.multi-hotfix` lets open more than once.
 const HOTFIX: &str = "hotfix";
 
+/// What happened to the topic's checkout while finishing the branch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WorktreeCleanup {
+    Removed(PathBuf),
+    Detached(PathBuf),
+}
+
 /// One step of a command. Each carries every commit id it consumes or
 /// produces that the facts know, so two plans are equal only when they would
 /// do the same thing.
@@ -89,8 +96,6 @@ pub enum FlowStep {
         message: String,
         hooks: GitHooks,
     },
-    /// Removes the branch's own worktree, which Git Flow made and which
-    /// holds nothing to lose.
     RemoveWorktree {
         branch: String,
         path: PathBuf,
@@ -183,6 +188,14 @@ impl FlowStep {
         }
     }
 
+    pub fn worktree_cleanup(&self) -> Option<WorktreeCleanup> {
+        match self {
+            Self::RemoveWorktree { path, .. } => Some(WorktreeCleanup::Removed(path.clone())),
+            Self::DetachWorktree { path, .. } => Some(WorktreeCleanup::Detached(path.clone())),
+            _ => None,
+        }
+    }
+
     /// The worktree the step creates, which opens once the command is done.
     pub fn new_worktree(&self) -> Option<&PathBuf> {
         match self {
@@ -272,6 +285,8 @@ pub enum FlowCommand {
     Finish {
         type_id: String,
         branch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        worktree: Option<PathBuf>,
     },
     Update {
         type_id: String,
@@ -285,6 +300,13 @@ pub enum FlowCommand {
 }
 
 impl FlowCommand {
+    pub fn finish_worktree(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Finish { worktree, .. } => worktree.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The branch the command works on.
     pub fn branch(&self) -> &str {
         match self {
@@ -618,7 +640,7 @@ impl fmt::Display for FlowBlocker {
             }
             Self::CheckedOutElsewhere { branch, worktree } => write!(
                 f,
-                "{branch} is checked out in {}. Finish from there.",
+                "{branch} is checked out in {}. Switch that worktree to another branch first.",
                 worktree.display()
             ),
             Self::InBranchWorktree {

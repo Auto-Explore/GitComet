@@ -301,6 +301,7 @@ fn paused(pause: Option<FlowPause>) -> Loadable<Arc<GitFlowSnapshot>> {
             command: FlowCommand::Finish {
                 type_id: "feature".to_owned(),
                 branch: FEATURE.to_owned(),
+                worktree: None,
             },
             pause,
             moved: Vec::new(),
@@ -319,6 +320,7 @@ fn aborting() -> Loadable<Arc<GitFlowSnapshot>> {
             command: FlowCommand::Finish {
                 type_id: "feature".to_owned(),
                 branch: FEATURE.to_owned(),
+                worktree: None,
             },
         }),
         ..(*snapshot).clone()

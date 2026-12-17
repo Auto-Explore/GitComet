@@ -231,6 +231,7 @@ mod tests {
             update: Vec::new(),
             update_from_branch: false,
             delete_branch: true,
+            remove_worktree: false,
             delete_remote: false,
             push: false,
             fast_forward_stale: true,

@@ -316,6 +316,7 @@ fn test_option_defaults_follow_the_settings() {
             update: vec!["develop".to_owned()],
             update_from_branch: false,
             delete_branch: true,
+            remove_worktree: false,
             delete_remote: false,
             push: false,
             fast_forward_stale: true,
@@ -453,6 +454,7 @@ fn test_feature_finish_fast_forwards_one_commit_and_merges_more() {
             FlowCommand::Finish {
                 type_id: "feature".to_owned(),
                 branch: "feature/x".to_owned(),
+                worktree: None,
             }
         );
         assert_eq!(
@@ -1043,6 +1045,7 @@ fn test_finish_plan_frees_the_branch_worktree_before_landing_and_deleting() {
     in_its_own_worktree(&mut kept, true);
     let options = FinishOptions {
         delete_branch: false,
+        remove_worktree: false,
         ..defaults(&config, "feature/x", &kept)
     };
     assert_eq!(

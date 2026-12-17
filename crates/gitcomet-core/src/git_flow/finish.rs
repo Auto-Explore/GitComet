@@ -17,6 +17,7 @@ use crate::git_flow::plan::{
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 const FINISH: &str = "finish";
 
@@ -58,6 +59,7 @@ pub struct FinishOptions {
     /// the target.
     pub update_from_branch: bool,
     pub delete_branch: bool,
+    pub remove_worktree: bool,
     pub delete_remote: bool,
     pub push: bool,
     /// Fast-forward a target or step 5–6 branch strictly behind its remote
@@ -120,6 +122,7 @@ impl FinishOptions {
             candidates.bases
         };
         update.extend(candidates.open);
+        let delete_branch = !(flag("keep") || flag("keeplocal"));
         Self {
             type_id: topic.id.clone(),
             branch: branch.to_owned(),
@@ -128,7 +131,10 @@ impl FinishOptions {
             tag,
             update,
             update_from_branch: flag("nobackmerge"),
-            delete_branch: !(flag("keep") || flag("keeplocal")),
+            delete_branch,
+            remove_worktree: delete_branch
+                && branch_worktree(facts, branch)
+                    .is_some_and(|tree| tree.managed && tree.removable(&facts.main_worktree)),
             delete_remote: facts.remote_branch(branch).is_some() && remembered == Some(true),
             push: facts.remote_branches.is_some() && flag("push"),
             fast_forward_stale: true,
@@ -140,7 +146,7 @@ impl FinishOptions {
     }
 
     pub fn facts_request(&self) -> FactsRequest {
-        FactsRequest::for_branch(&self.branch)
+        FactsRequest::for_finish(&self.branch)
     }
 
     /// What the dialog for finishing `branch` of `type_id` reads: the facts,
@@ -151,7 +157,7 @@ impl FinishOptions {
                 type_id: type_id.to_owned(),
                 branch: branch.to_owned(),
             }),
-            ..FactsRequest::for_branch(branch)
+            ..FactsRequest::for_finish(branch)
         }
     }
 }
@@ -225,6 +231,21 @@ pub fn finish_target(topic: &TopicType, branch: &str, facts: &FlowFacts) -> Stri
         Some(base) if topic.start_point == topic.parent => base.to_owned(),
         _ => topic.parent.clone(),
     }
+}
+
+/// Prefer the target's checkout. A linked topic with a free target needs a
+/// separate place to merge so its own worktree can be kept or removed.
+pub fn finish_worktree<'a>(
+    facts: &'a FlowFacts,
+    branch: &str,
+    target: &str,
+) -> Option<&'a PathBuf> {
+    facts.worktree_of(target).or_else(|| {
+        facts
+            .worktree_of(branch)
+            .filter(|path| **path != facts.main_worktree)
+            .map(|_| &facts.main_worktree)
+    })
 }
 
 /// The branches steps 5 and 6 could merge into.
@@ -479,8 +500,18 @@ fn plan(
             hooks: options.hooks,
         });
     }
-    if let Some(worktree) = branch_worktree(facts, &branch.name).filter(|_| options.delete_branch) {
-        steps.push(free_worktree(facts, &branch.name, worktree));
+    if let Some(worktree) = branch_worktree(facts, &branch.name) {
+        if options.remove_worktree && worktree.removable(&facts.main_worktree) {
+            steps.push(FlowStep::RemoveWorktree {
+                branch: branch.name.clone(),
+                path: worktree.path.clone(),
+            });
+        } else if options.delete_branch {
+            steps.push(FlowStep::DetachWorktree {
+                branch: branch.name.clone(),
+                path: worktree.path.clone(),
+            });
+        }
     }
     steps.push(FlowStep::Checkout {
         branch: subject.landing.to_owned(),
@@ -497,6 +528,7 @@ fn plan(
         command: FlowCommand::Finish {
             type_id: topic.id.clone(),
             branch: branch.name.clone(),
+            worktree: finish_worktree(facts, &branch.name, &target.name).cloned(),
         },
         steps,
         reads: read_tips(
@@ -560,25 +592,13 @@ fn merge_step(
 }
 
 /// The worktree other than this one that has `branch` checked out.
-fn branch_worktree<'a>(facts: &'a FlowFacts, branch: &str) -> Option<&'a BranchWorktree> {
+pub fn branch_worktree<'a>(facts: &'a FlowFacts, branch: &str) -> Option<&'a BranchWorktree> {
     facts
         .topic
         .as_ref()
         .filter(|topic| topic.branch == branch)?
         .worktree
         .as_ref()
-}
-
-/// Step 7: remove the worktree Git Flow made when that loses nothing,
-/// otherwise detach it, so the branch can be deleted. The main worktree is
-/// never removed.
-fn free_worktree(facts: &FlowFacts, branch: &str, worktree: &BranchWorktree) -> FlowStep {
-    let (branch, path) = (branch.to_owned(), worktree.path.clone());
-    if worktree.removable() && path != facts.main_worktree {
-        FlowStep::RemoveWorktree { branch, path }
-    } else {
-        FlowStep::DetachWorktree { branch, path }
-    }
 }
 
 /// Step 10: the target, the step 5–6 branches and the new tag when pushing,
@@ -643,7 +663,11 @@ fn admission_blockers(
     rebases: bool,
 ) -> Vec<FlowBlocker> {
     let merged_into = std::iter::once(subject.target).chain(subject.updates.iter().copied());
-    let mut blockers = worktree_blockers(facts);
+    let destination = finish_worktree(facts, &subject.branch.name, &subject.target.name);
+    let mut blockers = match (&facts.head, destination, &facts.worktree) {
+        (Some(head), Some(path), Some(state)) => branch_worktree_blockers(head, path, state),
+        _ => worktree_blockers(facts),
+    };
     blockers.extend(facts.defaults_blocker().cloned());
     let elsewhere: Vec<FlowBlocker> = checked_out_elsewhere(facts, merged_into.clone()).collect();
     if elsewhere.is_empty() {
@@ -651,7 +675,11 @@ fn admission_blockers(
     }
     blockers.extend(elsewhere);
     if let Some(worktree) = branch_worktree(facts, &subject.branch.name) {
-        blockers.extend(branch_worktree_blockers(&subject.branch.name, worktree));
+        blockers.extend(branch_worktree_blockers(
+            &subject.branch.name,
+            &worktree.path,
+            &worktree.state,
+        ));
         if rebases {
             blockers.push(FlowBlocker::RebaseInOtherWorktree {
                 branch: subject.branch.name.clone(),

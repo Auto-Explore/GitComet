@@ -6,10 +6,10 @@
 use crate::domain::CommitId;
 use crate::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use crate::git_flow::config::FlowConfig;
-use crate::git_flow::facts::{FlowFacts, gather};
+use crate::git_flow::facts::{FlowFacts, gather, open_sibling};
 use crate::git_flow::hooks::{HookContext, script_output};
-use crate::git_flow::inputs::{BASE, GitFlowInputs};
-use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
+use crate::git_flow::inputs::{BASE, GitFlowInputs, MANAGED};
+use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep, WorktreeCleanup};
 use crate::git_flow::record::{
     BranchPosition, FlowOperationRecord, FlowPause, PausedOperation, StateFile,
 };
@@ -19,6 +19,7 @@ use crate::services::{
     BranchUpdate, CancellationToken, CommandOutput, GitHooks, GitRepository, RefUpdate, ResetMode,
     Result, SequencerState,
 };
+use std::path::{Path, PathBuf};
 
 mod resume;
 mod steps;
@@ -39,6 +40,8 @@ pub enum FlowRefusal {
     Blocked(Vec<FlowBlocker>),
     #[error("A Git Flow command is paused in this worktree. Continue or abort it first.")]
     OperationPaused,
+    #[error("A Git Flow command is paused in {}. Continue or abort it there first.", .0.display())]
+    WorktreePaused(PathBuf),
     #[error("No Git Flow command is paused in this worktree.")]
     NothingPaused,
     /// An Abort stopped after it began putting the branches back.
@@ -102,13 +105,37 @@ fn withheld(reason: UndoWithheld) -> Error {
 /// What a run did.
 #[derive(Debug)]
 pub enum FlowOutcome {
-    Completed(CommandOutput),
+    Completed {
+        output: CommandOutput,
+        worktree_cleanup: Option<WorktreeCleanup>,
+    },
     /// Every local step is done and only the push failed, so nothing reached
     /// the remote. The record is paused at the push: Continue retries it.
     PushFailed {
         local: CommandOutput,
         error: Error,
+        worktree_cleanup: Option<WorktreeCleanup>,
     },
+}
+
+impl FlowOutcome {
+    pub fn completed(output: CommandOutput) -> Self {
+        Self::Completed {
+            output,
+            worktree_cleanup: None,
+        }
+    }
+
+    pub fn worktree_cleanup(&self) -> Option<&WorktreeCleanup> {
+        match self {
+            Self::Completed {
+                worktree_cleanup, ..
+            }
+            | Self::PushFailed {
+                worktree_cleanup, ..
+            } => worktree_cleanup.as_ref(),
+        }
+    }
 }
 
 /// The settings as the repository holds them now.
@@ -135,10 +162,13 @@ fn own_record(inputs: &GitFlowInputs) -> Result<Option<FlowOperationRecord>> {
 }
 
 /// Refuses while a command is paused in this worktree.
-fn nothing_paused(inputs: &GitFlowInputs) -> Result<()> {
+pub(super) fn nothing_paused(inputs: &GitFlowInputs, sibling: Option<&Path>) -> Result<()> {
     match PausedOperation::from_state_files(&inputs.state_files) {
         Ok(None) => Ok(()),
-        Ok(Some(_)) => Err(refused(FlowRefusal::OperationPaused)),
+        Ok(Some(_)) => Err(refused(match sibling {
+            Some(path) => FlowRefusal::WorktreePaused(path.to_owned()),
+            None => FlowRefusal::OperationPaused,
+        })),
         Err(unreadable) => Err(refused(FlowRefusal::RecordUnreadable(unreadable.message))),
     }
 }
@@ -213,9 +243,25 @@ pub fn execute(
     confirmed: &FlowPlan,
     cancellation: &CancellationToken,
 ) -> Result<FlowOutcome> {
+    let destination = if let Some(path) = confirmed.command.finish_worktree()
+        && path != &repo.spec().workdir
+    {
+        if !repo
+            .list_worktrees(cancellation)?
+            .iter()
+            .any(|tree| tree.path == *path && !tree.bare && !tree.missing)
+        {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        nothing_paused(&repo.git_flow_inputs(cancellation)?, None)?;
+        Some(open_sibling(repo, path)?)
+    } else {
+        None
+    };
+    let repo = destination.as_deref().unwrap_or(repo);
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
-    nothing_paused(&inputs)?;
+    nothing_paused(&inputs, None)?;
     let config = current_config(&inputs)?;
     let facts = gather(repo, &config, &options.facts_request(), cancellation)?;
     match options.plan(&config, &facts) {
@@ -312,7 +358,7 @@ pub fn undo_finish(
 ) -> Result<CommandOutput> {
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
-    nothing_paused(&inputs)?;
+    nothing_paused(&inputs, None)?;
     let record = own_record(&inputs)?.ok_or_else(|| withheld(UndoWithheld::NoFinish))?;
     let mut run = Run::new(repo, record, cancellation, None);
     run.undo()?;
@@ -442,6 +488,7 @@ impl<'a> Run<'a> {
     /// post-hook with exit code 1; a pause at conflicts runs none, since the
     /// command is not over until Continue or Abort.
     fn run_remaining(mut self) -> Result<FlowOutcome> {
+        let first = self.record.next_step;
         let ended = self.run_steps();
         if ended.is_err() && self.record.pause.is_none() {
             self.post_hook(1);
@@ -450,15 +497,19 @@ impl<'a> Run<'a> {
             .record
             .pause
             .is_some_and(|pause| pause != FlowPause::Push);
+        let worktree_cleanup = self.record.plan.steps[first..self.record.next_step]
+            .iter()
+            .find_map(FlowStep::worktree_cleanup);
         match ended {
-            Ok(()) => Ok(FlowOutcome::Completed(CommandOutput::combine(
-                COMMAND,
-                &self.outputs,
-            ))),
+            Ok(()) => Ok(FlowOutcome::Completed {
+                output: CommandOutput::combine(COMMAND, &self.outputs),
+                worktree_cleanup,
+            }),
             Err(error) if self.record.pause == Some(FlowPause::Push) => {
                 Ok(FlowOutcome::PushFailed {
                     local: CommandOutput::combine(COMMAND, &self.outputs),
                     error,
+                    worktree_cleanup,
                 })
             }
             Err(error) if paused_at_conflicts => Err(paused_at_conflicts_error(&error)),
@@ -500,6 +551,11 @@ impl<'a> Run<'a> {
 
     /// Records where the step left the branch it moves.
     fn track(&mut self, step: &FlowStep) -> Result<()> {
+        if let FlowStep::RemoveWorktree { branch, .. } = step {
+            self.repo.apply_git_flow_config(&[ConfigEdit::Unset {
+                key: FlowKey::worktree(branch, MANAGED),
+            }])?;
+        }
         let Some(branch) = step.moved_branch() else {
             return Ok(());
         };

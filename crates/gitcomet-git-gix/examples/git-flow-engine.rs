@@ -86,7 +86,7 @@ fn completed(
     outcome: gitcomet_core::services::Result<FlowOutcome>,
 ) -> Result<CommandOutput, String> {
     match outcome.map_err(|e| e.to_string())? {
-        FlowOutcome::Completed(output) => Ok(output),
+        FlowOutcome::Completed { output, .. } => Ok(output),
         FlowOutcome::PushFailed { error, .. } => Err(error.to_string()),
     }
 }
@@ -158,6 +158,7 @@ fn run(repo: &dyn GitRepository, command: Command) -> Result<CommandOutput, Stri
             }
             options.rebase_first |= rebase;
             options.delete_branch &= !keep;
+            options.remove_worktree &= !keep;
             planned(repo, &FlowOptions::Finish(options), &config, &facts, &token)
         }
     }

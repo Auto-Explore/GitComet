@@ -102,6 +102,7 @@ fn test_finish_hooks_of_a_tagged_type_name_the_tag_and_the_version() {
         FlowCommand::Finish {
             type_id: "release".to_owned(),
             branch: "release/1.2.0".to_owned(),
+            worktree: None,
         },
         vec![merge("release/1.2.0", "main"), merge("v1.2.0", "develop")],
     );

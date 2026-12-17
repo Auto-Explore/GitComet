@@ -104,13 +104,13 @@ pub(super) fn schedule_command(
         let token = CancellationToken::new();
         let outcome = run_with_git_auth(auth, || match command {
             GitFlowCommandKind::SaveSettings { config } => {
-                save_settings(repo, &config, &token).map(FlowOutcome::Completed)
+                save_settings(repo, &config, &token).map(FlowOutcome::completed)
             }
             GitFlowCommandKind::UseSharedSettings { trust } => {
-                use_shared_settings(repo, trust, &token).map(FlowOutcome::Completed)
+                use_shared_settings(repo, trust, &token).map(FlowOutcome::completed)
             }
             GitFlowCommandKind::SaveSharedFile => {
-                save_shared_file(repo, &token).map(FlowOutcome::Completed)
+                save_shared_file(repo, &token).map(FlowOutcome::completed)
             }
             GitFlowCommandKind::Start { options, plan } => {
                 execute(repo, &FlowOptions::Start(options), &plan, &token)
@@ -127,15 +127,15 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::Continue { .. } | GitFlowCommandKind::RetryPush { .. } => {
                 continue_operation(repo, &token)
             }
-            GitFlowCommandKind::Abort => abort_operation(repo, &token).map(FlowOutcome::Completed),
+            GitFlowCommandKind::Abort => abort_operation(repo, &token).map(FlowOutcome::completed),
             GitFlowCommandKind::DiscardRecord => {
-                discard_unreadable_record(repo, &token).map(FlowOutcome::Completed)
+                discard_unreadable_record(repo, &token).map(FlowOutcome::completed)
             }
-            GitFlowCommandKind::Undo => undo_finish(repo, &token).map(FlowOutcome::Completed),
+            GitFlowCommandKind::Undo => undo_finish(repo, &token).map(FlowOutcome::completed),
         })?;
         match outcome {
-            FlowOutcome::Completed(output) => Ok(output),
-            FlowOutcome::PushFailed { local, error } => {
+            FlowOutcome::Completed { output, .. } => Ok(output),
+            FlowOutcome::PushFailed { local, error, .. } => {
                 if let RepoCommandKind::GitFlow(command) = kind {
                     command.mark_push_failed(local);
                 }

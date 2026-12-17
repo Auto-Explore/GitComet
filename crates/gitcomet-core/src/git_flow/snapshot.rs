@@ -140,6 +140,7 @@ mod tests {
                 command: FlowCommand::Finish {
                     type_id: "feature".to_owned(),
                     branch: "feature/x".to_owned(),
+                    worktree: None,
                 },
                 steps: Vec::new(),
                 reads: Vec::new(),

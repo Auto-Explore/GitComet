@@ -16,6 +16,7 @@ fn plan() -> FlowPlan {
         command: FlowCommand::Finish {
             type_id: "release".to_owned(),
             branch: "release/1.4".to_owned(),
+            worktree: None,
         },
         steps: vec![
             FlowStep::Merge {

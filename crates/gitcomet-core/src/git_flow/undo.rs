@@ -139,6 +139,7 @@ mod tests {
         FlowCommand::Finish {
             type_id: "feature".to_owned(),
             branch: "feature/x".to_owned(),
+            worktree: None,
         }
     }
 

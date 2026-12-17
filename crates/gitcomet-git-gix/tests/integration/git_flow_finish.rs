@@ -9,10 +9,10 @@ use gitcomet_core::domain::{
 };
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::config::FlowConfig;
-use gitcomet_core::git_flow::facts::{FactsRequest, GitOperation, gather};
+use gitcomet_core::git_flow::facts::{GitOperation, gather};
 use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
 use gitcomet_core::git_flow::inputs::ConfigScope;
-use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
+use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, WorktreeCleanup};
 use gitcomet_core::git_flow::record::{FlowOperationRecord, FlowPause, PausedOperation};
 use gitcomet_core::git_flow::run::{
     FlowOutcome, FlowRefusal, PAUSED_AT_CONFLICTS, abort_operation, continue_operation,
@@ -186,7 +186,7 @@ pub(crate) fn preview(
     let config = read_config(repo);
     let type_id = branch.split('/').next().unwrap();
     let topic = config.topics.iter().find(|t| t.id == type_id).unwrap();
-    let request = FactsRequest::for_branch(branch);
+    let request = FinishOptions::dialog_facts_request(type_id, branch);
     let facts = gather(repo, &config, &request, &CancellationToken::new()).unwrap();
     let mut options = FinishOptions::defaults(&config, topic, branch, &facts, None);
     change(&mut options);
@@ -218,7 +218,7 @@ pub(crate) fn finish(
 
 pub(crate) fn completed(outcome: Result<FlowOutcome>) -> CommandOutput {
     match outcome {
-        Ok(FlowOutcome::Completed(output)) => output,
+        Ok(FlowOutcome::Completed { output, .. }) => output,
         Ok(FlowOutcome::PushFailed { error, .. }) => panic!("push failed: {error}"),
         Err(error) => panic!("finish failed: {error}"),
     }
@@ -1024,7 +1024,7 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
             };
             let outcome = finish_with(&cut, "release/1.4", options);
             last_outcome = format!("{outcome:?}");
-            let finished = matches!(outcome, Ok(FlowOutcome::Completed(_)));
+            let finished = matches!(outcome, Ok(FlowOutcome::Completed { .. }));
             if !finished {
                 assert!(
                     outcome.is_err(),
@@ -1474,41 +1474,268 @@ fn a_managed_key_outside_the_local_config_never_lets_a_finish_remove_a_worktree(
 }
 
 #[test]
-fn a_finish_from_inside_the_branch_worktree_is_sent_to_the_main_worktree() {
+fn finishing_from_the_linked_topic_uses_the_main_worktree_when_the_target_is_free() {
     let fixture = fixture();
     let repo = &fixture.repo;
     let worktree = feature_in_its_own_worktree(repo, true);
     run_git(repo, &["checkout", "-q", "main"]);
 
-    let (_, plan) = preview(open(&worktree).as_ref(), "feature/x", |_| {});
+    let feature = rev(&worktree, "HEAD");
+    completed(finish(&worktree, "feature/x", |_| {}));
+    assert_eq!(head_branch(repo), "develop");
+    assert_eq!(rev(repo, "HEAD"), feature);
+    assert!(!worktree.exists());
+    assert!(!exists(repo, "feature/x"));
+}
 
-    let Err(blockers) = plan else {
-        panic!("a finish inside the branch worktree was admitted");
-    };
-    let [
-        FlowBlocker::InBranchWorktree {
-            branch,
-            main_worktree,
-        },
-    ] = blockers.as_slice()
-    else {
-        panic!("unexpected blockers: {blockers:?}");
-    };
-    assert_eq!(branch, "feature/x");
-    assert_eq!(
-        fs::canonicalize(main_worktree).unwrap(),
-        fs::canonicalize(repo).unwrap()
+#[test]
+fn finish_from_a_linked_hotfix_uses_the_existing_target_and_records_the_run_there() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "hotfix/fix", "main", &[("fix.txt", "fixed\n")]);
+    let fix = rev(repo, "HEAD");
+    run_git(repo, &["checkout", "-q", "main"]);
+    let worktree = repo.parent().unwrap().join("hotfix");
+    run_git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            worktree.to_str().unwrap(),
+            "hotfix/fix",
+        ],
+    );
+    let source = open(&worktree);
+    let destination = open(repo);
+    completed(finish_with(source.as_ref(), "hotfix/fix", |_| {}));
+
+    assert!(clean(repo));
+    assert_eq!(fs::read_to_string(repo.join("fix.txt")).unwrap(), "fixed\n");
+    assert_eq!(rev(repo, "vfix^{}"), rev(repo, "main"));
+    assert!(
+        git_output(repo, &["merge-base", "--is-ancestor", &fix, "develop"])
+            .status
+            .success()
+    );
+    assert!(!exists(repo, "hotfix/fix"));
+    assert_eq!(rev(&worktree, "HEAD"), fix);
+    assert!(
+        destination
+            .git_flow_inputs(&CancellationToken::new())
+            .unwrap()
+            .state_files
+            .own_operation
+            .is_some()
+    );
+    assert!(
+        source
+            .git_flow_inputs(&CancellationToken::new())
+            .unwrap()
+            .state_files
+            .own_operation
+            .is_none()
     );
 }
 
 #[test]
-fn a_finish_keeping_the_branch_leaves_its_worktree_alone() {
+fn a_new_edit_in_the_target_worktree_blocks_finish_before_moving_any_ref() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, true);
+    let base = rev(repo, "develop");
+    let feature = rev(&worktree, "HEAD");
+    let source = open(&worktree);
+    let (options, plan) = preview(source.as_ref(), "feature/x", |_| {});
+    let confirmed = plan.unwrap();
+    fs::write(repo.join("a.txt"), "unsaved\n").unwrap();
+    let (_, dirty) = preview(source.as_ref(), "feature/x", |_| {});
+    assert_eq!(
+        dirty,
+        Err(vec![FlowBlocker::BranchWorktreeDirty {
+            branch: "develop".to_owned(),
+            worktree: PathBuf::from(git_stdout(repo, &["rev-parse", "--show-toplevel"]).trim()),
+        }])
+    );
+    let result = execute(
+        source.as_ref(),
+        &FlowOptions::Finish(options),
+        &confirmed,
+        &CancellationToken::new(),
+    );
+    assert!(matches!(
+        result.unwrap_err().kind(),
+        ErrorKind::GitFlow(FlowRefusal::Blocked(_))
+    ));
+    assert_eq!(rev(repo, "develop"), base);
+    assert_eq!(rev(&worktree, "HEAD"), feature);
+    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "unsaved\n");
+    assert_eq!(listed_worktrees(repo), 2);
+}
+
+#[test]
+fn finish_in_the_target_tab_preserves_a_newly_paused_source_worktree() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, true);
+    let base = rev(repo, "develop");
+    let (options, plan) = preview(open(&worktree).as_ref(), "feature/x", |_| {});
+    let git_dir = PathBuf::from(git_stdout(&worktree, &["rev-parse", "--absolute-git-dir"]).trim());
+    let state = git_dir.join(".gitflow/MERGE_BASE");
+    fs::create_dir_all(state.parent().unwrap()).unwrap();
+    fs::write(&state, "develop\n").unwrap();
+    assert!(snapshot(&worktree).paused.is_some());
+    let result = execute(
+        open(repo).as_ref(),
+        &FlowOptions::Finish(options),
+        &plan.unwrap(),
+        &CancellationToken::new(),
+    );
+    assert!(result.is_err());
+    assert_eq!(rev(repo, "develop"), base);
+    assert_eq!(head_branch(&worktree), "feature/x");
+    assert!(state.exists());
+}
+
+#[test]
+fn removing_only_the_worktree_keeps_the_branch_and_recorded_base() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, true);
+    let original = rev(repo, "feature/x");
+
+    completed(finish(repo, "feature/x", |options| {
+        options.delete_branch = false
+    }));
+
+    assert!(!worktree.exists());
+    assert_eq!(rev(repo, "feature/x"), original);
+    assert_eq!(
+        config_value(repo, "gitflow.branch.feature/x.base").as_deref(),
+        Some("develop")
+    );
+    assert_eq!(
+        config_value(repo, "gitflow.worktree.feature/x.managed"),
+        None
+    );
+    assert!(removed_worktree(repo).is_some());
+}
+
+#[test]
+fn finish_can_remove_an_unmanaged_worktree_only_when_requested() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, false);
+    completed(finish(&worktree, "feature/x", |options| {
+        assert!(!options.remove_worktree);
+        options.remove_worktree = true;
+        options.delete_branch = false;
+    }));
+    assert!(!worktree.exists());
+    assert!(exists(repo, "feature/x"));
+}
+
+#[test]
+fn deleting_only_the_branch_keeps_even_a_managed_worktree() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, true);
+    let original = rev(repo, "feature/x");
+    completed(finish(&worktree, "feature/x", |options| {
+        options.remove_worktree = false;
+    }));
+    assert_eq!(rev(&worktree, "HEAD"), original);
+    assert!(
+        !git_output(&worktree, &["symbolic-ref", "-q", "HEAD"])
+            .status
+            .success()
+    );
+    assert!(!exists(repo, "feature/x"));
+}
+
+fn paused_linked_finish(repo: &Path, remove_worktree: bool) -> PathBuf {
+    conflicting_feature(repo);
+    run_git(repo, &["checkout", "-q", "develop"]);
+    let worktree = repo.parent().unwrap().join("topic");
+    run_git(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            worktree.to_str().unwrap(),
+            "feature/x",
+        ],
+    );
+    run_git(
+        repo,
+        &["config", "gitflow.worktree.feature/x.managed", "true"],
+    );
+    stopped_at_conflicts(finish(&worktree, "feature/x", |options| {
+        options.remove_worktree = remove_worktree;
+    }));
+    assert_eq!(paused(repo), Some(FlowPause::Merge));
+    assert!(snapshot(&worktree).paused.is_none());
+    fs::write(repo.join("a.txt"), "resolved\n").unwrap();
+    run_git(repo, &["add", "a.txt"]);
+    worktree
+}
+
+#[test]
+fn continue_reports_the_worktree_it_removed_or_detached_after_a_conflict() {
+    for remove in [true, false] {
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        let worktree = paused_linked_finish(repo, remove);
+        let path = PathBuf::from(git_stdout(&worktree, &["rev-parse", "--show-toplevel"]).trim());
+        let outcome = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+        let expected = if remove {
+            WorktreeCleanup::Removed(path)
+        } else {
+            WorktreeCleanup::Detached(path)
+        };
+        assert_eq!(outcome.worktree_cleanup(), Some(&expected));
+        assert_eq!(worktree.exists(), !remove);
+        assert!(!exists(repo, "feature/x"));
+    }
+}
+
+#[test]
+fn continue_never_removes_a_worktree_that_switched_branches_during_a_conflict() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = paused_linked_finish(repo, true);
+    run_git(&worktree, &["checkout", "-qb", "unrelated"]);
+    let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+    assert_eq!(head_branch(&worktree), "unrelated");
+    assert!(exists(repo, "feature/x"));
+    assert!(result.is_err());
+}
+
+#[test]
+fn continue_leaves_a_branch_with_new_commits_checked_out_and_intact() {
+    for remove in [false, true] {
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        let worktree = paused_linked_finish(repo, remove);
+        commit(&worktree, "other.txt", "extra\n", "another fix");
+        let latest = rev(&worktree, "HEAD");
+        let result = continue_operation(open(repo).as_ref(), &CancellationToken::new());
+        assert!(result.is_err());
+        assert_eq!(head_branch(&worktree), "feature/x");
+        assert_eq!(rev(repo, "feature/x"), latest);
+    }
+}
+
+#[test]
+fn a_finish_can_keep_both_the_branch_and_its_worktree() {
     let fixture = fixture();
     let repo = &fixture.repo;
     let worktree = feature_in_its_own_worktree(repo, true);
 
     completed(finish(repo, "feature/x", |options| {
-        options.delete_branch = false
+        options.delete_branch = false;
+        options.remove_worktree = false;
     }));
 
     assert_eq!(head_branch(&worktree), "feature/x");

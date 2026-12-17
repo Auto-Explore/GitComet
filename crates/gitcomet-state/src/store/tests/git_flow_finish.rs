@@ -55,6 +55,7 @@ fn paused_finish() -> Option<PausedOperation> {
         command: FlowCommand::Finish {
             type_id: "feature".to_owned(),
             branch: "feature/x".to_owned(),
+            worktree: None,
         },
         pause: Some(FlowPause::Merge),
         moved: Vec::new(),
@@ -76,6 +77,7 @@ fn finish_command() -> (FinishOptions, FlowPlan) {
         update: Vec::new(),
         update_from_branch: false,
         delete_branch: true,
+        remove_worktree: false,
         delete_remote: true,
         push: false,
         fast_forward_stale: true,
@@ -88,6 +90,7 @@ fn finish_command() -> (FinishOptions, FlowPlan) {
         command: FlowCommand::Finish {
             type_id: "feature".to_owned(),
             branch: "feature/x".to_owned(),
+            worktree: None,
         },
         steps: vec![
             FlowStep::Checkout {
@@ -516,6 +519,7 @@ fn a_merge_beside_a_push_paused_or_half_aborted_command_keeps_its_own_controls()
     let command = FlowCommand::Finish {
         type_id: "feature".to_owned(),
         branch: "feature/x".to_owned(),
+        worktree: None,
     };
     let paused = [
         PausedOperation::Own {

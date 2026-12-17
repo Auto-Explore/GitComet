@@ -5,12 +5,16 @@ use crate::domain::{
     Branch, CommitId, FileStatusKind, HeadTracking, RepoStatus, Upstream, UpstreamDivergence,
 };
 use crate::error::ErrorKind;
+use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::defaults::{DefaultsRequest, FlowDefaults, read_defaults};
+use crate::git_flow::finish::{finish_target, finish_worktree};
 use crate::git_flow::plan::FlowBlocker;
+use crate::git_flow::run::{FlowRefusal, nothing_paused, refused};
 use crate::services::{CancellationToken, GitRepository, Result, SequencerState};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What a command needs read beyond the branches, tags and worktrees.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
@@ -21,6 +25,8 @@ pub struct FactsRequest {
     pub topic: Option<String>,
     /// Read whether the worktree is clean and what Git operation is running.
     pub working_tree: bool,
+    /// Inspect HEAD and the working tree where Finish will run.
+    pub finish: bool,
     /// The dialog's defaults that run a filter or read a file; a run never
     /// asks, so it runs no filter.
     pub defaults: Option<DefaultsRequest>,
@@ -34,7 +40,15 @@ impl FactsRequest {
             revisions: Vec::new(),
             topic: Some(branch.to_owned()),
             working_tree: true,
+            finish: false,
             defaults: None,
+        }
+    }
+
+    pub fn for_finish(branch: &str) -> Self {
+        Self {
+            finish: true,
+            ..Self::for_branch(branch)
         }
     }
 }
@@ -64,9 +78,11 @@ pub struct BranchWorktree {
 }
 
 impl BranchWorktree {
-    /// Git Flow made it and removing it loses nothing.
-    pub fn removable(&self) -> bool {
-        self.managed && self.state.clean && !self.untracked
+    pub fn removable(&self, main_worktree: &Path) -> bool {
+        self.path != main_worktree
+            && self.state.clean
+            && self.state.operation.is_none()
+            && !self.untracked
     }
 }
 
@@ -190,7 +206,14 @@ impl FlowFacts {
         if self.head.as_deref() == Some(branch) {
             return None;
         }
-        self.worktrees_of(branch).into_iter().next()
+        self.worktree_of(branch).cloned()
+    }
+
+    pub(super) fn worktree_of(&self, branch: &str) -> Option<&PathBuf> {
+        self.worktrees
+            .iter()
+            .find(|(name, _)| name == branch)
+            .map(|(_, path)| path)
     }
 
     /// Why the dialog's defaults can't be had, which stops the command.
@@ -218,10 +241,6 @@ pub fn gather(
     request: &FactsRequest,
     cancellation: &CancellationToken,
 ) -> Result<FlowFacts> {
-    let head = match repo.head_tracking(cancellation)? {
-        HeadTracking::Detached => None,
-        HeadTracking::Untracked { branch } | HeadTracking::Tracking { branch, .. } => Some(branch),
-    };
     let remote_branches = repo
         .list_remotes(cancellation)?
         .iter()
@@ -262,10 +281,6 @@ pub fn gather(
             tip: tag.target,
         })
         .collect();
-    let defaults = match &request.defaults {
-        Some(asked) => Some(read_defaults(repo, config, asked, &tags)?),
-        None => None,
-    };
     let listed = repo.list_worktrees(cancellation)?;
     // Git lists the main worktree first.
     let main_worktree = listed
@@ -288,22 +303,11 @@ pub fn gather(
         })
         .collect::<Result<_>>()?;
     let topic = match &request.topic {
-        Some(topic) => {
-            let own_worktree = (head.as_deref() != Some(topic.as_str()))
-                .then(|| worktrees.iter().find(|(branch, _)| branch == topic))
-                .flatten()
-                .map(|(_, path)| path);
-            topic_facts(repo, config, &branches, topic, own_worktree, cancellation)?
-        }
+        Some(topic) => topic_facts(repo, config, &branches, topic, cancellation)?,
         None => None,
     };
-    let worktree = match request.working_tree {
-        true => Some(worktree_facts(repo, cancellation)?),
-        false => None,
-    };
-    cancellation.check_cancelled()?;
-    Ok(FlowFacts {
-        head,
+    let mut facts = FlowFacts {
+        head: None,
         branches,
         remote_branches,
         tags,
@@ -312,9 +316,57 @@ pub fn gather(
         home: std::env::home_dir(),
         revisions,
         topic,
-        worktree,
-        defaults,
-    })
+        worktree: None,
+        defaults: None,
+    };
+    let destination = if request.finish
+        && let Some(branch) = &request.topic
+        && let FlowRole::Topic { topic, .. } = classify(branch, config)
+        && let Some(path) = finish_worktree(&facts, branch, &finish_target(topic, branch, &facts))
+        && path != &repo.spec().workdir
+    {
+        let destination = open_sibling(repo, path)?;
+        nothing_paused(&destination.git_flow_inputs(cancellation)?, Some(path))?;
+        Some(destination)
+    } else {
+        None
+    };
+    let working = destination.as_deref().unwrap_or(repo);
+    facts.head = match working.head_tracking(cancellation)? {
+        HeadTracking::Detached => None,
+        HeadTracking::Untracked { branch } | HeadTracking::Tracking { branch, .. } => Some(branch),
+    };
+    if let Some(branch) = &request.topic
+        && let Some(path) = facts.other_worktree(branch)
+        && let Some(topic) = &mut facts.topic
+    {
+        topic.worktree = Some(read_branch_worktree(
+            working,
+            branch,
+            path,
+            request.finish,
+            cancellation,
+        )?);
+    }
+    if request.working_tree {
+        facts.worktree = Some(worktree_facts(working, cancellation)?);
+    }
+    if let Some(asked) = &request.defaults {
+        facts.defaults = Some(read_defaults(working, config, asked, &facts.tags)?);
+    }
+    cancellation.check_cancelled()?;
+    Ok(facts)
+}
+
+pub(super) fn open_sibling(
+    repo: &dyn GitRepository,
+    path: &Path,
+) -> Result<Arc<dyn GitRepository>> {
+    let other = repo.open_worktree(path)?;
+    if other.spec().workdir != path || repo.common_dir() != other.common_dir() {
+        return Err(refused(FlowRefusal::PlanChanged));
+    }
+    Ok(other)
 }
 
 /// The branch against its copy on the Git Flow remote: from its upstream
@@ -347,14 +399,12 @@ fn topic_facts(
     config: &FlowConfig,
     branches: &[LocalBranch],
     topic: &str,
-    own_worktree: Option<&PathBuf>,
     cancellation: &CancellationToken,
 ) -> Result<Option<TopicFacts>> {
     let Some(tip) = branches.iter().find(|branch| branch.name == topic) else {
         return Ok(None);
     };
-    let inputs = repo.git_flow_inputs(cancellation)?;
-    let base = inputs.branch_base(topic);
+    let base = repo.git_flow_inputs(cancellation)?.branch_base(topic);
     let mut against = Vec::new();
     let candidates = config
         .bases
@@ -371,28 +421,36 @@ fn topic_facts(
         let divergence = repo.ref_divergence(&tip.tip, &other.tip, cancellation)?;
         against.push((name.to_owned(), divergence));
     }
-    let worktree = match own_worktree {
-        Some(path) => {
-            let other = repo.open_worktree(path)?;
-            let status = other.status(cancellation)?;
-            Some(BranchWorktree {
-                path: path.clone(),
-                managed: inputs.worktree_managed(topic),
-                untracked: status
-                    .unstaged
-                    .iter()
-                    .any(|file| file.kind == FileStatusKind::Untracked),
-                state: worktree_state(other.as_ref(), &status, cancellation)?,
-            })
-        }
-        None => None,
-    };
     Ok(Some(TopicFacts {
         branch: topic.to_owned(),
         base,
         against,
-        worktree,
+        worktree: None,
     }))
+}
+
+pub(super) fn read_branch_worktree(
+    repo: &dyn GitRepository,
+    branch: &str,
+    path: PathBuf,
+    finish: bool,
+    cancellation: &CancellationToken,
+) -> Result<BranchWorktree> {
+    let other = open_sibling(repo, &path)?;
+    let inputs = other.git_flow_inputs(cancellation)?;
+    if finish {
+        nothing_paused(&inputs, Some(&path))?;
+    }
+    let status = other.status(cancellation)?;
+    Ok(BranchWorktree {
+        path,
+        managed: inputs.worktree_managed(branch),
+        untracked: status
+            .unstaged
+            .iter()
+            .any(|file| file.kind == FileStatusKind::Untracked),
+        state: worktree_state(other.as_ref(), &status, cancellation)?,
+    })
 }
 
 fn worktree_facts(

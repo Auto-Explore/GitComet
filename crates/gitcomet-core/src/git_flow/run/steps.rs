@@ -1,10 +1,12 @@
 //! Each step's done check and how it runs.
 
 use crate::domain::CommitId;
+use crate::git_flow::admission::branch_worktree_blockers;
+use crate::git_flow::facts::read_branch_worktree;
 use crate::git_flow::inputs::{BASE, GIT_TRUE, MANAGED};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch, RemoteDelete, UpdateSource};
 use crate::git_flow::record::CreatedTag;
-use crate::git_flow::run::{Run, blocked, squash_message};
+use crate::git_flow::run::{FlowRefusal, Run, blocked, refused, squash_message};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
@@ -51,12 +53,58 @@ impl Run<'_> {
             .collect())
     }
 
-    fn is_worktree(&self, path: &Path) -> Result<bool> {
-        Ok(self
-            .repo
-            .list_worktrees(self.cancellation)?
+    fn check_cleanup_tip(&self, branch: &str, actual: &CommitId) -> Result<()> {
+        let expected = self
+            .record
+            .branches
             .iter()
-            .any(|worktree| worktree.path == path))
+            .find(|position| position.branch == branch)
+            .and_then(|position| position.current.as_ref())
+            .or_else(|| {
+                self.record
+                    .plan
+                    .reads
+                    .iter()
+                    .find(|tip| tip.branch == branch)
+                    .map(|tip| &tip.tip)
+            });
+        if expected != Some(actual) {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        Ok(())
+    }
+
+    fn worktree_cleanup_done(&self, branch: &str, path: &Path, remove: bool) -> Result<bool> {
+        let trees = self.repo.list_worktrees(self.cancellation)?;
+        let Some(tree) = trees.iter().find(|tree| tree.path == path) else {
+            return Ok(true);
+        };
+        if !remove && tree.branch.as_deref() != Some(branch) {
+            return Ok(true);
+        }
+        if (remove && trees.first().is_some_and(|main| main.path == path))
+            || tree.path == self.repo.spec().workdir
+            || tree.branch.as_deref() != Some(branch)
+            || tree.missing
+        {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        self.check_cleanup_tip(
+            branch,
+            tree.head
+                .as_ref()
+                .ok_or_else(|| refused(FlowRefusal::PlanChanged))?,
+        )?;
+        let current =
+            read_branch_worktree(self.repo, branch, path.to_owned(), true, self.cancellation)?;
+        let blockers = branch_worktree_blockers(branch, path, &current.state);
+        if !blockers.is_empty() {
+            return Err(refused(FlowRefusal::Blocked(blockers)));
+        }
+        if remove && current.untracked {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        Ok(false)
     }
 
     fn contains(&self, branch_tip: &CommitId, commit: &CommitId) -> Result<bool> {
@@ -110,11 +158,19 @@ impl Run<'_> {
                 Some(commit) if commit == self.required_tip(on)? => Ok(true),
                 Some(_) => Err(blocked(FlowBlocker::TagExists { tag: tag.clone() })),
             },
-            FlowStep::RemoveWorktree { path, .. } => Ok(!self.is_worktree(path)?),
-            FlowStep::DetachWorktree { branch, path } => {
-                Ok(!self.worktrees_of(branch)?.contains(path))
+            FlowStep::RemoveWorktree { branch, path } => {
+                self.worktree_cleanup_done(branch, path, true)
             }
-            FlowStep::DeleteBranch { branch } => Ok(self.tip(branch)?.is_none()),
+            FlowStep::DetachWorktree { branch, path } => {
+                self.worktree_cleanup_done(branch, path, false)
+            }
+            FlowStep::DeleteBranch { branch } => {
+                let Some(tip) = self.tip(branch)? else {
+                    return Ok(true);
+                };
+                self.check_cleanup_tip(branch, &tip)?;
+                Ok(false)
+            }
         }
     }
 

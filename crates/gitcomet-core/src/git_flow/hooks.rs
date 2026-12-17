@@ -49,7 +49,9 @@ impl HookContext {
     pub fn of(config: &FlowConfig, plan: &FlowPlan) -> Option<Self> {
         let (action, type_id, branch) = match &plan.command {
             FlowCommand::Start { type_id, branch } => (START, type_id, branch),
-            FlowCommand::Finish { type_id, branch } => (FINISH, type_id, branch),
+            FlowCommand::Finish {
+                type_id, branch, ..
+            } => (FINISH, type_id, branch),
             FlowCommand::Update { type_id, branch } => (UPDATE, type_id, branch),
             FlowCommand::Integrate { .. } => return None,
         };
