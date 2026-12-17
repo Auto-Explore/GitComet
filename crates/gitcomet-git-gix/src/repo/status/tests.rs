@@ -824,7 +824,7 @@ fn file_edited_after_staging_appears_in_both_staged_and_unstaged_lanes() {
 }
 
 #[test]
-fn staged_status_impl_on_unborn_head_uses_combined_status() {
+fn staged_status_on_unborn_head_agrees_with_combined_status() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let workdir = tmp.path();
     init_test_repo(workdir);
@@ -833,10 +833,10 @@ fn staged_status_impl_on_unborn_head_uses_combined_status() {
     git_success(workdir, &["add", "new.txt"]);
 
     let gix_repo = open_repo(workdir);
-    let combined = gix_repo.status_impl().expect("combined status");
     let staged = gix_repo
         .staged_status_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("staged status");
+    let combined = open_repo(workdir).status_impl().expect("combined status");
 
     assert_eq!(*combined.staged, staged);
     assert_eq!(staged, vec![file_status("new.txt", FileStatusKind::Added)]);
@@ -1325,9 +1325,21 @@ fn perf_uncommitted_line_stats_baseline() {
 /// The first full scan must warm the same cache that lane-only scans use.
 #[test]
 fn cold_status_retains_clean_file_stats_and_invalidates_them_after_staging() {
+    check_clean_file_stats(false);
+}
+
+#[test]
+fn checksumless_refresh_does_not_retain_unusable_index_copies() {
+    check_clean_file_stats(true);
+}
+
+fn check_clean_file_stats(skip_hash: bool) {
     let dir = tempfile::tempdir().unwrap();
     let workdir = dir.path();
     init_test_repo(workdir);
+    if skip_hash {
+        git_success(workdir, &["config", "index.skipHash", "true"]);
+    }
     let timestamp = filetime::FileTime::now().unix_seconds() - 30;
     let touched = STAT_REFRESH_MIN_ENTRIES + 16;
     for ix in 0..touched {
@@ -1351,7 +1363,11 @@ fn cold_status_retains_clean_file_stats_and_invalidates_them_after_staging() {
     let repo = open_repo(workdir);
     let status = repo.status_impl().unwrap();
     assert!(status.staged.is_empty() && status.unstaged.is_empty());
-    {
+    if skip_hash {
+        assert!(repo.tree_index_cache.lock().unwrap().is_none());
+        assert!(repo.stat_refreshed_index.lock().unwrap().is_none());
+        assert!(repo.gitlink_status_capability.lock().unwrap().is_none());
+    } else {
         let cache = repo.stat_refreshed_index.lock().unwrap();
         let cache = cache
             .as_ref()

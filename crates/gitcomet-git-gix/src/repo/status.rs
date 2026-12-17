@@ -70,6 +70,9 @@ impl GixRepo {
                 .any(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
         };
 
+        if index.uncacheable_nonce.is_some() {
+            return may_have_gitlinks;
+        }
         *self
             .gitlink_status_capability
             .lock()
@@ -127,7 +130,7 @@ impl GixRepo {
         let staged = if let Some(cached_staged) = cached_staged {
             cached_staged
         } else {
-            let tree = crate::refs::head_tree_id_or_empty(&repo)?;
+            let tree = status_tree(&repo, head_oid)?;
             collect_staged_status_from_tree_index(
                 &repo,
                 &snapshot.index,
@@ -149,7 +152,7 @@ impl GixRepo {
             walk_beside_gitlink_query(&self.spec.workdir, query, cancellation, || {
                 collect_index_worktree_status_direct(
                     &repo,
-                    &snapshot.index,
+                    &snapshot,
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -192,7 +195,7 @@ impl GixRepo {
             walk_beside_gitlink_query(&self.spec.workdir, query, cancellation, || {
                 collect_index_worktree_status_direct(
                     &repo,
-                    &snapshot.index,
+                    &snapshot,
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -234,16 +237,9 @@ impl GixRepo {
         {
             return Ok(cached);
         }
-
-        let Some(head_oid) = head_oid else {
-            return self
-                .status_cancellable_impl(cancellation)
-                .map(|status| std::sync::Arc::unwrap_or_clone(status.staged));
-        };
-
         // `tree_index_status()` diffs a tree against the index, so resolve HEAD to HEAD^{tree}
         // while continuing to cache by commit id.
-        let head_tree_id = tree_id_for_commit(&repo, &head_oid)?;
+        let head_tree_id = status_tree(&repo, head_oid)?;
         let mut rename_sources = FxHashMap::default();
         let mut staged = collect_staged_status_from_tree_index(
             &repo,
@@ -270,7 +266,7 @@ impl GixRepo {
                 .into_iter()
                 .map(|(path, _)| path),
         );
-        self.store_staged_status_cache(Some(head_oid), snapshot.stamp, &staged, rename_sources);
+        self.store_staged_status_cache(head_oid, snapshot.stamp, &staged, rename_sources);
         Ok(staged)
     }
 
@@ -383,10 +379,15 @@ impl GixRepo {
         staged: &[FileStatus],
         rename_sources: FxHashMap<PathBuf, PathBuf>,
     ) {
-        *self
+        let mut cache = self
             .tree_index_cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(TreeIndexCacheEntry {
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if index_stamp.uncacheable_nonce.is_some() {
+            *cache = None;
+            return;
+        }
+        *cache = Some(TreeIndexCacheEntry {
             head_oid,
             index_stamp,
             staged: staged.to_vec(),
@@ -479,6 +480,14 @@ fn merge_unmerged_conflicts(
                 conflict: Some(conflict_kind),
             }),
         }
+    }
+}
+
+// Compare the very commit used as the cache key, even if HEAD moves.
+fn status_tree(repo: &gix::Repository, head: Option<gix::ObjectId>) -> Result<gix::ObjectId> {
+    match head {
+        Some(id) => tree_id_for_commit(repo, &id),
+        None => Ok(gix::ObjectId::empty_tree(repo.object_hash())),
     }
 }
 
@@ -858,13 +867,14 @@ const STAT_REFRESH_SMALL_INDEX_ENTRIES: usize = 128;
 
 fn collect_index_worktree_status_direct(
     repo: &gix::Repository,
-    index: &gix::worktree::Index,
+    snapshot: &StatusIndex,
     stat_refresh: &std::sync::Mutex<Option<StatRefreshedIndex>>,
     unstaged: &mut Vec<FileStatus>,
     cancellation: &CancellationToken,
 ) -> Result<DirectIndexWorktreeStatus> {
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("index-snapshot");
+    let index = &snapshot.index;
     let refreshed = stat_refresh
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -907,6 +917,10 @@ fn collect_index_worktree_status_direct(
     };
     #[cfg(feature = "benchmarks")]
     let _timing = crate::status_trace::StageTimer::new("retain-index-stats");
+    if snapshot.stamp.uncacheable_nonce.is_some() {
+        // A fresh read cannot reuse stats by Arc identity on the next scan.
+        return Ok(status);
+    }
     let refreshed = apply_stat_refresh(refreshed, index, changes, stamp);
     *stat_refresh
         .lock()
