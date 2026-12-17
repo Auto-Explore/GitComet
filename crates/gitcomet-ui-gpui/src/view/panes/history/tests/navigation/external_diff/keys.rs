@@ -553,7 +553,7 @@ fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
 /// there keeps the main window back: the diff's window stays in front.
 #[gpui::test]
 fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui::TestAppContext) {
-    use crate::view::mod_helpers::{RepoTerminalSession, TerminalInstance};
+    use crate::view::mod_helpers::RepoTerminalSession;
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let _ = open_files(&fixture, cx);
     let window = fixture.external_window(cx).expect("detached diff");
@@ -592,27 +592,8 @@ fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui
     };
     cx.update(|window, app| {
         fixture.root.update(app, |root, cx| {
-            let focus = cx.focus_handle();
-            let viewport_focus = focus.clone();
-            let viewport = cx.new(move |cx| {
-                gitcomet_ui_terminal::TerminalViewportView::with_backend(
-                    viewport_focus,
-                    None,
-                    None,
-                    cx,
-                )
-            });
-            let instance = TerminalInstance {
-                focus_handle: focus.clone(),
-                pty_sender: None,
-                child_pid: None,
-                events_rx: None,
-                connected: true,
-                viewport,
-                session_seq: 1,
-                title: "terminal".into(),
-                pending_input: None,
-            };
+            let instance = crate::view::test_support::terminal_instance(1, None, cx);
+            let focus = instance.focus_handle.clone();
             root.terminal_sessions.insert(
                 RepoId(1),
                 RepoTerminalSession {

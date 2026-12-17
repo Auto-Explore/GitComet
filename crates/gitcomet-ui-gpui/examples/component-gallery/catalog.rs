@@ -238,8 +238,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The panel supplies a terminal backend, handles shortcuts and owns the \
                   process. The viewport draws the grid, tracks selection and adapts to the \
                   theme.",
-        review: "Reuse the backend injection point for tests. Keep shell lifecycle and \
-                repository actions outside the viewport.",
+        review: "Tests and the gallery inject a backend without launching a shell. The panel \
+                owns the live process and repository actions.",
         build: |_, cx| cx.new(crate::terminal::Terminal::new).into(),
     },
     Page {
