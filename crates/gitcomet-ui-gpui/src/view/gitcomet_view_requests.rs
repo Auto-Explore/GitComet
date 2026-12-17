@@ -10,7 +10,7 @@ use super::{
 };
 use crate::view::date_time::{DateTimeFormat, Timezone};
 use gitcomet_core::domain::{CommitId, LogScope};
-use gitcomet_core::filesystem::ConflictChoice;
+use gitcomet_core::filesystem::{ConflictChoice, Operation, Request};
 use gitcomet_core::git_operation::GitOperationId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -103,6 +103,10 @@ pub(in crate::view) enum RootRequest {
     OpenFileHistory {
         repo_id: RepoId,
         path: PathBuf,
+    },
+    TrashWorktreeFiles {
+        worktree: PathBuf,
+        sources: Vec<PathBuf>,
     },
     ResolveDeletePermanently {
         prompt_id: u64,
@@ -436,6 +440,10 @@ impl GitCometView {
             }
             RootRequest::OpenFileHistory { repo_id, path } => {
                 self.open_file_history(repo_id, path, window, cx)
+            }
+            RootRequest::TrashWorktreeFiles { worktree, sources } => {
+                let request = Request::new(Operation::TrashWorktreeFiles { worktree, sources });
+                self.submit_filesystem_operation(request, None, window, cx);
             }
             RootRequest::ResolveDeletePermanently {
                 prompt_id,

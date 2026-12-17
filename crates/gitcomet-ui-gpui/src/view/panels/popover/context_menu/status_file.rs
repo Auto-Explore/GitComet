@@ -350,7 +350,33 @@ pub(super) fn model(
         Some(secondary_shortcut("Shift+C").into()),
     );
 
-    ContextMenuModel::new(items)
+    let extension_slot = items.len();
+    if let Some(repo) = repo
+        && !is_conflicted
+        && !is_deleted
+        && file_type.is_some_and(|kind| kind.is_file() || kind.is_symlink())
+    {
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::Entry {
+            label: if use_selection {
+                format!("Delete {selected_count} files…").into()
+            } else {
+                "Delete file…".into()
+            },
+            icon: Some("icons/trash.svg".into()),
+            shortcut: None,
+            disabled: !trash_files_confirm::eligible(this, &this.state, repo, area, &paths),
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::TrashFilesConfirm {
+                    repo_id,
+                    lifetime: repo.lifetime(),
+                    area,
+                    paths,
+                },
+            }),
+        });
+    }
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }
 
 /// The menu the "Resolve…" button on a conflicted row opens: only the ways
@@ -422,6 +448,7 @@ pub(super) fn conflict_model(
 }
 
 fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::fs::FileType> {
+    let path = gitcomet_core::path_utils::validated_repo_relative_path(path).ok()?;
     repo.spec
         .workdir
         .join(path)

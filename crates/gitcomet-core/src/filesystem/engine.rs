@@ -281,6 +281,7 @@ impl Filesystem {
             }
             Operation::Duplicate { sources }
             | Operation::Trash { sources }
+            | Operation::TrashWorktreeFiles { sources, .. }
             | Operation::DeletePermanently { sources, .. } => sources.clone(),
             Operation::Rename { source, .. } => vec![source.clone()],
             Operation::CompleteOutbound {
@@ -700,6 +701,9 @@ impl Filesystem {
         destination: Option<&Path>,
         journal: &mut JournalEntry,
     ) -> io::Result<ItemOutcome> {
+        if matches!(request.operation, Operation::TrashWorktreeFiles { .. }) {
+            validate_trash_file(source)?;
+        }
         protect(source, true, &request.cancellation)?;
         match &request.operation {
             Operation::CreateFile { .. } | Operation::CreateDirectory { .. } => {
@@ -732,7 +736,7 @@ impl Filesystem {
                 };
                 return transfer(source, destination.unwrap(), intent, request, journal);
             }
-            Operation::Trash { .. } => {
+            Operation::Trash { .. } | Operation::TrashWorktreeFiles { .. } => {
                 #[cfg(any(windows, target_os = "macos"))]
                 return native_trash(source, request, journal);
                 #[cfg(not(any(windows, target_os = "macos")))]
@@ -1113,6 +1117,9 @@ fn normalize_operation_paths(operation: &mut Operation) -> io::Result<()> {
             normalize_entries(sources)?;
             *destination = transfer_destination(destination)?;
         }
+        Operation::TrashWorktreeFiles { worktree, sources } => {
+            validate_worktree_trash(worktree, sources)?;
+        }
         Operation::Duplicate { sources }
         | Operation::Trash { sources }
         | Operation::DeletePermanently { sources, .. } => normalize_entries(sources)?,
@@ -1145,6 +1152,31 @@ fn transfer_destination(path: &Path) -> io::Result<PathBuf> {
     Ok(destination)
 }
 
+fn validate_worktree_trash(worktree: &Path, sources: &[PathBuf]) -> io::Result<()> {
+    for source in sources {
+        let relative = source
+            .strip_prefix(worktree)
+            .map_err(|_| invalid("The file is outside the repository worktree"))?;
+        crate::path_utils::validated_repo_relative_path(relative)?;
+        validate_trash_file(source)?;
+    }
+    Ok(())
+}
+
+fn validate_trash_file(path: &Path) -> io::Result<()> {
+    if absolute_identity(path)? != path {
+        return Err(invalid(format!(
+            "Cannot delete through a symbolic link: {}",
+            path.display()
+        )));
+    }
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if !kind.is_file() && !kind.is_symlink() {
+        return Err(invalid(format!("Not a file: {}", path.display())));
+    }
+    Ok(())
+}
+
 fn jobs(operation: &Operation) -> io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
     match operation {
         Operation::Save { path, .. }
@@ -1156,6 +1188,15 @@ fn jobs(operation: &Operation) -> io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
             Ok(vec![(source.clone(), Some(source.with_file_name(name)))])
         }
         Operation::Undo | Operation::Redo => Ok(vec![]),
+        Operation::TrashWorktreeFiles { worktree, sources } => {
+            validate_worktree_trash(worktree, sources)?;
+            let mut seen = std::collections::HashSet::new();
+            Ok(sources
+                .iter()
+                .filter(|source| seen.insert(*source))
+                .map(|source| (source.clone(), None))
+                .collect())
+        }
         _ => {
             let mut sources = operation
                 .sources()

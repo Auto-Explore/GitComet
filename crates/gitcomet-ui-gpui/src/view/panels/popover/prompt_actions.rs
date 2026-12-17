@@ -275,6 +275,12 @@ impl PopoverHost {
             PopoverKind::ForceRemoveWorktreeConfirm(prompt) => {
                 force_remove_worktree_confirm::panel(self, prompt, cx)
             }
+            PopoverKind::TrashFilesConfirm {
+                repo_id,
+                lifetime,
+                area,
+                paths,
+            } => trash_files_confirm::panel(self, repo_id, lifetime, area, paths, cx),
             PopoverKind::DiscardChangesConfirm {
                 repo_id,
                 area,

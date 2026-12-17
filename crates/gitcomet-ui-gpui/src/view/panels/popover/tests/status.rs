@@ -1006,6 +1006,250 @@ fn gitignore_entry_label(model: &ContextMenuModel) -> Option<String> {
 }
 
 #[gpui::test]
+fn status_file_delete_confirms_the_clicked_worktree_file_in_each_section(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::FileStatusKind::{Added, Modified, Untracked};
+
+    for (area, status) in [
+        (DiffArea::Staged, Added),
+        (DiffArea::Unstaged, Modified),
+        (DiffArea::Unstaged, Untracked),
+    ] {
+        let model = status_menu_kind_for(
+            cx,
+            &[("note", status), ("other", status), ("third", status)],
+            &["other", "third"],
+            "note",
+            |repo_id, path, root| {
+                std::fs::write(root.join(&path), "working copy").unwrap();
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area,
+                    path,
+                }
+            },
+        );
+        assert_eq!(
+            menu_entries(&model).last(),
+            Some(&("Delete file…".into(), true))
+        );
+        assert!(matches!(
+            super::file_actions::context_menu_action_for(&model, "Delete file…"),
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::TrashFilesConfirm { repo_id: RepoId(7), area: actual, paths, .. }
+            } if actual == area && paths.as_slice() == [std::path::Path::new("note")]
+        ));
+    }
+}
+
+#[gpui::test]
+fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAppContext) {
+    use crate::view::panels::tests::{app_state_with_repo, opening_repo_state, push_test_state};
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
+    let repo_id = RepoId(1);
+    let workdir = tempfile::tempdir().unwrap();
+    let paths = vec![std::path::PathBuf::from("first"), "second".into()];
+    let root = gitcomet_core::path_utils::canonicalize_or_original(workdir.path().to_path_buf());
+    let mut repo = opening_repo_state(repo_id, &root);
+    repo.open = Loadable::Ready(());
+    repo.status = Loadable::Ready(
+        RepoStatus {
+            staged: Arc::new(vec![]),
+            unstaged: Arc::new(
+                paths
+                    .iter()
+                    .map(|path| {
+                        std::fs::write(workdir.path().join(path), "contents").unwrap();
+                        FileStatus {
+                            path: path.clone(),
+                            kind: FileStatusKind::Untracked,
+                            conflict: None,
+                        }
+                    })
+                    .collect(),
+            ),
+        }
+        .into(),
+    );
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
+        crate::app::bind_text_input_keys_for_test(app);
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+        let _ = window.draw(app);
+        window.activate();
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let details = view.read(app).details_pane.clone();
+        details.update(app, |pane, _| {
+            pane.status_multi_selection.insert(
+                repo_id,
+                StatusMultiSelection {
+                    untracked: paths.clone(),
+                    ..Default::default()
+                },
+            );
+        });
+    });
+    let open = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| {
+                let menu = PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: DiffArea::Unstaged,
+                    path: paths[0].clone(),
+                };
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                let action =
+                    super::file_actions::context_menu_action_for(&model, "Delete 2 files…");
+                host.context_menu_activate_action(action, window, cx);
+            });
+            let _ = window.draw(app);
+        });
+        cx.debug_bounds("trash_files_confirm")
+            .expect("confirmation button");
+        cx.debug_bounds("trash_files_cancel_hint")
+            .expect("cancel shortcut");
+    };
+    let click_confirm = |cx: &mut gpui::VisualTestContext| {
+        let center = cx.debug_bounds("trash_files_confirm").unwrap().center();
+        cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        cx.run_until_parked();
+    };
+    let assert_kept = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let view = view.read(app);
+            assert!(!view.popover_host.read(app).is_open());
+            assert_eq!(
+                view.details_pane
+                    .read(app)
+                    .status_selected_paths_for_area(repo_id, DiffArea::Unstaged),
+                paths
+            );
+        });
+        for path in &paths {
+            assert_eq!(
+                std::fs::read(workdir.path().join(path)).unwrap(),
+                b"contents"
+            );
+        }
+    };
+    open(cx);
+    simulate_key_press(cx, "escape");
+    assert_kept(cx);
+
+    let dirty = root.join(&paths[0]);
+    cx.update(|_, app| {
+        let docs = view.read(app).documents.clone();
+        docs.update(app, |docs, cx| {
+            let buffer = docs.document_owner().create(
+                gitcomet_core::filesystem::DocumentIdentity(dirty.clone()),
+                None,
+            );
+            buffer.seat_text(1, Some(2), cx);
+            buffer.retain_text("unsaved".into(), 0, 1);
+            docs.adopt(buffer, cx);
+        });
+    });
+    cx.run_until_parked();
+    open(cx);
+    cx.update(|_, app| {
+        assert!(crate::app::filesystem_has_unsaved_buffers(
+            std::slice::from_ref(&dirty),
+            app
+        ))
+    });
+    click_confirm(cx);
+    cx.debug_bounds("filesystem_unsaved_edits_cancel_hint")
+        .expect("unsaved edits prompt");
+    simulate_key_press(cx, "escape");
+    assert_kept(cx);
+
+    open(cx);
+    cx.update(|_, app| {
+        view.read(app)
+            .store
+            .replace_snapshot_for_test(Arc::new(AppState::test_default()));
+    });
+    click_confirm(cx);
+    assert_kept(cx);
+}
+
+#[gpui::test]
+fn status_file_delete_takes_the_whole_selection_or_none(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind::{Conflicted, Deleted, Modified, Untracked};
+    for (second, enabled) in [(Untracked, true), (Deleted, false), (Conflicted, false)] {
+        let model = status_menu_kind_for(
+            cx,
+            &[("one", Modified), ("one", Modified), ("two", second)],
+            &["one", "two"],
+            "one",
+            |repo_id, path, root| {
+                std::fs::write(root.join(&path), "working copy").unwrap();
+                std::fs::write(root.join("two"), "second").unwrap();
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: DiffArea::Unstaged,
+                    path,
+                }
+            },
+        );
+        assert_eq!(
+            menu_entries(&model).last(),
+            Some(&("Delete 2 files…".into(), enabled))
+        );
+        assert!(matches!(
+            super::file_actions::context_menu_action_for(&model, "Delete 2 files…"),
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::TrashFilesConfirm { paths, .. }
+            } if paths.as_slice() == [std::path::Path::new("one"), std::path::Path::new("two")]
+        ));
+    }
+}
+
+#[gpui::test]
+fn status_file_delete_skips_missing_conflicted_deleted_and_folder_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::FileStatusKind::{Conflicted, Deleted, Modified, Untracked};
+    for (name, status) in [
+        ("missing", Modified),
+        ("file", Deleted),
+        ("file", Conflicted),
+        ("folder", Untracked),
+    ] {
+        let model =
+            status_menu_kind_for(cx, &[(name, status)], &[], name, |repo_id, path, root| {
+                std::fs::write(root.join("file"), "working copy").unwrap();
+                std::fs::create_dir(root.join("folder")).unwrap();
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: DiffArea::Unstaged,
+                    path,
+                }
+            });
+        assert!(
+            !menu_entries(&model)
+                .iter()
+                .any(|(label, enabled)| label == "Delete file…" && *enabled)
+        );
+    }
+}
+
+#[gpui::test]
 fn status_file_menu_offers_gitignore_only_for_untracked(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::domain::FileStatusKind;
 

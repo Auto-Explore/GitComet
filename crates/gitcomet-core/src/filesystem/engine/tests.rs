@@ -1632,6 +1632,99 @@ fn undo_preserves_a_replaced_parent_and_a_new_repository_boundary() {
 }
 
 #[test]
+fn worktree_trash_checks_the_entire_selection_before_any_file_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = canonical_path(dir.path()).unwrap();
+    let root = parent.join("repo");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    let valid = root.join("keep.txt");
+    fs::write(&valid, "keep").unwrap();
+    fs::write(parent.join("outside"), "outside").unwrap();
+    fs::write(root.join(".git/index"), "staged").unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    for invalid in [
+        root.join("missing"),
+        root.join("folder"),
+        root.join(".git/index"),
+        root.join("../outside"),
+        parent.join("outside"),
+    ] {
+        let operation = Operation::TrashWorktreeFiles {
+            worktree: root.clone(),
+            sources: vec![valid.clone(), invalid],
+        };
+        assert!(Filesystem::default().mutation_paths(&operation).is_err());
+        assert!(jobs(&operation).is_err());
+    }
+    let operation = Operation::TrashWorktreeFiles {
+        worktree: root,
+        sources: vec![valid.clone(), valid.clone()],
+    };
+    assert!(operation.removes_sources());
+    assert_eq!(operation.sources().len(), 2);
+    assert_eq!(jobs(&operation).unwrap(), vec![(valid.clone(), None)]);
+    assert_eq!(
+        Filesystem::default().mutation_paths(&operation).unwrap(),
+        [valid]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_trash_allows_a_link_itself_but_never_files_through_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = canonical_path(dir.path()).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("victim"), "keep").unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    let trash = |path| Operation::TrashWorktreeFiles {
+        worktree: root.clone(),
+        sources: vec![path],
+    };
+    assert_eq!(
+        jobs(&trash(link.clone())).unwrap(),
+        vec![(link.clone(), None)]
+    );
+    assert!(jobs(&trash(link.join("victim"))).is_err());
+    let file = root.join("file");
+    fs::write(&file, "before").unwrap();
+    assert!(jobs(&trash(file.clone())).is_ok());
+    fs::rename(&file, root.join("original")).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(validate_trash_file(&file).is_err());
+}
+
+#[test]
+#[ignore = "exercises the current user's native Trash; run explicitly for platform acceptance"]
+fn native_worktree_trash_is_undoable_as_a_group_and_leaves_the_index_intact() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = canonical_path(directory.path()).unwrap();
+    fs::create_dir(worktree.join(".git")).unwrap();
+    let index = worktree.join(".git/index");
+    fs::write(&index, "staged").unwrap();
+    let sources = vec![worktree.join("modified"), worktree.join("untracked")];
+    for path in &sources {
+        fs::write(path, "working copy").unwrap();
+    }
+    let mut service = Filesystem::default();
+    let request = Request::new(Operation::TrashWorktreeFiles {
+        worktree,
+        sources: sources.clone(),
+    });
+    let result = service.execute_checked(request, |_| Ok(()), |_| {});
+    success(&result);
+    assert_eq!(result.changes.len(), 2);
+    assert!(sources.iter().all(|path| !path.exists()));
+    assert_eq!(fs::read(&index).unwrap(), b"staged");
+    success(&run(&mut service, Operation::Undo));
+    for path in sources {
+        assert_eq!(fs::read(path).unwrap(), b"working copy");
+    }
+    assert_eq!(fs::read(index).unwrap(), b"staged");
+}
+
+#[test]
 #[ignore = "exercises the current user's native Trash; run explicitly for platform acceptance"]
 fn native_trash_restores_the_exact_entry_and_preserves_a_conflicting_file() {
     let directory = tempfile::tempdir().unwrap();

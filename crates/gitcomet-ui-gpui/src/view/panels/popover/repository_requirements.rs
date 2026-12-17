@@ -18,6 +18,7 @@ impl PopoverKind {
             | Self::ApplyFileChangeConfirm { repo_id, .. }
             | Self::MergeCommitConfirm { repo_id, .. }
             | Self::MergeAbortConfirm { repo_id }
+            | Self::TrashFilesConfirm { repo_id, .. }
             | Self::DiscardChangesConfirm { repo_id, .. }
             | Self::AddToGitignorePrompt { repo_id, .. }
             | Self::StageConflictMarkersConfirm { repo_id, .. }

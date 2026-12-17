@@ -3,6 +3,18 @@
 The Files sidebar operates on the working tree. Historical views remain revision
 previews. File operations do not stage changes.
 
+## Deleting files from the changes list
+
+Right-click a file in Staged, Unstaged, or Untracked and choose **Delete file…**.
+If the file belongs to a selection, the menu shows the selected count. Review the
+paths and choose **Move to Trash**. Cancel keeps the files and the selection.
+
+This removes the working copy and keeps any staged content in the index. For
+example, deleting a partially staged file leaves the staged edits in place and
+shows an unstaged deletion. Use Undo in the Files sidebar to restore the working
+copy. Folders, submodules, unresolved conflicts, and missing files cannot be
+deleted through this action.
+
 ## Explorer
 
 Click a file to preview it. Click a folder or its chevron to expand or collapse it
@@ -207,12 +219,13 @@ cargo fmt --manifest-path crates/gitcomet-filesystem-native/Cargo.toml --check
 cargo clippy --workspace --all-targets --all-features
 ```
 
-The native Trash test is intentionally opt-in because it uses the current user's
+The native Trash tests are opt-in because they use the current user's
 Trash. The cross-filesystem test uses `/dev/shm` on Linux when it is a distinct
 filesystem:
 
 ```sh
 cargo test -p gitcomet-core native_trash_restores_the_exact_entry -- --ignored
+cargo test -p gitcomet-core native_worktree_trash -- --ignored
 cargo test -p gitcomet-core cross_filesystem_move_and_its_undo_redo
 ```
 

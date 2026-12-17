@@ -238,6 +238,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::ForceRemoveWorktreeConfirm(
             gitcomet_state::model::ForceRemoveWorktreePrompt { repo_id, .. },
         )
+        | PopoverKind::TrashFilesConfirm { repo_id, .. }
         | PopoverKind::DiscardChangesConfirm { repo_id, .. }
         | PopoverKind::DiscardFolderChangesConfirm { repo_id, .. }
         | PopoverKind::FileListFolderMenu { repo_id, .. }
@@ -393,6 +394,13 @@ fn hash_repo_for_popover<H: Hasher>(
             diff.diff_target_rev.hash(hasher);
         }
 
+        PopoverKind::TrashFilesConfirm { .. } | PopoverKind::StatusFileMenu { .. } => {
+            repo.lifetime().hash(hasher);
+            repo.status_cache_rev().hash(hasher);
+            repo.submodules_rev.hash(hasher);
+            repo.git_operation_in_flight().hash(hasher);
+            repo.local_actions_in_flight.hash(hasher);
+        }
         PopoverKind::DiscardChangesConfirm { .. } => {
             diff.diff_rev.hash(hasher);
             if let Some(t) = diff.diff_target.as_ref() {
@@ -481,7 +489,6 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::FileBrowserFileMenu { .. }
         | PopoverKind::BrowseHistoryMenu { .. }
         | PopoverKind::SubmoduleInnerDiffMenu { .. }
-        | PopoverKind::StatusFileMenu { .. }
         | PopoverKind::StatusConflictMenu { .. }
         | PopoverKind::StageConflictMarkersConfirm { .. }
         // Its contents are computed once when it opens and then owned by the

@@ -287,6 +287,12 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    TrashFilesConfirm {
+        repo_id: RepoId,
+        lifetime: u64,
+        area: DiffArea,
+        paths: gitcomet_state::msg::RepoPathList,
+    },
     DiscardChangesConfirm {
         repo_id: RepoId,
         area: DiffArea,
