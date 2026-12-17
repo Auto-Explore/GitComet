@@ -158,6 +158,58 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| {
+        view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
+            pane.set_hidden_sections(
+                Arc::new(BTreeSet::from([
+                    crate::view::branch_sidebar::stash_section_storage_key().to_string(),
+                ])),
+                cx,
+            );
+        })
+    });
+    test_support::drain_store_worker(&view, cx);
+    let saved = stash(0, "abcd", "On main: saved");
+    *repo.stashes.lock().unwrap() = vec![saved.clone()];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            let mut state = store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            assert!(!repo.sidebar_data_request.stashes);
+            repo.stashes = Loadable::NotLoaded;
+            repo.stashes_rev += 1;
+            store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state, cx);
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Apply,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    assert!(!matches!(
+        store.snapshot().repos[0].stashes,
+        Loadable::NotLoaded
+    ));
+    super::branch::wait_until("picker's stash list", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|entries| entries.as_slice() == std::slice::from_ref(&saved))
+    });
+}
+
+#[gpui::test]
 fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
     let model = menu_model(
         cx,

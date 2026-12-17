@@ -131,11 +131,8 @@ pub(super) fn panel(
         .child(super::popover_rule(theme));
 
     if let Some(search) = this.stash_picker_search_input.clone() {
-        match this
-            .active_repo()
-            .map(|r| matches!(&r.stashes, Loadable::Ready(_)))
-        {
-            Some(true) => {
+        match this.active_repo().map(|repo| &repo.stashes) {
+            Some(Loadable::Ready(_)) => {
                 let query = search.read_with(cx, |i, _| i.text().trim().to_string());
                 let built = cached(this, &query);
                 let rows = Rc::clone(&built.payloads);
@@ -159,15 +156,10 @@ pub(super) fn panel(
                         ),
                 );
             }
-            _ => {
-                let is_loading = this
-                    .active_repo()
-                    .map(|r| matches!(&r.stashes, Loadable::Loading))
-                    .unwrap_or(false);
-                let text = if is_loading {
-                    "Loading…"
-                } else {
-                    "No stashes"
+            state => {
+                let text = match state {
+                    Some(Loadable::NotLoaded | Loadable::Loading) => "Loading…",
+                    _ => "Couldn’t load stashes. Reopen the picker to retry.",
                 };
                 menu = menu.child(components::context_menu_label(
                     theme,

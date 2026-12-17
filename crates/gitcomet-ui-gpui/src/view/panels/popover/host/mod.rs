@@ -1816,7 +1816,8 @@ impl PopoverHost {
             PopoverKind::CommitMenu { repo_id, .. } | PopoverKind::TagMenu { repo_id, .. } => {
                 Some(*repo_id)
             }
-            PopoverKind::PreviousCommitMessagesMenu { repo_id } => Some(*repo_id),
+            PopoverKind::PreviousCommitMessagesMenu { repo_id }
+            | PopoverKind::StashPickerPrompt { repo_id, .. } => Some(*repo_id),
             PopoverKind::BranchPicker { .. } => self.state.active_repo,
             PopoverKind::UpstreamPicker { repo_id, .. } => Some(*repo_id),
             _ => None,
@@ -1839,6 +1840,13 @@ impl PopoverHost {
             }
             // Remote branches arrive with the repo's normal refresh; the picker
             // just omits the Remote section until they do.
+            return;
+        }
+
+        if matches!(kind, PopoverKind::StashPickerPrompt { .. }) {
+            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_)) {
+                self.store.dispatch(Msg::LoadStashes { repo_id });
+            }
             return;
         }
 
