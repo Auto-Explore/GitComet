@@ -6,7 +6,7 @@ use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::ContextMenuAction;
 use super::worktree_checkouts::WorktreeCheckouts;
-use super::{PopoverKind, WorktreePopoverKind, branch_sidebar, repo_open};
+use super::{PopoverKind, WorktreePopoverKind, repo_open};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::domain::SubmoduleStatus;
 use gitcomet_state::model::{Loadable, RepoId, RepoState, StashTarget};
@@ -22,14 +22,14 @@ use std::sync::Arc;
 pub(in crate::view) enum DetailsOwner {
     Worktree(PathBuf),
     Branch(BranchMenuTarget),
-    Stash(branch_sidebar::StashKey),
+    Stash(StashTarget),
     Submodule(PathBuf),
     Tag(SharedString),
 }
 
 impl DetailsOwner {
     /// Whether the item is still in `repo`; true while its list is not loaded.
-    fn exists(&self, repo: &RepoState) -> bool {
+    fn retain(&mut self, repo: &RepoState) -> bool {
         fn listed<T>(list: &Loadable<Arc<Vec<T>>>, found: impl Fn(&T) -> bool) -> bool {
             list.ready().is_none_or(|items| items.iter().any(found))
         }
@@ -43,10 +43,22 @@ impl DetailsOwner {
                     candidate.remote == *remote && candidate.name == *branch
                 })
             }
-            Self::Stash(key) => repo
-                .stashes
-                .ready()
-                .is_none_or(|_| repo.stash_targets().any(|entry| &entry.key == key)),
+            Self::Stash(target) => {
+                if repo.stashes.ready().is_none() {
+                    return true;
+                }
+                let Some(current) = repo.stash_targets().find(|entry| entry.key == target.key)
+                else {
+                    return false;
+                };
+                // A new copy above this one keeps its identity. After a
+                // removal we can't tell which copy survived.
+                if current.copy_count() < target.copy_count() {
+                    return false;
+                }
+                *target = current;
+                true
+            }
             Self::Submodule(path) => listed(&repo.submodules, |module| module.path == *path),
             Self::Tag(name) => listed(&repo.tags, |tag| tag.name == name.as_ref()),
         }
@@ -71,7 +83,7 @@ impl DetailsToggle {
             BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
             BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
             BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
-            BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.key.clone()),
+            BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.clone()),
             BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
             _ => return None,
         };
@@ -151,7 +163,7 @@ impl OpenDetails {
             return;
         };
         let before = rows.len();
-        rows.retain(|_, owner| owner.exists(repo));
+        rows.retain(|_, owner| owner.retain(repo));
         if rows.len() != before {
             self.revision += 1;
         }

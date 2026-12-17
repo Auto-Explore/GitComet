@@ -92,6 +92,11 @@ pub struct StashTarget {
 }
 
 impl StashTarget {
+    /// Number of indistinguishable entries in the full reflog.
+    pub fn copy_count(&self) -> usize {
+        self.copies
+    }
+
     /// Build all targets in two linear passes, counting indistinguishable
     /// entries from the oldest end, where a new stash won't move them.
     fn list<'a>(entries: &'a [StashEntry], older: &'a [usize]) -> impl Iterator<Item = Self> {

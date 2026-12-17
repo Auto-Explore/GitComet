@@ -300,6 +300,41 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
 }
 
 #[test]
+fn dropping_an_identical_stash_does_not_transfer_open_actions_to_its_survivor() {
+    let mut repo = repo();
+    let entries = |count: usize| {
+        Loadable::Ready(Arc::new(
+            (0..count)
+                .map(|index| StashEntry {
+                    index,
+                    id: CommitId("abc".into()),
+                    message: "same".into(),
+                    created_at: None,
+                })
+                .collect::<Vec<_>>(),
+        ))
+    };
+    repo.stashes = entries(2);
+    let stash = repo.stash_targets().last().unwrap();
+    let row = BranchSidebarRow::StashItem {
+        stash,
+        title: "same".into(),
+        branch: None,
+    };
+    let key = SharedString::from("tree:stash");
+    let toggle = DetailsToggle::for_row(0, &key, &row).unwrap();
+    let mut open = OpenDetails::default();
+    open.set(&repo.spec.workdir, key.clone(), toggle.owner, true);
+    open.prune(&repo);
+    assert!(open.is_open(&repo.spec.workdir, &key));
+    repo.stashes = entries(1);
+    repo.stashes_rev += 1;
+    repo.branch_sidebar_rev += 1;
+    open.prune(&repo);
+    assert!(!open.is_open(&repo.spec.workdir, &key));
+}
+
+#[test]
 fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
     let mut repo = repo();
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
@@ -324,10 +359,7 @@ fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
     for (key, owner) in [
         (
             "tree:stash",
-            DetailsOwner::Stash(branch_sidebar::StashKey::new(
-                &repo.stashes.ready().unwrap()[0],
-                0,
-            )),
+            DetailsOwner::Stash(repo.stash_targets().next().unwrap()),
         ),
         ("tree:tag", DetailsOwner::Tag("v1".into())),
         (

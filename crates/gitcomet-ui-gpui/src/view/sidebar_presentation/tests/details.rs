@@ -59,7 +59,7 @@ fn open_row(open: &mut OpenDetails, state: &AppState, p: &SidebarPresentation, i
     let owner = match &p.rows[ix] {
         BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
         BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
-        BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.key.clone()),
+        BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.clone()),
         BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
         row => panic!("{row:?} opens no details"),
     };
