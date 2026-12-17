@@ -191,15 +191,18 @@ the native transfer after completion; native completion alone does not remove
 the source file.
 
 Rollback storage uses `.gitcomet-operation-*` directories on the affected
-filesystem, preferring the temporary directory, then the repository's Git
-directory, then the affected parent. Before moving retained data, `recovery.log`
-records both native paths with percent-escaped native path bytes. Recovery data
-survives an interrupted process or an unsuccessful rollback. The log is not
-fsynced: renames are not fsynced either, so after a power loss it can name a
-move that did not land -- it over-reports rather than under-reports, which is
-what a log read by hand wants. Recovery after a crash is manual: inspect the
-recorded paths and retain conflicting current files before restoring parked
-items. The session journal is not replayed after restart.
+filesystem. GitComet tries the temporary directory, the app state directory,
+the repository's Git directory and the affected parent in that order. On
+Linux, it checks mount IDs when available so Undo can restore files in a
+bind-mounted worktree even when Trash is on a different mount.
+
+Before moving retained data, `recovery.log` records both native paths with
+percent-escaped native path bytes. Recovery data survives an interrupted
+process or an unsuccessful rollback. Neither the log nor the renames are
+synced to disk. After a power loss the log can include moves that never
+finished. To recover manually, inspect the recorded paths and retain
+conflicting current files before restoring parked items. GitComet does
+not replay the session journal after restart.
 
 ## Verification and native acceptance
 
@@ -227,6 +230,18 @@ filesystem:
 cargo test -p gitcomet-core native_trash_restores_the_exact_entry -- --ignored
 cargo test -p gitcomet-core native_worktree_trash -- --ignored
 cargo test -p gitcomet-core cross_filesystem_move_and_its_undo_redo
+```
+
+To check a Linux bind mount with Bubblewrap, mount a temporary directory
+over itself. The test creates a worktree under `/tmp` and a private Trash
+under `TMPDIR`. The two directories have the same device number and distinct
+mount IDs. The test moves the file to Trash and restores it with Undo.
+
+```sh
+scratch=$(mktemp -d /tmp/gitcomet-undo.XXXXXX)
+bwrap --bind / / --dev /dev --bind "$scratch" "$scratch" --setenv TMPDIR "$scratch" \
+  cargo test --locked --profile ci-test -p gitcomet-core --lib worktree_trash_preserves_undo_across
+rmdir "$scratch"
 ```
 
 Both GPUI dependencies use the same published commit. Platform implementation and

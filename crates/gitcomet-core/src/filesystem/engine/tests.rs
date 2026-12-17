@@ -120,6 +120,36 @@ fn undo_and_redo_name_the_operation_whose_journal_entry_they_move() {
     assert_eq!(redone.journal, Some(JournalMove::Applied(id)));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn worktree_trash_preserves_undo_across_temporary_directory_mounts() {
+    let Ok(checkout) = tempfile::tempdir_in("/tmp") else {
+        return;
+    };
+    let worktree = canonical_path(checkout.path()).unwrap();
+    fs::create_dir(worktree.join(".git")).unwrap();
+    let source = worktree.join("tracked.txt");
+    fs::write(&source, b"working copy").unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let receipt = super::super::trash::prepare_in(&source, &data.path().join("Trash")).unwrap();
+    let request = Request::new(Operation::TrashWorktreeFiles {
+        worktree,
+        sources: vec![source.clone()],
+    });
+    let mut journal = JournalEntry::default();
+    assert!(matches!(
+        trash_with_receipt(&source, &receipt, &request, &mut journal).unwrap(),
+        ItemOutcome::Completed
+    ));
+    assert!(!source.exists());
+    assert_eq!(fs::read(&receipt.item).unwrap(), b"working copy");
+    let mut service = Filesystem::default();
+    service.undo.push_back(journal);
+    success(&run(&mut service, Operation::Undo));
+    assert_eq!(fs::read(&source).unwrap(), b"working copy");
+    assert!(!receipt.item.exists() && !receipt.info.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_trash_ancestors_preserve_receipts_through_undo_and_redo() {
