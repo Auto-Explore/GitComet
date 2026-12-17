@@ -174,8 +174,7 @@ impl SettingsWindowView {
                     .h_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .pr(components::Scrollbar::visible_gutter(
-                        scroll.clone(),
+                    .pr(components::Scrollbar::gutter(
                         components::ScrollbarAxis::Vertical,
                     ))
                     .child(list),

@@ -599,6 +599,40 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
 }
 
 #[gpui::test]
+fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    for (category, scrollable) in [
+        (SettingsCategory::Tags, false),
+        (SettingsCategory::GitLog, true),
+        (SettingsCategory::Tags, false),
+    ] {
+        settings.update(cx, |view, cx| view.select_category(category, cx));
+        cx.run_until_parked();
+        for _ in 0..2 {
+            crate::view::test_support::redraw(cx);
+            let pane = cx.debug_bounds("settings_window_content_pane").unwrap();
+            let content = cx.debug_bounds("settings_window_scroll").unwrap();
+            assert_eq!(
+                cx.update(
+                    |_, app| settings.read(app).settings_window_scroll.max_offset().y > px(0.)
+                ),
+                scrollable
+            );
+            assert_eq!(
+                pane.right() - content.right(),
+                components::Scrollbar::gutter(components::ScrollbarAxis::Vertical),
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn settings_window_root_view_renders_visible_scrollbar(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =
