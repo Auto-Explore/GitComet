@@ -729,10 +729,7 @@ impl SidebarPaneView {
         &self,
         section: CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
-        if section
-            .storage_key()
-            .is_some_and(|key| self.hidden_sections.contains(key))
-        {
+        if self.section_is_hidden(&section) {
             return None;
         }
         let mut cache = self.section_locator_cache.borrow_mut();
@@ -757,10 +754,39 @@ impl SidebarPaneView {
         &self,
         section: &CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
+        use gitcomet_extension_api::{BranchRowOverride, BuiltinRowKey, SidebarRowOverride};
         let repo = self.active_repo()?;
+        let overrides = self.sidebar_overrides();
+        if let Some(builtin) = section.builtin_section()
+            && overrides
+                .as_ref()
+                .is_some_and(|o| o.sections.contains_key(&builtin))
+        {
+            return None;
+        }
+        let row_available = |key| {
+            !matches!(
+                overrides.as_ref().and_then(|o| o.rows.get(&key)),
+                Some(SidebarRowOverride::Hide | SidebarRowOverride::Replace(_))
+            )
+        };
+        let branch_target = |target| {
+            if let Some(o) = overrides.as_ref()
+                && matches!(
+                    o.branches
+                        .get(&sidebar_presentation::branch_row_key(&target)),
+                    Some(BranchRowOverride::Hide | BranchRowOverride::Replace(_))
+                )
+            {
+                return None;
+            }
+            Some(sticky::NavigationTarget::Branch(target))
+        };
         match section {
-            CollapsedSidebarSection::Local => active_local_branch_target(repo)
-                .map(|(name, _)| sticky::NavigationTarget::Branch(BranchMenuTarget::local(name))),
+            CollapsedSidebarSection::Local => {
+                let (name, _) = active_local_branch_target(repo)?;
+                branch_target(BranchMenuTarget::local(name))
+            }
             CollapsedSidebarSection::Remote => {
                 let (name, _) = active_local_branch_target(repo)?;
                 let Loadable::Ready(branches) = &repo.branches else {
@@ -774,17 +800,10 @@ impl SidebarPaneView {
                 let Loadable::Ready(remotes) = &repo.remote_branches else {
                     return None;
                 };
-                remotes
-                    .iter()
-                    .any(|branch| {
-                        branch.remote == upstream.remote && branch.name == upstream.branch
-                    })
-                    .then(|| {
-                        sticky::NavigationTarget::Branch(BranchMenuTarget::remote(
-                            &upstream.remote,
-                            &upstream.branch,
-                        ))
-                    })
+                remotes.iter().find(|branch| {
+                    branch.remote == upstream.remote && branch.name == upstream.branch
+                })?;
+                branch_target(BranchMenuTarget::remote(&upstream.remote, &upstream.branch))
             }
             CollapsedSidebarSection::Worktrees => {
                 let Loadable::Ready(worktrees) = &repo.worktrees else {
@@ -793,6 +812,7 @@ impl SidebarPaneView {
                 worktrees
                     .iter()
                     .find(|tree| tree.path == repo.spec.workdir)
+                    .filter(|tree| row_available(BuiltinRowKey::Worktree(tree.path.clone())))
                     .map(|tree| {
                         sticky::NavigationTarget::RowKey(
                             format!("tree:worktree:{}", tree.path.display()).into(),
@@ -812,14 +832,13 @@ impl SidebarPaneView {
                 let Loadable::Ready(submodules) = &repo.submodules else {
                     return None;
                 };
-                submodules
-                    .iter()
-                    .any(|module| &module.path == path)
-                    .then(|| {
-                        sticky::NavigationTarget::RowKey(
-                            format!("tree:submodule:{}", path.display()).into(),
-                        )
-                    })
+                (row_available(BuiltinRowKey::Submodule(path.clone()))
+                    && submodules.iter().any(|module| &module.path == path))
+                .then(|| {
+                    sticky::NavigationTarget::RowKey(
+                        format!("tree:submodule:{}", path.display()).into(),
+                    )
+                })
             }
             CollapsedSidebarSection::Stashes => {
                 let selected = repo.history_state.selected_commit.as_ref()?;
@@ -827,6 +846,9 @@ impl SidebarPaneView {
                     return None;
                 };
                 let key = branch_sidebar::StashKey::find(stashes, |entry| &entry.id == selected)?;
+                if !row_available(BuiltinRowKey::Stash(key.id.clone())) {
+                    return None;
+                }
                 let key = branch_sidebar::stash_row_key(&key);
                 Some(sticky::NavigationTarget::RowKey(
                     format!("tree:{key}").into(),
@@ -885,7 +907,11 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.locate_sidebar_section(CollapsedSidebarSection::Worktrees, cx);
+        let section = CollapsedSidebarSection::Worktrees;
+        let Some(target) = self.section_locator_target(section.clone()) else {
+            return;
+        };
+        self.reveal_locator_target(section, target, cx);
         let Some(list) = self.branch_sidebar_presentation_cached() else {
             return;
         };
@@ -909,17 +935,25 @@ impl SidebarPaneView {
         section: CollapsedSidebarSection,
         cx: &mut gpui::Context<Self>,
     ) {
-        if section == CollapsedSidebarSection::Local {
-            self.locate_active_local_branch(cx);
-            return;
-        }
         if section == CollapsedSidebarSection::Files {
             self.locate_open_file(cx);
             return;
         }
-        let Some(target) = self.section_locator_target(section.clone()) else {
-            return;
-        };
+        if let Some(target) = self.section_locator_target(section.clone()) {
+            if section == CollapsedSidebarSection::Local {
+                self.locate_active_local_branch(cx);
+            } else {
+                self.reveal_locator_target(section, target, cx);
+            }
+        }
+    }
+
+    fn reveal_locator_target(
+        &mut self,
+        section: CollapsedSidebarSection,
+        target: sticky::NavigationTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.clear_branch_filter(cx);
         if let Some((repo_id, path)) = self
             .active_repo()

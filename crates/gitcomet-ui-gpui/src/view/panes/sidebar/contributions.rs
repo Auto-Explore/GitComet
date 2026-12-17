@@ -94,6 +94,8 @@ impl SidebarPaneView {
         providers.replacing.clear();
         providers.overrides = Rc::default();
         providers.revision += 1;
+        // An override can hide or replace the current item without a store update.
+        self.section_locator_cache.get_mut().take();
         if repo.is_none() {
             return true;
         }
@@ -188,7 +190,7 @@ impl SidebarPaneView {
     }
 
     /// Whether the user hid this section in Settings or from its header menu.
-    fn section_is_hidden(&self, section: &CollapsedSidebarSection) -> bool {
+    pub(super) fn section_is_hidden(&self, section: &CollapsedSidebarSection) -> bool {
         section
             .storage_key()
             .is_some_and(|key| self.hidden_sections.contains(key))

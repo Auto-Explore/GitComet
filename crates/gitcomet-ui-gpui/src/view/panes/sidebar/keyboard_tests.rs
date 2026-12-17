@@ -37,6 +37,88 @@ fn focus_rect(cx: &mut gpui::VisualTestContext, ix: usize) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
+fn a_hidden_or_replaced_worktree_has_no_locator_and_preserves_search(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_extension_api::{Extension, ExtensionId, Registrar, Registry, SlotSignal};
+    struct Overrides(SlotSignal);
+    impl Extension for Overrides {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("com.example.locator").unwrap()
+        }
+        fn register(&self, registrar: &mut Registrar) {
+            use gitcomet_extension_api::{
+                BuiltinRowKey, BuiltinSection, HostedAction, SectionOverride, SidebarDecorator,
+                SidebarOverrides, SidebarRow, SidebarRowOverride, SidebarSectionRows,
+            };
+            let signal = self.0.clone();
+            registrar.sidebar_decorator(
+                "locators",
+                SidebarDecorator::new(signal.clone(), move |context, _| {
+                    let key = BuiltinRowKey::Worktree(context.repository.workdir().to_owned());
+                    let row = || {
+                        SidebarRow::new(
+                            "replacement",
+                            "Replacement",
+                            HostedAction::new("Open", |_| {}),
+                        )
+                    };
+                    let changes = SidebarOverrides::new();
+                    match signal.revision() {
+                        1 => changes.with_row(key, SidebarRowOverride::Hide),
+                        2 => changes.with_row(key, SidebarRowOverride::Replace(Box::new(row()))),
+                        3 => changes.with_section(BuiltinSection::Worktrees, SectionOverride::Hide),
+                        4 => changes.with_section(
+                            BuiltinSection::Worktrees,
+                            SectionOverride::Replace(Box::new(SidebarSectionRows::new(
+                                "other",
+                                "Other",
+                                vec![row()],
+                            ))),
+                        ),
+                        _ => changes,
+                    }
+                }),
+            );
+        }
+    }
+
+    let signal = SlotSignal::default();
+    cx.update(|app| {
+        crate::view::extension_host::install(
+            Registry::build(vec![Box::new(Overrides(signal.clone()))]).unwrap(),
+            app,
+        )
+    });
+    let (_, view, pane, cx) = open_with_state(cx, keyboard_fixture());
+    cx.update(|_, app| crate::view::extension_host::window_opened(&view, app));
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            let enabled = |pane: &SidebarPaneView| {
+                pane.section_locator_target(CollapsedSidebarSection::Worktrees)
+                    .is_some()
+            };
+            assert!(enabled(pane));
+            for rev in 1..=4 {
+                pane.set_branch_filter_query_for_test("topic");
+                signal.bump();
+                assert!(pane.sync_contributed_rows(cx));
+                pane.locate_active_worktree(window, cx);
+                assert_eq!(pane.branch_filter_query, "topic", "revision {rev}");
+                assert!(pane.clicked_worktree.is_none());
+                assert!(!enabled(pane));
+                pane.set_branch_filter_query_for_test("");
+                pane.locate_active_worktree(window, cx);
+                assert!(pane.clicked_worktree.is_none(), "revision {rev}");
+            }
+            signal.bump();
+            assert!(pane.sync_contributed_rows(cx));
+            assert!(enabled(pane));
+        });
+    });
+}
+
+#[gpui::test]
 fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboard_focus(
     cx: &mut gpui::TestAppContext,
 ) {
