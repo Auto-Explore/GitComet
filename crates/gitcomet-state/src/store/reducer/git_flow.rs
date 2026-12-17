@@ -46,6 +46,7 @@ pub(super) fn reduce_msg(
     message: GitFlowMsg,
 ) -> Vec<Effect> {
     let (repo_id, command) = match message {
+        GitFlowMsg::RefreshSettings { repo_id } => return refresh_settings(state, repo_id),
         GitFlowMsg::SaveSettings { repo_id, config } => {
             (repo_id, GitFlowCommandKind::SaveSettings { config })
         }
@@ -102,6 +103,34 @@ pub(super) fn reduce_msg(
         GitFlowMsg::Undo { repo_id } => (repo_id, GitFlowCommandKind::Undo),
     };
     command_effects(state, repo_id, command)
+}
+
+fn refresh_settings(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    if state.active_repo != Some(repo_id)
+        || repo.is_backend_parked()
+        || !matches!(repo.open, Loadable::Ready(()))
+    {
+        return Vec::new();
+    }
+    let mut effects: Vec<_> = request_load(repo).into_iter().collect();
+    for (kind, effect) in [
+        (
+            LoadKind::Branches,
+            ReferenceEffect::LoadBranches { repo_id },
+        ),
+        (
+            LoadKind::RemoteBranches,
+            ReferenceEffect::LoadRemoteBranches { repo_id },
+        ),
+    ] {
+        if !repo.loads_in_flight.is_in_flight(kind) && repo.loads_in_flight.request(kind) {
+            effects.push(Effect::References(effect));
+        }
+    }
+    effects
 }
 
 /// Counts the command in flight and runs it.
@@ -304,6 +333,7 @@ fn loaded(
         return Vec::new();
     };
     let mut auto_init = None;
+    repo_state.git_flow_needs_refresh = result.is_err();
     match result {
         Ok(snapshot) => {
             // Only the load that follows the repository's opening copies.

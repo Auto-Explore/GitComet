@@ -298,14 +298,13 @@ fn append_cancel_loads_for_deactivated_repo(
     repo_id: Option<RepoId>,
     effects: &mut impl Extend<Effect>,
 ) {
-    let validating_drop = repo_id.is_some_and(|repo_id| {
-        state.repos.iter().any(|repo| {
-            repo.id == repo_id && repo.is_provisional_external_drop_open() && repo.open.is_loading()
-        })
-    });
-    if !validating_drop {
-        append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
+    if let Some(repo) = state.repos.iter_mut().find(|repo| Some(repo.id) == repo_id) {
+        if repo.is_provisional_external_drop_open() && repo.open.is_loading() {
+            return;
+        }
+        repo.git_flow_needs_refresh = true;
     }
+    append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
 }
 
 pub(super) fn append_open_repo_effect_if_not_loaded(

@@ -17,13 +17,24 @@ use std::sync::Arc;
 /// What the user asks of Git Flow.
 #[derive(Clone, Debug)]
 pub enum GitFlowMsg {
+    RefreshSettings {
+        repo_id: RepoId,
+    },
     /// Create missing base branches, then write these settings.
-    SaveSettings { repo_id: RepoId, config: FlowConfig },
+    SaveSettings {
+        repo_id: RepoId,
+        config: FlowConfig,
+    },
     /// Copy the shared keys of `.gitflow` into the clone's config, and its
     /// paths only when `trust`.
-    UseSharedSettings { repo_id: RepoId, trust: bool },
+    UseSharedSettings {
+        repo_id: RepoId,
+        trust: bool,
+    },
     /// Write the clone's shared keys to `.gitflow`.
-    SaveSharedFile { repo_id: RepoId },
+    SaveSharedFile {
+        repo_id: RepoId,
+    },
     /// Fetch when asked, then read what an open dialog plans from.
     LoadFacts {
         repo_id: RepoId,
@@ -56,15 +67,25 @@ pub enum GitFlowMsg {
         plan: FlowPlan,
     },
     /// Continue the command paused in this worktree.
-    Continue { repo_id: RepoId },
+    Continue {
+        repo_id: RepoId,
+    },
     /// Put back what the paused command changed.
-    Abort { repo_id: RepoId },
+    Abort {
+        repo_id: RepoId,
+    },
     /// Push again after a finish or integrate whose push alone failed.
-    RetryPush { repo_id: RepoId },
+    RetryPush {
+        repo_id: RepoId,
+    },
     /// Delete paused-command state that can't be read, putting nothing back.
-    DiscardRecord { repo_id: RepoId },
+    DiscardRecord {
+        repo_id: RepoId,
+    },
     /// Put back what the last finish in this worktree changed.
-    Undo { repo_id: RepoId },
+    Undo {
+        repo_id: RepoId,
+    },
 }
 
 impl GitFlowMsg {
@@ -72,7 +93,8 @@ impl GitFlowMsg {
     /// repository is refused like other branch work.
     pub(crate) fn repository_requirement(&self) -> (RepoId, RepositoryRequirement) {
         match self {
-            Self::SaveSettings { repo_id, .. }
+            Self::RefreshSettings { repo_id }
+            | Self::SaveSettings { repo_id, .. }
             | Self::UseSharedSettings { repo_id, .. }
             | Self::SaveSharedFile { repo_id }
             | Self::LoadFacts { repo_id, .. }

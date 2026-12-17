@@ -161,6 +161,43 @@ fn reload_and_open_request_git_flow() {
 }
 
 #[test]
+fn refreshing_settings_reads_the_active_checkouts_config_and_branch_lists() {
+    use crate::model::LoadKind;
+    let mut state = open_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    let refresh = || Msg::GitFlow(GitFlowMsg::RefreshSettings { repo_id: REPO });
+    state.active_repo = None;
+    assert!(reduce(&mut repos, &ids, &mut state, refresh()).is_empty());
+    state.active_repo = Some(REPO);
+    state.repos[0].set_backend_parked_for_test(true);
+    assert!(reduce(&mut repos, &ids, &mut state, refresh()).is_empty());
+    state.repos[0].set_backend_parked_for_test(false);
+    state.repos[0].loads_in_flight.request(LoadKind::Branches);
+    let effects = reduce(&mut repos, &ids, &mut state, refresh());
+    assert_eq!(loads(&effects), 1);
+    assert_eq!(effects.len(), 2);
+    for kind in [
+        LoadKind::Branches,
+        LoadKind::RemoteBranches,
+        LoadKind::GitFlow,
+    ] {
+        assert!(state.repos[0].loads_in_flight.is_in_flight(kind));
+    }
+    assert!(reduce(&mut repos, &ids, &mut state, refresh()).is_empty());
+    assert_eq!(
+        loads(&reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            loaded(Ok(avh_snapshot()))
+        )),
+        1
+    );
+    assert!(!state.repos[0].loads_in_flight.finish(LoadKind::Branches));
+}
+
+#[test]
 fn a_loaded_snapshot_is_kept_through_later_failures() {
     let mut state = open_state();
     let mut repos = RepositoryRuntimes::default();
@@ -188,7 +225,10 @@ fn a_loaded_snapshot_is_kept_through_later_failures() {
         reduce(&mut repos, &ids, &mut state, loaded(Err(Error::new(error))));
         assert_eq!(state.repos[0].git_flow_rev, rev + 1);
         assert!(matches!(state.repos[0].git_flow, Loadable::Ready(_)));
+        assert!(state.repos[0].git_flow_needs_refresh);
     }
+    reduce(&mut repos, &ids, &mut state, loaded(Ok(avh_snapshot())));
+    assert!(!state.repos[0].git_flow_needs_refresh);
 }
 
 #[test]

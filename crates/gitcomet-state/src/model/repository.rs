@@ -207,6 +207,7 @@ pub struct RepoState {
     pub large_file_support_rev: u64,
     pub git_flow: Loadable<Arc<gitcomet_core::git_flow::snapshot::GitFlowSnapshot>>,
     pub git_flow_rev: u64,
+    pub git_flow_needs_refresh: bool,
     /// What the open Git Flow dialog asked for; `None` until one opens.
     pub git_flow_facts: Option<super::GitFlowFacts>,
     pub git_flow_facts_rev: u64,
@@ -485,6 +486,7 @@ impl RepoState {
             large_file_support_rev: 0,
             git_flow: Loadable::NotLoaded,
             git_flow_rev: 0,
+            git_flow_needs_refresh: false,
             git_flow_facts: None,
             git_flow_facts_rev: 0,
             uncommitted_large_files: Arc::default(),

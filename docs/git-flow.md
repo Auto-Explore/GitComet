@@ -20,6 +20,8 @@ A **Git Flow** badge then appears in the action bar after the branch badge. On a
 
 ## Set up and settings
 
+Open [Repository Settings](repository-settings.md) for a checkout. Under **Git Flow**, choose **Set up…** or **Settings…**. The editor opens in the window that owns that checkout. If the checkout is closed or inactive, open or activate it first using the action shown in Repository Settings.
+
 **Set up Git Flow…** is in the Local Branches section menu and the command palette. It is available once the repository has a commit. The dialog starts from a preset over the repository's production branch, the first of `production`, `main` and `master` that exists locally or on the remote:
 
 - **Classic**: `main` and `develop`, with feature, bugfix, release, hotfix and support types.

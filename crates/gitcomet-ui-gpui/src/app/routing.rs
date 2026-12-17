@@ -134,7 +134,13 @@ pub(super) fn activate_or_open_workspace(
     }
 
     let workspace = crate::workspaces::workspace(cx, workspace_id)?;
+    open_saved_workspace(cx, workspace)
+}
 
+fn open_saved_workspace(
+    cx: &mut App,
+    workspace: session::Workspace,
+) -> Option<GitCometWindowEntry> {
     let backend = cx
         .try_global::<GitCometBackendGlobal>()
         .map(|backend| Arc::clone(&backend.0))?;
@@ -453,7 +459,7 @@ pub(crate) fn focus_existing_repository_window_for_path(cx: &mut App, path: &Pat
     true
 }
 
-pub(super) fn normalize_repository_open_path(path: PathBuf) -> PathBuf {
+pub(crate) fn normalize_repository_open_path(path: PathBuf) -> PathBuf {
     let path = if path.is_relative() {
         std::env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
@@ -770,6 +776,48 @@ pub(super) fn open_repositories_in_existing_or_new_window(
         activate_gitcomet_window(cx, window.into());
         target_window = find_normal_gitcomet_window(cx);
         cx.activate(true);
+    }
+}
+
+pub(crate) fn open_workspace_from_settings(cx: &mut App, id: session::WorkspaceId, path: PathBuf) {
+    let Some(mut workspace) = crate::workspaces::workspace(cx, id) else {
+        return;
+    };
+    if crate::workspaces::is_open_in_a_window(cx, id) || !workspace.repositories.contains(&path) {
+        return;
+    }
+    workspace.active_repository = Some(path);
+    let _ = open_saved_workspace(cx, workspace);
+}
+
+pub(crate) fn open_repository_from_settings(
+    cx: &mut App,
+    path: PathBuf,
+    workspace: Option<session::WorkspaceId>,
+) {
+    let owner = workspace
+        .and_then(|id| {
+            live_normal_windows(cx)
+                .into_iter()
+                .find(|entry| entry.workspace_id == Some(id))
+        })
+        .or_else(|| find_normal_gitcomet_window(cx));
+    if owner
+        .as_ref()
+        .is_some_and(|entry| normal_gitcomet_window_blocks_repository_management_actions(cx, entry))
+        || !repository_entry_allowed(
+            cx,
+            &path,
+            gitcomet_extension_api::EntryOrigin::Chooser,
+            owner.as_ref().map(|entry| entry.handle.window_id()),
+        )
+    {
+        return;
+    }
+    if let Some(owner) = owner {
+        open_repository_in_window(cx, &owner, path);
+    } else if let Some(backend) = cx.try_global::<GitCometBackendGlobal>() {
+        open_repository_in_existing_or_new_window(cx, Arc::clone(&backend.0), path);
     }
 }
 

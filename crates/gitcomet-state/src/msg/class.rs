@@ -213,7 +213,8 @@ fn fetch(message: &FetchMsg) -> MsgClass<'_> {
 
 fn git_flow(message: &GitFlowMsg) -> MsgClass<'_> {
     match message {
-        GitFlowMsg::SaveSettings { .. }
+        GitFlowMsg::RefreshSettings { .. }
+        | GitFlowMsg::SaveSettings { .. }
         | GitFlowMsg::UseSharedSettings { .. }
         | GitFlowMsg::SaveSharedFile { .. }
         | GitFlowMsg::LoadFacts { .. }

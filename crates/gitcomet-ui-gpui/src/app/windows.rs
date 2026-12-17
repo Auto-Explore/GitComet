@@ -15,7 +15,7 @@ pub(super) struct GitCometWindowEntry {
 }
 
 #[derive(Default)]
-pub(super) struct GitCometWindowRegistry {
+pub(crate) struct GitCometWindowRegistry {
     pub(super) windows: FxHashMap<gpui::WindowId, GitCometWindowEntry>,
     pub(super) last_focused_normal_window: Option<gpui::WindowId>,
     external_diff_windows: FxHashMap<gpui::WindowId, gpui::WindowId>,
@@ -780,6 +780,29 @@ pub(super) fn find_normal_gitcomet_window(cx: &mut App) -> Option<GitCometWindow
     entries
         .into_iter()
         .find(|entry| entry.view_mode == GitCometViewMode::Normal)
+}
+
+pub(crate) fn repository_settings_owner(
+    cx: &App,
+    path: &Path,
+    workspace: Option<session::WorkspaceId>,
+) -> Option<gpui::WindowHandle<GitCometView>> {
+    let registry = cx.try_global::<GitCometWindowRegistry>()?;
+    let entry = registry
+        .windows
+        .values()
+        .filter(|entry| {
+            entry.view_mode == GitCometViewMode::Normal
+                && entry_contains_repo_path(entry, path)
+                && entry.view.upgrade().is_some()
+        })
+        .min_by_key(|entry| {
+            (
+                workspace.is_some() && workspace != entry.workspace_id,
+                Some(entry.handle.window_id()) != registry.last_focused_normal_window,
+            )
+        })?;
+    entry.handle.downcast::<GitCometView>()
 }
 
 #[cfg(test)]

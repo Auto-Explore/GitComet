@@ -1019,6 +1019,33 @@ fn a_hosted_menu_tells_its_extension_once_it_closes(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn repository_settings_respects_the_entry_gate(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    let marked = tempfile::tempdir().unwrap();
+    std::fs::write(marked.path().join(review::DENY_MARKER), "").unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.cx.update(|app| {
+        crate::app::open_repository_from_settings(app, marked.path().to_owned(), None);
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let view = view.read(app);
+        assert!(view.store.snapshot().repos.is_empty());
+        assert!(
+            view.toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .iter()
+                .any(|(kind, text)| {
+                    *kind == components::ToastKind::Warning && text.contains(review::DENY_MARKER)
+                })
+        );
+    });
+}
+
+#[gpui::test]
 fn entry_gates_refuse_marked_repositories_with_a_notice(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let marked = tempfile::tempdir().unwrap();

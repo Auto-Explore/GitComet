@@ -4,20 +4,45 @@ use gitcomet_state::store::repository_settings::{RepositorySettings, RepositoryS
 
 const TITLE: &str = "Repository Settings";
 const DEFAULT_WIDTH: f32 = 560.0;
-const DEFAULT_HEIGHT: f32 = 340.0;
+const DEFAULT_HEIGHT: f32 = 448.0;
 const MIN_WIDTH: f32 = 360.0;
 const MIN_HEIGHT: f32 = 320.0;
 
+mod git_flow;
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone)]
+struct WorkspaceSource {
+    id: session::WorkspaceId,
+    path: PathBuf,
+}
 
 pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
     let Some(settings) = crate::app::repository_settings(cx) else {
         return;
     };
+    let workspace = origin
+        .downcast::<SettingsWindowView>()
+        .and_then(|window| {
+            window
+                .read_with(cx, |view, _| view.selected_workspace)
+                .ok()
+                .flatten()
+        })
+        .or_else(|| {
+            crate::workspaces::with_workspace_for_window(cx, origin.window_id(), |workspace| {
+                workspace.id
+            })
+        });
+    let source = workspace.map(|id| WorkspaceSource {
+        id,
+        path: path.clone(),
+    });
     cx.spawn(async move |cx| {
         let reader = settings.clone();
         let result = crate::ui_runtime::background_compute(move || {
+            let path = crate::app::normalize_repository_open_path(path);
             reader
                 .lookup()
                 .resolve(&path)
@@ -25,7 +50,7 @@ pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
         })
         .await;
         cx.update(move |cx| match result {
-            Ok(target) => show(settings, target, cx),
+            Ok(target) => show(settings, target, source, cx),
             Err((path, reason)) => {
                 let _ = origin.update(cx, |_, window, cx| {
                     window.prompt(
@@ -42,7 +67,12 @@ pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
-fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
+fn show(
+    settings: RepositorySettings,
+    target: RepositorySettingsTarget,
+    source: Option<WorkspaceSource>,
+    cx: &mut App,
+) {
     for handle in cx
         .windows()
         .into_iter()
@@ -53,9 +83,13 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
             .unwrap_or(false)
         {
             let _ = handle.update(cx, |view, window, cx| {
-                if !view.dirty(cx) && matches!(view.save_state, SaveState::Idle) {
+                if view.target.workdir == target.workdir
+                    || (!view.dirty(cx) && matches!(view.save_state, SaveState::Idle))
+                {
                     view.target.workdir = target.workdir;
                     view.target.linked = target.linked;
+                    view.flow.source = source;
+                    view.bind_git_flow(cx);
                 }
                 window.activate();
                 cx.notify();
@@ -90,7 +124,7 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
             }
             false
         });
-        cx.new(|cx| RepositoryWindow::new(settings, target, window, cx))
+        cx.new(|cx| RepositoryWindow::new(settings, target, source, window, cx))
     })
     .expect("failed to open Repository Settings");
     cx.activate(true);
@@ -111,12 +145,14 @@ pub(crate) struct RepositoryWindow {
     input: Entity<components::TextInput>,
     save_state: SaveState,
     confirming: bool,
+    flow: git_flow::GitFlowSection,
 }
 
 impl RepositoryWindow {
     fn new(
         settings: RepositorySettings,
         target: RepositorySettingsTarget,
+        source: Option<WorkspaceSource>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
@@ -139,8 +175,13 @@ impl RepositoryWindow {
                 });
             })
             .detach();
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_global::<crate::app::GitCometWindowRegistry>(Self::bind_git_flow)
+            .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
             crate::window_focus::reset_on_deactivation(window, cx);
+            if window.is_window_active() {
+                this.bind_git_flow(cx);
+            }
         })
         .detach();
         let input = cx.new(|cx| {
@@ -168,7 +209,7 @@ impl RepositoryWindow {
             cx.notify();
         })
         .detach();
-        Self {
+        let mut this = Self {
             title_bar: TitleBarState::default(),
             theme,
             theme_mode,
@@ -177,7 +218,10 @@ impl RepositoryWindow {
             input,
             save_state: SaveState::Idle,
             confirming: false,
-        }
+            flow: git_flow::GitFlowSection::new(source),
+        };
+        this.bind_git_flow(cx);
+        this
     }
 
     fn dirty(&self, cx: &App) -> bool {
@@ -357,7 +401,8 @@ impl RepositoryWindow {
             .flex_col()
             .gap_5()
             .child(header)
-            .child(general);
+            .child(general)
+            .child(self.git_flow_card(theme, cx));
         div()
             .id("repository_settings_content")
             .flex_1()
