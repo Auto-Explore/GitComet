@@ -176,7 +176,7 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
         assert_eq!(context_menu_shortcut_entry_ix(&model, "T"), None);
         assert_eq!(
             model.entry_tooltips.get(&add_tag_ix).map(|t| t.as_ref()),
-            Some("Enable “Show tags in history view” in Settings > Git log to add tags.")
+            Some("Enable “Show tags in history view” in Global Settings > Git log to add tags.")
         );
     });
 }

@@ -12,7 +12,7 @@ fn check_version(version: &str) -> Result<()> {
     match parsed {
         Some(v) if v >= (2, 50) => Ok(()),
         _ => Err(failure(format!(
-            "reftable repositories require Git 2.50 or newer; selected executable reports {version:?}. Select a newer Git executable in Settings."
+            "reftable repositories require Git 2.50 or newer; selected executable reports {version:?}. Select a newer Git executable in Global Settings."
         ))),
     }
 }

@@ -235,7 +235,7 @@ fn no_git_tool_or_override_warns_and_opens_diff_settings(cx: &mut gpui::TestAppC
             toasts
                 .iter()
                 .any(|(kind, message)| *kind == ToastKind::Warning
-                    && message == "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff."),
+                    && message == "Set diff.guitool or diff.tool in Git, or enter a command in Global Settings → Diff."),
             "{toasts:?}"
         );
         app.windows()

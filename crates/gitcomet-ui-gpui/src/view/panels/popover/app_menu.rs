@@ -34,7 +34,7 @@ fn push_settings_entries(
         items,
         debug_selectors,
         "app_menu_settings",
-        crate::menu_labels::SETTINGS,
+        crate::menu_labels::GLOBAL_SETTINGS,
         Shortcut::Secondary(","),
         false,
         AppMenuAction::Settings,

@@ -457,7 +457,7 @@ impl GitCometView {
 
             if entry.failure_id == Some(gitcomet_core::error::GitFailureId::MergetoolNotConfigured)
             {
-                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Settings → Diff.".into(), cx);
+                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Global Settings → Diff.".into(), cx);
                 super::external_tools::open_settings(cx);
                 continue;
             }

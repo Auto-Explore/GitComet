@@ -33,7 +33,11 @@ const SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX: f32 = 28.0;
 const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
-    format!("{} Global Settings", crate::view::product_name())
+    format!(
+        "{} {}",
+        crate::view::product_name(),
+        crate::menu_labels::GLOBAL_SETTINGS
+    )
 }
 
 fn repository_url() -> Option<&'static str> {

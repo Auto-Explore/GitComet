@@ -195,7 +195,7 @@ fn git_unavailable_open_settings_button_publishes_expected_tooltip(cx: &mut gpui
 
     assert_eq!(
         test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some("Open settings".to_string())
+        Some("Open Global Settings".to_string())
     );
 
     let icon_center = cx

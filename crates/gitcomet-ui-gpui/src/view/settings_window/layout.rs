@@ -177,7 +177,7 @@ pub(super) fn frame<V: TitledWindow>(
         .text_color(theme.colors.foreground.primary);
 
     let body = if show_custom_window_chrome {
-        body.child(window_chrome::title_bar(title, theme, window, cx))
+        body.child(window_chrome::title_bar(title, theme, window, cx).text_ellipsis_middle())
             .child(content)
     } else {
         body.child(content)

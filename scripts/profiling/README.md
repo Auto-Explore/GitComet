@@ -663,7 +663,7 @@ GitComet source identity when using a local dependency checkout.
 
 ## GUI and process captures
 
-For a responsiveness report, first use **Settings → Environment → Copy
+For a responsiveness report, first use **Global Settings → Environment → Copy
 environment details** on the affected machine. This records the GPU and backend
 selected for the application's windows, including `Hardware`, `Software (CPU)`,
 or `Unavailable`. Different window configurations are listed separately. Native

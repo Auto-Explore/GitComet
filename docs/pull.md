@@ -36,7 +36,7 @@ git-annex branches retain their configured git-annex routing; see
 
 ## Fetching every branch
 
-**Pull fetches every branch of the remote** in Settings › Remotes is off by
+**Pull fetches every branch of the remote** in Global Settings › Remotes is off by
 default. When it is on, every Pull mode passes only the upstream's remote to Git,
 not the source ref. Git then fetches every ref the remote's fetch refspecs map,
 as `git pull` does, and still integrates only `branch.<name>.merge`. Pull into

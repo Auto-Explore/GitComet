@@ -4,7 +4,7 @@ Automatic fetch keeps remote-tracking information current for repositories open 
 
 ## Settings
 
-In **Settings → Remotes**, turn on **Automatically fetch repositories**. It is off
+In **Global Settings → Remotes**, turn on **Automatically fetch repositories**. It is off
 by default. **Fetch interval (minutes)** starts at **30** and accepts whole numbers
 from **5 to 1,440**. An interval saved below 5 minutes by an earlier version
 becomes 5. Press Enter or leave the field to save a valid value. Invalid input
