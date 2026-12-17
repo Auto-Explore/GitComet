@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
-    let pane = host.diff_renderer.read(cx);
+    let pane = host.diff_menu_renderer().read(cx);
     let mut model = model_for_diff_actions(
         pane.diff_comparison(),
         pane.reveal_whitespace_chars,

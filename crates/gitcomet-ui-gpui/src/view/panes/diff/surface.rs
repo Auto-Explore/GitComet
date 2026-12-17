@@ -61,7 +61,6 @@ pub(in crate::view) struct DiffSurface {
 /// A resolved surface and what it was resolved from. Everything else it reads
 /// is in the app state, and the disk is re-read once a frame.
 pub(in crate::view) struct DiffSurfaceMemo {
-    frame: u64,
     input: DiffPaneInput,
     modes: RenderedPreviewModes,
     content_mode: DiffContentMode,
@@ -69,13 +68,16 @@ pub(in crate::view) struct DiffSurfaceMemo {
 }
 
 impl DiffRenderer {
+    pub(super) fn invalidate_diff_surface(&mut self) {
+        self.diff_surface_memo.get_mut().take();
+    }
+
     /// What the pane shows. Asked from per-row paint, so it is resolved once a
     /// frame, or again when the state or a mode it depends on changes.
     pub(in crate::view) fn diff_surface(&self) -> DiffSurface {
         {
             let memo = self.diff_surface_memo.borrow();
             if let Some(memo) = memo.as_ref()
-                && memo.frame == self.diff_surface_frame
                 && memo.input.same_snapshot(&self.input)
                 && memo.modes == self.rendered_preview_modes
                 && memo.content_mode == self.diff_content_mode
@@ -85,7 +87,6 @@ impl DiffRenderer {
         }
         let surface = self.resolve_diff_surface();
         *self.diff_surface_memo.borrow_mut() = Some(DiffSurfaceMemo {
-            frame: self.diff_surface_frame,
             input: self.input.clone(),
             modes: self.rendered_preview_modes,
             content_mode: self.diff_content_mode,
@@ -139,10 +140,6 @@ impl DiffRenderer {
         let file_preview = file_preview_target && uncovered;
         let supports_diff_content_toggle = (inline_submodule_diff || !submodule_summary)
             && self.supports_diff_content_mode_toggle(file_preview);
-        let wants_file_diff =
-            supports_diff_content_toggle && self.wants_file_diff_view(file_preview);
-        let wants_collapsed_diff =
-            supports_diff_content_toggle && self.wants_collapsed_diff_view(file_preview);
         let rendered_preview_kind = crate::view::diff_target_rendered_preview_kind(
             self.rendered_diff_target(),
         )
@@ -151,6 +148,10 @@ impl DiffRenderer {
                 || inline_submodule_diff
                 || self.conflicted_worktree_target().is_none()
         });
+        let wants_file_diff =
+            supports_diff_content_toggle && self.wants_file_diff_view(file_preview);
+        let wants_collapsed_diff =
+            supports_diff_content_toggle && self.wants_collapsed_diff_view(file_preview);
         let toggle_kind = crate::view::main_diff_rendered_preview_toggle_kind(
             wants_file_diff,
             wants_collapsed_diff,
@@ -208,8 +209,14 @@ impl DiffRenderer {
     /// Whether a whole-file preview applies to the target: an untracked,
     /// added, or deleted file, or content opened from the file browser.
     fn file_preview_target(&self) -> bool {
+        // Snapshots supply their own contents. Their relative paths do not
+        // name files in the application's current working directory.
+        if matches!(self.input, DiffPaneInput::Snapshot { .. }) {
+            return false;
+        }
         // Hosted source rows carry the owner's line actions and comment views.
-        if self.hosted_one_sided_diff()
+        if self.hosted_decor.is_some()
+            && self.one_sided_layout()
             && matches!(
                 self.rendered_file_diff_loadable(),
                 Some(Loadable::Ready(Some(_)))

@@ -303,6 +303,7 @@ impl DiffRenderer {
             mergetool_show_line_numbers: preferences.merge_tool.show_line_numbers,
             mergetool_view_three_way: preferences.merge_tool.view_three_way,
             diff_view: preferences.diff.view_mode,
+            layout_before_one_sided: None,
             annotate_enabled: preferences.diff.annotate_enabled,
             placement: DiffPlacement::default(),
             annotate_column_width: rows::DIFF_ANNOTATION_COLUMN_WIDTH_PX,
@@ -493,7 +494,6 @@ impl DiffRenderer {
             diff_markdown: DiffMarkdownPreview::default(),
             markdown_interaction: MarkdownPreviewInteraction::default(),
             worktree_markdown: WorktreeMarkdownPreview::default(),
-            diff_surface_frame: 0,
             diff_surface_memo: std::cell::RefCell::new(None),
             stream: Default::default(),
             image_preview_group,
@@ -645,6 +645,7 @@ impl DiffRenderer {
 
         pane.set_theme(theme, cx);
         pane.ensure_rendered_patch_diff_cache(cx);
+        pane.sync_diff_layout(cx);
         pane
     }
 }

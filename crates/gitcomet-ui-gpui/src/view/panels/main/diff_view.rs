@@ -770,10 +770,7 @@ impl DiffRenderer {
             match key {
                 "i" | "s" if !conflict_resolver_active => {
                     let conflict = self.active_conflict_target().is_some();
-                    if conflict
-                        || self.preview_has_diff_controls()
-                        || (!is_file_preview && !self.hosted_one_sided_diff())
-                    {
+                    if conflict || (!is_file_preview && !self.one_sided_layout()) {
                         let mode = if conflict || key == "s" {
                             DiffViewMode::Split
                         } else {
@@ -2165,7 +2162,7 @@ impl DiffRenderer {
                 theme,
                 cx,
             );
-        } else if !is_file_preview && !is_file_editor && !self.hosted_one_sided_diff() {
+        } else if !is_file_preview && !is_file_editor && !self.one_sided_layout() {
             if supports_diff_content_toggle && show_window_actions {
                 controls = controls.child(self.diff_content_mode_menu(scale, cx));
             }
@@ -2244,18 +2241,11 @@ impl DiffRenderer {
             // under Inline/Split and hunk arrows that navigate a diff which is
             // not on screen.
             //
-            // An added or removed file, out of the editor, is a diff too: it
-            // keeps the mode menu, where the stream's toggle lives, and
-            // Inline/Split, which set the window's layout while the file
-            // itself stays one canvas.
-            let one_sided_diff = self.preview_has_diff_controls();
-            if one_sided_diff {
+            // Keep the stream toggle in the mode menu for single-file previews.
+            if self.preview_has_diff_controls() {
                 controls = controls.child(self.diff_content_mode_menu(scale, cx));
             }
             controls = self.diff_file_controls(controls, is_file_editor, cx);
-            if one_sided_diff {
-                controls = controls.child(self.diff_view_toggle(scale, cx));
-            }
         }
 
         if !is_conflict_resolver && let Some(preview_kind) = rendered_view_toggle_kind {

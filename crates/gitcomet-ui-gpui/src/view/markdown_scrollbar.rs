@@ -37,7 +37,7 @@ mod tests {
     use crate::view::markdown_preview::build_markdown_diff_preview;
 
     #[test]
-    fn markdown_diff_scrollbar_markers_show_added_rows_for_one_sided_preview() {
+    fn markdown_diff_scrollbar_markers_show_edits_that_fill_an_empty_file() {
         let preview = build_markdown_diff_preview("", "# New\n").unwrap();
 
         assert_eq!(
@@ -51,7 +51,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_diff_scrollbar_markers_show_removed_rows_for_one_sided_preview() {
+    fn markdown_diff_scrollbar_markers_show_edits_that_empty_an_existing_file() {
         let preview = build_markdown_diff_preview("# Gone\n", "").unwrap();
 
         assert_eq!(

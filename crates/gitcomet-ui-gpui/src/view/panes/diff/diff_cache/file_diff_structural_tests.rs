@@ -110,7 +110,7 @@ fn structural_selection_maps_collapsed_rows_and_never_expands_a_block(
             pane.file_diff_cache_engine = pane.effective_diff_engine();
             pane.file_diff_cache_comparison = pane.diff_comparison();
             pane.diff_content_mode = DiffContentMode::Collapsed;
-            pane.diff_surface_frame = pane.diff_surface_frame.wrapping_add(1);
+            pane.invalidate_diff_surface();
             pane.collapsed_diff_visible_rows = Arc::from([
                 CollapsedDiffVisibleRow::HunkHeader { src_ix: 1, expansion_kind: CollapsedDiffExpansionKind::None, display_src_ix: None, hidden_rows: 0 },
                 CollapsedDiffVisibleRow::FileRow { row_ix: 1 },

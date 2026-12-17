@@ -1,4 +1,8 @@
 mod external;
+mod images;
+mod layout;
+mod scrolling;
+mod toolbar;
 
 use super::branch::{click_debug_selector, create_tracking_store, wait_until};
 use super::*;
@@ -358,7 +362,8 @@ fn stash_preview_and_detached_diff_keep_their_own_shortcuts(cx: &mut gpui::TestA
     assert_ne!(preview, detached);
     assert_eq!(target(&mut external), Some(detached));
     assert!(cx.debug_bounds("diff_search_toggle").is_some());
-    assert!(cx.debug_bounds("diff_action_menu").is_none());
+    assert!(cx.debug_bounds("diff_action_menu").is_some());
+    assert!(cx.debug_bounds("diff_content_mode_header").is_some());
     assert!(cx.debug_bounds("diff_placement").is_none());
 }
 
@@ -639,28 +644,25 @@ fn stash_prompt_inline_rows_fill_the_viewport_from_the_first_frame(cx: &mut gpui
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_0");
     wait_for_stash_control(cx, "stash_patch_7");
-    let (id, scroll) = cx.update(|window, app| {
-        let renderer = view.read(app).diff_shortcut_target(window, app).unwrap();
-        let pane = renderer.read(app);
-        assert_eq!(pane.diff_view, crate::view::DiffViewMode::Inline);
-        (
-            pane.hosted_decor.as_ref().unwrap().view_id,
-            pane.diff_scroll.clone(),
-        )
-    });
-    let rows = [0, 1, 4].map(|index| {
-        let selector = format!("hosted_diff_{id}_row_{index}");
-        &*Box::leak(selector.into_boxed_str())
-    });
+    let renderer =
+        cx.update(|window, app| view.read(app).diff_shortcut_target(window, app).unwrap());
     for frame in 0..2 {
-        let viewport = scroll.0.borrow().base_handle.bounds();
-        for selector in rows {
-            let row = cx.debug_bounds(selector).unwrap();
-            assert!(
-                (viewport.right() - row.right()).abs() <= px(1.0),
-                "{selector} on frame {frame} must fill {viewport:?}, got {row:?}"
-            );
-        }
+        cx.update(|_, app| {
+            use crate::view::{DiffTextRegion, DiffViewMode, rows};
+            let scale = crate::ui_scale::UiScale::current(app);
+            let pane = renderer.read(app);
+            assert_eq!(pane.diff_view, DiffViewMode::Inline);
+            let viewport = pane.diff_scroll.0.borrow().base_handle.bounds();
+            let padding = rows::diff_canvas_row_horizontal_padding(scale.percent());
+            for index in 0..4 {
+                let text = &pane.diff_text_hitboxes[&(index, DiffTextRegion::Inline)];
+                assert!(
+                    (viewport.right() - text.bounds.right() - padding).abs() <= px(1.0),
+                    "row {index} on frame {frame} must fill {viewport:?}, got {:?}",
+                    text.bounds
+                );
+            }
+        });
         refresh_and_draw(cx);
     }
 }
@@ -1004,7 +1006,8 @@ fn stash_prompt_follows_the_split_panel_and_stashes_only_the_untracked_selection
         assert_eq!(host.stash_file_state("new.txt"), CheckState::Checked);
     });
     click_debug_selector(cx, "stash_file_0");
-    wait_for_stash_control(cx, "diff_view_toggle");
+    wait_for_stash_control(cx, "diff_search_toggle");
+    assert!(cx.debug_bounds("diff_view_toggle").is_none());
     assert!(cx.debug_bounds("stash_patch_4").is_none());
     click_debug_selector(cx, "stash_go");
     wait_for_stash_close(&view, cx);

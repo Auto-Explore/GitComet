@@ -339,12 +339,15 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
 }
 
 impl DiffMenu {
-    fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
+    pub(super) fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
             Self::ContentMode => diff_content_mode_settings::model(
-                host.diff_renderer.read(cx).diff_content_mode,
-                host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream,
+                host.diff_menu_renderer().read(cx).diff_content_mode,
+                (!host.showing_stash_prompt()).then_some(
+                    host.state.diff_selection_mode
+                        == gitcomet_state::model::DiffSelectionMode::Stream,
+                ),
             ),
             Self::Placement => diff_placement::model(host, cx),
         }

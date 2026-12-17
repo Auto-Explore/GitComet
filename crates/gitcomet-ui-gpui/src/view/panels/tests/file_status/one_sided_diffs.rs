@@ -140,13 +140,12 @@ fn assert_single_canvas(
 ) {
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        assert_eq!(pane.diff_view, DiffViewMode::Split);
+        assert_eq!(pane.requested_diff_view_mode(), DiffViewMode::Split);
         assert_eq!(pane.diff_surface().body, DiffBody::FilePreview);
     });
-    // The layout toggle is offered, for the window's other files; this one
-    // stays a single canvas whichever side it is on.
-    assert!(cx.debug_bounds("diff_view_toggle").is_some());
-    assert!(cx.debug_bounds("diff_inline").is_some());
+    for selector in ["diff_view_toggle", "diff_inline", "diff_split"] {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector}");
+    }
 }
 
 fn set_split(
@@ -161,6 +160,61 @@ fn set_split(
                 pane.set_diff_view_mode(DiffViewMode::Split, cx)
             });
     });
+}
+
+#[gpui::test]
+fn single_side_file_rows_hide_markers_but_an_existing_empty_file_keeps_them(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_view(cx);
+    set_split(cx, &view);
+    let workdir = tempfile::tempdir().unwrap();
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    let path = std::path::PathBuf::from("versions.txt");
+    let text = "contents\n".repeat(90);
+    // A target can load its contents before a change list supplies the status.
+    for (rev, old, new, single) in [
+        (1, None, Some(text.clone()), true),
+        (2, Some(String::new()), Some(text.clone()), false),
+        (3, Some(text.clone()), None, true),
+        (4, Some(text), Some(String::new()), false),
+    ] {
+        push_repo(
+            cx,
+            &view,
+            RepoId(914),
+            |repo| {
+                let diff = &mut repo.diff_state;
+                diff.diff_target = Some(DiffTarget::commit(CommitId("abc".into()), path.clone()));
+                diff.diff_file_rev = rev;
+                diff.diff_file = Loadable::Ready(Some(Arc::new(
+                    gitcomet_core::domain::FileDiffText::new(path.clone(), old, new),
+                )));
+            },
+            workdir.path(),
+        );
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "file diff rows",
+            |pane| pane.file_diff_cache_rev == rev && pane.diff_visible_len() > 0,
+            |pane| (pane.file_diff_cache_rev, pane.diff_visible_len()),
+        );
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert_eq!(
+                pane.diff_scrollbar_markers_cache.is_empty(),
+                single,
+                "{rev}"
+            );
+            assert_eq!(pane.diff_view == DiffViewMode::Inline, single, "{rev}");
+        });
+        assert_eq!(
+            cx.debug_bounds("diff_view_toggle").is_none(),
+            single,
+            "{rev}"
+        );
+    }
 }
 
 #[gpui::test]

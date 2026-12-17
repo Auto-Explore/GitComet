@@ -102,7 +102,7 @@ impl DiffRenderer {
 
     pub(in crate::view) fn supports_diff_content_mode_toggle(&self, is_file_preview: bool) -> bool {
         !is_file_preview
-            && !self.has_patch_controls()
+            && !self.input.is_patch_only_snapshot()
             && !self.is_worktree_target_directory()
             && Self::is_file_diff_target(self.rendered_diff_target())
     }
@@ -112,7 +112,7 @@ impl DiffRenderer {
     /// added, deleted, or untracked file, which has no patch — has nothing to
     /// collapse and stays on Full however the setting is set.
     pub(in crate::view) fn effective_diff_content_mode(&self) -> DiffContentMode {
-        if self.hosted_one_sided_diff() {
+        if self.one_sided_layout() {
             return DiffContentMode::Full;
         }
         if self.diff_content_mode == DiffContentMode::Collapsed
@@ -136,8 +136,9 @@ impl DiffRenderer {
             && self.supports_diff_content_mode_toggle(is_file_preview)
     }
 
-    pub(super) fn current_main_diff_supports_diff_content_toggle(&self) -> bool {
-        self.diff_surface().supports_diff_content_toggle
+    pub(in crate::view) fn needs_file_diff_rows(&self) -> bool {
+        let surface = self.diff_surface();
+        surface.wants_file_diff || surface.wants_collapsed_diff
     }
 
     pub(super) fn current_main_diff_wants_file_diff(&self) -> bool {
@@ -169,7 +170,7 @@ impl DiffRenderer {
 
     pub(in crate::view) fn is_collapsed_diff_projection_active(&self) -> bool {
         self.effective_diff_content_mode() == DiffContentMode::Collapsed
-            && self.current_main_diff_supports_diff_content_toggle()
+            && self.diff_surface().wants_collapsed_diff
             && self.rendered_patch_diff_cache_is_current()
             && self.rendered_file_diff_cache_is_current()
     }

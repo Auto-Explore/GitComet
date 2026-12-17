@@ -6,9 +6,11 @@ mod selection;
 
 use super::{
     AppTheme, CheckState, DiffArea, DiffRenderer, Entity, Loadable, Msg, PopoverHost, StashSeed,
-    Window, cancel_button, components, div, popover_title, px,
+    Window, cancel_button, components, dialog_size::DialogSize, div, popover_title, px,
 };
-use crate::view::{DiffViewMode, GitCometTooltipExt as _, svg_icon};
+use crate::view::panes::diff::helpers::state::DiffEngineOverride;
+use crate::view::preferences::DiffPreferences;
+use crate::view::{GitCometTooltipExt as _, svg_icon};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashOutcome, StashRequest, StashSnapshot};
@@ -51,9 +53,11 @@ struct Draft {
     watch: changes::Watch,
     selection: Selection,
     sections: Box<[files::Section]>,
+    file_list: Entity<files::StashFileList>,
     checking: bool,
     active: Option<(PathBuf, DiffArea)>,
-    view_mode: DiffViewMode,
+    diff_preferences: DiffPreferences,
+    engine_override: Option<DiffEngineOverride>,
     preview: Loadable<Preview>,
     preview_cancel: CancellationToken,
 }
@@ -310,6 +314,11 @@ impl PopoverHost {
         draft.selection.area_state(std::path::Path::new(path), area)
     }
 
+    pub(super) fn stash_file_list_renders(&self, cx: &gpui::App) -> usize {
+        let draft = self.stash_prompt.as_ref().unwrap().draft.ready().unwrap();
+        draft.file_list.read(cx).render_count
+    }
+
     pub(super) fn stash_draft_error(&self) -> Option<&str> {
         let state = self.stash_prompt.as_ref()?;
         state.error.as_deref().or_else(|| {
@@ -322,14 +331,7 @@ impl PopoverHost {
     }
 }
 
-const SIZE: super::dialog_size::DialogSize = super::dialog_size::DialogSize {
-    width_px: 760.0,
-    height_px: 520.0,
-    max_width_px: 1260.0,
-    max_height_px: 850.0,
-    width_fraction: 0.83,
-    height_fraction: 0.78,
-};
+const SIZE: DialogSize = DialogSize::large(0.9, 0.9);
 
 pub(super) fn panel(
     this: &mut PopoverHost,
@@ -344,7 +346,7 @@ pub(super) fn panel(
     let body = match state.map(|state| (state, &state.draft)) {
         Some((state, Loadable::Ready(draft))) => {
             if let Some(repo) = state.repo(&this.state) {
-                draft.fill_line_stats(repo);
+                draft.fill_line_stats(repo, cx);
             }
             draft.body(theme, width, cx)
         }
@@ -354,6 +356,7 @@ pub(super) fn panel(
     };
 
     div()
+        .debug_selector(|| "stash_panel".to_string())
         .flex()
         .flex_col()
         .w(width)

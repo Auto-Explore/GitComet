@@ -1,6 +1,7 @@
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
 use gitcomet_core::domain::Diff;
+use gitcomet_extension_api::{DiffLineSide, DiffScrollAnchor};
 use memchr::memchr2_iter;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -125,6 +126,8 @@ pub(in crate::view) enum DiffSearchQueryReuse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum DiffSearchFinalizeMode {
     ScrollToFirst,
+    /// Full and Collapsed can put the same match at very different rows.
+    RevealLine(DiffScrollAnchor),
     /// Count only: no match is focused and nothing scrolls. A stream reads
     /// a file's matches this way, on or off screen.
     Unfocused,
@@ -1374,6 +1377,37 @@ impl DiffRenderer {
         self.diff_search_queue_recompute(self.diff_search_query.clone(), true, cx);
     }
 
+    pub(super) fn diff_search_layout_anchor(&self) -> Option<DiffScrollAnchor> {
+        let row = self.diff_search_current_match_row()?;
+        if self.is_stream_section()
+            || !matches!(
+                self.diff_surface().body,
+                DiffBody::Patch | DiffBody::FileDiff
+            )
+            || self.rendered_markdown_preview_owns_view()
+        {
+            return None;
+        }
+        self.diff_line_anchor(row)
+    }
+
+    pub(super) fn diff_search_after_layout_change(
+        &mut self,
+        anchor: Option<DiffScrollAnchor>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(anchor) = anchor
+            && !self.diff_surface().toggle_kind.is_some_and(|kind| {
+                self.rendered_preview_modes.get(kind) == RenderedPreviewMode::Rendered
+            })
+        {
+            self.diff_search_pending_finalize = DiffSearchFinalizeMode::RevealLine(anchor);
+            self.diff_search_queue_recompute(self.diff_search_query.clone(), true, cx);
+        } else if self.diff_search_has_query() {
+            self.diff_search_recompute_matches_preserving_current();
+        }
+    }
+
     /// A worker result for the current query is still to come. A worker whose
     /// sequence was superseded (e.g. by a synchronous recompute) publishes
     /// nothing, so it must not hold back navigation.
@@ -2314,6 +2348,27 @@ impl DiffRenderer {
             .map(|ix| self.diff_search_matches[ix.min(len - 1)])
     }
 
+    fn diff_search_match_on_line(&self, anchor: DiffScrollAnchor) -> Option<usize> {
+        // A raw patch has no reverse line index. Only read its matched rows.
+        if !self.lists_file_diff_rows() {
+            return self
+                .diff_search_matches
+                .iter()
+                .position(|&row| self.diff_line_anchor(row) == Some(anchor));
+        }
+        let (old, new, _) = self.current_file_diff_line_to_row_maps();
+        let lines = match anchor.side {
+            DiffLineSide::Old => old,
+            DiffLineSide::New => new,
+        };
+        let row = lines.get(anchor.line.checked_sub(1)? as usize)?;
+        let source = self.diff_source_visible_ix_for_mapped_ix(row)?;
+        let start = self.diff_visual_ix_for_source_visible_ix(source);
+        let ix = self.diff_search_matches.partition_point(|&row| row < start);
+        let &row = self.diff_search_matches.get(ix)?;
+        (self.diff_source_visible_ix_for_visible_ix(row) == Some(source)).then_some(ix)
+    }
+
     fn diff_search_finalize_matches(&mut self, mode: DiffSearchFinalizeMode) {
         if self.diff_search_matches.is_empty() {
             self.diff_search_match_ix = None;
@@ -2326,6 +2381,11 @@ impl DiffRenderer {
                 self.diff_search_match_ix = Some(0);
                 let first = self.diff_search_matches[0];
                 self.diff_search_scroll_to_visible_ix(first);
+            }
+            DiffSearchFinalizeMode::RevealLine(anchor) => {
+                let ix = self.diff_search_match_on_line(anchor).unwrap_or(0);
+                self.diff_search_match_ix = Some(ix);
+                self.diff_search_scroll_to_visible_ix(self.diff_search_matches[ix]);
             }
             DiffSearchFinalizeMode::PreserveCurrent {
                 previous_match_ix,
@@ -2583,11 +2643,14 @@ impl DiffRenderer {
             return;
         }
 
-        self.reveal_diff_list_row(
-            visible_ix,
-            gpui::ScrollStrategy::Center,
-            super::scroll::RevealColumns::Primary,
-        );
+        // The list applies a jump during layout. Waiting for scroll sync
+        // would leave the other column on the previous match for a frame.
+        let columns = if self.diff_scroll_sync.includes_vertical() {
+            super::scroll::RevealColumns::Both
+        } else {
+            super::scroll::RevealColumns::Primary
+        };
+        self.reveal_diff_list_row(visible_ix, gpui::ScrollStrategy::Center, columns);
         self.diff_search_horizontal_reveal = Some((
             visible_ix,
             super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,

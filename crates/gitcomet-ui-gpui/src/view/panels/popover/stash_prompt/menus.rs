@@ -5,9 +5,55 @@ use super::super::{
 use super::files::Section;
 use crate::kit::click::PointerClickExt as _;
 use crate::view::file_list_controller::{layout_for, mode_for};
+use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
 use crate::view::rows::FileListId;
-use crate::view::{GitCometTooltipExt as _, StatusSection, svg_icon};
+use crate::view::{DiffMenu, GitCometTooltipExt as _, PopoverKind, StatusSection, svg_icon};
 use gpui::{Div, MouseButton, MouseDownEvent, Pixels, Window, div, prelude::*};
+use std::rc::Rc;
+
+/// The draft owns the window's popover slot. Open its diff menus in the
+/// same layer as its sort and layout menus, leaving the draft underneath.
+pub(super) fn diff_commands(owner: gpui::WeakEntity<PopoverHost>) -> DiffCommands {
+    DiffCommands {
+        dispatch: Some(Rc::new(move |command, app| {
+            let DiffCommand::OpenPopover {
+                request,
+                anchor: DiffPopoverAnchor::Point(position),
+                pane: Some(pane),
+                ..
+            } = command
+            else {
+                return;
+            };
+            let PopoverKind::DiffMenu(menu @ (DiffMenu::ContentMode | DiffMenu::Actions)) =
+                request.kind
+            else {
+                return;
+            };
+            let _ = owner.update(app, |host, cx| {
+                if host.stash_preview_renderer() != Some(&pane)
+                    || host
+                        .stash_prompt
+                        .as_ref()
+                        .is_some_and(|state| state.submitting)
+                {
+                    return;
+                }
+                pane.update(cx, |pane, cx| {
+                    pane.set_active_context_menu_invoker(request.invoker, cx)
+                });
+                picker_row_menu::open(
+                    host,
+                    picker_row_menu::PickerRowMenuTarget::StashDiff { menu, pane },
+                    0,
+                    position,
+                    cx,
+                );
+            });
+        })),
+        navigation: None,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(in super::super) enum FileMenu {
@@ -86,6 +132,7 @@ impl FileMenu {
             }
             _ => return,
         }
+        section.notify_rows(cx);
         cx.notify();
     }
 }

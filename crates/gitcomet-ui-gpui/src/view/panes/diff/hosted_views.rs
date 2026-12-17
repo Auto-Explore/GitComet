@@ -331,7 +331,7 @@ impl DiffRenderer {
                 DiffViewMode::Inline => DiffTextRegion::Inline,
                 DiffViewMode::Split => hosted_region(Some(side)),
             };
-            self.diff_text_start(region, LineNumberCells::of(region), cx)
+            self.diff_text_start(region, self.line_number_cells(region), cx)
         });
         let decor = self.hosted_decor.as_mut().expect("hosted renderer");
         let row_height = decor.row_height;
@@ -744,7 +744,7 @@ impl DiffRenderer {
                     scroll: self.column_scroll(side).clone(),
                     list_rows: self.diff_list_built.rows,
                     row_height,
-                    start: self.diff_text_start(region, LineNumberCells::of(region), cx),
+                    start: self.diff_text_start(region, self.line_number_cells(region), cx),
                     text,
                     views,
                 })

@@ -104,14 +104,14 @@ fn refresh_lists_new_files_unchecked_and_drops_deleted_paths(cx: &mut gpui::Test
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     open_named_stash(&view, cx, StashSeed::All);
     click_debug_selector(cx, "stash_file_1");
-    wait_for_stash_control(cx, "diff_view_toggle");
+    wait_for_stash_control(cx, "diff_search_toggle");
     fs::remove_file(root.join("new.txt")).unwrap();
     fs::write(root.join("other.txt"), "later\n").unwrap();
     report_change(&view, cx, repo_id, RepoExternalChange::worktree());
     wait_for_stash_control(cx, "stash_refresh");
     click_debug_selector(cx, "stash_refresh");
     wait_for_review(cx);
-    assert!(cx.debug_bounds("diff_view_toggle").is_none());
+    assert!(cx.debug_bounds("diff_search_toggle").is_none());
     click_debug_selector(cx, "stash_check_1");
     cx.update(|_, app| {
         let host = view.read(app).popover_host.read(app);

@@ -6,6 +6,8 @@
 //! completion for a retargeted, closed, or reopened session is dropped, and
 //! each session's cancellation token stops only its own loads.
 
+pub(crate) mod preview;
+
 use crate::model::{Loadable, RepoId, Shared};
 use gitcomet_core::domain::{
     BlameSource, CommitFileChange, CommitId, Diff, DiffArea, DiffLineKind, DiffPreviewTextFile,
@@ -16,6 +18,7 @@ use gitcomet_core::services::BlameLine;
 use gitcomet_core::services::ComparisonOptions;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{TextAttributes, TextEncoding, TextOverride};
+pub use preview::load_snapshot_image;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -148,21 +151,6 @@ impl DiffSession {
         }
         self.loaded_file_side()
             .filter(|side| *side == DiffPreviewTextSide::New)
-    }
-
-    fn loaded_file_side(&self) -> Option<DiffPreviewTextSide> {
-        if let Some(file) = self.diff_file.ready().and_then(Option::as_ref) {
-            return file.present_side();
-        }
-        let image = self.diff_file_image.ready()?.as_ref()?;
-        match (
-            image.old.is_some() || image.old_large.is_some(),
-            image.new.is_some() || image.new_large.is_some(),
-        ) {
-            (true, false) => Some(DiffPreviewTextSide::Old),
-            (false, true) => Some(DiffPreviewTextSide::New),
-            _ => None,
-        }
     }
 
     /// Whether the target follows the working tree, so external edits

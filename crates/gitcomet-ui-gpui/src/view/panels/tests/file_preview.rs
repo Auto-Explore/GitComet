@@ -3955,7 +3955,7 @@ fn preview_recovers_a_document_dropped_by_the_shared_caches(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn an_added_files_header_keeps_the_diff_mode_menu_and_the_layout_toggle(
+fn an_added_files_header_keeps_the_diff_mode_menu_and_hides_layout_controls(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -3971,22 +3971,17 @@ fn an_added_files_header_keeps_the_diff_mode_menu_and_the_layout_toggle(
     select_with_ready_untracked_preview(cx, &view, repo_id, &workdir, file, text);
     draw_and_drain_test_window(cx);
 
-    // The stream's toggle lives in the mode menu, and the layout toggle sets
-    // the window's layout; the added file itself stays one canvas.
-    for control in ["diff_content_mode_header", "diff_inline", "diff_split"] {
-        assert!(
-            cx.debug_bounds(control).is_some(),
-            "{control} is in an added file's header"
-        );
+    // The stream's toggle still lives in the mode menu.
+    assert!(cx.debug_bounds("diff_content_mode_header").is_some());
+    for control in ["diff_view_toggle", "diff_inline", "diff_split"] {
+        assert!(cx.debug_bounds(control).is_none(), "{control}");
     }
     let renderer = diff_renderer(cx, &view);
     cx.update(|window, app| {
         window.focus(&renderer.read(app).diff_panel_focus_handle.clone(), app);
     });
-    for (key, mode) in [
-        ("alt-s", DiffViewMode::Split),
-        ("alt-i", DiffViewMode::Inline),
-    ] {
+    let mode = cx.update(|_, app| renderer.read(app).diff_view);
+    for key in ["alt-s", "alt-i"] {
         cx.simulate_keystrokes(key);
         draw_and_drain_test_window(cx);
         cx.update(|_, app| {

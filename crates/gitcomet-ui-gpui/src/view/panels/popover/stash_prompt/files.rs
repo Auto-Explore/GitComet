@@ -23,12 +23,55 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Keep the file controls and section layout out of the preview's scroll frames.
+/// Changes to the draft invalidate this view through its owner.
+pub(super) struct StashFileList {
+    owner: gpui::WeakEntity<PopoverHost>,
+    #[cfg(test)]
+    pub(super) render_count: usize,
+}
+
+impl gpui::Render for StashFileList {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
+        self.owner
+            .update(cx, |host, cx| {
+                let draft = host.stash_prompt.as_ref()?.draft.ready()?;
+                let theme = AppTheme::current(cx);
+                Some(
+                    div()
+                        .id("stash_sections")
+                        .size_full()
+                        .bg(theme.colors.surface.canvas)
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .children(
+                            draft
+                                .sections
+                                .iter()
+                                .map(|section| section.panel(theme, cx)),
+                        )
+                        .into_any_element(),
+                )
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| div().into_any_element())
+    }
+}
+
 pub(super) struct Section {
     pub kind: StatusSection,
     pub controller: SharedFileListController,
     pub list: Entity<ChangedFileListView>,
     scroll: gpui::UniformListScrollHandle,
     offset: usize,
+    selected: usize,
+    mark: CheckState,
 }
 
 impl Section {
@@ -72,7 +115,13 @@ impl Section {
             list,
             scroll,
             offset: 0,
+            selected: 0,
+            mark: CheckState::Clear,
         }
+    }
+
+    pub(super) fn notify_rows(&self, cx: &mut gpui::App) {
+        self.list.update(cx, |_, cx| cx.notify());
     }
 
     fn plan(&self) -> Arc<rows::FileListPlan> {
@@ -121,6 +170,7 @@ impl Section {
                                     host.editing_stash().and_then(|draft| draft.section(kind))
                                 {
                                     list.controller.borrow_mut().toggle_group(group);
+                                    list.notify_rows(cx);
                                     cx.notify();
                                 }
                             });
@@ -151,6 +201,7 @@ impl Section {
                                             &toggle.chain,
                                             toggle.collapsed,
                                         );
+                                        list.notify_rows(cx);
                                         cx.notify();
                                     }
                                 }),
@@ -260,7 +311,29 @@ impl Section {
         )
     }
 
-    fn panel(&self, draft: &Draft, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> Div {
+    // The overlay renders on every diff scroll. Count paths only when the
+    // file list or selection changes.
+    pub(super) fn update_selection(&mut self, selection: &Selection) {
+        let area = self.kind.diff_area();
+        let list = self.controller.borrow();
+        let mut count = 0;
+        let mut full = 0;
+        for file in list.files.iter() {
+            let checked = selection.area_state(&file.path, area);
+            count += usize::from(checked != CheckState::Clear);
+            full += usize::from(checked == CheckState::Checked);
+        }
+        self.selected = count;
+        self.mark = if count == 0 {
+            CheckState::Clear
+        } else if full == list.files.len() {
+            CheckState::Checked
+        } else {
+            CheckState::Mixed
+        };
+    }
+
+    fn panel(&self, theme: AppTheme, cx: &mut gpui::Context<PopoverHost>) -> Div {
         let scale = popover_ui_scale(cx);
         let kind = self.kind;
         let name = kind.id_label();
@@ -272,20 +345,8 @@ impl Section {
         let area = kind.diff_area();
         let files = Arc::clone(&self.controller.borrow().files);
         let total = files.len();
-        let mut count = 0;
-        let mut full = 0;
-        for file in files.iter() {
-            let checked = draft.selection.area_state(&file.path, area);
-            count += usize::from(checked != CheckState::Clear);
-            full += usize::from(checked == CheckState::Checked);
-        }
-        let mark = if count == 0 {
-            CheckState::Clear
-        } else if full == total {
-            CheckState::Checked
-        } else {
-            CheckState::Mixed
-        };
+        let count = self.selected;
+        let mark = self.mark;
         let header_height = components::content_header_height(scale);
         let row_height = rows::sidebar::sidebar_list_row_height(theme, scale.percent());
         let title = div()
@@ -337,7 +398,7 @@ impl Section {
                     SharedString::from(format!("stash_{name}_scrollbar")),
                     &self.scroll,
                     None,
-                    self.list.clone(),
+                    crate::view::stable_cached_fill_view(self.list.clone()),
                 ))
             });
         section.style().flex_grow = Some(row_count.min(12) as f32);
@@ -402,14 +463,25 @@ impl Draft {
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Self {
         let selection = Selection::from_seed(seed, &snapshot);
+        let owner = cx.entity();
+        let file_list = cx.new(|cx| {
+            cx.observe(&owner, |_, _, cx| cx.notify()).detach();
+            StashFileList {
+                owner: owner.downgrade(),
+                #[cfg(test)]
+                render_count: 0,
+            }
+        });
         let mut draft = Self {
+            file_list,
             snapshot: Arc::new(snapshot),
             watch: super::changes::Watch::new(revision),
             selection,
             sections: Box::default(),
             checking: false,
             active: None,
-            view_mode: host.primary_diff_renderer.read(cx).diff_view,
+            diff_preferences: host.stash_diff_preferences(cx),
+            engine_override: None,
             preview: Loadable::NotLoaded,
             preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
         };
@@ -440,6 +512,9 @@ impl Draft {
             )
             .collect();
         self.populate_sections();
+        for section in &self.sections {
+            section.notify_rows(cx);
+        }
     }
 
     pub(super) fn populate_sections(&mut self) {
@@ -469,6 +544,7 @@ impl Draft {
                 .controller
                 .borrow_mut()
                 .set_files(Arc::new(files), 0);
+            section.update_selection(&self.selection);
         }
     }
 
@@ -476,7 +552,11 @@ impl Draft {
         self.sections.iter().find(|section| section.kind == kind)
     }
 
-    pub(super) fn fill_line_stats(&self, repo: &gitcomet_state::model::RepoState) {
+    pub(super) fn fill_line_stats(
+        &self,
+        repo: &gitcomet_state::model::RepoState,
+        cx: &mut gpui::App,
+    ) {
         if self.has_change_notice() {
             return;
         }
@@ -489,6 +569,7 @@ impl Draft {
             {
                 let files = with_line_stats(&list.files, stats);
                 list.set_files(files, revision);
+                section.notify_rows(cx);
             }
         }
     }
@@ -579,13 +660,9 @@ impl Draft {
         let has_preview = self.active.is_some();
         let narrow = width < super::super::popover_scaled_px_fn(cx)(700.0);
         let files = div()
-            .id("stash_sections")
-            .bg(theme.colors.surface.canvas)
-            .flex()
-            .flex_col()
             .min_h(px(0.0))
             .min_w(px(0.0))
-            .overflow_y_scroll()
+            .overflow_hidden()
             .when(!has_preview, |list| list.flex_1())
             .when(has_preview && narrow, |list| {
                 list.h(gpui::relative(0.50)).w_full()
@@ -593,11 +670,7 @@ impl Draft {
             .when(has_preview && !narrow, |list| {
                 list.w(gpui::relative(0.38)).h_full()
             })
-            .children(
-                self.sections
-                    .iter()
-                    .map(|section| section.panel(self, theme, cx)),
-            );
+            .child(crate::view::stable_cached_fill_view(self.file_list.clone()));
         div()
             .flex_1()
             .min_h(px(0.0))
@@ -614,12 +687,7 @@ impl Draft {
                     .overflow_hidden()
                     .child(files)
                     .when(has_preview, |row| {
-                        let preview_width = if narrow {
-                            width
-                        } else {
-                            width * 0.62 - px(1.0)
-                        };
-                        row.child(self.preview_panel(theme, narrow, preview_width, cx))
+                        row.child(self.preview_panel(theme, narrow))
                     }),
             )
             .when_some(
