@@ -231,6 +231,31 @@ fn dragging_grouped_repo_tabs_moves_siblings_and_whole_groups(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn grouped_repo_tabs_leave_room_for_the_whole_branch_before_ellipsizing(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = interleaved();
+    let branch = "feature/align-tail-under-window-controls-02";
+    state.repos[0].head_branch = Loadable::Ready(branch.into());
+    publish_tabs(&view, state, cx);
+    let label = cx.debug_bounds("repo_tab_label_1").unwrap();
+    let width = cx.update(|window, _| {
+        let run = window.text_style().to_run(branch.len());
+        window
+            .text_system()
+            .shape_line(branch.into(), px(13.0), &[run])
+            .width
+    });
+    assert!(
+        label.size.width >= width.ceil() + px(1.0),
+        "{label:?} for {width:?}"
+    );
+}
+
+#[gpui::test]
 fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -264,6 +289,11 @@ fn oversized_repo_tab_group_keeps_its_header_and_reveals_the_active_checkout(
     test_support::redraw(cx);
     test_support::redraw(cx);
     visible(cx, "repo_tab_24");
+    let label = cx.debug_bounds("repo_tab_label_24").unwrap();
+    assert!(
+        label.size.width >= px(84.0),
+        "branch space at the tab width floor: {label:?}"
+    );
     state.active_repo = Some(RepoId(7));
     publish_tabs(&view, state.clone(), cx);
     test_support::redraw(cx);

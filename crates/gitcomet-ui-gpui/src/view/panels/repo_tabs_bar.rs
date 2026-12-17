@@ -133,6 +133,7 @@ const REPO_TAB_CLOSE_FADE_WIDTH_PX: f32 = 16.0;
 /// Counts above this show as `↓99+`; the tooltip keeps the exact number.
 const REPO_TAB_INCOMING_MAX_SHOWN: usize = 99;
 pub(in crate::view) const REPO_TAB_SIDE_PADDING_PX: f32 = 14.0;
+const WORKTREE_TAB_SIDE_PADDING_PX: f32 = 8.0;
 const REPO_TAB_HOVER_BOX_X_OVERHANG_PX: f32 = 4.0;
 const REPO_TAB_HOVER_BOX_Y_OVERHANG_PX: f32 = 3.0;
 const REPO_TAB_HOVER_BOX_RADIUS_PX: f32 = 4.0;
@@ -427,6 +428,7 @@ struct RepoTabLabel {
     checkout: Option<SharedString>,
     incoming: Option<SharedString>,
     status_width: Pixels,
+    padding: Pixels,
     natural_width: Pixels,
 }
 
@@ -435,7 +437,7 @@ impl RepoTabsBarView {
         &self,
         repo: &RepoState,
         (name, checkout): (SharedString, Option<SharedString>),
-        padding: Pixels,
+        grouped: bool,
         window: &mut Window,
     ) -> RepoTabLabel {
         let incoming = Self::repo_tab_incoming_text(repo);
@@ -460,11 +462,18 @@ impl RepoTabsBarView {
         if self.open_terminal_repo_ids.contains(&repo.id) {
             width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
         }
+        let padding = if grouped {
+            width = width.ceil() + px(2.0);
+            px(WORKTREE_TAB_SIDE_PADDING_PX)
+        } else {
+            px(REPO_TAB_SIDE_PADDING_PX)
+        };
         RepoTabLabel {
             name,
             checkout,
             incoming,
             status_width,
+            padding,
             natural_width: components::Tab::natural_width(width, padding),
         }
     }
@@ -1326,16 +1335,15 @@ impl RepoTabsBarView {
             },
         );
 
-        let padding = px(REPO_TAB_SIDE_PADDING_PX);
-        let measured = self.measure_tab_label(repo, parts, padding, window);
+        let grouped = self.slots[ix].group.is_some();
+        let measured = self.measure_tab_label(repo, parts, grouped, window);
         let mut tab = components::Tab::new(("repo_tab", repo_id.0))
             .selected(is_active || context_menu_active)
-            .horizontal_padding(padding)
+            .horizontal_padding(measured.padding)
             .responsive_width(measured.natural_width);
         if is_hovered && self.show_close_button {
             tab = tab.end_slot(Self::close_overlay(repo_id, label_bg, theme, cx));
         }
-        let grouped = self.slots[ix].group.is_some();
         let mut tooltip = Self::repo_tab_tooltip(repo);
         if grouped && Self::repo_tab_tracking(repo).is_none() {
             tooltip = format!("{}\n{tooltip}", measured.name).into();

@@ -56,6 +56,7 @@ pub(super) fn panel(
                 div().flex().min_w_0().child(
                     components::TruncatedText::new(tab.label.clone(), theme.ui_text(14.0))
                         .id(("repo_group_tab_branch", id))
+                        .text_color(theme.colors.foreground.primary)
                         .font_weight(FontWeight::MEDIUM)
                         .full_text_tooltip(this.tooltip_host.clone())
                         .render(cx),
