@@ -13,6 +13,7 @@ mod repo_command_kind;
 mod repo_external_change;
 mod repo_path;
 mod repo_path_list;
+mod repo_tabs;
 mod repository_requirement;
 mod stage;
 mod status;
@@ -55,6 +56,7 @@ pub use repo_command_kind::{MergetoolRequest, RepoCommandKind};
 pub use repo_external_change::{ChangedPaths, MAX_CHANGED_PATHS, RepoExternalChange};
 pub use repo_path::RepoPath;
 pub use repo_path_list::RepoPathList;
+pub use repo_tabs::{RepoTabSource, RepoTabsMsg};
 pub use stage::{StageGuard, StageRequest, StageSelection, conflicted_stage_paths};
 pub use store_event::StoreEvent;
 

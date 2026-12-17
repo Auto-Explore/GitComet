@@ -160,6 +160,7 @@ pub struct AppState {
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
     pub repos: Vec<RepoState>,
     pub active_repo: Option<RepoId>,
+    pub repo_tab_mode: super::RepoTabMode,
     pub diff_selection_mode: DiffSelectionMode,
     /// The latest window acknowledgement and its position in the visit journal.
     pub nav_ack: Option<NavRequestId>,

@@ -16,6 +16,8 @@ Extension commands declare working-file access with `CommandDescriptor::requirin
 
 [Dependency checks](../scripts/ci/boundaries.py) enforce the layering across normal and build dependencies, and [a grammar check](../scripts/ci/grammar_symbols.py) fails when two linked crates define the same tree-sitter language. GPUI revisions and gix features are selected in the [workspace manifest](../Cargo.toml); local dependency patches and grammar changes are documented in [vendor/README.md](../vendor/README.md).
 
+The [repository tab order](../crates/gitcomet-state/src/model/repo_tabs.rs) groups open checkouts by their shared Git directory. The first open tab for a repository determines the group's position. Cycling through tabs and choosing a neighbor after closing a tab use this order. The session keeps the original order in `AppState.repos` until a [drag changes the order](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs).
+
 Back and Forward follow repository tabs, view tabs, History steps and deliberate visits inside extension views on one timeline per window. Closing a repository removes its visits. Canvas overlays and standalone documents sit outside the timeline. [Window timeline](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs)
 
 Holding or right-clicking Back or Forward lists the places it leads to. Each row names its repository, plus its view when that is an extension view. An extension that calls `Registrar::name_history_places` names History too. [Place names](../crates/gitcomet-ui-gpui/src/view/nav_timeline_host/menu.rs)

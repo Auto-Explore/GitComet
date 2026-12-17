@@ -45,8 +45,8 @@ use reducer::prepared::PreparedReduction;
 #[cfg(any(test, feature = "benchmarks"))]
 use reducer::reduce;
 use reducer::{
-    fill_path_action_inline, fill_reorder_repo_tabs_inline, fill_set_active_repo_inline,
-    reduce_prepared, reset_conflict_resolutions_inline, set_conflict_region_choice_inline,
+    fill_path_action_inline, fill_set_active_repo_inline, reduce_prepared,
+    reset_conflict_resolutions_inline, set_conflict_region_choice_inline,
 };
 use repo_monitor::RepoMonitorManager;
 use repository_runtime::RepositoryRuntimes;
@@ -1194,19 +1194,9 @@ impl AppStore {
                             },
                         );
                     }
-                    Msg::ReorderRepoTabs {
-                        repo_id,
-                        insert_before,
-                    } => {
+                    Msg::RepoTabs(message) => {
                         worker_ctx.reduce_and_handle(&mut repos, &id_alloc, |app_state, _, _| {
-                            let mut effects = reducer::ReorderRepoTabsEffects::new();
-                            fill_reorder_repo_tabs_inline(
-                                app_state,
-                                repo_id,
-                                insert_before,
-                                &mut effects,
-                            );
-                            effects
+                            reducer::update_repo_tabs(app_state, message)
                         });
                     }
                     Msg::StagePath { repo_id, path } => {
@@ -1508,8 +1498,13 @@ pub(crate) fn with_reorder_repo_tabs_inline_for_bench<T>(
     insert_before: Option<RepoId>,
     f: impl FnOnce(&AppState, &[crate::msg::Effect]) -> T,
 ) -> T {
-    let mut effects = reducer::ReorderRepoTabsEffects::new();
-    fill_reorder_repo_tabs_inline(state, repo_id, insert_before, &mut effects);
+    let effects = reducer::update_repo_tabs(
+        state,
+        crate::msg::RepoTabsMsg::Reorder {
+            source: crate::msg::RepoTabSource::Standalone(repo_id),
+            insert_before,
+        },
+    );
     f(state, &effects)
 }
 

@@ -35,9 +35,6 @@ const HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW: Duration = Duration::from_secs(5
 const REACTIVATED_FILE_HISTORY_LIMIT: usize = 200;
 pub(crate) const SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY: usize = 32;
 pub(crate) type SetActiveRepoEffects = SmallVec<[Effect; SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY]>;
-pub(crate) const REORDER_REPO_TABS_INLINE_EFFECT_CAPACITY: usize = 1;
-pub(crate) type ReorderRepoTabsEffects =
-    SmallVec<[Effect; REORDER_REPO_TABS_INLINE_EFFECT_CAPACITY]>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpenRepoMode {
@@ -84,7 +81,7 @@ fn is_missing_repo_error(error: &Error) -> bool {
     )
 }
 
-fn persist_session_effect(
+pub(super) fn persist_session_effect(
     _state: &AppState,
     repo_id: Option<RepoId>,
     action: &'static str,
@@ -897,6 +894,9 @@ fn remove_repo(
 
     append_cancel_repo_loads_effect_for_repo(state, Some(repo_id), &mut effects);
     let was_active = state.active_repo == Some(repo_id);
+    let next_active_repo = was_active
+        .then(|| state.adjacent_after_close(repo_id))
+        .flatten();
     // Recorded here rather than at the affordance that asked for the close, so
     // the Recently Closed list is ordered by when repositories were closed no
     // matter which of them (tab `x`, tab menu, picker row menu, close-others)
@@ -914,13 +914,6 @@ fn remove_repo(
         effects.push(persist_recent_repo_effect(Some(repo_id), closed_workdir));
     }
     if was_active {
-        let next_active_repo = if state.repos.is_empty() {
-            None
-        } else if removed_repo_ix > 0 {
-            state.repos.get(removed_repo_ix - 1).map(|repo| repo.id)
-        } else {
-            state.repos.first().map(|repo| repo.id)
-        };
         if let Some(active_repo_id) = next_active_repo {
             let mut activation_effects = SetActiveRepoEffects::new();
             fill_set_active_repo_inline_impl(
@@ -946,42 +939,21 @@ fn remove_repo(
 }
 
 pub(super) fn active_after_closing(
-    state: &AppState,
+    order: &[RepoId],
+    active: Option<RepoId>,
     close_ids: &FxHashSet<RepoId>,
     activate_after: Option<RepoId>,
 ) -> Option<RepoId> {
-    let remains =
-        |id: RepoId| !close_ids.contains(&id) && state.repos.iter().any(|repo| repo.id == id);
-    let first = || {
-        state
-            .repos
-            .iter()
-            .find(|repo| !close_ids.contains(&repo.id))
-            .map(|repo| repo.id)
-    };
-    if let Some(requested) = activate_after.filter(|id| remains(*id)) {
+    let remains = |id: &RepoId| !close_ids.contains(id);
+    if let Some(requested) = activate_after.filter(|id| remains(id) && order.contains(id)) {
         return Some(requested);
     }
-    if let Some(active) = state.active_repo.filter(|id| close_ids.contains(id)) {
-        return state
-            .repos
-            .iter()
-            .position(|repo| repo.id == active)
-            .and_then(|index| {
-                state.repos[..index]
-                    .iter()
-                    .rev()
-                    .find(|repo| !close_ids.contains(&repo.id))
-                    .or_else(|| {
-                        state.repos[index + 1..]
-                            .iter()
-                            .find(|repo| !close_ids.contains(&repo.id))
-                    })
-                    .map(|repo| repo.id)
-            })
-            .or_else(first);
+    if let Some(index) = order.iter().position(|id| Some(*id) == active)
+        && let Some(previous) = order[..=index].iter().rev().copied().find(remains)
+    {
+        return Some(previous);
     }
-    state.active_repo.filter(|id| remains(*id)).or_else(first)
+    order.iter().copied().find(remains)
 }
 
 pub(super) fn close_repos(
@@ -1008,8 +980,13 @@ pub(super) fn close_repos(
         state.branch_exists_prompt = None;
     }
 
-    let original_order: Vec<RepoId> = state.repos.iter().map(|repo| repo.id).collect();
-    let next_active_repo = active_after_closing(state, &close_ids, activate_after);
+    let original_order = state.repo_tab_order();
+    let next_active_repo = active_after_closing(
+        &original_order,
+        state.active_repo,
+        &close_ids,
+        activate_after,
+    );
 
     let mut effects =
         Vec::with_capacity(2 * close_ids.len() + 2 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
@@ -1446,75 +1423,6 @@ fn fill_set_active_repo_inline_impl(
     }
 }
 
-pub(super) fn reorder_repo_tabs(
-    state: &mut AppState,
-    repo_id: RepoId,
-    insert_before: Option<RepoId>,
-) -> Vec<Effect> {
-    let mut effects = ReorderRepoTabsEffects::new();
-    fill_reorder_repo_tabs_inline(state, repo_id, insert_before, &mut effects);
-    effects.into_vec()
-}
-
-pub(super) fn fill_reorder_repo_tabs_inline(
-    state: &mut AppState,
-    repo_id: RepoId,
-    insert_before: Option<RepoId>,
-    effects: &mut ReorderRepoTabsEffects,
-) {
-    if state.repos.len() <= 1 {
-        return;
-    }
-
-    if insert_before == Some(repo_id) {
-        return;
-    }
-
-    let mut from_ix = None;
-    let mut before_ix = None;
-    for (ix, repo) in state.repos.iter().enumerate() {
-        if repo.id == repo_id {
-            from_ix = Some(ix);
-        }
-        if insert_before == Some(repo.id) {
-            before_ix = Some(ix);
-        }
-        if from_ix.is_some() && (insert_before.is_none() || before_ix.is_some()) {
-            break;
-        }
-    }
-
-    let Some(from_ix) = from_ix else {
-        return;
-    };
-
-    match before_ix {
-        Some(before_ix) if from_ix + 1 == before_ix => {
-            // Already immediately before the target.
-            return;
-        }
-        Some(before_ix) if from_ix < before_ix => {
-            state.repos[from_ix..before_ix].rotate_left(1);
-        }
-        Some(before_ix) => {
-            state.repos[before_ix..=from_ix].rotate_right(1);
-        }
-        None if from_ix + 1 == state.repos.len() => {
-            // Already last.
-            return;
-        }
-        None => {
-            state.repos[from_ix..].rotate_left(1);
-        }
-    };
-
-    effects.push(persist_session_effect(
-        state,
-        state.active_repo,
-        "reordering repository tabs",
-    ));
-}
-
 pub(super) fn clone_repo(state: &mut AppState, url: String, dest: PathBuf) -> Vec<Effect> {
     state.clone = Some(CloneOpState {
         url: Arc::<str>::from(url.as_str()),
@@ -1884,17 +1792,15 @@ fn discard_failed_repo_open(
             }
         }
         let was_active = state.active_repo == Some(repo_id);
+        let adjacent_repo = was_active
+            .then(|| state.adjacent_after_close(repo_id))
+            .flatten();
         state.repos[ix]
             .history_state
             .commit_signatures_cancellation
             .cancel();
         state.repos.remove(ix);
         if was_active {
-            let adjacent_repo = if ix > 0 {
-                state.repos.get(ix - 1).map(|r| r.id)
-            } else {
-                state.repos.get(ix).map(|r| r.id)
-            };
             let next_active_repo = match activation {
                 FailedOpenActivation::AdjacentTab => adjacent_repo,
                 FailedOpenActivation::PreviousActive(None) => None,

@@ -1,6 +1,180 @@
 use super::*;
-use crate::msg::PersistenceEffect;
+use crate::model::{RepoTabMode, RepositoryKey, RepositoryPreferencesSnapshot};
+use crate::msg::{PersistenceEffect, RepoTabSource, RepoTabsMsg};
+use crate::session;
 use crate::store::repository_runtime::RepositoryRuntimes;
+
+fn interleaved_worktrees() -> AppState {
+    let mut state = AppState::test_default();
+    for (id, name, common) in [
+        (1, "project", "project/.git"),
+        (2, "clone/project", "clone/project/.git"),
+        (3, "feature", "project/.git"),
+        (4, "other", "other/.git"),
+        (5, "fix", "project/.git"),
+    ] {
+        let mut repo = RepoState::new_opening(
+            RepoId(id),
+            RepoSpec {
+                workdir: name.into(),
+            },
+        );
+        repo.common_dir = Some(Arc::from(Path::new(common)));
+        repo.is_linked_worktree = matches!(id, 3 | 5);
+        repo.set_open(Loadable::NotLoaded);
+        state.repos.push(repo);
+    }
+    state.active_repo = Some(RepoId(3));
+    state
+}
+
+fn tab_action(state: &mut AppState, message: Msg) -> Vec<Effect> {
+    reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(6),
+        state,
+        message,
+    )
+}
+
+#[test]
+fn grouping_and_ungrouping_preserve_the_interleaved_session() {
+    let mut state = interleaved_worktrees();
+    let saved = session::snapshot_repos_from_state(&state);
+    assert_eq!(saved.active_repo_index, Some(2));
+    assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4].map(RepoId));
+    for mode in [RepoTabMode::Flat, RepoTabMode::Grouped] {
+        assert!(tab_action(&mut state, Msg::RepoTabs(RepoTabsMsg::SetMode(mode))).is_empty());
+        let expected = if mode == RepoTabMode::Flat {
+            [1, 2, 3, 4, 5]
+        } else {
+            [1, 3, 5, 2, 4]
+        };
+        assert_eq!(state.repo_tab_order(), expected.map(RepoId));
+        assert_eq!(session::snapshot_repos_from_state(&state), saved);
+    }
+}
+
+#[test]
+fn only_siblings_with_a_shared_git_directory_get_a_header() {
+    let mut state = interleaved_worktrees();
+    state.repos.remove(0);
+    state.repos[1].set_backend_parked_for_test(true);
+    state.repos[3].shared_preferences = Some(RepositoryPreferencesSnapshot {
+        key: RepositoryKey::CommonDir("project/.git".into()),
+        revision: 1,
+        preferences: Arc::default(),
+    });
+    state.repos[3].common_dir = Some(Arc::from(Path::new("other/.git")));
+    assert_eq!(state.repo_tab_order(), [2, 3, 5, 4].map(RepoId));
+    let keys = state
+        .repo_tab_groups()
+        .into_iter()
+        .map(|group| group.common_dir())
+        .collect::<Vec<_>>();
+    assert_eq!(keys, [None, Some(Path::new("project/.git")), None]);
+    state.repos[3].shared_preferences.as_mut().unwrap().key =
+        RepositoryKey::Worktree("project/.git".into());
+    assert!(
+        state
+            .repo_tab_groups()
+            .iter()
+            .all(|group| group.common_dir().is_none())
+    );
+}
+
+#[test]
+fn provisional_or_failed_tabs_stay_standalone() {
+    let mut state = interleaved_worktrees();
+    let mut dropped = RepoState::new_external_drop_opening(
+        RepoId(6),
+        RepoSpec {
+            workdir: "drop".into(),
+        },
+        state.active_repo,
+    );
+    dropped.common_dir = state.repos[0].common_dir.clone();
+    state.repos.push(dropped);
+    state.repos[4].set_open(Loadable::Error("missing".into()));
+    assert_eq!(state.repo_tab_order(), [1, 3, 2, 4, 5, 6].map(RepoId));
+}
+
+#[test]
+fn explicit_moves_persist_the_full_logical_order_once_and_keep_the_active_tab() {
+    for (source, before, expected) in [
+        (RepoTabSource::Group(RepoId(1)), Some(4), [2, 1, 3, 5, 4]),
+        (RepoTabSource::Group(RepoId(1)), None, [2, 4, 1, 3, 5]),
+        (
+            RepoTabSource::Standalone(RepoId(4)),
+            Some(1),
+            [4, 1, 3, 5, 2],
+        ),
+        (RepoTabSource::Worktree(RepoId(5)), Some(1), [5, 1, 3, 2, 4]),
+        (RepoTabSource::Worktree(RepoId(1)), None, [3, 5, 1, 2, 4]),
+    ] {
+        let mut state = interleaved_worktrees();
+        let effects = tab_action(&mut state, source.reorder_before(before.map(RepoId)));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Persistence(
+                PersistenceEffect::PersistSession { .. }
+            )]
+        ));
+        assert_eq!(state.repo_tab_order(), expected.map(RepoId));
+        assert_eq!(state.active_repo, Some(RepoId(3)));
+        tab_action(
+            &mut state,
+            Msg::RepoTabs(RepoTabsMsg::SetMode(RepoTabMode::Flat)),
+        );
+        assert_eq!(state.repo_tab_order(), expected.map(RepoId));
+        assert_eq!(
+            session::snapshot_repos_from_state(&state).active_repo_index,
+            expected.iter().position(|id| *id == 3)
+        );
+    }
+}
+
+#[test]
+fn stale_cross_group_and_noop_drags_cannot_rewrite_the_session() {
+    let mut state = interleaved_worktrees();
+    let saved = session::snapshot_repos_from_state(&state);
+    for (source, before) in [
+        (RepoTabSource::Group(RepoId(1)), 2),
+        (RepoTabSource::Group(RepoId(2)), 1),
+        (RepoTabSource::Standalone(RepoId(2)), 3),
+        (RepoTabSource::Standalone(RepoId(1)), 4),
+        (RepoTabSource::Worktree(RepoId(3)), 5),
+        (RepoTabSource::Worktree(RepoId(3)), 2),
+        (RepoTabSource::Worktree(RepoId(4)), 5),
+        (RepoTabSource::Group(RepoId(1)), 42),
+    ] {
+        assert!(tab_action(&mut state, source.reorder_before(Some(RepoId(before)))).is_empty());
+        assert_eq!(session::snapshot_repos_from_state(&state), saved);
+    }
+}
+
+#[test]
+fn closing_grouped_worktrees_activates_the_previous_logical_tab() {
+    for message in [
+        Msg::CloseRepo { repo_id: RepoId(3) },
+        Msg::MoveRepoOut { repo_id: RepoId(3) },
+        Msg::CloseRepos {
+            repo_ids: vec![RepoId(3), RepoId(5)],
+            activate_after: None,
+        },
+    ] {
+        let mut state = interleaved_worktrees();
+        let effects = tab_action(&mut state, message);
+        assert_eq!(state.active_repo, Some(RepoId(1)));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::OpenRepo {
+                repo_id: RepoId(1),
+                ..
+            }
+        )));
+    }
+}
 
 #[test]
 fn close_repo_removes_and_moves_active() {
@@ -501,10 +675,7 @@ fn reorder_repo_tabs_moves_repo_and_keeps_active() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(3),
-            insert_before: Some(RepoId(1)),
-        },
+        RepoTabSource::Standalone(RepoId(3)).reorder_before(Some(RepoId(1))),
     );
 
     assert!(matches!(
@@ -523,10 +694,7 @@ fn reorder_repo_tabs_moves_repo_and_keeps_active() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(3),
-            insert_before: None,
-        },
+        RepoTabSource::Standalone(RepoId(3)).reorder_before(None),
     );
 
     assert!(matches!(
@@ -559,10 +727,7 @@ fn reorder_repo_tabs_noops_for_invalid_or_already_stable_ordering() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(1),
-            insert_before: None,
-        },
+        RepoTabSource::Standalone(RepoId(1)).reorder_before(None),
     );
     assert!(effects.is_empty());
     assert_eq!(
@@ -588,10 +753,7 @@ fn reorder_repo_tabs_noops_for_invalid_or_already_stable_ordering() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(999),
-            insert_before: Some(RepoId(1)),
-        },
+        RepoTabSource::Standalone(RepoId(999)).reorder_before(Some(RepoId(1))),
     );
     assert!(effects.is_empty());
     assert_eq!(
@@ -603,10 +765,7 @@ fn reorder_repo_tabs_noops_for_invalid_or_already_stable_ordering() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(2),
-            insert_before: Some(RepoId(2)),
-        },
+        RepoTabSource::Standalone(RepoId(2)).reorder_before(Some(RepoId(2))),
     );
     assert!(effects.is_empty());
     assert_eq!(
@@ -618,10 +777,7 @@ fn reorder_repo_tabs_noops_for_invalid_or_already_stable_ordering() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(1),
-            insert_before: Some(RepoId(2)),
-        },
+        RepoTabSource::Standalone(RepoId(1)).reorder_before(Some(RepoId(2))),
     );
     assert!(effects.is_empty());
     assert_eq!(
@@ -633,10 +789,7 @@ fn reorder_repo_tabs_noops_for_invalid_or_already_stable_ordering() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ReorderRepoTabs {
-            repo_id: RepoId(3),
-            insert_before: None,
-        },
+        RepoTabSource::Standalone(RepoId(3)).reorder_before(None),
     );
     assert!(effects.is_empty());
     assert_eq!(

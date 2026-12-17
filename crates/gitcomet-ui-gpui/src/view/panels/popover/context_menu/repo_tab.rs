@@ -83,22 +83,16 @@ fn model_for_state_with_editor(
     current_workspace: Option<session::WorkspaceId>,
     editor_available: bool,
 ) -> ContextMenuModel {
-    let Some(repo_ix) = state.repos.iter().position(|repo| repo.id == repo_id) else {
+    let order = state.repo_tab_order();
+    let Some(repo_ix) = order.iter().position(|id| *id == repo_id) else {
         return ContextMenuModel::new(Vec::new());
     };
-    let move_disabled = state.repos[repo_ix].is_provisional_external_drop_open();
-
-    let close_to_right: Vec<RepoId> = state
+    let move_disabled = state
         .repos
         .iter()
-        .skip(repo_ix + 1)
-        .map(|repo| repo.id)
-        .collect();
-    let close_others: Vec<RepoId> = state
-        .repos
-        .iter()
-        .filter_map(|repo| (repo.id != repo_id).then_some(repo.id))
-        .collect();
+        .any(|repo| repo.id == repo_id && repo.is_provisional_external_drop_open());
+    let close_to_right = order[repo_ix + 1..].to_vec();
+    let close_others: Vec<_> = order.into_iter().filter(|id| *id != repo_id).collect();
     let activate_after_close_to_right = state
         .active_repo
         .filter(|active_repo| close_to_right.contains(active_repo))
@@ -385,6 +379,27 @@ mod tests {
         };
         assert_eq!(repo_ids, &vec![RepoId(3)]);
         assert_eq!(*activate_after, Some(RepoId(2)));
+    }
+
+    #[test]
+    fn close_right_uses_worktree_order_without_closing_siblings_on_the_left() {
+        let mut state = state_with_repo_tabs(RepoId(2), 4);
+        for index in [0, 2] {
+            state.repos[index].common_dir =
+                Some(std::sync::Arc::from(std::path::Path::new("one/.git")));
+        }
+        state.repos[2].is_linked_worktree = true;
+        let model = test_model(&state, RepoId(3), None);
+        let (_, action) = entry_action(&model, "Close repositories to the right");
+        let ContextMenuAction::CloseRepos {
+            repo_ids,
+            activate_after,
+        } = action
+        else {
+            panic!("expected a bulk close");
+        };
+        assert_eq!(repo_ids, &[RepoId(2), RepoId(4)]);
+        assert_eq!(*activate_after, Some(RepoId(3)));
     }
 
     #[test]

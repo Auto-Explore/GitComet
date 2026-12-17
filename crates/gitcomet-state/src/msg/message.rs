@@ -451,10 +451,7 @@ pub enum Msg {
     SetActiveRepo {
         repo_id: RepoId,
     },
-    ReorderRepoTabs {
-        repo_id: RepoId,
-        insert_before: Option<RepoId>,
-    },
+    RepoTabs(super::RepoTabsMsg),
     ReloadRepo {
         repo_id: RepoId,
     },

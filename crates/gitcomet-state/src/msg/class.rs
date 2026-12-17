@@ -288,7 +288,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SetHistoryHiddenRefs(..) => PLAIN,
         Msg::SetDefaultTagType(..) => PLAIN,
         Msg::SetActiveRepo { .. } => PLAIN.control().prepares(QUERIES),
-        Msg::ReorderRepoTabs { .. } => PLAIN.control(),
+        Msg::RepoTabs(_) => PLAIN.control(),
         Msg::ReloadRepo { .. } => GIT.prepares(QUERIES),
         Msg::PreviewDisableBareMode { .. } => GIT,
         Msg::DisableBareMode { .. } => GIT,

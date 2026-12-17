@@ -9,6 +9,7 @@ use crate::view::lane_colors::{
 use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::RepoIncomingState;
+use gitcomet_state::msg::RepoTabSource;
 use rustc_hash::FxHasher;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
@@ -882,10 +883,8 @@ impl RepoTabsBarView {
             f32::from(cursor_x),
             f32::from(center_x),
         );
-        self.store.dispatch(Msg::ReorderRepoTabs {
-            repo_id: dragged,
-            insert_before,
-        });
+        self.store
+            .dispatch(RepoTabSource::Standalone(dragged).reorder_before(insert_before));
     }
 
     /// The live runtime's spinner delay, for this view only: forcing the
@@ -1334,10 +1333,10 @@ impl Render for RepoTabsBarView {
                             return;
                         };
 
-                        this.store.dispatch(Msg::ReorderRepoTabs {
-                            repo_id: dragged_repo_id,
-                            insert_before,
-                        });
+                        this.store.dispatch(
+                            RepoTabSource::Standalone(dragged_repo_id)
+                                .reorder_before(insert_before),
+                        );
                     },
                 ))
                 .on_drop(cx.listener(move |this, _drag: &RepoTabDrag, _w, cx| {
@@ -1494,10 +1493,8 @@ impl Render for RepoTabsBarView {
                     return;
                 }
 
-                this.store.dispatch(Msg::ReorderRepoTabs {
-                    repo_id,
-                    insert_before: None,
-                });
+                this.store
+                    .dispatch(RepoTabSource::Standalone(repo_id).reorder_before(None));
             },
         );
 
@@ -1591,10 +1588,8 @@ impl Render for RepoTabsBarView {
             .can_drop(|dragged, _window, _cx| dragged.downcast_ref::<RepoTabDrag>().is_some())
             .on_drop(cx.listener(|this, drag: &RepoTabDrag, _w, cx| {
                 // Drop on the bar (but not on a specific tab) -> move to end.
-                this.store.dispatch(Msg::ReorderRepoTabs {
-                    repo_id: drag.repo_id,
-                    insert_before: None,
-                });
+                this.store
+                    .dispatch(RepoTabSource::Standalone(drag.repo_id).reorder_before(None));
                 this.hovered_repo_tab = None;
                 this.pressed_repo_tab = None;
                 this.clear_repo_tab_drag_visual(cx);
