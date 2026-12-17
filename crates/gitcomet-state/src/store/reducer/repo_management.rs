@@ -31,6 +31,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+mod retire;
+
 const HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW: Duration = Duration::from_secs(5);
 const REACTIVATED_FILE_HISTORY_LIMIT: usize = 200;
 pub(crate) const SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY: usize = 32;
@@ -262,9 +264,18 @@ pub(in crate::store::reducer) fn append_cancel_repo_loads_effect_for_repo(
     let Some(repo_id) = repo_id else {
         return;
     };
-    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return;
-    };
+    if let Some(index) = state.repos.iter().position(|repo| repo.id == repo_id) {
+        append_cancel_repo_loads_at(state, index, effects);
+    }
+}
+
+fn append_cancel_repo_loads_at(
+    state: &mut AppState,
+    index: usize,
+    effects: &mut impl Extend<Effect>,
+) {
+    let repo_state = &mut state.repos[index];
+    let repo_id = repo_state.id;
     let load_epoch = repo_state.bump_load_epoch();
     repo_load_trace::trace!(
         "reducer_cancel_repo_loads repo_id={:?} cancel_epoch={} next_epoch={} workdir={}",
@@ -863,28 +874,6 @@ fn remove_repo(
     repo_id: RepoId,
     record_recent: bool,
 ) -> Vec<Effect> {
-    if state
-        .branch_exists_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.branch_exists_prompt = None;
-    }
-    if state
-        .force_delete_branch_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.force_delete_branch_prompt = None;
-    }
-    if state
-        .force_remove_worktree_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.force_remove_worktree_prompt = None;
-    }
-    super::auth::discard_auth_prompt_for_repo(state, repo_id);
     let mut effects = Vec::with_capacity(3 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
     let Some(removed_repo_ix) = state.repos.iter().position(|repo| repo.id == repo_id) else {
         effects.push(persist_session_effect(
@@ -895,23 +884,20 @@ fn remove_repo(
         return effects;
     };
 
-    append_cancel_repo_loads_effect_for_repo(state, Some(repo_id), &mut effects);
+    append_cancel_repo_loads_at(state, removed_repo_ix, &mut effects);
     let was_active = state.active_repo == Some(repo_id);
     // Recorded here rather than at the affordance that asked for the close, so
     // the Recently Closed list is ordered by when repositories were closed no
     // matter which of them (tab `x`, tab menu, picker row menu, close-others)
     // the user reached for.
-    let closed_repo = &state.repos[removed_repo_ix];
-    closed_repo
-        .history_state
-        .commit_signatures_cancellation
-        .cancel();
-    let closed_workdir = closed_repo.spec.workdir.clone();
-    let persist_closed_recent = !closed_repo.is_provisional_external_drop_open();
-    state.repos.remove(removed_repo_ix);
-    repos.retire(&repo_id);
-    if record_recent && persist_closed_recent {
-        effects.push(persist_recent_repo_effect(Some(repo_id), closed_workdir));
+    retire::retire_repository(state, repos, repo_id);
+    let closed_repo = state.repos.remove(removed_repo_ix);
+    retire::cancel_history(&closed_repo);
+    if record_recent && !closed_repo.is_provisional_external_drop_open() {
+        effects.push(persist_recent_repo_effect(
+            Some(repo_id),
+            closed_repo.spec.workdir,
+        ));
     }
     if was_active {
         let next_active_repo = if state.repos.is_empty() {
@@ -991,55 +977,39 @@ pub(super) fn close_repos(
     repo_ids: Vec<RepoId>,
     activate_after: Option<RepoId>,
 ) -> Vec<Effect> {
-    let mut close_ids = FxHashSet::default();
-    for repo_id in repo_ids {
-        if state.repos.iter().any(|repo| repo.id == repo_id) {
-            close_ids.insert(repo_id);
-        }
-    }
-    if close_ids.is_empty() {
+    let close_ids: FxHashSet<_> = repo_ids.into_iter().collect();
+    let closing: Vec<_> = state
+        .repos
+        .iter()
+        .enumerate()
+        .filter_map(|(index, repo)| close_ids.contains(&repo.id).then_some((index, repo.id)))
+        .collect();
+    if closing.is_empty() {
         return Vec::new();
     }
-    if state
-        .branch_exists_prompt
-        .as_ref()
-        .is_some_and(|prompt| close_ids.contains(&prompt.repo_id))
-    {
-        state.branch_exists_prompt = None;
-    }
-
-    let original_order: Vec<RepoId> = state.repos.iter().map(|repo| repo.id).collect();
     let next_active_repo = active_after_closing(state, &close_ids, activate_after);
 
     let mut effects =
-        Vec::with_capacity(2 * close_ids.len() + 2 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
+        Vec::with_capacity(2 * closing.len() + 2 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
     // Tab order, not `close_ids` iteration order: a `FxHashSet` would leave the
     // Recently Closed entries for one bulk close in an order that varies run to
     // run. Walking left to right puts the rightmost tab at the top of the list.
-    for repo_id in original_order.iter().copied() {
-        if !close_ids.contains(&repo_id) {
-            continue;
-        }
-        append_cancel_repo_loads_effect_for_repo(state, Some(repo_id), &mut effects);
-        if let Some(repo) = state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .filter(|repo| !repo.is_provisional_external_drop_open())
-        {
+    for (index, repo_id) in closing {
+        append_cancel_repo_loads_at(state, index, &mut effects);
+        let repo = &state.repos[index];
+        if !repo.is_provisional_external_drop_open() {
             effects.push(persist_recent_repo_effect(
                 Some(repo_id),
                 repo.spec.workdir.clone(),
             ));
         }
-        repos.retire(&repo_id);
+        retire::retire_repository(state, repos, repo_id);
     }
 
     state.repos.retain(|repo| {
         let keep = !close_ids.contains(&repo.id);
         if !keep {
-            repo.history_state.commit_signatures_cancellation.cancel();
-            repo.history_state.authors.cancellation.cancel();
+            retire::cancel_history(repo);
         }
         keep
     });
@@ -1873,7 +1843,7 @@ fn discard_failed_repo_open(
         );
     }
 
-    repos.retire(&repo_id);
+    retire::retire_repository(state, repos, repo_id);
     if let Some(ix) = state.repos.iter().position(|r| r.id == repo_id) {
         // Drops opened after this one fall back past it, so several failed
         // drops in a row still land on the tab that was active before them.
@@ -1884,10 +1854,7 @@ fn discard_failed_repo_open(
             }
         }
         let was_active = state.active_repo == Some(repo_id);
-        state.repos[ix]
-            .history_state
-            .commit_signatures_cancellation
-            .cancel();
+        retire::cancel_history(&state.repos[ix]);
         state.repos.remove(ix);
         if was_active {
             let adjacent_repo = if ix > 0 {

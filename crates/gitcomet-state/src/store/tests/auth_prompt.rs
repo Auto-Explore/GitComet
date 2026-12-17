@@ -9,6 +9,7 @@ use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::{ConflictSide, RemoteUrlKind, ResetMode};
 
 mod feedback;
+mod retirement;
 mod validation;
 
 fn assert_auth_attempt_is_recoverable(state: &AppState) {

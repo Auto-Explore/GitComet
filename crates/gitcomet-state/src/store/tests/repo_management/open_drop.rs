@@ -226,6 +226,19 @@ fn operational_error_discards_dropped_tab_and_preserves_existing_recents() {
         Msg::OpenRepoFromExternalDrop(dropped.clone()),
     );
     let dropped_id = state.active_repo.expect("dropped tab becomes active");
+    let cancellation = gitcomet_core::services::CancellationToken::new();
+    state.auth_validation_cancellation = Some(cancellation.clone());
+    state.auth_prompt = Some(crate::model::AuthPromptState {
+        generation: 1,
+        challenge: None,
+        kind: crate::model::AuthPromptKind::UsernamePassword,
+        status: crate::model::AuthPromptStatus::Validating,
+        output: None,
+        operation: crate::model::AuthRetryOperation::RepoCommand {
+            repo_id: dropped_id,
+            command: crate::msg::RepoCommandKind::FetchAll,
+        },
+    });
     reduce(
         &mut repos,
         &id_alloc,
@@ -240,6 +253,8 @@ fn operational_error_discards_dropped_tab_and_preserves_existing_recents() {
     );
 
     assert_eq!(state.repos.len(), 1);
+    assert!(state.auth_prompt.is_none());
+    assert!(cancellation.is_cancelled());
     assert_eq!(state.active_repo, Some(existing_id));
     assert_eq!(state.repos[0].id, existing_id);
     assert!(state.notifications.iter().any(|notification| {
