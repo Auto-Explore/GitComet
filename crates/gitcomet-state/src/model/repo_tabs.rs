@@ -1,4 +1,5 @@
 use super::{AppState, Loadable, RepoId, RepoState, RepositoryKey};
+use gitcomet_core::domain::Worktree;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::path::Path;
@@ -15,6 +16,20 @@ pub struct RepoTabGroup<'a> {
 }
 
 impl<'a> RepoTabGroup<'a> {
+    pub fn latest_worktrees(&self) -> Option<(RepoId, &'a [Worktree])> {
+        self.members
+            .iter()
+            .copied()
+            .filter(|repo| !repo.is_backend_parked())
+            .filter_map(|repo| {
+                repo.worktrees
+                    .ready()
+                    .map(|list| (repo.worktrees_read_seq, (repo.id, list.as_slice())))
+            })
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(_, source)| source)
+    }
+
     pub fn common_dir(&self) -> Option<&'a Path> {
         if self.members.len() < 2 {
             return None;

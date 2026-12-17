@@ -21,18 +21,25 @@ pub(super) fn custom_name(repo: &RepoState) -> Option<&str> {
         .as_deref()
 }
 
+pub(super) fn tab_identity<'a>(
+    repo: &'a RepoState,
+    names: &'a RepositoryNames,
+) -> (Option<&'a str>, bool) {
+    if repo.shared_preferences.is_none()
+        && let Some(target) = names.target(&repo.spec.workdir)
+    {
+        (target.custom_name.as_deref(), target.linked)
+    } else {
+        (custom_name(repo), repo.is_linked_worktree)
+    }
+}
+
 pub(super) fn tab_parts(
     repo: &RepoState,
     names: &RepositoryNames,
 ) -> (SharedString, Option<SharedString>) {
     let path = &repo.spec.workdir;
-    let (name, linked) = if repo.shared_preferences.is_none()
-        && let Some(target) = names.target(path)
-    {
-        (target.custom_name.as_deref(), target.linked)
-    } else {
-        (custom_name(repo), repo.is_linked_worktree)
-    };
+    let (name, linked) = tab_identity(repo, names);
     match name {
         Some(name) => (
             name.to_owned().into(),

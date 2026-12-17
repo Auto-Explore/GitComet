@@ -84,6 +84,24 @@ fn only_siblings_with_a_shared_git_directory_get_a_header() {
 }
 
 #[test]
+fn group_listing_follows_the_latest_live_read_even_if_its_contents_did_not_change() {
+    let mut state = interleaved_worktrees();
+    let source = |state: &AppState| {
+        state.repo_tab_groups()[0]
+            .latest_worktrees()
+            .map(|(id, _)| id)
+    };
+    for (index, seq) in [(0, 1), (2, 2), (0, 3)] {
+        let repo = &mut state.repos[index];
+        repo.worktrees_read_seq = seq;
+        repo.set_worktrees_shared(Loadable::Ready(Arc::default()));
+        assert_eq!(source(&state), Some(state.repos[index].id));
+    }
+    state.repos[0].set_backend_parked_for_test(true);
+    assert_eq!(source(&state), Some(RepoId(3)));
+}
+
+#[test]
 fn restored_tab_identity_does_not_open_a_backend_or_override_a_live_checkout() {
     let mut state = interleaved_worktrees();
     let repo = &mut state.repos[2];

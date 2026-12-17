@@ -40,6 +40,19 @@ default. Each window groups its open worktrees by repository. A single
 checkout keeps its usual tab, even if it is a linked worktree. Separate
 clones stay separate.
 
+The group header shows the repository name. Each worktree tab shows its
+current branch, or the folder name when HEAD is detached or the branch
+is unknown. Hover over a tab to see the checkout path.
+
+Click the header to collapse the group. The header shows the total number
+of tabs, and the active worktree stays beside it. Switching to another
+worktree in the group brings that tab into view. Click the header again
+to show all the tabs. Each window remembers its collapsed groups until
+the group breaks up or the window closes.
+
+Drag a header to move the whole group. Drag a worktree tab to rearrange
+it among its siblings. A standalone tab can move between groups.
+
 Turn the switch off to return to a flat strip in every window. Grouping
 leaves the saved tab order intact. If you drag tabs to rearrange them, the
 new order becomes the saved order.
