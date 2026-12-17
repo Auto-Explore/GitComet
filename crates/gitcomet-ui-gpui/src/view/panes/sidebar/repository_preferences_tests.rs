@@ -753,7 +753,7 @@ fn locating_an_item_unfolds_the_section_that_hides_it(cx: &mut gpui::TestAppCont
         "the located remote branch is in view; Local Branches is still folded"
     );
 
-    // The header's locate button does the same for the checked-out branch.
+    // The Local Branches locator does the same for the checked-out branch.
     cx.update(|_, app| pane.update(app, |pane, cx| pane.locate_active_local_branch(cx)));
     cx.run_until_parked();
     test_support::redraw(cx);

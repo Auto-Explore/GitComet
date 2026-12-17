@@ -12,7 +12,7 @@ enum SidebarTabTarget {
 enum SidebarTool {
     Search,
     ExplorerSettings,
-    LocateBranch,
+    LocateWorktree,
     LocateFile,
 }
 
@@ -20,7 +20,7 @@ impl SidebarTabTarget {
     /// The tools after the tabs while this tab is selected, in order.
     fn tools(self) -> &'static [SidebarTool] {
         match self {
-            Self::Branches => &[SidebarTool::Search, SidebarTool::LocateBranch],
+            Self::Branches => &[SidebarTool::Search, SidebarTool::LocateWorktree],
             Self::Files => &[
                 SidebarTool::Search,
                 SidebarTool::ExplorerSettings,
@@ -191,21 +191,25 @@ impl SidebarPaneView {
             SidebarTool::ExplorerSettings => {
                 return self.explorer_settings_button(theme, tool_size, icon_size, cx);
             }
-            SidebarTool::LocateBranch => {
-                let name = self
-                    .section_locator_target(CollapsedSidebarSection::Local)
-                    .and_then(|target| match target {
-                        sticky::NavigationTarget::Branch(BranchMenuTarget::Local { name }) => {
-                            Some(name)
-                        }
-                        _ => None,
-                    });
-                let enabled = name.is_some();
-                let tooltip = name.map_or_else(
-                    || SharedString::from("No active local branch to show"),
-                    |name| format!("Show and select the active local branch: {name}").into(),
+            SidebarTool::LocateWorktree => {
+                let worktree = self
+                    .section_locator_target(CollapsedSidebarSection::Worktrees)
+                    .and_then(|_| self.active_repo());
+                let tooltip = worktree.map_or_else(
+                    || SharedString::from("No active worktree to show"),
+                    |repo| {
+                        format!(
+                            "Show and select the active worktree: {}",
+                            repo.spec.workdir.display()
+                        )
+                        .into()
+                    },
                 );
-                ("sidebar_locate_active_branch", enabled, tooltip)
+                (
+                    "sidebar_locate_active_worktree",
+                    worktree.is_some(),
+                    tooltip,
+                )
             }
             SidebarTool::LocateFile => {
                 let enabled = self
@@ -239,9 +243,9 @@ impl SidebarPaneView {
                 },
                 icon_size,
             ))
-            .on_click(theme, cx, move |this, _, _, cx| {
-                if tool == SidebarTool::LocateBranch {
-                    this.locate_active_local_branch(cx);
+            .on_click(theme, cx, move |this, _, window, cx| {
+                if tool == SidebarTool::LocateWorktree {
+                    this.locate_active_worktree(window, cx);
                 } else {
                     this.locate_open_file(cx);
                 }

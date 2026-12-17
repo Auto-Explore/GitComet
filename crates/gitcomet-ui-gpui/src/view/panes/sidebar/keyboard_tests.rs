@@ -37,6 +37,91 @@ fn focus_rect(cx: &mut gpui::VisualTestContext, ix: usize) -> Bounds<Pixels> {
 }
 
 #[gpui::test]
+fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboard_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = long_list_tests::fixture(80, CollapsedSidebarSection::Worktrees);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let mut trees = repo.worktrees.ready().unwrap().as_ref().clone();
+    let path = trees[74].path.clone();
+    let tip = CommitId("detached-tip".into());
+    trees[74].head = Some(tip.clone());
+    repo.spec.workdir = path.clone();
+    repo.head_branch = Loadable::Ready("HEAD".into());
+    repo.detached_head_commit = Some(tip.clone());
+    repo.history_state.log = Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+        commits: vec![gitcomet_core::domain::Commit {
+            id: tip.clone(),
+            parent_ids: Default::default(),
+            summary: "Detached checkout".into(),
+            author: "Test".into(),
+            time: std::time::SystemTime::UNIX_EPOCH,
+        }],
+        next_cursor: None,
+    }));
+    repo.worktrees = Loadable::Ready(Arc::new(trees));
+    let (store, view, pane, cx) = open_with_state(cx, state);
+    let worktrees = branch_sidebar::worktrees_section_storage_key();
+    let local = branch_sidebar::local_section_storage_key();
+    cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.set_collapsed_keys_for_test(&[worktrees, local]);
+            pane.set_branch_filter_query_for_test("does-not-match");
+        });
+    });
+    test_support::redraw(cx);
+    let button = cx
+        .debug_bounds("sidebar_locate_active_worktree")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_move(button, None, gpui::Modifiers::default());
+    test_support::wait_for_native_tooltip(cx);
+    assert_eq!(
+        test_support::tooltip_text(cx, &view).unwrap().as_ref(),
+        format!("Show and select the active worktree: {}", path.display())
+    );
+    click(cx, button, 1);
+    cx.update(|window, app| {
+        let pane = pane.read(app);
+        assert!(pane.sidebar_focus.is_focused(window));
+        assert!(pane.branch_filter_query.is_empty());
+        assert!(pane.selected_branch().is_none());
+        assert_eq!(pane.clicked_worktree.as_ref().unwrap().path, path);
+        let folded = pane.collapsed_items_for_test();
+        assert!(!folded.contains(worktrees));
+        assert!(folded.contains(local));
+    });
+    let list = rows(&pane, cx);
+    let ix = list
+        .rows
+        .iter()
+        .position(|row| {
+            matches!(
+                row,
+                BranchSidebarRow::WorktreeItem {
+                    is_active: true,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    assert!(bounds(cx, format!("worktree_row_81_{ix}")).is_some());
+    assert!(!has_details(&pane, cx, ix));
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let snapshot = store.snapshot();
+    let log = &snapshot.repos[0].history_state;
+    assert_eq!(
+        log.selected_commit.as_ref().or(log.reveal_target.as_ref()),
+        Some(&tip)
+    );
+    press(cx, "down");
+    focus_rect(cx, ix + 1);
+}
+
+#[gpui::test]
 fn arrows_reach_the_six_sections_and_space_toggles_each_item_without_revealing_it(
     cx: &mut gpui::TestAppContext,
 ) {

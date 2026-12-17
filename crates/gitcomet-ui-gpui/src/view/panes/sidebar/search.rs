@@ -738,6 +738,12 @@ impl SidebarPaneView {
         &self,
         section: CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
+        if section
+            .storage_key()
+            .is_some_and(|key| self.hidden_sections.contains(key))
+        {
+            return None;
+        }
         let mut cache = self.section_locator_cache.borrow_mut();
         if let Some(cached) = cache.as_ref()
             && cached.section == section
@@ -882,6 +888,30 @@ impl SidebarPaneView {
             )
             .debug_selector(|| "collapsed_popover_locator".to_owned())
             .into_any_element()
+    }
+
+    pub(super) fn locate_active_worktree(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.locate_sidebar_section(CollapsedSidebarSection::Worktrees, cx);
+        let Some(list) = self.branch_sidebar_presentation_cached() else {
+            return;
+        };
+        let Some(ix) = list.rows.iter().position(|row| {
+            matches!(
+                row,
+                BranchSidebarRow::WorktreeItem {
+                    is_active: true,
+                    ..
+                }
+            )
+        }) else {
+            return;
+        };
+        self.focus_sidebar_row(ix, list.row_keys[ix].clone(), window, cx);
+        self.reveal_sidebar_item(&list.rows[ix], None, cx);
     }
 
     fn locate_sidebar_section(
@@ -1290,7 +1320,7 @@ mod tests {
                 for id in [
                     "sidebar_tab_branches",
                     "sidebar_tab_files",
-                    "sidebar_locate_active_branch",
+                    "sidebar_locate_active_worktree",
                 ] {
                     let bounds = cx.debug_bounds(id).unwrap();
                     assert!(

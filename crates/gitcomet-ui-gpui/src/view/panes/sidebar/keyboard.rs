@@ -79,6 +79,22 @@ impl SidebarPaneView {
         }
     }
 
+    pub(super) fn focus_sidebar_row(
+        &mut self,
+        index: usize,
+        key: SharedString,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.keyboard_row = Some(Cursor {
+            index,
+            key,
+            keyboard: false,
+        });
+        window.focus(&self.sidebar_focus, cx);
+        cx.notify();
+    }
+
     pub(in crate::view) fn branch_row_surface(
         element: AnyElement,
         row: &BranchSidebarRow,
@@ -98,13 +114,7 @@ impl SidebarPaneView {
                 line.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, window, cx| {
-                        this.keyboard_row = Some(Cursor {
-                            index: ix,
-                            key: key.clone(),
-                            keyboard: false,
-                        });
-                        window.focus(&this.sidebar_focus, cx);
-                        cx.notify();
+                        this.focus_sidebar_row(ix, key.clone(), window, cx);
                     }),
                 )
             })

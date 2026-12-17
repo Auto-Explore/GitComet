@@ -1758,8 +1758,8 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
         "the file-locate action belongs only to Files"
     );
     assert!(
-        cx.debug_bounds("sidebar_locate_active_branch").is_some(),
-        "Branches keeps its disabled locate action before HEAD is available"
+        cx.debug_bounds("sidebar_locate_active_worktree").is_some(),
+        "Branches keeps its disabled locate action while the worktree list loads"
     );
 
     // Files, still with no file open: present, and disabled rather than absent.
@@ -1771,8 +1771,8 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
         "the locate button belongs to the Files tab, open file or not"
     );
     assert!(
-        cx.debug_bounds("sidebar_locate_active_branch").is_none(),
-        "the branch-locate action belongs only to Branches"
+        cx.debug_bounds("sidebar_locate_active_worktree").is_none(),
+        "the worktree locator belongs only to Branches"
     );
 
     state.repos[0].diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::working_tree(
@@ -1786,7 +1786,7 @@ fn each_sidebar_tab_keeps_its_own_locate_button_present(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
+fn local_section_locator_expands_scrolls_and_selects_the_active_branch(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -1841,20 +1841,8 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
     });
     test_support::redraw(cx);
 
-    let button_center = cx
-        .debug_bounds("sidebar_locate_active_branch")
-        .expect("expected the Branches locate action")
-        .center();
-    cx.simulate_mouse_move(button_center, None, gpui::Modifiers::default());
-    test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some(format!(
-            "Show and select the active local branch: {active_name}"
-        ))
-    );
-
-    click_debug_selector(cx, "sidebar_locate_active_branch");
+    cx.update(|_, app| sidebar_pane.update(app, |pane, cx| pane.locate_active_local_branch(cx)));
+    test_support::redraw(cx);
 
     let target_ix = cx.update(|_window, app| {
         sidebar_pane.update(app, |pane, _cx| {

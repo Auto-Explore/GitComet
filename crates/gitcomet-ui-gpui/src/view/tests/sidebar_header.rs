@@ -26,7 +26,7 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     assert!(
         tools.right()
             <= cx
-                .debug_bounds("sidebar_locate_active_branch")
+                .debug_bounds("sidebar_locate_active_worktree")
                 .unwrap()
                 .left()
     );
@@ -53,7 +53,7 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     click(cx, "sidebar_tab_extension_1");
     assert!(shows(cx, "panels_extra_history"));
     assert!(shows(cx, "sidebar_tab_extension_1_label"));
-    assert!(!shows(cx, "sidebar_locate_active_branch"));
+    assert!(!shows(cx, "sidebar_locate_active_worktree"));
     assert!(!shows(cx, "sidebar_search_toggle"));
     let expanded = cx.update(|_, app| view.read(app).sidebar_width);
     let label = cx.debug_bounds("sidebar_tab_extension_1_label").unwrap();

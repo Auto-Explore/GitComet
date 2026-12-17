@@ -224,6 +224,11 @@ matches reopens the results. Clearing the search restores saved folds.
 The menu commands to expand or collapse all folders still update the
 repository's saved layout.
 
+On the **Branches** tab, the locate button beside Search selects the current
+worktree, even with a detached HEAD. It clears the search, unfolds Worktrees
+and moves keyboard focus to that row. The log shows the worktree’s changes
+or, for a clean worktree, its HEAD commit.
+
 The minimized sidebar's section popovers show the rows of folded sections.
 The locate buttons unfold the section that holds the item they scroll to.
 

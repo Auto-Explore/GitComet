@@ -80,7 +80,7 @@ fn files_settings_cog_sits_before_locate_on_the_files_tab_only(cx: &mut gpui::Te
     });
     test_support::redraw(cx);
     assert!(cx.debug_bounds("sidebar_explorer_settings").is_none());
-    assert!(cx.debug_bounds("sidebar_locate_active_branch").is_some());
+    assert!(cx.debug_bounds("sidebar_locate_active_worktree").is_some());
 }
 
 #[gpui::test]
