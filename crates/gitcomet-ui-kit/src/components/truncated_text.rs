@@ -55,7 +55,6 @@ pub struct TruncatedText {
     profile: TextTruncationProfile,
     highlights: Arc<[(Range<usize>, HighlightStyle)]>,
     focus_range: Option<Range<usize>>,
-    tooltip_mode: TruncatedTextTooltipMode,
     tooltip_host: Option<WeakEntity<TooltipHost>>,
     path_alignment_group: Option<PathTruncationAlignmentGroup>,
     id: Option<ElementId>,
@@ -76,7 +75,6 @@ impl TruncatedText {
             profile: TextTruncationProfile::End,
             highlights: Arc::from([]),
             focus_range: None,
-            tooltip_mode: TruncatedTextTooltipMode::None,
             tooltip_host: None,
             path_alignment_group: None,
             id: None,
@@ -118,13 +116,17 @@ impl TruncatedText {
 
     pub fn full_text_tooltip(mut self, tooltip_host: WeakEntity<TooltipHost>) -> Self {
         self.tooltip_host = Some(tooltip_host);
-        self.tooltip_mode = TruncatedTextTooltipMode::FullTextIfTruncated;
         self
     }
 
     pub fn text_color(mut self, text_color: Rgba) -> Self {
         self.text_color = Some(text_color);
         self
+    }
+
+    pub fn path_colors(self, theme: crate::theme::AppTheme) -> Self {
+        self.text_color(theme.colors.foreground.secondary)
+            .path_leaf_color(theme.colors.foreground.primary)
     }
 
     /// Draws the text's last path component, the file or folder it names, in
@@ -185,27 +187,24 @@ impl TruncatedText {
     }
 
     pub fn render<V: 'static>(self, cx: &Context<V>) -> impl IntoElement {
-        let tooltip_host = matches!(
-            self.tooltip_mode,
-            TruncatedTextTooltipMode::FullTextIfTruncated
-        )
-        .then(|| self.tooltip_host.clone())
-        .flatten();
-        let tooltip_text = self.text.clone();
-        let truncated = tooltip_host.as_ref().map(|_| Rc::new(Cell::new(false)));
-        let root_id = self.id.clone().or_else(|| {
-            tooltip_host
+        let highlights = self.display_highlights();
+        let tooltip = self
+            .tooltip_host
+            .map(|host| (host, self.text.clone(), Rc::new(Cell::new(false))));
+        let root_id = self.id.or_else(|| {
+            tooltip
                 .is_some()
                 .then(|| fallback_tooltip_element_id(&self.text, self.profile, &self.focus_range))
         });
-        let highlights = self.display_highlights();
         let element = TruncatedTextElement {
             text: self.text,
             profile: self.profile,
             highlights,
             focus_range: self.focus_range,
             layout: TruncatedTextLayoutState::default(),
-            truncated: truncated.clone(),
+            truncated: tooltip
+                .as_ref()
+                .map(|(_, _, truncated)| Rc::clone(truncated)),
             path_alignment_group: self.path_alignment_group,
             text_color: self.text_color,
             text_size: self.text_size,
@@ -222,8 +221,8 @@ impl TruncatedText {
         }
         let root = root.child(element);
 
-        match (root_id, tooltip_host, truncated) {
-            (Some(root_id), Some(tooltip_host), Some(truncated)) => root
+        match (root_id, tooltip) {
+            (Some(root_id), Some((tooltip_host, tooltip_text, truncated))) => root
                 .id(root_id)
                 .on_hover(cx.listener(move |_this, hovering: &bool, _window, cx| {
                     if *hovering {
@@ -239,7 +238,7 @@ impl TruncatedText {
                     }
                 }))
                 .into_any_element(),
-            (Some(root_id), _, _) => root.id(root_id).into_any_element(),
+            (Some(root_id), None) => root.id(root_id).into_any_element(),
             _ => root.into_any_element(),
         }
     }
@@ -551,8 +550,7 @@ mod tests {
                         .text_size(self.font_size)
                         .line_height(self.line_height)
                         .child(
-                            TruncatedText::path(PATH_A, self.font_size)
-                                .path_alignment_group(group.clone())
+                            TruncatedText::aligned_path(PATH_A, self.font_size, group.clone())
                                 .full_text_tooltip(self.tooltip.downgrade())
                                 .render(cx),
                         ),
@@ -563,9 +561,7 @@ mod tests {
                         .text_size(self.font_size)
                         .line_height(self.line_height)
                         .child(
-                            TruncatedText::path(PATH_B, self.font_size)
-                                .path_alignment_group(group)
-                                .render(cx),
+                            TruncatedText::aligned_path(PATH_B, self.font_size, group).render(cx),
                         ),
                 )
         }

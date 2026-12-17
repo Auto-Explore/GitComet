@@ -566,7 +566,7 @@ fn context_menu_text_content<V: 'static>(
         truncated = if text.profile == TextTruncationProfile::Path
             && (text_color == primary || text_color == secondary)
         {
-            truncated.text_color(secondary).path_leaf_color(primary)
+            truncated.path_colors(theme)
         } else {
             truncated.text_color(text_color)
         };

@@ -2787,10 +2787,7 @@ fn unsaved_file_row(
         )
         .child(
             div().flex_1().min_w(px(0.0)).child(
-                components::TruncatedText::new(label, theme.ui_text(14.0))
-                    // Path elision keeps the file name, which identifies the
-                    // row, and drops the folders in the middle.
-                    .profile(components::TextTruncationProfile::Path)
+                components::TruncatedText::path(label, theme.ui_text(14.0))
                     .id(("file_browser_unsaved_path", ix))
                     // The folders recede; the file name keeps the row's colour.
                     .text_color(theme.colors.foreground.secondary)

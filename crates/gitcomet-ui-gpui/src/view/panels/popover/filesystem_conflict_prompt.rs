@@ -33,15 +33,12 @@ pub(super) fn panel(
     let theme = AppTheme::current(cx);
     let prompt_id = prompt.prompt_id;
 
-    let destination = components::TruncatedText::new(
+    let destination = components::TruncatedText::path(
         SharedString::from(prompt.destination.display().to_string()),
         theme.ui_text(14.0),
     )
     .id("filesystem_conflict_destination_text")
-    // The file name is the part to keep when the path is long.
-    .profile(components::TextTruncationProfile::Path)
-    .text_color(theme.colors.foreground.secondary)
-    .path_leaf_color(theme.colors.foreground.primary)
+    .path_colors(theme)
     .full_text_tooltip(this.tooltip_host.clone());
 
     let mut note = String::from(

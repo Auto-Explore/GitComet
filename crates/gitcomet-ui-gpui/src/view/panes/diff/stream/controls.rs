@@ -325,8 +325,7 @@ impl DiffStreamView {
         let theme = self.theme;
         let path = components::TruncatedText::path(text, theme.ui_text(HEADING_TEXT_PX))
             .id((id, ix))
-            .text_color(theme.colors.foreground.secondary)
-            .path_leaf_color(theme.colors.foreground.primary)
+            .path_colors(theme)
             .flex(components::TruncatedTextFlex::Shrink)
             .full_text_tooltip(self.environment.services.tooltip.clone())
             .render(cx);

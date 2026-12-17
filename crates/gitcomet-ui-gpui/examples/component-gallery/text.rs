@@ -156,8 +156,7 @@ impl Text {
             "crates/desktop-client/src/view/panels/layout/file_lists.rs",
         ] {
             let text = TruncatedText::aligned_path(path, theme.ui_text(14.), group.clone())
-                .text_color(theme.colors.foreground.secondary)
-                .path_leaf_color(theme.colors.foreground.primary)
+                .path_colors(theme)
                 .full_text_tooltip(self.tooltip.downgrade());
             lines = lines.child(text.render(cx));
         }
