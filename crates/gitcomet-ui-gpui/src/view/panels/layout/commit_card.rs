@@ -98,59 +98,78 @@ struct ChipMenu {
     enabled: bool,
 }
 
-#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum RefRank {
-    Head,
-    DefaultBranch,
-    Local,
-    Remote,
-    Tag,
-}
-
-/// List only refs pointing to the displayed commit. A remote branch is one
-/// ref regardless of how many local branches track it. Keep the checked-out
-/// branch and remote defaults visible before applying the badge limit.
-fn commit_refs(repo: &RepoState, commit: &CommitId) -> Vec<CardRef> {
-    let head = repo.head_branch.ready();
-    let mut ranked = Vec::new();
-    if let Some(branches) = repo.branches.ready() {
-        for branch in branches.iter().filter(|b| &b.target == commit) {
-            let rank = if head == Some(&branch.name) {
-                RefRank::Head
-            } else {
-                RefRank::Local
-            };
-            ranked.push((rank, CardRef::Branch(BranchMenuTarget::local(&branch.name))));
+/// Keep the total for the disclosure even when most refs are hidden.
+/// Stashes, HEAD and remote defaults already arrive in priority order.
+/// Defer the other branches until those have taken their places.
+fn commit_refs(repo: &RepoState, commit: &CommitId, limit: usize) -> (Vec<CardRef>, usize) {
+    let mut shown = Vec::new();
+    let mut total = 0;
+    if let Some(entries) = repo.stashes.ready() {
+        total = entries.iter().filter(|entry| &entry.id == commit).count();
+        if total > 0 {
+            shown.extend(
+                repo.stash_targets()
+                    .filter(|target| &target.key.id == commit)
+                    .take(limit)
+                    .map(|target| CardRef::Stash {
+                        target,
+                        show_index: total > 1,
+                    }),
+            );
         }
     }
+
+    let mut locals = Vec::new();
+    if let Some(branches) = repo.branches.ready() {
+        let head = repo.head_branch.ready();
+        for branch in branches.iter().filter(|b| &b.target == commit) {
+            total += 1;
+            if head == Some(&branch.name) {
+                if shown.len() < limit {
+                    shown.push(CardRef::Branch(BranchMenuTarget::local(&branch.name)));
+                }
+            } else if locals.len() < limit {
+                locals.push(&branch.name);
+            }
+        }
+    }
+
+    let mut remotes = Vec::new();
+    let remote_ref = |branch: &gitcomet_core::domain::RemoteBranch| {
+        CardRef::Branch(BranchMenuTarget::remote(&branch.remote, &branch.name))
+    };
     if let Some(branches) = repo.remote_branches.ready() {
         for branch in branches.iter().filter(|b| &b.target == commit) {
-            let is_default = repo.remotes.ready().is_some_and(|remotes| {
+            total += 1;
+            if shown.len() == limit {
+                continue;
+            }
+            if repo.remotes.ready().is_some_and(|remotes| {
                 remotes.iter().any(|remote| {
                     remote.name == branch.remote
                         && remote.default_branch.as_deref() == Some(branch.name.as_str())
                 })
-            });
-            let rank = if is_default {
-                RefRank::DefaultBranch
-            } else {
-                RefRank::Remote
-            };
-            ranked.push((
-                rank,
-                CardRef::Branch(BranchMenuTarget::remote(&branch.remote, &branch.name)),
-            ));
+            }) {
+                shown.push(remote_ref(branch));
+            } else if remotes.len() < limit {
+                remotes.push(branch);
+            }
         }
     }
+    let rest = locals
+        .into_iter()
+        .map(|name| CardRef::Branch(BranchMenuTarget::local(name)))
+        .chain(remotes.into_iter().map(remote_ref));
+    shown.extend(rest.take(limit - shown.len()));
     if let Some(tags) = repo.tags.ready() {
-        ranked.extend(
-            tags.iter()
-                .filter(|tag| &tag.target == commit)
-                .map(|tag| (RefRank::Tag, CardRef::Tag(tag.name.clone()))),
-        );
+        for tag in tags.iter().filter(|tag| &tag.target == commit) {
+            total += 1;
+            if shown.len() < limit {
+                shown.push(CardRef::Tag(tag.name.clone()));
+            }
+        }
     }
-    ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().map(|(_, item)| item).collect()
+    (shown, total)
 }
 
 fn card_text_width(
@@ -171,27 +190,6 @@ fn card_text_width(
 }
 
 impl DetailsPaneView {
-    fn commit_card_refs(&self, commit: &CommitId) -> Vec<CardRef> {
-        let Some(repo) = self.active_repo() else {
-            return Vec::new();
-        };
-        let mut refs = commit_refs(repo, commit);
-        if let Some(entries) = repo.stashes.ready() {
-            let count = entries.iter().filter(|entry| &entry.id == commit).count();
-            if count > 0 {
-                let stashes = repo
-                    .stash_targets()
-                    .filter(|target| &target.key.id == commit)
-                    .map(|target| CardRef::Stash {
-                        target,
-                        show_index: count > 1,
-                    });
-                refs.splice(0..0, stashes);
-            }
-        }
-        refs
-    }
-
     /// A short SHA whose body runs the chip's click and whose chevron opens
     /// the commit menu under the whole chip. While the card still shows the
     /// previous selection (`!current`) only copying stays live.
@@ -509,18 +507,24 @@ impl DetailsPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let mut refs = self.commit_card_refs(commit);
-        if refs.is_empty() {
+        let Some(repo) = self.active_repo() else {
             return parents.into_any_element();
-        }
-        let hidden = refs.len().saturating_sub(MAX_REF_PILLS);
+        };
         let expanded = self
             .commit_refs_expanded
             .as_ref()
-            .filter(|(id, shown, _)| hidden > 0 && *id == repo_id && shown == commit);
-        if expanded.is_none() {
-            refs.truncate(MAX_REF_PILLS);
+            .filter(|(id, shown, _)| *id == repo_id && shown == commit);
+        let limit = if expanded.is_some() {
+            usize::MAX
+        } else {
+            MAX_REF_PILLS
+        };
+        let (refs, total) = commit_refs(repo, commit, limit);
+        if refs.is_empty() {
+            return parents.into_any_element();
         }
+        let hidden = total.saturating_sub(MAX_REF_PILLS);
+        let expanded = expanded.filter(|_| hidden > 0);
         let gap = REF_GAP.to_pixels(window.rem_size());
         let mut natural = gap * (refs.len() - 1) as f32;
         let mut list = div()

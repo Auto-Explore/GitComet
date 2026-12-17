@@ -76,7 +76,7 @@ fn head_and_remote_default_lead_then_locals_remotes_and_tags_in_list_order() {
         created: None,
     }]));
     assert_eq!(
-        commit_refs(&repo, &CommitId(ON.into())),
+        commit_refs(&repo, &CommitId(ON.into()), usize::MAX).0,
         vec![
             local_ref("topic"),
             remote_ref("main"),
@@ -102,7 +102,7 @@ fn only_refs_at_the_commit_appear_even_when_several_locals_track_the_same_remote
         None,
     );
     assert_eq!(
-        commit_refs(&repo, &CommitId(ON.into())),
+        commit_refs(&repo, &CommitId(ON.into()), usize::MAX).0,
         vec![
             local_ref("dev"),
             local_ref("work"),
@@ -111,7 +111,7 @@ fn only_refs_at_the_commit_appear_even_when_several_locals_track_the_same_remote
         ]
     );
     assert_eq!(
-        commit_refs(&repo, &CommitId(ELSEWHERE.into())),
+        commit_refs(&repo, &CommitId(ELSEWHERE.into()), usize::MAX).0,
         vec![local_ref("other"), remote_ref("feature")]
     );
 }
@@ -125,7 +125,51 @@ fn tracking_configuration_never_adds_badges_to_sibling_branches_at_the_same_comm
         None,
     );
     let expected = vec![local_ref("topic"), local_ref("topic-backup")];
-    assert_eq!(commit_refs(&repo, &CommitId(ON.into())), expected);
+    assert_eq!(
+        commit_refs(&repo, &CommitId(ON.into()), usize::MAX).0,
+        expected
+    );
     repo.remotes = Loadable::Loading;
-    assert_eq!(commit_refs(&repo, &CommitId(ON.into())), expected);
+    assert_eq!(
+        commit_refs(&repo, &CommitId(ON.into()), usize::MAX).0,
+        expected
+    );
+}
+
+#[test]
+fn collapsed_badges_count_hidden_refs_without_copying_their_names() {
+    crate::perf_alloc::in_allocation_test_process(
+        concat!(
+            module_path!(),
+            "::collapsed_badges_count_hidden_refs_without_copying_their_names"
+        ),
+        || {
+            let count = 25_000;
+            let name = |i| format!("topic-{i:06}");
+            let last = name(count - 1);
+            let repo = repo(
+                &last,
+                (0..count).map(|i| local(&name(i), None, ON)).collect(),
+                (0..count).map(|i| remote(&name(i), ON)).collect(),
+                Some(&last),
+            );
+            let tip = CommitId(ON.into());
+            let ((refs, total), stats) =
+                crate::perf_alloc::measure_allocations(|| commit_refs(&repo, &tip, MAX_REF_PILLS));
+            assert_eq!(total, count * 2);
+            assert_eq!(
+                refs,
+                [
+                    local_ref(&last),
+                    remote_ref(&last),
+                    local_ref(&name(0)),
+                    local_ref(&name(1))
+                ]
+            );
+            assert!(
+                stats.alloc_ops < 50 && stats.alloc_bytes < 16 * 1024,
+                "{stats:?}"
+            );
+        },
+    );
 }
