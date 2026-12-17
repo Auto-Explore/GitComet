@@ -85,7 +85,7 @@ impl TrackingRepo {
         }
     }
 
-    fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
+    pub(super) fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
         *self
             .worktrees
             .lock()

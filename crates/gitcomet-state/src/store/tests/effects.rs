@@ -1038,6 +1038,22 @@ fn branch_already_exists_error(command: &str, name: &str) -> Error {
 }
 
 impl GitRepository for RecordingCheckoutRepo {
+    fn list_worktrees(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::domain::Worktree>> {
+        let gate = super::mutation_gate::for_repo(self);
+        self.record(
+            if gate.try_read().is_err() {
+                "exclusive"
+            } else {
+                "shared"
+            }
+            .to_owned(),
+        );
+        unsupported_repo_result()
+    }
+
     fn spec(&self) -> &RepoSpec {
         &self.spec
     }

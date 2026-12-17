@@ -2094,7 +2094,7 @@ fn stash_effect_requests_stash_reload_on_success() {
     );
 }
 
-fn repo_with_two_stashes(main: &Path) {
+fn repo_with_base_commit(main: &Path) {
     fs::create_dir(main).unwrap();
     run_git(main, &["init", "-q", "-b", "main"]);
     run_git(main, &["config", "user.name", "Test"]);
@@ -2103,6 +2103,99 @@ fn repo_with_two_stashes(main: &Path) {
     fs::write(main.join("tracked"), "base").unwrap();
     run_git(main, &["add", "tracked"]);
     run_git(main, &["commit", "-qm", "base"]);
+}
+
+fn remove_worktree(
+    repo: Arc<dyn GitRepository>,
+    path: &Path,
+    force: bool,
+) -> Result<CommandOutput> {
+    let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+    let mut repos = RepositoryRuntimes::default();
+    let repo_id = RepoId(1);
+    repos.attach_repository_for_test(repo_id, repo);
+    let executor = super::super::executor::TaskExecutor::new(1);
+    let path = path.to_owned();
+    let delete_branch = Some("topic".to_string());
+    let command = if force {
+        RepoCommandEffect::ForceRemoveWorktree {
+            repo_id,
+            path,
+            delete_branch,
+        }
+    } else {
+        RepoCommandEffect::RemoveWorktree {
+            repo_id,
+            path,
+            delete_branch,
+        }
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    schedule_effect_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        tx,
+        Effect::RepoCommand(command),
+    );
+    loop {
+        if let Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished { result, .. }) =
+            recv_effect_message(&rx, Duration::from_secs(10)).unwrap()
+        {
+            return result;
+        }
+    }
+}
+
+#[test]
+fn worktree_removal_excludes_concurrent_checkout_during_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let repo = Arc::new(RecordingCheckoutRepo::new(
+        RepoSpec {
+            workdir: dir.path().into(),
+        },
+        calls.clone(),
+    ));
+    for force in [false, true] {
+        let _ = remove_worktree(repo.clone(), &dir.path().join("linked"), force);
+    }
+    assert_eq!(*calls.lock().unwrap(), ["exclusive", "exclusive"]);
+}
+
+#[test]
+fn worktree_removal_with_branch_deletion_rechecks_the_checkout_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    repo_with_base_commit(&main);
+    run_git(&main, &["worktree", "add", "-qb", "topic", "../linked"]);
+    let path = gitcomet_core::path_utils::canonicalize_or_original(dir.path().join("linked"));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let repo = backend.open(&main).unwrap();
+    let remove = |force| remove_worktree(repo.clone(), &path, force);
+    run_git(&path, &["checkout", "-qb", "other"]);
+    fs::write(path.join("tracked"), "new edits").unwrap();
+    assert!(
+        remove(true).is_err(),
+        "force must not remove a replacement checkout"
+    );
+    assert_eq!(
+        fs::read_to_string(path.join("tracked")).unwrap(),
+        "new edits"
+    );
+    run_git(&path, &["restore", "tracked"]);
+    assert!(
+        remove(false).is_err(),
+        "normal removal also checks the branch"
+    );
+    run_git(&path, &["checkout", "-q", "topic"]);
+    remove(false).unwrap();
+    assert!(!path.exists());
+}
+
+fn repo_with_two_stashes(main: &Path) {
+    repo_with_base_commit(main);
     for content in ["first", "second"] {
         fs::write(main.join("tracked"), content).unwrap();
         run_git(main, &["stash", "push", "-qm", "same message"]);

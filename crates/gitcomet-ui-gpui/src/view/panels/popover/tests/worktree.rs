@@ -576,10 +576,14 @@ fn settle(
     redraw(cx);
 }
 
-fn linked_worktree(workdir: &Path, name: &str) -> PathBuf {
+fn linked_worktree(repo: &super::branch::TrackingRepo, workdir: &Path, name: &str) -> PathBuf {
     let path = workdir.join(name);
     std::fs::create_dir_all(&path).expect("create linked worktree directory");
-    gitcomet_core::path_utils::canonicalize_or_original(path)
+    let path = gitcomet_core::path_utils::canonicalize_or_original(path);
+    let mut linked = worktree("feature", Some("feat/x"));
+    linked.path = path.clone();
+    repo.set_worktrees(vec![linked]);
+    path
 }
 
 fn request_removal(
@@ -623,7 +627,7 @@ fn error_toast_count(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTes
 fn force_removal_after_submodule_refusal(cx: &mut gpui::TestAppContext, label: &str, name: &str) {
     let (view, cx, store, repo, repo_id, workdir) = open_store_view(cx, label);
     repo.block_worktree_removal(gitcomet_core::error::WorktreeRemovalBlocker::Submodules);
-    let linked = linked_worktree(&workdir, name);
+    let linked = linked_worktree(&repo, &workdir, name);
 
     request_removal(&view, cx, repo_id, &linked, true);
     settle(
@@ -679,7 +683,7 @@ fn cancelled_force_removal_removes_nothing_and_asks_again(cx: &mut gpui::TestApp
     let (view, cx, store, repo, repo_id, workdir) =
         open_store_view(cx, "worktree-force-remove-cancel");
     repo.block_worktree_removal(gitcomet_core::error::WorktreeRemovalBlocker::Changes);
-    let linked = linked_worktree(&workdir, "feature");
+    let linked = linked_worktree(&repo, &workdir, "feature");
     let removal = format!("remove:{}", linked.display());
 
     request_removal(&view, cx, repo_id, &linked, false);
@@ -706,7 +710,7 @@ fn cancelled_force_removal_removes_nothing_and_asks_again(cx: &mut gpui::TestApp
 #[gpui::test]
 fn removal_keeps_the_branch_unless_asked(cx: &mut gpui::TestAppContext) {
     let (view, cx, store, repo, repo_id, workdir) = open_store_view(cx, "worktree-remove-keep");
-    let linked = linked_worktree(&workdir, "feature");
+    let linked = linked_worktree(&repo, &workdir, "feature");
 
     request_removal(&view, cx, repo_id, &linked, false);
     settle(
@@ -730,7 +734,7 @@ fn removal_keeps_the_branch_unless_asked(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn removal_deletes_the_ticked_branch_once_the_worktree_is_gone(cx: &mut gpui::TestAppContext) {
     let (view, cx, store, repo, repo_id, workdir) = open_store_view(cx, "worktree-remove-branch");
-    let linked = linked_worktree(&workdir, "feature");
+    let linked = linked_worktree(&repo, &workdir, "feature");
 
     request_removal(&view, cx, repo_id, &linked, true);
     settle(
@@ -751,7 +755,7 @@ fn removal_deletes_the_ticked_branch_once_the_worktree_is_gone(cx: &mut gpui::Te
 #[gpui::test]
 fn removal_checkbox_resets_when_the_dialog_reopens(cx: &mut gpui::TestAppContext) {
     let (view, cx, store, repo, repo_id, workdir) = open_store_view(cx, "worktree-remove-reset");
-    let linked = linked_worktree(&workdir, "feature");
+    let linked = linked_worktree(&repo, &workdir, "feature");
     open_popover(
         &view,
         cx,
