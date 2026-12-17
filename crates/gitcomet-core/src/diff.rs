@@ -8,6 +8,26 @@ pub struct AnnotatedDiffLine {
     pub new_line: Option<u32>,
 }
 
+/// Convert the two ranges of an ordinary Git hunk into zero-based slices.
+/// An empty range names the gap *after* the numbered line, including gap 0.
+/// Combined diffs need a parent selection before they can align two sources.
+pub fn two_way_hunk_ranges(raw: &[u8]) -> Option<[std::ops::Range<usize>; 2]> {
+    let header = parse_unified_hunk_header(raw)?;
+    let [parent] = header.parents.as_slice() else {
+        return None;
+    };
+    let slice = |range: crate::domain::UnifiedHunkRange| {
+        let start = range.start as usize;
+        let start = if range.count == 0 {
+            start
+        } else {
+            start.checked_sub(1)?
+        };
+        Some(start..start.checked_add(range.count as usize)?)
+    };
+    Some([slice(*parent)?, slice(header.result)?])
+}
+
 pub fn annotate_unified(diff: &Diff) -> Vec<AnnotatedDiffLine> {
     let mut old_line: Option<u32> = None;
     let mut new_line: Option<u32> = None;

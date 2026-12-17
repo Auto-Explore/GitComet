@@ -1810,42 +1810,6 @@ fn push_file_diff_plan_run(
     runs.push(run);
 }
 
-fn push_aligned_file_diff_span(
-    runs: &mut Vec<gitcomet_core::file_diff::FileDiffPlanRun>,
-    old_start: usize,
-    new_start: usize,
-    old_len: usize,
-    new_len: usize,
-) {
-    let context_len = old_len.min(new_len);
-    push_file_diff_plan_run(
-        runs,
-        gitcomet_core::file_diff::FileDiffPlanRun::Context {
-            old_start,
-            new_start,
-            len: context_len,
-        },
-    );
-    if old_len > context_len {
-        push_file_diff_plan_run(
-            runs,
-            gitcomet_core::file_diff::FileDiffPlanRun::Remove {
-                old_start: old_start.saturating_add(context_len),
-                len: old_len.saturating_sub(context_len),
-            },
-        );
-    }
-    if new_len > context_len {
-        push_file_diff_plan_run(
-            runs,
-            gitcomet_core::file_diff::FileDiffPlanRun::Add {
-                new_start: new_start.saturating_add(context_len),
-                len: new_len.saturating_sub(context_len),
-            },
-        );
-    }
-}
-
 fn push_file_diff_change_block(
     runs: &mut Vec<gitcomet_core::file_diff::FileDiffPlanRun>,
     old_start: Option<usize>,
@@ -1884,32 +1848,12 @@ fn push_file_diff_change_block(
     }
 }
 
-fn parse_unified_hunk_range(part: &str) -> Option<(usize, usize)> {
-    let mut pieces = part.split(',');
-    let start = pieces.next()?.parse::<usize>().ok()?;
-    let len = pieces
-        .next()
-        .map(str::parse::<usize>)
-        .transpose()
-        .ok()?
-        .unwrap_or(1);
-    Some((start.saturating_sub(1), len))
-}
-
-fn parse_unified_hunk_header(text: &str) -> Option<(usize, usize, usize, usize)> {
-    let body = text.strip_prefix("@@")?.trim_start();
-    let body = body.split("@@").next()?.trim();
-    let mut parts = body.split_whitespace();
-    let (old_start, old_len) = parse_unified_hunk_range(parts.next()?.strip_prefix('-')?)?;
-    let (new_start, new_len) = parse_unified_hunk_range(parts.next()?.strip_prefix('+')?)?;
-    Some((old_start, old_len, new_start, new_len))
-}
-
 fn build_file_diff_plan_from_patch(
     diff: &gitcomet_core::domain::Diff,
     old_line_count: usize,
     new_line_count: usize,
-) -> gitcomet_core::file_diff::FileDiffPlan {
+) -> Option<gitcomet_core::file_diff::FileDiffPlan> {
+    use gitcomet_core::file_diff::FileDiffPlanRun;
     let mut runs = Vec::new();
     let mut old_cursor = 0usize;
     let mut new_cursor = 0usize;
@@ -1921,23 +1865,25 @@ fn build_file_diff_plan_from_patch(
             ix += 1;
             continue;
         }
-        let Some((hunk_old_start, _hunk_old_len, hunk_new_start, _hunk_new_len)) =
-            parse_unified_hunk_header(line.text.as_ref())
-        else {
-            ix += 1;
-            continue;
-        };
-
-        push_aligned_file_diff_span(
+        let [old, new] = gitcomet_core::diff::two_way_hunk_ranges(line.text.raw_bytes())?;
+        let gap = old.start.checked_sub(old_cursor)?;
+        if new.start.checked_sub(new_cursor)? != gap
+            || old.end > old_line_count
+            || new.end > new_line_count
+        {
+            return None;
+        }
+        push_file_diff_plan_run(
             &mut runs,
-            old_cursor,
-            new_cursor,
-            hunk_old_start.saturating_sub(old_cursor),
-            hunk_new_start.saturating_sub(new_cursor),
+            FileDiffPlanRun::Context {
+                old_start: old_cursor,
+                new_start: new_cursor,
+                len: gap,
+            },
         );
 
-        let mut old_ix = hunk_old_start;
-        let mut new_ix = hunk_new_start;
+        let mut old_ix = old.start;
+        let mut new_ix = new.start;
         let mut pending_old_start = None;
         let mut pending_old_len = 0usize;
         let mut pending_new_start = None;
@@ -2008,19 +1954,26 @@ fn build_file_diff_plan_from_patch(
             pending_new_start,
             pending_new_len,
         );
+        if old_ix != old.end || new_ix != new.end {
+            return None;
+        }
         old_cursor = old_ix;
         new_cursor = new_ix;
     }
 
-    push_aligned_file_diff_span(
+    let tail = old_line_count.checked_sub(old_cursor)?;
+    if new_line_count.checked_sub(new_cursor)? != tail || runs.is_empty() {
+        return None;
+    }
+    push_file_diff_plan_run(
         &mut runs,
-        old_cursor,
-        new_cursor,
-        old_line_count.saturating_sub(old_cursor),
-        new_line_count.saturating_sub(new_cursor),
+        FileDiffPlanRun::Context {
+            old_start: old_cursor,
+            new_start: new_cursor,
+            len: tail,
+        },
     );
-
-    file_diff_plan_from_runs(runs)
+    Some(file_diff_plan_from_runs(runs))
 }
 
 #[derive(Clone, Debug)]
@@ -2106,19 +2059,13 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     // files differ" for UTF-16 text it cannot read) says nothing about them,
     // so the decoded sides are diffed directly. Neither does a patch of a
     // stored pointer: these sources contain the resolved payload.
-    let patch_diff = patch_diff.filter(|patch| {
-        !file.displays_converted_payload()
-            && patch
-                .lines
-                .iter()
-                .any(|line| line.kind == gitcomet_core::domain::DiffLineKind::Hunk)
+    let plan = structural.plan.or_else(|| {
+        let patch = patch_diff.filter(|_| !file.displays_converted_payload())?;
+        build_file_diff_plan_from_patch(patch, old_line_count, new_line_count)
     });
-    let plan = Arc::new(if let Some(plan) = structural.plan {
-        plan
-    } else if let Some(patch_diff) = patch_diff {
-        build_file_diff_plan_from_patch(patch_diff, old_line_count, new_line_count)
-    } else {
-        build_file_diff_plan_from_indexed_sources(&old_source, &new_source)?
+    let plan = Arc::new(match plan {
+        Some(plan) => plan,
+        None => build_file_diff_plan_from_indexed_sources(&old_source, &new_source)?,
     });
     let (old_line_to_row, new_line_to_row) =
         LineToRowMap::for_plan(plan.as_ref(), old_line_count, new_line_count);

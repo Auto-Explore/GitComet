@@ -27,6 +27,141 @@ fn crlf_indexed_long_lines_need_no_tail_reads_across_frames() {
 }
 
 #[test]
+fn git_zero_context_changes_keep_all_split_and_inline_coordinates() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = "A\nB\nC\nD";
+    for (before, after, index) in [
+        (plain, "X\nA\nB\nC\nD", 0),
+        (plain, "A\nB\nC\nX\nD", 3),
+        ("A\nB\nC\nD\n", "A\nB\nC\nD\nX\n", 4),
+    ] {
+        for (old, new, inserting) in [(before, after, true), (after, before, false)] {
+            std::fs::write(dir.path().join("old"), old).unwrap();
+            std::fs::write(dir.path().join("new"), new).unwrap();
+            let diff = gitcomet_core::test_support::git_fixture::git_command()
+                .current_dir(dir.path())
+                .args([
+                    "-c",
+                    "core.autocrlf=false",
+                    "diff",
+                    "--no-index",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "-U0",
+                    "old",
+                    "new",
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(diff.status.code(), Some(1));
+            let unified = std::str::from_utf8(&diff.stdout).unwrap();
+            check_zero_context(old, new, inserting, index, unified);
+        }
+    }
+}
+
+fn check_zero_context(old: &str, new: &str, inserting: bool, index: usize, unified: &str) {
+    use gitcomet_core::domain::{Diff, DiffArea, DiffLineKind as DK, DiffTarget, FileDiffText};
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+    let file = FileDiffText::new("new".into(), Some(old.into()), Some(new.into()));
+    let patch = Diff::from_unified(
+        DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
+        unified,
+    );
+    let result = build_file_diff_cache_rebuild_with_patch(
+        &file,
+        Path::new("."),
+        Some(&patch),
+        DiffComparison::default(),
+    )
+    .unwrap();
+    let split = &result.rows;
+    let inline = &result.inline_rows;
+    assert_eq!(split.len(), 5, "{unified}");
+    assert_eq!(inline.len(), 5, "{unified}");
+    assert_eq!(result.row_provider.change_blocks(), vec![index..index + 1]);
+    assert_eq!(
+        result.inline_row_provider.change_blocks(),
+        vec![index..index + 1]
+    );
+    for (ix, (row, line)) in split.iter().zip(inline).enumerate() {
+        let n = ix as u32 + 1;
+        let (old_line, new_line, kind, inline_kind) = if ix == index {
+            if inserting {
+                (None, Some(n), RK::Add, DK::Add)
+            } else {
+                (Some(n), None, RK::Remove, DK::Remove)
+            }
+        } else {
+            assert_eq!(row.old, row.new, "{unified}");
+            (
+                Some(n - u32::from(inserting && ix > index)),
+                Some(n - u32::from(!inserting && ix > index)),
+                RK::Context,
+                DK::Context,
+            )
+        };
+        assert_eq!(
+            (row.old_line, row.new_line, row.kind),
+            (old_line, new_line, kind),
+            "{unified}"
+        );
+        assert_eq!(
+            (line.old_line, line.new_line, line.kind),
+            (old_line, new_line, inline_kind),
+            "{unified}"
+        );
+        assert_eq!(
+            row.old.as_deref(),
+            old_line.and_then(|i| old.lines().nth(i as usize - 1))
+        );
+        assert_eq!(
+            row.new.as_deref(),
+            new_line.and_then(|i| new.lines().nth(i as usize - 1))
+        );
+    }
+    let hunk = patch
+        .lines
+        .iter()
+        .position(|line| line.kind == DK::Hunk)
+        .unwrap();
+    let selected =
+        gitcomet_core::partial_patch::build_unified_patch_for_hunk(&patch.lines, hunk).unwrap();
+    assert!(
+        std::str::from_utf8(&selected)
+            .unwrap()
+            .ends_with(&unified[unified.find("@@").unwrap()..])
+    );
+}
+
+#[test]
+fn an_invalid_hunk_falls_back_to_comparing_sources() {
+    use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};
+    let file = FileDiffText::new("new".into(), Some("A\nB\n".into()), Some("A\nX\n".into()));
+    for header in [
+        "@@ -0 +0 @@",
+        "@@ -1 +1",
+        "@@ -1,2 +1,2 @@",
+        "@@ -1 +2 @@",
+        "@@ -9 +9 @@",
+        "@@@ -1 -2 +1 @@@",
+    ] {
+        let patch = Diff::from_unified(
+            DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
+            &format!("{header}\n-B\n+X\n"),
+        );
+        let result = build_file_diff_cache_rebuild_with_patch(
+            &file,
+            Path::new("."),
+            Some(&patch),
+            DiffComparison::default(),
+        )
+        .unwrap();
+        assert_eq!(result.row_provider.change_blocks(), vec![1..2], "{header}");
+    }
+}
+
+#[test]
 fn file_backed_lines_are_read_once_across_frames() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let path = tmp.path().join("source.txt");
