@@ -95,10 +95,25 @@ impl GitCometView {
         action: UnsavedFileEditsAction,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.ui_model.read(cx).documents.conflict_save_pending(cx) {
+        if self.wait_for_conflict_save(|id| action.moving_repo().is_none_or(|repo| id == repo), cx)
+        {
+            return true;
+        }
+        if let Some(repo) = action.moving_repo()
+            && let Some((_, path)) = self
+                .ui_model
+                .read(cx)
+                .documents
+                .unsaved_resolutions(cx)
+                .into_iter()
+                .find(|(id, _)| *id == repo)
+        {
             self.push_toast(
                 components::ToastKind::Warning,
-                "Wait for the conflict save to finish.".into(),
+                format!(
+                    "Save the conflict edits in {} before moving this repository.",
+                    path.display()
+                ),
                 cx,
             );
             return true;
@@ -273,6 +288,27 @@ impl GitCometView {
             || !self.ui_model.read(cx).documents.saves_drained(None)
     }
 
+    fn wait_for_conflict_save(
+        &mut self,
+        closing: impl Fn(RepoId) -> bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self
+            .ui_model
+            .read(cx)
+            .documents
+            .conflict_save_pending(cx, closing)
+        {
+            return false;
+        }
+        self.push_toast(
+            components::ToastKind::Warning,
+            "Wait for the conflict save to finish.".into(),
+            cx,
+        );
+        true
+    }
+
     /// Wait for receipts from the exact editor writes, rather than assuming an
     /// idle store has already processed their queued messages.
     fn retry_once_file_edit_writes_drain(
@@ -435,6 +471,19 @@ impl GitCometView {
         action: &TerminalShutdownAction,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        match action {
+            TerminalShutdownAction::CloseRepo { repo_id }
+                if self.wait_for_conflict_save(|id| id == *repo_id, cx) =>
+            {
+                return true;
+            }
+            TerminalShutdownAction::CloseRepos { repo_ids, .. }
+                if self.wait_for_conflict_save(|id| repo_ids.contains(&id), cx) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
         // Only deduplicate the same action. A different request must run its
         // own guards and, when needed, replace the confirmation.
         if self
@@ -536,6 +585,17 @@ impl GitCometView {
             })
         {
             reasons.push("A repository clone is still running.".into());
+        }
+        for (id, path) in self.ui_model.read(cx).documents.unsaved_resolutions(cx) {
+            if repos.iter().any(|repo| repo.id == id) {
+                reasons.push(
+                    format!(
+                        "Closing will discard unsaved conflict edits in {}.",
+                        path.display()
+                    )
+                    .into(),
+                );
+            }
         }
         for reason in self.extension_close_reasons(scope, &repos, cx) {
             if !reasons.contains(&reason) {

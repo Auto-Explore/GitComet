@@ -1102,7 +1102,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) conflict_resolved_preview_source_revision:
         Option<ResolvedOutputSourceRevision>,
     pub(in crate::view::panes::diff) conflict_edits:
-        super::super::focused_save::ConflictEditSession,
+        super::super::conflict_edits::ConflictEditSession,
     pub(in crate::view) conflict_resolved_output_projection:
         Option<conflict_resolver::ResolvedOutputProjection>,
     /// Byte ownership for displayed conflict blocks in the live output.

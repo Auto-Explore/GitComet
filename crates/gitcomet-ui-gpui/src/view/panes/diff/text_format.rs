@@ -135,12 +135,9 @@ impl DiffRenderer {
     /// Encoding for the resolver output, independent of a mixed marker file.
     pub(in crate::view) fn conflict_output_text_format(&self) -> Option<SideTextFormat> {
         let stored = self
-            .active_repo()?
-            .conflict_state
-            .conflict_session
-            .as_ref()
-            .and_then(|session| session.output_format.or(session.current_format));
-        let stored = self.conflict_resolver.output_saved_format.or(stored);
+            .conflict_resolver
+            .output_saved_format
+            .or(self.conflict_edits.source_format);
         let Some(chosen) = self.conflict_resolver.output_save_format else {
             return stored;
         };
@@ -524,6 +521,10 @@ impl DiffRenderer {
                 .text_override_for(&path)
                 .unwrap_or_default()
         };
+        if self.conflict_resolver.matches_target(repo_id, &path) {
+            self.conflict_resolver.output_saved_format = None;
+            self.conflict_edits.superseded = None;
+        }
         self.store.dispatch(Msg::SetTextOverride {
             repo_id,
             path,

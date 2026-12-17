@@ -302,6 +302,11 @@ impl WorktreeSaveOutcome {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorktreeSaveBaseline {
     DeriveFromLoadedConflict,
+    /// An editor can outlive a close and reopen of the same repository.
+    Resolver {
+        lifetime: u64,
+        contents: Option<Arc<[u8]>>,
+    },
     Absent,
     Present(Arc<[u8]>),
 }

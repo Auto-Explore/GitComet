@@ -443,6 +443,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
         4,
     );
     fixture.write();
+    let opened = fixture.repo_state(repo_id);
 
     let expected_resolved_line_count = crate::view::conflict_resolver::generate_resolved_text(
         crate::view::conflict_resolver::parse_conflict_markers(&fixture.current_text).as_slice(),
@@ -452,7 +453,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let next_state = app_state_with_repo(fixture.repo_state(repo_id), repo_id);
+            let next_state = app_state_with_repo(opened.clone(), repo_id);
 
             push_test_state(this, next_state, cx);
         });
@@ -525,7 +526,7 @@ fn structured_conflict_edit_reuses_stashed_outline_base_while_background_recompu
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let mut repo = fixture.repo_state(repo_id);
+            let mut repo = opened;
             repo.conflict_state.conflict_hide_resolved = true;
             repo.conflict_state.conflict_rev = repo.conflict_state.conflict_rev.wrapping_add(1);
 

@@ -2425,8 +2425,7 @@ impl DiffRenderer {
                     break;
                 };
                 let failed = if let Some(completion) = completion {
-                    !completion
-                        .recv()
+                    !super::conflict_edits::save_receipt(completion)
                         .await
                         .is_ok_and(gitcomet_state::msg::WorktreeSaveOutcome::written)
                 } else {

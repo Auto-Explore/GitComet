@@ -611,20 +611,26 @@ fn guarded_worktree_save(
             .with_source(error)
             .with_context("save worktree file", Some(path))
     };
-    let version = match gitcomet_core::filesystem::DiskVersion::read(path) {
+    use gitcomet_core::filesystem::DiskVersion;
+    let version = match DiskVersion::read_file(path, u64::MAX) {
         Ok(version) => Some(version),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(io_error(error)),
     };
-    let current = match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_error(error)),
+    let unchanged = match (&version, expected_contents) {
+        (None, None) => true,
+        (Some(actual), Some(expected)) => {
+            *actual == DiskVersion::from_loaded_bytes(path, expected).map_err(io_error)?
+        }
+        _ => false,
     };
-    if current.as_deref() != expected_contents {
+    if !unchanged {
         return Err(Error::new(ErrorKind::Backend(
             "The file changed on disk. Reload the conflict before saving; the current file was preserved.".into(),
         )));
+    }
+    if expected_contents == Some(contents) {
+        return Ok(());
     }
     filesystem
         .save(path, contents, version.as_ref(), false)

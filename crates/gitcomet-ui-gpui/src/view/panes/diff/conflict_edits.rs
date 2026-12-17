@@ -15,11 +15,30 @@ use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
 
+mod worktree;
+
+pub(super) async fn save_receipt(
+    completed: smol::channel::Receiver<gitcomet_state::msg::WorktreeSaveOutcome>,
+) -> Result<gitcomet_state::msg::WorktreeSaveOutcome, smol::channel::RecvError> {
+    if crate::ui_runtime::current().uses_live_store_poller() {
+        completed.recv().await
+    } else {
+        completed.recv_blocking()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ConflictEditSession {
     pub(super) saved_snapshot: Option<TextModelSnapshot>,
     pub(super) modified: bool,
+    /// Format supplied by this conflict's session, before any pending conversion.
+    pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
+    /// A watcher load started before the last write can arrive afterwards.
+    pub(super) superseded: Option<std::sync::Arc<[u8]>>,
     focused: FocusedSave,
+    pub(super) lifetime: Option<u64>,
+    worktree: worktree::Save,
+    drafts: Vec<worktree::Draft>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -53,7 +72,14 @@ enum FocusedSave {
 }
 
 impl DiffRenderer {
-    pub(super) fn holds_focused_output(&self) -> bool {
+    pub(super) fn holds_resolver_output(&self) -> bool {
+        if self.holds_worktree_output() {
+            return true;
+        }
+        self.holds_focused_output()
+    }
+
+    fn holds_focused_output(&self) -> bool {
         let submission = match &self.conflict_edits.focused {
             FocusedSave::Idle => return false,
             FocusedSave::Failed(job)
@@ -72,10 +98,11 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_save_pending(&self) -> bool {
-        matches!(
-            self.conflict_edits.focused,
-            FocusedSave::Pending { .. } | FocusedSave::Choosing(_)
-        )
+        self.conflict_edits.worktree.pending()
+            || matches!(
+                self.conflict_edits.focused,
+                FocusedSave::Pending { .. } | FocusedSave::Choosing(_)
+            )
     }
 
     pub(in crate::view) fn focused_retry_available(&self) -> Option<bool> {

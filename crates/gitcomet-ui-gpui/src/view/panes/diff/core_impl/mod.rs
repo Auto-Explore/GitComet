@@ -541,7 +541,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
-        self.conflict_edits.modified
+        self.conflict_edits.modified || self.conflict_resolver.output_save_format.is_some()
     }
 
     pub(in crate::view) fn mark_conflict_resolved_output_saved(
@@ -2053,6 +2053,7 @@ impl DiffRenderer {
             self.input = next;
             self.release_stale_submodule_summary_cache();
             if repositories_changed {
+                self.prune_resolution_drafts();
                 self.prune_orphaned_file_editor_stash(cx);
             }
             // The status lanes and the action count are not in the fingerprint.
@@ -2112,6 +2113,7 @@ impl DiffRenderer {
             cx,
         );
 
+        self.prune_resolution_drafts();
         self.sync_conflict_resolver(cx);
         self.ensure_rendered_patch_diff_cache(cx);
         self.sync_diff_layout(cx);

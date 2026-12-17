@@ -796,6 +796,57 @@ fn reconcile_active_nav_history(
     }
 }
 
+fn save_worktree_file(
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: std::path::PathBuf,
+    contents: crate::msg::ContentBytes,
+    expected_contents: WorktreeSaveBaseline,
+    stage: bool,
+    completion: Option<smol::channel::Sender<crate::msg::WorktreeSaveOutcome>>,
+) -> Vec<Effect> {
+    let expected_contents = match expected_contents {
+        WorktreeSaveBaseline::Resolver { lifetime, contents } => {
+            if !state
+                .repos
+                .iter()
+                .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            {
+                if let Some(reply) = completion {
+                    let _ = reply.try_send(crate::msg::WorktreeSaveOutcome::WriteFailed);
+                }
+                return Vec::new();
+            }
+            contents
+        }
+        WorktreeSaveBaseline::DeriveFromLoadedConflict => {
+            state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
+                match &r.conflict_state.conflict_file {
+                    crate::model::Loadable::Ready(Some(file)) if file.path.as_path() == path => {
+                        file.current_bytes.clone().or_else(|| {
+                            file.current
+                                .as_ref()
+                                .map(|text| Arc::<[u8]>::from(text.as_bytes()))
+                        })
+                    }
+                    _ => None,
+                }
+            })
+        }
+        WorktreeSaveBaseline::Absent => None,
+        WorktreeSaveBaseline::Present(contents) => Some(contents),
+    };
+    begin_local_action(state, repo_id);
+    vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
+        repo_id,
+        path,
+        contents,
+        expected_contents,
+        stage,
+        completion,
+    })]
+}
+
 fn reduce_inner(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -1689,37 +1740,15 @@ fn reduce_inner(
             expected_contents,
             stage,
             completion,
-        } => {
-            let expected_contents = match expected_contents {
-                WorktreeSaveBaseline::DeriveFromLoadedConflict => {
-                    state.repos.iter().find(|r| r.id == repo_id).and_then(|r| {
-                        match &r.conflict_state.conflict_file {
-                            crate::model::Loadable::Ready(Some(file))
-                                if file.path.as_path() == path =>
-                            {
-                                file.current_bytes.clone().or_else(|| {
-                                    file.current
-                                        .as_ref()
-                                        .map(|text| Arc::<[u8]>::from(text.as_bytes()))
-                                })
-                            }
-                            _ => None,
-                        }
-                    })
-                }
-                WorktreeSaveBaseline::Absent => None,
-                WorktreeSaveBaseline::Present(contents) => Some(contents),
-            };
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::SaveWorktreeFile {
-                repo_id,
-                path,
-                contents,
-                expected_contents,
-                stage,
-                completion,
-            })]
-        }
+        } => save_worktree_file(
+            state,
+            repo_id,
+            path,
+            contents,
+            expected_contents,
+            stage,
+            completion,
+        ),
         Msg::AppendGitignorePatterns { repo_id, patterns } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(

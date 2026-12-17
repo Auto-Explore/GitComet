@@ -2,6 +2,45 @@ use super::*;
 use crate::msg::WorktreeSaveBaseline;
 
 #[test]
+fn a_queued_resolution_cannot_write_into_a_reopened_repository() {
+    let repo_id = RepoId(1);
+    let new_tab = || {
+        RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/reopened"),
+            },
+        )
+    };
+    let lifetime = new_tab().lifetime();
+    let mut state = AppState::test_default();
+    state.repos.push(new_tab());
+    let (reply, completed) = smol::channel::bounded(1);
+    let effects = reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::SaveWorktreeFile {
+            repo_id,
+            path: "a.txt".into(),
+            contents: "old session".into(),
+            expected_contents: WorktreeSaveBaseline::Resolver {
+                lifetime,
+                contents: None,
+            },
+            stage: true,
+            completion: Some(reply),
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    assert_eq!(
+        completed.try_recv(),
+        Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+    );
+}
+
+#[test]
 fn markdown_save_uses_the_callers_disk_baseline_without_a_loaded_conflict() {
     let mut repos = RepositoryRuntimes::default();
     let id_alloc = AtomicU64::new(1);

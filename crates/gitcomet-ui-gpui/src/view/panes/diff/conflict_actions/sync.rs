@@ -24,32 +24,171 @@ struct CarriedConflictViewState {
 impl DiffRenderer {
     fn clear_conflict_resolver_state(&mut self, cx: &mut gpui::Context<Self>) {
         self.reset_conflict_image_preview_cache(cx);
+        self.leave_resolution(cx);
         self.conflict_resolver = ConflictResolverUiState::default();
-        self.conflict_edits = Default::default();
         self.conflict_resolved_output_block_map =
             conflict_resolver::ResolvedOutputBlockMap::default();
         self.conflict_resolver_invalidate_resolved_outline();
     }
 
-    fn defer_conflict_refresh(
+    fn retain_active_conflict(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let current = self.active_repo().map(|repo| (repo.id, repo.lifetime()));
+        if let Some(id) = self.conflict_resolver.repo_id
+            && current != self.conflict_edits.lifetime.map(|lifetime| (id, lifetime))
+        {
+            self.clear_conflict_resolver_state(cx);
+        }
+        self.conflict_edits.lifetime = current.map(|(_, lifetime)| lifetime);
+        if self.conflict_resolver.path.as_ref().is_some_and(|open| {
+            self.conflicted_worktree_target()
+                .is_none_or(|(path, _)| path != *open)
+        }) {
+            self.clear_conflict_resolver_state(cx);
+            self.conflict_edits.lifetime = current.map(|(_, lifetime)| lifetime);
+        }
+        if self.restore_resolution(cx) {
+            return true;
+        }
+        if self.holds_resolver_output() {
+            self.conflict_resolver.refresh_deferred = true;
+            return self.conflict_save_pending()
+                || self.focused_mergetool_exit_code.is_some()
+                || self.active_repo().is_none_or(|repo| {
+                    repo.conflict_state.conflict_file_path != self.conflict_resolver.path
+                });
+        }
+        false
+    }
+
+    // A watcher that caught up with a confirmed save may still carry a
+    // different source hash (the old hash includes the marker document).
+    // Only the session's choices need updating in this case.
+    fn confirms_worktree_save(&self, file: &gitcomet_state::model::ConflictFile) -> bool {
+        if self.conflict_resolver.output_saved_format.is_none() {
+            return false;
+        }
+        self.conflict_resolver
+            .loaded_file
+            .as_ref()
+            .is_some_and(|loaded| {
+                loaded.current_bytes.is_some()
+                    && loaded.current_bytes.as_deref()
+                        == file
+                            .current_bytes
+                            .as_deref()
+                            .or_else(|| file.current.as_deref().map(str::as_bytes))
+                    && loaded.base == file.base
+                    && loaded.base_bytes == file.base_bytes
+                    && loaded.ours == file.ours
+                    && loaded.ours_bytes == file.ours_bytes
+                    && loaded.theirs == file.theirs
+                    && loaded.theirs_bytes == file.theirs_bytes
+            })
+    }
+
+    fn sync_conflict_origins(
+        &mut self,
+        session: Option<&gitcomet_core::conflict_session::ConflictSession>,
+    ) {
+        self.conflict_edits.source_format =
+            session.and_then(|session| session.output_format.or(session.current_format));
+        self.conflict_resolver.plan_origin = session
+            .and_then(|session| session.merge_plan.as_ref())
+            .map(|plan| {
+                self.conflict_resolver
+                    .plan_origin
+                    .clone()
+                    .filter(|origin| origin.matches_plan(plan))
+                    .unwrap_or_else(|| {
+                        Arc::new(gitcomet_state::msg::ConflictPlanOrigin::from_plan(plan))
+                    })
+            });
+        if let Some(session) = session {
+            if !self
+                .conflict_resolver
+                .region_origin
+                .as_ref()
+                .is_some_and(|origin| origin.matches_session(session))
+            {
+                self.conflict_resolver.region_origin = Some(Arc::new(
+                    gitcomet_state::msg::ConflictRegionOrigin::from_session(session),
+                ));
+            }
+        } else {
+            self.conflict_resolver.region_origin = None;
+        }
+    }
+
+    fn should_rebuild_conflict(
         &mut self,
         repo_id: RepoId,
-        path: &std::path::Path,
+        file: &gitcomet_state::model::ConflictFile,
+        source_hash: u64,
+        conflict_rev: u64,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.conflict_resolver.refresh_deferred =
-            self.conflict_resolver.matches_target(repo_id, path)
-                && (self.conflict_save_pending()
-                    || self.conflict_resolver_has_unrepresented_local_choices(cx));
-        self.conflict_resolver.refresh_deferred
+        let changed = self.conflict_resolver.source_hash != Some(source_hash)
+            && !self.confirms_worktree_save(file);
+        let same_target = self
+            .conflict_resolver
+            .matches_target(repo_id, file.path.as_path());
+        let before_write = self
+            .conflict_edits
+            .superseded
+            .as_deref()
+            .is_some_and(|previous| {
+                Some(previous)
+                    == file
+                        .current_bytes
+                        .as_deref()
+                        .or_else(|| file.current.as_deref().map(str::as_bytes))
+            });
+        self.conflict_resolver.refresh_deferred = same_target
+            && (self.conflict_save_pending()
+                || (changed && before_write)
+                || (changed
+                    && self.conflict_resolved_output_is_modified()
+                    && !self.safe_side_upgrade(file, cx))
+                || self.conflict_resolver_has_unrepresented_local_choices(cx));
+        if self.conflict_resolver.refresh_deferred {
+            return false;
+        }
+        if changed || !same_target {
+            self.conflict_edits.superseded = None;
+            return true;
+        }
+        // Update choices and visibility without rebuilding the diff or syntax.
+        if self.conflict_resolver.conflict_rev != conflict_rev {
+            self.resync_conflict_resolver_from_state(cx);
+        }
+        false
+    }
+
+    // The store accepts or rejects a structured pick against the latest
+    // sides. Let that decision through while the generated output still
+    // matches the editor and the worktree input is unchanged.
+    fn safe_side_upgrade(
+        &self,
+        file: &gitcomet_state::model::ConflictFile,
+        cx: &gpui::App,
+    ) -> bool {
+        self.conflict_resolver
+            .loaded_file
+            .as_ref()
+            .is_some_and(|loaded| {
+                loaded.current == file.current
+                    && loaded.current_bytes == file.current_bytes
+                    && conflict_resolver::generate_resolved_text(
+                        &self.conflict_resolver.marker_segments,
+                    ) == self.conflict_resolver_input.read(cx).text()
+            })
     }
 
     pub(in crate::view::panes::diff) fn sync_conflict_resolver(
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.holds_focused_output() {
-            self.conflict_resolver.refresh_deferred = true;
+        if self.retain_active_conflict(cx) {
             return;
         }
         let Some(repo_id) = self.active_repo_id() else {
@@ -81,32 +220,18 @@ impl DiffRenderer {
             return;
         }
 
-        if self.defer_conflict_refresh(repo_id, &path, cx) {
-            return;
-        }
-
         let source_hash = conflict_file_source_fingerprint(file);
-
-        let needs_rebuild = self.conflict_resolver.repo_id != Some(repo_id)
-            || self.conflict_resolver.path.as_ref() != Some(&path)
-            || self.conflict_resolver.source_hash != Some(source_hash);
-
-        // When the file content hasn't changed but state-side conflict data has
-        // been updated (e.g. hide_resolved toggled externally, bulk picks, or
-        // autosolve applied from state), do a lightweight re-sync that re-applies
-        // session resolutions and rebuilds visible maps without recomputing the
-        // expensive diff/highlight data.
-        if !needs_rebuild {
-            if self.conflict_resolver.conflict_rev != repo.conflict_state.conflict_rev {
-                self.resync_conflict_resolver_from_state(cx);
-            }
+        if !self.should_rebuild_conflict(
+            repo_id,
+            file,
+            source_hash,
+            repo.conflict_state.conflict_rev,
+            cx,
+        ) {
             return;
         }
-
-        self.conflict_diff_segments_cache_split.clear();
-        self.conflict_diff_query_segments_cache_split.clear();
-        self.conflict_three_way_query_segments_cache.clear();
-        self.conflict_diff_query_cache_query = SharedString::default();
+        let is_same_conflict = self.conflict_resolver.matches_target(repo_id, &path);
+        self.clear_conflict_diff_style_caches();
 
         // A CurrentOnly load intentionally omits all three immutable conflict
         // sides. Specialized resolvers need those exact bytes before their
@@ -184,8 +309,6 @@ impl DiffRenderer {
             three_way_theirs_len,
             three_way_side_max_len,
         } = ConflictBootstrapSources::gather(file, session, trace_path, conflict_strategy);
-        let is_same_conflict = self.conflict_resolver.repo_id == Some(repo_id)
-            && self.conflict_resolver.path.as_ref() == Some(&path);
 
         let ConflictMarkerLayout {
             mut marker_segments,
@@ -327,15 +450,9 @@ impl DiffRenderer {
             loaded_file: Some(file.clone()),
             conflict_syntax_language,
             source_hash: Some(source_hash),
-            region_origin: session.map(|session| {
-                Arc::new(gitcomet_state::msg::ConflictRegionOrigin::from_session(
-                    session,
-                ))
-            }),
+            region_origin: None,
             region_resolution_baseline: None,
-            plan_origin: session
-                .and_then(|session| session.merge_plan.as_ref())
-                .map(|plan| Arc::new(gitcomet_state::msg::ConflictPlanOrigin::from_plan(plan))),
+            plan_origin: None,
             refresh_deferred: false,
             output_is_protected,
             // A re-bootstrap means a different conflict or different file
@@ -403,9 +520,10 @@ impl DiffRenderer {
             markdown_preview: ConflictResolverMarkdownPreviewState::default(),
             image_preview: ConflictResolverImagePreviewState::default(),
             resolver_preview_mode,
-            output_save_format: None,
+            output_save_format: self.conflict_resolver.output_save_format,
             output_saved_format: None,
         };
+        self.sync_conflict_origins(session);
         self.rebuild_bootstrapped_conflict_visible_state(
             &trace_ctx,
             trace_decisions,
@@ -433,7 +551,9 @@ impl DiffRenderer {
         self.ensure_conflict_resolved_output_materialized(cx);
         self.rebuild_conflict_resolved_output_block_map(cx);
         self.conflict_resolver_reset_resolution_baseline(cx);
-        self.mark_conflict_resolved_output_saved(cx);
+        if !is_same_conflict || !self.conflict_resolved_output_is_modified() {
+            self.mark_conflict_resolved_output_saved(cx);
+        }
         // On a fresh open, center the first unresolved semantic target (then
         // the first original conflict, then the first delta). Deferred item
         // scrolls apply once the lists lay out.
@@ -866,7 +986,13 @@ impl DiffRenderer {
             .as_ref()
             .map(|(text, _)| Arc::clone(text))
             .or_else(|| structural_marker_snapshot.clone());
-        let next_output_is_protected = !self.conflict_resolver.output_protection_waived
+        // A confirmed mapped side choice has no markers on disk. It still
+        // belongs to this editor and can be changed before a stage retry.
+        let mapped_write = !previous_output_is_protected
+            && previous_map_valid
+            && self.confirms_worktree_save(file);
+        let next_output_is_protected = !mapped_write
+            && !self.conflict_resolver.output_protection_waived
             && worktree_output_requires_protection(
                 worktree_current.as_deref(),
                 structural_marker_snapshot.as_deref(),
@@ -1039,33 +1165,9 @@ impl DiffRenderer {
             .path
             .as_ref()
             .and_then(rows::diff_syntax_language_for_path);
-        self.conflict_resolver.loaded_file = Some(file.clone());
+        // A view change may carry pre-save bytes. Keep the acknowledged disk baseline.
         self.conflict_resolver.conflict_rev = new_rev;
-        self.conflict_resolver.plan_origin = session
-            .and_then(|session| session.merge_plan.as_ref())
-            .map(|plan| {
-                self.conflict_resolver
-                    .plan_origin
-                    .clone()
-                    .filter(|origin| origin.matches_plan(plan))
-                    .unwrap_or_else(|| {
-                        Arc::new(gitcomet_state::msg::ConflictPlanOrigin::from_plan(plan))
-                    })
-            });
-        if let Some(session) = session {
-            if !self
-                .conflict_resolver
-                .region_origin
-                .as_ref()
-                .is_some_and(|origin| origin.matches_session(session))
-            {
-                self.conflict_resolver.region_origin = Some(Arc::new(
-                    gitcomet_state::msg::ConflictRegionOrigin::from_session(session),
-                ));
-            }
-        } else {
-            self.conflict_resolver.region_origin = None;
-        }
+        self.sync_conflict_origins(session);
 
         // Clear segment caches since marker_segments changed.
         self.clear_conflict_diff_style_caches();
@@ -1074,13 +1176,8 @@ impl DiffRenderer {
         self.conflict_resolver_rebuild_visible_map();
 
         let output_path = self.conflict_resolver.path.clone();
-        // Protection has to be able to clear itself. Carrying
-        // `previous_output_is_protected` alone re-armed the flag on every
-        // resync, so a session that was protected once stayed protected for
-        // good — with the markers undecorated and every pick a silent no-op —
-        // no matter what the predicate said afterwards. Unsaved manual edits to
-        // the buffer are still held by the second disjunct, which is the case
-        // that branch exists for.
+        // Protect unmapped edits across refreshes. A previously protected
+        // document can become mappable after a reset.
         let preserve_unmapped_live_output = live_materialized_output.is_some()
             && ((previous_output_is_protected && next_output_is_protected)
                 || (self.conflict_edits.modified
