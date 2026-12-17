@@ -90,11 +90,11 @@ fn settings_window_frame_strategy_matches_platform_chrome() {
 fn settings_windows_open_at_the_larger_default_size_before_display_fitting() {
     assert_eq!(
         settings_window_default_size_for_percent(100),
-        size(px(1040.), px(800.))
+        size(px(1120.), px(860.))
     );
     assert_eq!(
         settings_window_default_size_for_percent(125),
-        size(px(1300.), px(1000.))
+        size(px(1400.), px(1075.))
     );
 }
 
