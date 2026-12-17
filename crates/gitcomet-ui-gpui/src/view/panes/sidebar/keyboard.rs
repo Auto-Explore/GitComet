@@ -79,7 +79,7 @@ impl SidebarPaneView {
         }
     }
 
-    pub(super) fn focus_sidebar_row(
+    pub(in crate::view) fn focus_sidebar_row(
         &mut self,
         index: usize,
         key: SharedString,

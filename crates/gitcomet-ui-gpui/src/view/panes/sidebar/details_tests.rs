@@ -225,6 +225,12 @@ fn several_rows_stay_open_and_a_click_in_details_selects_their_row_again(
     );
     assert!(has_details(&pane, cx, first), "and folds nothing");
     assert!(has_details(&pane, cx, second));
+
+    cx.simulate_keystrokes("space");
+    test_support::redraw(cx);
+    assert!(!has_details(&pane, cx, first));
+    let second = stash_ix(&pane, cx, 1);
+    assert!(has_details(&pane, cx, second));
 }
 
 #[gpui::test]

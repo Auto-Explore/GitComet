@@ -537,7 +537,8 @@ impl SidebarPaneView {
         let ix = slot.ix;
         let owner_ix = ix - 1;
         let owner = ctx.rows[owner_ix].clone();
-        let pin_key = (owner_ix < ctx.pin_count).then(|| ctx.row_keys[owner_ix].clone());
+        let owner_key = ctx.row_keys[owner_ix].clone();
+        let pinned = owner_ix < ctx.pin_count;
         let theme = ctx.theme;
         let invoker = SharedString::from(format!(
             "sidebar_details_menu_{}_{}",
@@ -585,11 +586,12 @@ impl SidebarPaneView {
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
-                cx.listener(move |this, e: &ClickEvent, _, cx| {
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
                     if controls::RowClick::from_event(e) != Some(controls::RowClick::Single) {
                         return;
                     }
-                    this.reveal_sidebar_item(&owner, pin_key.clone(), cx);
+                    this.focus_sidebar_row(owner_ix, owner_key.clone(), window, cx);
+                    this.reveal_sidebar_item(&owner, pinned.then(|| owner_key.clone()), cx);
                 }),
             )
             .into_any_element()
