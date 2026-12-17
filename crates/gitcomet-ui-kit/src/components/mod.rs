@@ -54,7 +54,7 @@ pub use context_menu::{
     ContextMenuEntry, ContextMenuIconSlot, ContextMenuText, ContextMenuTone,
     MENU_SCROLL_ARROW_HEIGHT_PX, MenuScrollDirection, context_menu, context_menu_description,
     context_menu_group, context_menu_header, context_menu_label, context_menu_scroll_arrow,
-    context_menu_separator,
+    context_menu_separator, context_menu_surface,
 };
 pub use diff_stat::{diff_stat, diff_stat_optional};
 pub use folding::{FoldPlace, Folded};

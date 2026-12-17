@@ -499,6 +499,7 @@ impl Render for SettingsMenu {
                                     .update(cx, |view, cx| view.close_hosted_dialog(window, cx));
                                 action.invoke(cx);
                             })
+                            .role(gpui::Role::MenuItem)
                             .debug_selector(move || format!("settings_hosted_action_{index}"))
                             .when_some(tooltip.clone(), |row, text| {
                                 row.gitcomet_tooltip(self.theme, text)

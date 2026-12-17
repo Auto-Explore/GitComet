@@ -473,6 +473,7 @@ pub(super) fn layer(
                     .on_select(theme, ui_scale_percent, cx, move |this, _e, window, cx| {
                         activate(this, (*action).clone(), window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .debug_selector(move || format!("picker_row_action_{ix}")),
                 );
             }
@@ -602,8 +603,9 @@ pub(super) fn layer(
                 // inside the popover container, so it has to bring the
                 // elevated surface with it — `components::context_menu` is
                 // layout only.
-                components::popover_surface(theme)
+                components::context_menu_surface(theme, ui_scale)
                     .id("picker_row_menu")
+                    .role(gpui::Role::Menu)
                     .debug_selector(|| "picker_row_menu".to_string())
                     .occlude()
                     .on_any_mouse_down(move |_e, _w, cx| {

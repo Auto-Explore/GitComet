@@ -90,12 +90,23 @@ pub enum ContextMenuIconSlot {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ContextMenuTone {
-    #[default]
     Accent,
+    #[default]
     Neutral,
     Success,
     Warning,
     Danger,
+}
+
+pub fn context_menu_surface(theme: AppTheme, ui_scale: impl Into<UiScale>) -> Div {
+    let scale = ui_scale.into();
+    let shadow =
+        crate::theme::with_alpha(theme.colors.shadow, if theme.is_dark { 0.32 } else { 0.14 });
+    super::popover_surface(theme)
+        .border_color(theme.colors.stroke.subtle)
+        .shadow(vec![
+            gpui::BoxShadow::new(px(0.0), scale.px(4.0), shadow).blur_radius(scale.px(14.0)),
+        ])
 }
 
 pub fn context_menu(theme: AppTheme, content: impl IntoElement) -> Div {
@@ -239,9 +250,11 @@ pub fn context_menu_separator(theme: AppTheme, ui_scale: impl Into<UiScale>) -> 
     let ui_scale = ui_scale.into();
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     div()
-        .my(scaled_px(2.0))
-        .border_t_1()
-        .border_color(theme.colors.stroke.subtle)
+        .mx(scaled_px(6.0))
+        .my(scaled_px(3.0))
+        .h(px(1.0))
+        .flex_shrink_0()
+        .bg(theme.colors.stroke.subtle)
 }
 
 /// Which way a menu's scroll arrow scrolls.
@@ -327,7 +340,7 @@ impl ContextMenuEntry {
             label: label.into(),
             detail: None,
             icon: ContextMenuIconSlot::None,
-            tone: ContextMenuTone::Accent,
+            tone: ContextMenuTone::default(),
             shortcut: None,
             shortcut_keycaps: false,
             selected: false,
@@ -429,7 +442,9 @@ fn context_menu_entry<V: 'static>(
     };
     let text_color = context_menu_entry_text_color(theme, disabled, tone);
     let label_text = label.text.clone();
+    let primary_label = label_text.clone();
     let primary_text = div()
+        .debug_selector(move || format!("context_menu_entry_label_{primary_label}"))
         .text_size(theme.ui_text(MENU_PRIMARY_REMS * 16.0))
         .line_height(ui_scale.ui_text(18.0))
         .text_color(text_color);
@@ -467,6 +482,9 @@ fn context_menu_entry<V: 'static>(
             )),
     };
     let mut row = crate::menu::menu_item(id, theme, ui_scale, selected, disabled)
+        .aria_label(label_text.clone())
+        .aria_disabled(disabled)
+        .gap(scaled_px(14.0))
         .text_color(text_color)
         .child(
             div()
@@ -480,13 +498,14 @@ fn context_menu_entry<V: 'static>(
                     row.child(
                         div()
                             .w(scaled_px(16.0))
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .justify_center()
                             .when_some(drawn_icon, |this, path| {
                                 let icon_label = label_text.clone();
                                 this.child(
-                                    crate::icons::svg_icon(path, icon_color, scaled_px(13.0))
+                                    crate::icons::svg_icon(path, icon_color, scaled_px(14.0))
                                         .debug_selector(move || {
                                             format!("context_menu_entry_icon_{icon_label}")
                                         }),
@@ -497,28 +516,38 @@ fn context_menu_entry<V: 'static>(
                 .child(text.flex_1().min_w(px(0.0))),
         );
 
-    let mut end = div()
-        .flex()
-        .items_center()
-        .gap(scaled_px(8.0))
-        .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-        .text_size(theme.ui_text(12.0))
-        .line_height(ui_scale.ui_text(14.0))
-        .text_color(theme.colors.foreground.secondary);
-
     if let Some(shortcut) = shortcut {
-        end = if shortcut_keycaps {
+        let end = div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(scaled_px(8.0))
+            .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+            .text_size(theme.ui_text(12.0))
+            .line_height(ui_scale.ui_text(14.0))
+            .text_color(if disabled {
+                theme.colors.foreground.disabled
+            } else {
+                theme.colors.foreground.secondary
+            });
+
+        row = if shortcut
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+')
+        {
+            row.aria_keyshortcuts(shortcut.clone())
+        } else {
+            row.aria_description(shortcut.clone())
+        };
+        row = row.child(if shortcut_keycaps {
             end.child(shortcut_keys(shortcut.as_ref(), theme, ui_scale))
         } else {
             end.child(shortcut)
-        };
+        });
     }
-    row = row.child(end);
 
     if disabled {
-        row = row
-            .text_color(theme.colors.foreground.secondary)
-            .cursor(CursorStyle::Arrow);
+        row = row.cursor(CursorStyle::Arrow);
     }
 
     row
@@ -530,7 +559,7 @@ fn context_menu_entry_text_color(
     tone: ContextMenuTone,
 ) -> gpui::Rgba {
     if disabled {
-        theme.colors.foreground.secondary
+        theme.colors.foreground.disabled
     } else if tone == ContextMenuTone::Danger {
         theme.colors.status.danger.foreground
     } else {
@@ -540,7 +569,7 @@ fn context_menu_entry_text_color(
 
 fn context_menu_icon_color(theme: AppTheme, disabled: bool, tone: ContextMenuTone) -> Rgba {
     if disabled {
-        return theme.colors.foreground.secondary;
+        return theme.colors.foreground.disabled;
     }
     match tone {
         ContextMenuTone::Accent => theme.colors.accent.foreground,

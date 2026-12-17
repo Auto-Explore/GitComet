@@ -1,7 +1,7 @@
-use super::shaping::{primary_modifier_label, with_alpha};
+use super::shaping::primary_modifier_label;
 use super::state::*;
 use super::*;
-use crate::components::{ContextMenuEntry, ContextMenuText, ContextMenuTone};
+use crate::components::{ContextMenuEntry, ContextMenuText};
 
 impl TextInput {
     pub(super) fn show_character_palette(
@@ -107,8 +107,7 @@ impl TextInput {
         &mut self,
         state: TextInputContextMenuState,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let menu_ui_scale_percent = crate::ui_scale::current(cx).percent;
+    ) -> gpui::Stateful<Div> {
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let mut menu_theme = self.style.menu_theme;
         menu_theme.metrics = self.appearance_metrics;
@@ -127,7 +126,6 @@ impl TextInput {
                     action: fn(&mut Self, &mut Window, &mut Context<Self>),
                     cx: &mut Context<Self>| {
             ContextMenuEntry::new(label, ContextMenuText::new(label).max_lines(1))
-                .tone(ContextMenuTone::Neutral)
                 .shortcut(Some(shortcut))
                 .disabled(disabled)
                 .on_select(menu_theme, ui_scale, cx, move |this, _, window, cx| {
@@ -135,6 +133,7 @@ impl TextInput {
                     action(this, window, cx);
                     cx.notify();
                 })
+                .role(gpui::Role::MenuItem)
                 .w_full()
         };
         let undo_row = item(
@@ -203,19 +202,13 @@ impl TextInput {
         )
         .debug_selector(|| "text_input_context_select_all".to_string());
 
-        div()
-            .w(crate::ui_scale::design_px_from_percent(
-                188.0,
-                menu_ui_scale_percent,
-            ))
+        crate::components::context_menu_surface(menu_theme, ui_scale)
+            .id("text_input_context_menu")
+            .role(gpui::Role::Menu)
+            .w(ui_scale.ui_text(188.0).max(ui_scale.px(188.0)))
             .p_1()
             .flex()
             .flex_col()
-            .gap_0p5()
-            .bg(self.style.menu_theme.colors.surface.raised)
-            .border_1()
-            .border_color(self.style.menu_theme.colors.stroke.default)
-            .rounded(px(self.style.menu_theme.radii.popover))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _e: &MouseDownEvent, _window, cx| {
@@ -230,22 +223,16 @@ impl TextInput {
             )
             .child(undo_row)
             .child(redo_row)
-            .child(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(with_alpha(self.style.border, 0.6)),
-            )
+            .child(crate::components::context_menu_separator(
+                menu_theme, ui_scale,
+            ))
             .child(cut_row)
             .child(copy_row)
             .child(paste_row)
             .child(delete_row)
-            .child(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(with_alpha(self.style.border, 0.6)),
-            )
+            .child(crate::components::context_menu_separator(
+                menu_theme, ui_scale,
+            ))
             .child(select_all_row)
     }
 }

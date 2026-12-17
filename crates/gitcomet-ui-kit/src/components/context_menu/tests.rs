@@ -97,7 +97,15 @@ impl gpui::Render for RowKinds {
                     .shortcut(Some("Ctrl+W".into()))
                     .shortcut_keycaps(true)
                     .render(theme, scale, cx)
+                    .role(gpui::Role::MenuItem)
                     .debug_selector(|| "row_keycap".to_string()),
+            )
+            .child(
+                ContextMenuEntry::new("row_count", "Split")
+                    .shortcut(Some("2 rows".into()))
+                    .disabled(true)
+                    .render(theme, scale, cx)
+                    .role(gpui::Role::MenuItem),
             )
             .child(
                 ContextMenuEntry::new("collapse_command", "Collapse feat/")
@@ -138,6 +146,36 @@ impl gpui::Render for RowKinds {
                     .debug_selector(|| "row_header".to_string()),
             )
     }
+}
+
+#[gpui::test]
+fn accessible_menu_distinguishes_keyboard_bindings_and_descriptive_hints(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_, cx) = cx.add_window_view(|window, _| {
+        window.set_a11y_forced(true);
+        RowKinds {
+            theme: AppTheme::gitcomet_dark(),
+        }
+    });
+    crate::test_support::redraw(cx);
+    cx.update(|window, _| {
+        let tree = window.a11y_tree().expect("menu accessibility tree");
+        let entry = |label| {
+            tree.nodes
+                .iter()
+                .map(|(_, node)| node)
+                .find(|node| node.role() == gpui::Role::MenuItem && node.label() == Some(label))
+                .expect("menu item")
+        };
+        let key = entry("Keycap shortcut");
+        assert_eq!(key.keyboard_shortcut(), Some("Ctrl+W"));
+        assert!(!key.is_disabled());
+        let hint = entry("Split");
+        assert_eq!(hint.keyboard_shortcut(), None);
+        assert_eq!(hint.description(), Some("2 rows"));
+        assert!(hint.is_disabled());
+    });
 }
 
 struct ExtensionIcon {
@@ -270,6 +308,22 @@ fn secondary_heading_is_muted_against_the_primary() {
 }
 
 #[test]
+fn ordinary_entries_default_to_quiet_icons() {
+    let entry = ContextMenuEntry::new("regular_action", "Open file");
+    assert_eq!(entry.tone, ContextMenuTone::Neutral);
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        assert_eq!(
+            context_menu_icon_color(theme, false, entry.tone),
+            theme.colors.foreground.secondary
+        );
+        assert_ne!(
+            context_menu_icon_color(theme, false, entry.tone),
+            context_menu_icon_color(theme, true, entry.tone)
+        );
+    }
+}
+
+#[test]
 fn context_menu_close_uses_normal_text_and_standard_icon_color() {
     let theme = AppTheme::gitcomet_dark();
     let close_icon = context_menu_icon_color(theme, false, ContextMenuTone::Accent);
@@ -316,11 +370,11 @@ fn explicit_menu_tones_resolve_icon_and_text_colors_with_disabled_precedence() {
             );
             assert_eq!(
                 context_menu_icon_color(theme, true, tone),
-                theme.colors.foreground.secondary
+                theme.colors.foreground.disabled
             );
             assert_eq!(
                 context_menu_entry_text_color(theme, true, tone),
-                theme.colors.foreground.secondary
+                theme.colors.foreground.disabled
             );
         }
     }

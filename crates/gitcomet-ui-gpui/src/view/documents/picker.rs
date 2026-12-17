@@ -367,8 +367,9 @@ impl DocumentPicker {
             .position(position)
             .snap_to_window()
             .child(
-                components::popover_surface(theme)
+                components::context_menu_surface(theme, ui_scale::current(cx).percent)
                     .id("documents_row_menu")
+                    .role(gpui::Role::Menu)
                     .occlude()
                     .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -392,7 +393,8 @@ impl DocumentPicker {
                                     this.row_menu = None;
                                     cx.notify();
                                 },
-                            ),
+                            )
+                            .role(gpui::Role::MenuItem),
                         ),
                     )),
             )

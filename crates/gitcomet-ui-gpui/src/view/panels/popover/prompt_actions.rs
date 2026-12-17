@@ -768,7 +768,6 @@ impl PopoverHost {
         };
 
         let is_right = matches!(anchor_corner, Anchor::TopRight | Anchor::BottomRight);
-        let popover_border_color = theme.colors.stroke.default;
         let gap_y = if anchor_is_bounds {
             px(1.0)
         } else if is_right {
@@ -828,11 +827,14 @@ impl PopoverHost {
         let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let popover_surface = if is_centered {
             components::modal_surface(theme)
+        } else if is_context_menu {
+            components::context_menu_surface(theme, ui_scale)
         } else {
-            components::popover_surface(theme).border_color(popover_border_color)
+            components::popover_surface(theme)
         };
         let mut popover_container = popover_surface
             .id("app_popover")
+            .when(is_context_menu, |menu| menu.role(gpui::Role::Menu))
             .debug_selector(|| "app_popover".to_string())
             .on_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _w, cx| {
                 this.latch_context_menu_placement();

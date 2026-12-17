@@ -2,6 +2,30 @@ use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 
 #[gpui::test]
+fn context_menu_leaves_room_for_redo_beside_its_shortcut_at_large_fonts(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| {
+        let mut appearance = crate::appearance::current(app);
+        appearance.set_size(crate::appearance::FontRole::Ui, 24);
+        app.set_global(appearance);
+        input.update(app, |input, cx| {
+            input.interaction.context_menu = Some(TextInputContextMenuState {
+                can_paste: true,
+                anchor: point(px(4.0), px(4.0)),
+            });
+            cx.notify();
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    let redo = cx
+        .debug_bounds("context_menu_entry_label_Redo")
+        .expect("Redo label");
+    assert!(redo.size.width >= px(56.0), "{redo:?}");
+}
+
+#[gpui::test]
 fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::TestAppContext) {
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         for multiline in [false, true] {

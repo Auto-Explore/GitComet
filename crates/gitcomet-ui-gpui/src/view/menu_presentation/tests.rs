@@ -72,8 +72,8 @@ fn icons_imply_their_tones() {
         ("icons/minus.svg", ContextMenuTone::Warning),
         ("icons/arrow_up.svg", ContextMenuTone::Success),
         ("icons/plus.svg", ContextMenuTone::Success),
-        ("icons/copy.svg", ContextMenuTone::Accent),
-        ("icons/cloud.svg", ContextMenuTone::Accent),
+        ("icons/copy.svg", ContextMenuTone::Neutral),
+        ("icons/cloud.svg", ContextMenuTone::Neutral),
     ] {
         assert_eq!(icon_tone(Some(icon)), tone, "{icon}");
         assert_eq!(
@@ -82,7 +82,7 @@ fn icons_imply_their_tones() {
             "{icon}"
         );
     }
-    assert_eq!(icon_tone(None), ContextMenuTone::Accent);
+    assert_eq!(icon_tone(None), ContextMenuTone::Neutral);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
                 path: "a.txt".into(),
                 action: ExplorerAction::Trash,
             },
-            ContextMenuTone::Accent,
+            ContextMenuTone::Neutral,
         ),
     ];
     for (icon, action, tone) in cases {
@@ -126,17 +126,17 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
 fn icon_slots_come_from_the_icon_alone() {
     assert_eq!(
         entry_presentation("Copy", None, &fetch(), false),
-        (ContextMenuIconSlot::None, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::None, ContextMenuTone::Neutral),
     );
     assert_eq!(
         entry_presentation("Copy", None, &fetch(), true),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
     // An icon that is not an asset path keeps the column but draws nothing;
     // the label no longer picks one.
     assert_eq!(
         entry_presentation("Pull", Some("↓".into()), &fetch(), false),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
 }
 
@@ -191,6 +191,6 @@ fn extension_entries_keep_their_label_colours_until_the_api_can_say() {
     );
     assert_eq!(
         entry_presentation("Copy review", None, &hosted("Copy review"), true),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Neutral),
     );
 }

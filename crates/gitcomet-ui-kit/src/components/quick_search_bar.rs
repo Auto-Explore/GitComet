@@ -1192,6 +1192,7 @@ fn render_menu<V: 'static>(
                         (toggle.flip)(&mut next);
                         on_toggle(this, next, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .gitcomet_tooltip(theme, toggle.tooltip.into())
                     .into_any_element(),
             );
@@ -1207,6 +1208,7 @@ fn render_menu<V: 'static>(
                     close.menu.set(None);
                     on_newline(this, window, cx);
                 })
+                .role(gpui::Role::MenuItem)
                 .gitcomet_tooltip(
                     theme,
                     "Insert a newline: search across several lines".into(),
@@ -1239,6 +1241,7 @@ fn render_menu<V: 'static>(
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
                         on_step(this, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .into_any_element(),
             );
         }
@@ -1251,8 +1254,9 @@ fn render_menu<V: 'static>(
             .anchor(gpui::Anchor::TopRight)
             .snap_to_window_with_margin(ui_scale.px(8.0))
             .child(
-                super::popover_surface(theme)
+                super::context_menu_surface(theme, ui_scale)
                     .id(SharedString::from(format!("{prefix}_menu")))
+                    .role(gpui::Role::Menu)
                     .debug_selector({
                         let prefix = prefix.clone();
                         move || format!("{prefix}_menu")

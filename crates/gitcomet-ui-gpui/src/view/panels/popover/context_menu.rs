@@ -1681,6 +1681,7 @@ impl PopoverHost {
                             .disabled(*disabled)
                             .tooltip_host(tooltip_host.clone())
                             .render(theme, ui_scale, cx)
+                            .role(gpui::Role::MenuItem)
                             .debug_selector(move || debug_selector.clone());
 
                             row.on_mouse_move(cx.listener(

@@ -41,9 +41,6 @@ pub(super) fn entry_presentation(
     (slot, tone)
 }
 
-/// The colour an icon implies: the bin is destructive, an upward arrow
-/// publishes, a downward arrow brings changes in, and so on. Every other icon,
-/// and no icon, is the accent.
 fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
     match icon_path {
         Some("icons/trash.svg" | "icons/repo_tab_close.svg") => ContextMenuTone::Danger,
@@ -51,7 +48,7 @@ fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
             ContextMenuTone::Warning
         }
         Some("icons/arrow_up.svg" | "icons/plus.svg") => ContextMenuTone::Success,
-        _ => ContextMenuTone::Accent,
+        _ => ContextMenuTone::Neutral,
     }
 }
 
@@ -94,7 +91,7 @@ fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
         ContextMenuAction::Explorer {
             action: ExplorerAction::Trash,
             ..
-        } => ContextMenuTone::Accent,
+        } => ContextMenuTone::Neutral,
         _ => return None,
     })
 }

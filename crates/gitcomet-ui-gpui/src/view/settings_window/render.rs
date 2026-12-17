@@ -116,8 +116,9 @@ impl Render for SettingsWindowView {
                 // The main window's menu surface: raised, bordered, as wide as
                 // its menus, and scrolled when longer than the window.
                 let height = window.viewport_size().height - ui_scale.px(16.0);
-                let menu = components::popover_surface(theme)
+                let menu = components::context_menu_surface(theme, ui_scale)
                     .id("settings_hosted_dialog")
+                    .role(gpui::Role::Menu)
                     .debug_selector(|| "settings_hosted_dialog".to_string())
                     .tab_scope(&tab_scope)
                     .on_key_down(cx.listener(Self::hosted_dialog_key))
