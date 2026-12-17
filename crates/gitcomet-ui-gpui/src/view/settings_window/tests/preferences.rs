@@ -383,6 +383,29 @@ fn settings_choices_are_contiguous_in_static_and_scrolling_lists(cx: &mut gpui::
 }
 
 #[gpui::test]
+fn narrow_settings_wrap_choice_descriptions_without_overlapping(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    settings.update(cx, |view, cx| {
+        view.select_category(SettingsCategory::GitActivity, cx)
+    });
+    let [wide, narrow] = [1120., 620.].map(|width| {
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let first = cx
+            .debug_bounds("settings_window_git_activity_on_start")
+            .unwrap();
+        let second = cx
+            .debug_bounds("settings_window_git_activity_on_failure")
+            .unwrap();
+        assert_eq!(first.bottom(), second.top());
+        first.size.height
+    });
+    assert!(narrow > wide, "the longer description needs a second line");
+}
+
+#[gpui::test]
 fn protocol_checkboxes_toggle_independently_from_either_the_box_or_row(
     cx: &mut gpui::TestAppContext,
 ) {

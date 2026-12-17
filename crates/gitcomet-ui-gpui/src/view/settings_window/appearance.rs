@@ -179,27 +179,23 @@ impl SettingsWindowView {
         card = card.child(self.density_control(cx));
         card = card.child(window_controls_row);
         if self.expanded_section == Some(SettingsSection::WindowControls) {
-            let mut detail =
-                self.detail_container("settings_window_window_controls_container", theme);
-            for mode in crate::kit::window_chrome::controls::WindowControlsMode::ALL {
-                detail = detail.child(
-                    self.option_row(
+            let options =
+                crate::kit::window_chrome::controls::WindowControlsMode::ALL.map(|mode| {
+                    (
+                        mode,
                         format!("settings_window_window_controls_{}", mode.key()),
                         mode.label(),
-                        Some(mode.detail().into()),
-                        self.window_controls_mode == mode,
-                        theme,
+                        mode.detail(),
                     )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                            this.set_window_controls_mode(mode, cx);
-                        }),
-                    ),
-                );
-            }
-            card = card.child(detail);
+                });
+            card = card.child(self.choice_list(
+                "settings_window_window_controls_container",
+                options,
+                self.window_controls_mode,
+                Self::set_window_controls_mode,
+                theme,
+                cx,
+            ));
         }
         card.child(repo_tab_close_button_row)
     }

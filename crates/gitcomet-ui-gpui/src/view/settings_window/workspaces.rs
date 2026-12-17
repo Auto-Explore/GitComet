@@ -247,7 +247,9 @@ impl SettingsWindowView {
                         self.option_row(
                             "settings_window_workspace_open",
                             "Open workspace",
-                            Some("Focus its window, or open one with its repositories.".into()),
+                            components::SettingsOptionDetail::Description(
+                                "Focus its window, or open one with its repositories.".into(),
+                            ),
                             false,
                             theme,
                         )

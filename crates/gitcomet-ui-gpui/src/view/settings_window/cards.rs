@@ -100,27 +100,22 @@ impl SettingsWindowView {
         ));
         general_card = general_card.child(browser_open_target_row);
         if self.expanded_section == Some(SettingsSection::BrowserOpenTarget) {
-            let mut detail =
-                self.detail_container("settings_window_browser_open_target_container", theme);
-            for target in crate::app::BrowserOpenTarget::ALL {
-                detail = detail.child(
-                    self.option_row(
-                        format!("settings_window_browser_open_target_{}", target.key()),
-                        target.label(),
-                        Some(target.detail().into()),
-                        self.browser_open_target == target,
-                        theme,
-                    )
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Action,
-                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                            this.set_browser_open_target(target, cx);
-                        }),
-                    ),
-                );
-            }
-            general_card = general_card.child(detail);
+            let options = crate::app::BrowserOpenTarget::ALL.map(|target| {
+                (
+                    target,
+                    format!("settings_window_browser_open_target_{}", target.key()),
+                    target.label(),
+                    target.detail(),
+                )
+            });
+            general_card = general_card.child(self.choice_list(
+                "settings_window_browser_open_target_container",
+                options,
+                self.browser_open_target,
+                Self::set_browser_open_target,
+                theme,
+                cx,
+            ));
         }
 
         general_card = general_card.child(external_editor_row);

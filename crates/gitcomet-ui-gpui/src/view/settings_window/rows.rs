@@ -18,7 +18,7 @@ impl SettingsWindowView {
         &self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        detail: Option<SharedString>,
+        detail: impl Into<components::SettingsOptionDetail>,
         selected: bool,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
@@ -27,10 +27,14 @@ impl SettingsWindowView {
 
     /// Short sets of mutually exclusive choices share a frame and one
     /// activation path. Larger option sets use the virtualized dropdown.
-    pub(super) fn choice_list<T: Copy + Eq + 'static, Id: Into<SharedString>>(
+    pub(super) fn choice_list<
+        T: Copy + Eq + 'static,
+        Id: Into<SharedString>,
+        Description: Into<SharedString>,
+    >(
         &self,
         id: &'static str,
-        options: impl IntoIterator<Item = (T, Id, &'static str, &'static str)>,
+        options: impl IntoIterator<Item = (T, Id, &'static str, Description)>,
         selected: T,
         select: fn(&mut Self, T, &mut gpui::Context<Self>),
         theme: AppTheme,
@@ -42,7 +46,7 @@ impl SettingsWindowView {
                 .option_row(
                     id,
                     label,
-                    Some(description.into()),
+                    components::SettingsOptionDetail::Description(description.into()),
                     value == selected,
                     theme,
                 )
@@ -859,13 +863,12 @@ impl SettingsWindowView {
                     .map(|timezone| (ix, timezone))
             })
             .map(|(_ix, timezone)| {
-                components::settings_inline_option_row(
+                this.option_row(
                     format!("settings_window_timezone_{}", timezone.key()),
                     timezone.label(),
-                    timezone.cities(),
+                    components::SettingsOptionDetail::Inline(timezone.cities().into()),
                     this.timezone == timezone,
                     theme,
-                    this.row_scale(theme),
                 )
                 .on_activate(
                     false,

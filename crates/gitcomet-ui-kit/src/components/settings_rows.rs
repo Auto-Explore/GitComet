@@ -42,48 +42,37 @@ impl SettingsOptionLayout {
     }
 }
 
-/// One choice in a settings list, with an optional second line.
+/// Virtualized options have a fixed number of lines. Static choices can
+/// let the description wrap when there is less room for it.
+pub enum SettingsOptionDetail {
+    None,
+    Inline(SharedString),
+    SecondLine(SharedString),
+    Description(SharedString),
+}
+
+impl From<Option<SharedString>> for SettingsOptionDetail {
+    fn from(detail: Option<SharedString>) -> Self {
+        detail.map_or(Self::None, Self::SecondLine)
+    }
+}
+
+/// One choice in a settings list, with an optional detail.
 pub fn settings_option_row(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
-    detail: Option<SharedString>,
+    detail: impl Into<SettingsOptionDetail>,
     selected: bool,
     theme: AppTheme,
     ui_scale: impl Into<UiScale>,
 ) -> Stateful<Div> {
-    let layout = if detail.is_some() {
-        SettingsOptionLayout::TwoLines
-    } else {
-        SettingsOptionLayout::SingleLine
-    };
     option_row(
         id.into(),
         label.into(),
-        detail,
-        layout,
+        detail.into(),
         OptionMark::Choice(selected),
         theme,
         ui_scale.into(),
-    )
-}
-
-/// A choice with a secondary hint on the same line, such as a time zone and cities.
-pub fn settings_inline_option_row(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    hint: impl Into<SharedString>,
-    selected: bool,
-    theme: AppTheme,
-    scale: UiScale,
-) -> Stateful<Div> {
-    option_row(
-        id.into(),
-        label.into(),
-        Some(hint.into()),
-        SettingsOptionLayout::SingleLine,
-        OptionMark::Choice(selected),
-        theme,
-        scale,
     )
 }
 
@@ -100,8 +89,7 @@ pub fn settings_checkbox_row(
     option_row(
         id.into(),
         label.into(),
-        Some(detail.into()),
-        SettingsOptionLayout::TwoLines,
+        SettingsOptionDetail::SecondLine(detail.into()),
         OptionMark::Checkbox(checked),
         theme,
         scale,
@@ -146,8 +134,7 @@ fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiSc
 fn option_row(
     id: SharedString,
     label: SharedString,
-    detail: Option<SharedString>,
-    layout: SettingsOptionLayout,
+    detail: SettingsOptionDetail,
     mark: OptionMark,
     theme: AppTheme,
     scale: UiScale,
@@ -158,26 +145,38 @@ fn option_row(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.16 } else { 0.10 },
     );
+    let wrap = matches!(detail, SettingsOptionDetail::Description(_));
+    let (layout, detail) = match detail {
+        SettingsOptionDetail::None => (SettingsOptionLayout::SingleLine, None),
+        SettingsOptionDetail::Inline(text) => (SettingsOptionLayout::SingleLine, Some(text)),
+        SettingsOptionDetail::SecondLine(text) | SettingsOptionDetail::Description(text) => {
+            (SettingsOptionLayout::TwoLines, Some(text))
+        }
+    };
     let stacked = layout == SettingsOptionLayout::TwoLines;
+    let height = layout.height(scale);
+    let line_height = scale.ui_text(20.0);
+    let padding = (height - line_height - layout.detail_height(scale)) * 0.5;
 
     div()
         .id(id.clone())
         .debug_selector(move || id.to_string())
         .w_full()
-        .h(layout.height(scale))
+        .when(!wrap, |d| d.h(height))
+        .py(padding)
         .flex_none()
         .pl_2()
         // Keep text clear of the scrollbar without cutting off the row fill.
         .pr(scale.px(8.0) + crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
         .flex()
-        .items_center()
+        .items_start()
         .gap_2()
         .control_interaction(
             InteractionStyle::new(theme).selection_outline(false),
             InteractionState::default().selected(selected, selected_bg),
         )
         // Center the mark on the label, even with a second line.
-        .child(marker.mb(layout.detail_height(scale)))
+        .child(marker.mt((line_height - scale.px(16.0)) * 0.5))
         .child(
             div()
                 .flex_1()
@@ -202,7 +201,7 @@ fn option_row(
                             .text_size(theme.ui_text(12.0))
                             .line_height(theme.ui_text(16.0))
                             .text_color(theme.colors.foreground.secondary)
-                            .truncate()
+                            .when(!wrap, |d| d.truncate())
                             .child(detail),
                     )
                 }),

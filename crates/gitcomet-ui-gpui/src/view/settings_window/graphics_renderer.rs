@@ -55,7 +55,7 @@ impl SettingsWindowView {
                 self.option_row(
                     id,
                     value.label(),
-                    Some(description.into()),
+                    components::SettingsOptionDetail::Description(description.into()),
                     state.saved == value,
                     theme,
                 )
