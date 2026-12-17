@@ -1081,7 +1081,7 @@ impl StandaloneBuffer {
                         .style(components::ButtonStyle::Outlined)
                         .disabled(!self.dirty() || self.saving().is_some())
                         .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx))
-                        .gitcomet_tooltip(theme, format!("Save ({save_shortcut})").into()),
+                        .gitcomet_tooltip_keyed(theme, "Save".into(), vec![save_shortcut.into()]),
                 );
         }
         controls = controls

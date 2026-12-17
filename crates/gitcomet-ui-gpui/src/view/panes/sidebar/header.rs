@@ -184,7 +184,7 @@ impl SidebarPaneView {
         icon_size: Pixels,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let (id, enabled, tooltip) = match tool {
+        let (id, enabled, tooltip, keys) = match tool {
             SidebarTool::Search => {
                 return self.render_search_toggle("sidebar_search_toggle", tool_size, cx);
             }
@@ -209,6 +209,7 @@ impl SidebarPaneView {
                     "sidebar_locate_active_worktree",
                     worktree.is_some(),
                     tooltip,
+                    Vec::new(),
                 )
             }
             SidebarTool::LocateFile => {
@@ -216,16 +217,15 @@ impl SidebarPaneView {
                     .active_repo()
                     .and_then(|repo| repo.open_file_path())
                     .is_some();
-                let tooltip = if enabled {
-                    format!(
-                        "Show the open file in the explorer ({})",
-                        crate::kit::components::secondary_shortcut("Shift+L")
+                let (tooltip, keys) = if enabled {
+                    (
+                        "Show the open file in the explorer".into(),
+                        vec![components::secondary_shortcut("Shift+L").into()],
                     )
-                    .into()
                 } else {
-                    SharedString::from("No file is open")
+                    ("No file is open".into(), Vec::new())
                 };
-                ("sidebar_locate_open_file", enabled, tooltip)
+                ("sidebar_locate_open_file", enabled, tooltip, keys)
             }
         };
         let color = theme.colors.foreground.secondary;
@@ -250,7 +250,7 @@ impl SidebarPaneView {
                     this.locate_open_file(cx);
                 }
             })
-            .gitcomet_tooltip(theme, tooltip)
+            .gitcomet_tooltip_keyed(theme, tooltip, keys)
             .debug_selector(move || id.to_string())
             .into_any_element()
     }

@@ -301,6 +301,31 @@ fn context_menu_entry_tooltip(action: &ContextMenuAction) -> Option<SharedString
     }
 }
 
+fn render_menu_entry(
+    entry: components::ContextMenuEntry,
+    action: &ContextMenuAction,
+    shortcut: Option<SharedString>,
+    theme: AppTheme,
+    scale: ui_scale::UiScale,
+    cx: &gpui::Context<PopoverHost>,
+) -> gpui::Stateful<gpui::Div> {
+    match (action, shortcut) {
+        (
+            ContextMenuAction::BrowseRepositoryAtCommit { .. }
+            | ContextMenuAction::ConflictResolverSplitSelection,
+            Some(annotation),
+        ) => entry.render(theme, scale, cx).child(
+            div()
+                .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                .text_size(theme.ui_text(12.0))
+                .line_height(scale.ui_text(14.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(annotation),
+        ),
+        (_, keys) => entry.shortcut(keys).render(theme, scale, cx),
+    }
+}
+
 pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
@@ -1668,38 +1693,19 @@ impl PopoverHost {
                                     reserve_icon_column,
                                 );
                             let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
-                            let (keys, annotation) = match action.as_ref() {
-                                ContextMenuAction::BrowseRepositoryAtCommit { .. }
-                                | ContextMenuAction::ConflictResolverSplitSelection => {
-                                    (None, shortcut.clone())
-                                }
-                                _ => (shortcut.clone(), None),
-                            };
-                            let row = components::ContextMenuEntry::new(
+                            let entry = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label.clone(),
                             )
                             .detail(menu_model.entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
-                            .shortcut(keys)
                             .selected(selected)
                             .disabled(*disabled)
-                            .tooltip_host(tooltip_host.clone())
-                            .render(theme, ui_scale, cx)
-                            .when_some(annotation, |row, text| {
-                                row.child(
-                                    div()
-                                        .font_family(
-                                            crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY,
-                                        )
-                                        .text_size(theme.ui_text(12.0))
-                                        .line_height(ui_scale.ui_text(14.0))
-                                        .text_color(theme.colors.foreground.secondary)
-                                        .child(text),
-                                )
-                            })
-                            .debug_selector(move || debug_selector.clone());
+                            .tooltip_host(tooltip_host.clone());
+                            let hint = shortcut.clone();
+                            let row = render_menu_entry(entry, action, hint, theme, ui_scale, cx)
+                                .debug_selector(move || debug_selector.clone());
 
                             row.on_mouse_move(cx.listener(
                                 move |this, event: &MouseMoveEvent, _w, cx| {
