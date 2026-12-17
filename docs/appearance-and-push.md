@@ -83,16 +83,18 @@ borders, branch colors, and history mode intact.
 When on, the gradient follows each window's effective theme. Theme authors can
 adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
-GitComet picks a lane colour from the branch name. Switching worktrees can
-move a branch to the leftmost lane without changing its colour. Local and
-remote branches of the same name share a colour.
+GitComet gives checked-out branches and detached worktrees first choice of
+lane colours. It spreads their colours across the palette so you can tell
+them apart even in a repository with hundreds of branches. Switching
+between worktrees can move a branch to the leftmost lane without changing
+its colour. Local and remote branches of the same name share a colour.
 
 When several branches point to one commit, each branch badge in the log
 keeps its own colour. The commit dot keeps the same colour whichever
 worktree is active. Selecting any of those branches in the sidebar gives
 its icon the colour of that dot.
-A detached worktree gets its badge and changes row colour from the checked-out
-commit ID. Colours can repeat when the palette fills up. Highlighting a
+A detached worktree uses the checked-out commit ID in place of a branch
+name. Colours can repeat when the palette fills up. Highlighting a
 commit still follows its lane even when another lane has the same colour.
 
 The sidebar names each worktree after its checked-out branch. The worktree

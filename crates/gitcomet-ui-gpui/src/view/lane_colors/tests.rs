@@ -51,6 +51,74 @@ fn worktrees_agree_on_branch_colours_even_when_the_palette_overflows() {
 }
 
 #[test]
+fn checked_out_branches_stay_distinguishable_when_other_branches_fill_the_palette() {
+    use gitcomet_core::domain::RepoSpec;
+    use gitcomet_state::model::Loadable;
+
+    let names = [
+        "repository-settings",
+        "feat/sidebar-one-line",
+        "feat/git-flow",
+        "selective-stash",
+    ];
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: names[0].into(),
+        },
+    );
+    let mut branches = names.map(|name| branch(name, name)).to_vec();
+    branches.extend((0..288).map(|ix| branch(&format!("backup/{ix}"), "old")));
+    repo.branches = Loadable::Ready(Arc::new(branches));
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![remote(names[0], "remote")]));
+    let mut cache = BranchLaneColorsCache::default();
+    let initial = cache.get(&repo);
+    assert_eq!(initial.branch(names[0]), initial.branch(names[1]));
+    let listed = names.map(|name| Worktree {
+        path: name.into(),
+        branch: Some(name.into()),
+        head: Some(CommitId(name.into())),
+        bare: false,
+        detached: false,
+        last_activity: None,
+        missing: false,
+    });
+    repo.worktrees = Loadable::Ready(Arc::new(listed.to_vec()));
+    repo.worktrees_rev += 1;
+    let colors = cache.get(&repo);
+    let tips = crate::view::caches::HistoryGraphStyle::for_repo(&repo, &colors).tip_colors;
+    let indices = names.map(|name| colors.branch(name));
+    for (tree, index) in listed.iter().zip(indices) {
+        let name = tree.branch.as_deref().unwrap();
+        assert_eq!(colors.listed_worktree(Some(tree), None), Some(index));
+        assert_eq!(colors.remote(name), Some(index));
+        assert_eq!(tips.by_commit[name], index);
+        repo.head_branch = Loadable::Ready(name.to_owned());
+        assert_eq!(colors.current_worktree(&repo), Some(index));
+    }
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        for tone in [LaneTone::Full, LaneTone::Washed] {
+            let lanes = indices.map(|index| lane_rgba(theme, index, tone));
+            for (ix, a) in lanes.iter().enumerate() {
+                for b in &lanes[..ix] {
+                    let delta = (a.red - b.red)
+                        .abs()
+                        .max((a.green - b.green).abs())
+                        .max((a.blue - b.blue).abs());
+                    let min = if tone == LaneTone::Full { 0.30 } else { 0.075 };
+                    assert!(delta >= min, "{tone:?} {indices:?}: {a:?} and {b:?}");
+                }
+            }
+        }
+    }
+    let mut reversed = listed.to_vec();
+    reversed.reverse();
+    repo.worktrees = Loadable::Ready(Arc::new(reversed));
+    repo.worktrees_rev += 1;
+    assert_eq!(colors, cache.get(&repo));
+}
+
+#[test]
 fn branches_keep_distinct_colours_while_the_palette_lasts() {
     let branches: Vec<_> = (0..GRAPH_LANE_PALETTE_SIZE)
         .map(|ix| branch(&format!("feature/{ix}"), "a"))

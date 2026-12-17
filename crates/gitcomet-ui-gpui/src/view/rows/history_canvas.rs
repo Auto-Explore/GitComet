@@ -532,9 +532,7 @@ impl HistoryRowVisual {
         colors: &BranchLaneColors,
     ) -> Self {
         let color = match &chip.kind {
-            HistoryBranchChipKind::DetachedHead => {
-                crate::view::lane_colors::commit_color(commit_id.as_ref())
-            }
+            HistoryBranchChipKind::DetachedHead => colors.detached(commit_id),
             HistoryBranchChipKind::Branch { targets, .. } => match targets.first() {
                 Some(target) => colors.branch(target.branch_name()),
                 None => return self,

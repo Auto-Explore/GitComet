@@ -437,14 +437,12 @@ impl SidebarPaneView {
         // HEAD. Its marker stays visible while the log fades the lane.
         let lane_color = if let Some(branch) = attached {
             ctx.worktree_lane(&path, branch).0
-        } else if is_active {
+        } else {
             ctx.lane_colors
                 .listed_worktree(listed, open_worktree_repo)
                 .map_or(ctx.icon_primary, |color| {
-                    ctx.lane_selection.worktree_color(theme, color)
+                    ctx.worktree_color(&path, None, color).0
                 })
-        } else {
-            ctx.icon_primary
         };
         let lead = if removing {
             ctx.icon_slot(
@@ -464,11 +462,7 @@ impl SidebarPaneView {
                 BRANCH_TREE_ICON_PX,
             )
         } else if detached && !is_active {
-            ctx.tree_icon_slot(
-                "icons/git_commit.svg",
-                ctx.icon_primary,
-                BRANCH_TREE_ICON_PX,
-            )
+            ctx.tree_icon_slot("icons/git_commit.svg", lane_color, BRANCH_TREE_ICON_PX)
         } else {
             ctx.tree_icon_slot(WORKTREE_ICON_PATH, lane_color, BRANCH_TREE_ICON_PX)
         };

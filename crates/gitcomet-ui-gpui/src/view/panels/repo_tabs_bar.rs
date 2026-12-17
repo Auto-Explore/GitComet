@@ -329,6 +329,7 @@ impl RepoTabsBarView {
             repo.spec.workdir.hash(&mut hasher);
             repo.lifetime().hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
+            repo.worktrees_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.remote_branches_rev.hash(&mut hasher);
             detached_head(repo).hash(&mut hasher);
@@ -1806,8 +1807,11 @@ mod tests {
         state.repos[0].head_branch_rev += 1;
         let switched = RepoTabsBarView::notify_fingerprint(&state);
         assert_ne!(before, switched);
+        state.repos[0].worktrees_rev += 1;
+        let listed = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(switched, listed);
         state.repos[0].detached_head_commit = Some(gitcomet_core::domain::CommitId("new".into()));
-        assert_ne!(switched, RepoTabsBarView::notify_fingerprint(&state));
+        assert_ne!(listed, RepoTabsBarView::notify_fingerprint(&state));
     }
 
     #[test]

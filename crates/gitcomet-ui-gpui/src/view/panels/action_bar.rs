@@ -321,6 +321,7 @@ impl ActionBarView {
             std::mem::discriminant(&repo.bare_mode_conversion).hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
             detached_head(repo).hash(&mut hasher);
+            repo.worktrees_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.remotes_rev.hash(&mut hasher);
             repo.remote_branches_rev.hash(&mut hasher);

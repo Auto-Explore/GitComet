@@ -144,16 +144,12 @@ const WASHED_LANE_MIX: f32 = 0.75;
 /// A chip border's share of its lane colour at rest.
 const CHIP_BORDER_ALPHA: f32 = 0.65;
 
-/// The colour each branch owns, from the branch lists alone: no commit is read,
-/// so a badge can take its lane's colour before the log has loaded.
-///
-/// A branch's colour is a hash of its name, moved to the next free colour when
-/// another branch already holds it. A remote branch shares its local branch's
-/// colour, by name. Local branches choose first, so they stay distinct while
-/// the palette lasts.
+/// The worktree and branch lists determine the colours even before the log
+/// loads. Checkouts choose first, then locals, then remote-only branches.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct BranchLaneColors {
     by_name: FxHashMap<String, LaneColorIx>,
+    detached: FxHashMap<Arc<str>, LaneColorIx>,
 }
 
 /// The same commit can carry several labels. The sidebar must choose
@@ -168,10 +164,16 @@ pub(in crate::view) fn tip_owner_rank(remote: bool, name: &str) -> (bool, usize,
 }
 
 impl BranchLaneColors {
+    #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn new(branches: &[Branch], remotes: &[RemoteBranch]) -> Self {
-        let mut by_name =
-            FxHashMap::with_capacity_and_hasher(branches.len() + remotes.len(), Default::default());
+        Self::from_refs(branches, remotes, &[])
+    }
+
+    fn from_refs(branches: &[Branch], remotes: &[RemoteBranch], trees: &[Worktree]) -> Self {
+        let mut colors = Self::default();
+        colors.by_name.reserve(branches.len() + remotes.len());
         let mut taken = [false; GRAPH_LANE_PALETTE_SIZE];
+        colors.reserve_worktrees(trees, &mut taken);
         let mut locals: Vec<&str> = branches.iter().map(|branch| branch.name.as_str()).collect();
         locals.sort_unstable();
         let mut remote_names: Vec<&str> =
@@ -179,18 +181,63 @@ impl BranchLaneColors {
         remote_names.sort_unstable();
         remote_names.dedup();
         for name in locals.into_iter().chain(remote_names) {
-            if by_name.contains_key(name) {
+            if colors.by_name.contains_key(name) {
                 continue;
             }
-            by_name.insert(name.to_owned(), Self::claim(name, &mut taken));
+            let slot = Self::claim(preferred_color(name.as_bytes()), &mut taken);
+            colors.by_name.insert(name.to_owned(), slot);
         }
-        Self { by_name }
+        colors
+    }
+
+    fn reserve_worktrees(
+        &mut self,
+        trees: &[Worktree],
+        taken: &mut [bool; GRAPH_LANE_PALETTE_SIZE],
+    ) {
+        // The list can be reordered around the active worktree. Give a shared
+        // ref one slot and keep the order independent of the current window.
+        #[derive(Eq, Ord, PartialEq, PartialOrd)]
+        enum Checkout<'a> {
+            Detached(&'a Arc<str>),
+            Branch(&'a str),
+        }
+        let checkouts: std::collections::BTreeSet<_> = trees
+            .iter()
+            .filter(|tree| !tree.bare && !tree.missing)
+            .filter_map(|tree| match tree.branch.as_deref() {
+                Some(name) if !tree.detached && name != "HEAD" => Some(Checkout::Branch(name)),
+                _ => tree.head.as_ref().map(|id| Checkout::Detached(&id.0)),
+            })
+            .collect();
+        // Eight consecutive slots span a hue wheel in the default themes
+        // and stay distinct in the short bundled palettes. Start at the
+        // first checkout's hash, then bisect the gaps before reusing hues.
+        const OFFSETS: [u8; 8] = [0, 4, 2, 6, 1, 5, 3, 7];
+        let mut first = None;
+        for (ix, checkout) in checkouts.into_iter().enumerate() {
+            let preferred = match checkout {
+                Checkout::Detached(id) => commit_color(id),
+                Checkout::Branch(name) => preferred_color(name.as_bytes()),
+            };
+            let anchor = *first.get_or_insert(preferred);
+            let slot = OFFSETS.get(ix).map_or(preferred, |offset| anchor ^ offset);
+            let color = Self::claim(slot, taken);
+            match checkout {
+                Checkout::Detached(id) => {
+                    self.detached.insert(id.clone(), color);
+                }
+                Checkout::Branch(name) => {
+                    self.by_name.insert(name.to_owned(), color);
+                }
+            }
+        }
     }
 
     /// The hashed colour, or the next free one after it. With every colour
     /// taken the hash stands and two branches share.
-    fn claim(name: &str, taken: &mut [bool; GRAPH_LANE_PALETTE_SIZE]) -> LaneColorIx {
-        let preferred = usize::from(preferred_color(name.as_bytes()));
+    fn claim(preferred: LaneColorIx, taken: &mut [bool; GRAPH_LANE_PALETTE_SIZE]) -> LaneColorIx {
+        let preferred = usize::from(preferred);
         let color = (0..GRAPH_LANE_PALETTE_SIZE)
             .map(|offset| (preferred + offset) % GRAPH_LANE_PALETTE_SIZE)
             .find(|color| !taken[*color])
@@ -214,6 +261,13 @@ impl BranchLaneColors {
             .unwrap_or_else(|| preferred_color(branch.as_bytes()))
     }
 
+    pub(in crate::view) fn detached(&self, head: &CommitId) -> LaneColorIx {
+        self.detached
+            .get(&head.0)
+            .copied()
+            .unwrap_or_else(|| commit_color(head.as_ref()))
+    }
+
     pub(in crate::view) fn worktree(
         &self,
         branch: Option<&str>,
@@ -222,7 +276,7 @@ impl BranchLaneColors {
         branch
             .filter(|name| *name != "HEAD")
             .map(|name| self.branch(name))
-            .or_else(|| head.map(|id| commit_color(id.as_ref())))
+            .or_else(|| head.map(|id| self.detached(id)))
     }
 
     pub(in crate::view) fn current_worktree(&self, repo: &RepoState) -> Option<LaneColorIx> {
@@ -258,11 +312,12 @@ impl BranchLaneColors {
     }
 
     pub(in crate::view) fn for_repo(repo: &RepoState) -> Self {
-        Self::new(
+        Self::from_refs(
             repo.branches.ready().map_or(&[], |rows| rows.as_slice()),
             repo.remote_branches
                 .ready()
                 .map_or(&[], |rows| rows.as_slice()),
+            repo.worktrees.ready().map_or(&[], |rows| rows.as_slice()),
         )
     }
 
@@ -301,6 +356,7 @@ struct BranchLaneColorsKey {
     lifetime: u64,
     branches_rev: u64,
     remote_branches_rev: u64,
+    worktrees_rev: u64,
 }
 
 #[derive(Default)]
@@ -315,6 +371,7 @@ impl BranchLaneColorsCache {
             lifetime: repo.lifetime(),
             branches_rev: repo.branches_rev,
             remote_branches_rev: repo.remote_branches_rev,
+            worktrees_rev: repo.worktrees_rev,
         };
         if let Some((cached, colors)) = &self.cached
             && *cached == key

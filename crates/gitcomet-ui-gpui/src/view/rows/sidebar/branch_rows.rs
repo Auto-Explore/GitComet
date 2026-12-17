@@ -1120,7 +1120,15 @@ impl SidebarRowContext {
     /// The worktree icon and its local branch badge follow the same lane.
     /// A selected clean worktree can share a tip owned by a different branch.
     fn worktree_lane(&self, path: &std::path::Path, branch: &str) -> (gpui::Rgba, LaneTone) {
-        let color = self.lane_colors.branch(branch);
+        self.worktree_color(path, Some(branch), self.lane_colors.branch(branch))
+    }
+
+    fn worktree_color(
+        &self,
+        path: &std::path::Path,
+        branch: Option<&str>,
+        color: crate::view::history_graph::LaneColorIx,
+    ) -> (gpui::Rgba, LaneTone) {
         let tone = if self.repo_workdir.as_deref() == Some(path) {
             self.lane_selection.worktree_tone(color)
         } else if self.selected_worktree.as_deref() == Some(path)
@@ -1135,8 +1143,10 @@ impl SidebarRowContext {
             .any(|tree| tree == path)
         {
             LaneTone::Washed
-        } else {
+        } else if let Some(branch) = branch {
             self.lane_selection.branch_tone(branch, color)
+        } else {
+            LaneTone::beside(color, self.lane_selection.focus)
         };
         (lane_rgba(self.theme, color, tone), tone)
     }

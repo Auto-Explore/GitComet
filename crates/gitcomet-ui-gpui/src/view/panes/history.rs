@@ -36,6 +36,7 @@ pub(in crate::view) use columns::*;
 pub(in crate::view) struct HistoryGraphRefs {
     repo_id: RepoId,
     branches_rev: u64,
+    worktrees_rev: u64,
     remotes: HistoryRemoteBranchesKey,
     lifetime: u64,
     pub(in crate::view) colors: Arc<lane_colors::BranchLaneColors>,
@@ -1371,6 +1372,7 @@ impl HistoryView {
             && cached.repo_id == repo.id
             && cached.lifetime == repo.lifetime()
             && cached.branches_rev == repo.branches_rev
+            && cached.worktrees_rev == repo.worktrees_rev
             && cached.remotes.rev == repo.remote_branches_rev
             && &cached.remotes.hidden == repo.history_hidden_remotes()
             && cached.style.tip_colors.worktree == cached.colors.current_worktree(repo)
@@ -1383,6 +1385,7 @@ impl HistoryView {
             repo_id: repo.id,
             lifetime: repo.lifetime(),
             branches_rev: repo.branches_rev,
+            worktrees_rev: repo.worktrees_rev,
             remotes: HistoryRemoteBranchesKey::of(repo),
             colors,
             style: Arc::new(style),

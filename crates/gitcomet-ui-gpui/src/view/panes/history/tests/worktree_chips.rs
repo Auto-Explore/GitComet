@@ -94,6 +94,46 @@ fn a_detached_worktree_keeps_its_colour_when_it_becomes_active() {
 }
 
 #[test]
+fn eight_live_worktrees_get_distinct_slots_even_in_a_short_palette() {
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: worktree_path("one"),
+        },
+    );
+    let mut trees = ["one", "two", "three", "four", "five", "six"]
+        .map(|name| worktree(worktree_path(name), Some(name), Some(name)))
+        .to_vec();
+    for (name, id) in [("seven", "main"), ("eight", "zz-23")] {
+        trees.push(Worktree {
+            detached: true,
+            ..worktree(worktree_path(name), Some(id), None)
+        });
+    }
+    // Neither an unavailable checkout nor a second copy of the same ref
+    // should take a slot from an unrelated worktree.
+    trees.push(Worktree {
+        missing: true,
+        ..worktree("missing", Some("lost"), Some("a"))
+    });
+    trees.push(Worktree {
+        bare: true,
+        ..worktree("bare", None, Some("b"))
+    });
+    trees.push(worktree("copy", Some("one"), Some("one")));
+    repo.worktrees = Loadable::Ready(Arc::new(trees.clone()));
+    let colors = lane_colors::BranchLaneColors::for_repo(&repo);
+    let slot = |tree: &Worktree| colors.listed_worktree(Some(tree), None).unwrap();
+    let mut seen = [false; 8];
+    for tree in &trees[..8] {
+        let short = usize::from(slot(tree)) % seen.len();
+        assert!(!seen[short], "repeated palette slot for {tree:?}");
+        seen[short] = true;
+    }
+    assert_eq!(slot(&trees[0]), slot(trees.last().unwrap()));
+}
+
+#[test]
 fn other_worktrees_are_grouped_by_the_commit_they_have_checked_out() {
     let chips = history_worktree_chips_by_head(
         &[
@@ -540,12 +580,17 @@ fn worktrees_on_parallel_lanes_with_the_same_colour_fade_independently(
         cx, history, view, ..
     } = mount(cx, &[("side", "zz-23")], &[]);
     let mut repo = cx.update(|_, app| history.read(app).active_repo().unwrap().clone());
-    // zz-23 hashes to the same slot as main. Fill every slot before it chooses.
+    // zz-23 hashes to the same slot as main. Only other checked-out branches
+    // can now exhaust the palette before this worktree chooses.
     let mut branches = repo.branches.ready().unwrap().as_ref().clone();
+    let mut trees = repo.worktrees.ready().unwrap().as_ref().clone();
     for ix in 1..crate::theme::GRAPH_LANE_PALETTE_SIZE {
         let name = format!("z{ix}");
         branches.push(branch(&name, &name));
+        trees.push(worktree(worktree_path(&name), Some(&name), Some(&name)));
     }
+    repo.worktrees = Loadable::Ready(Arc::new(trees));
+    repo.worktrees_rev += 1;
     repo.branches = Loadable::Ready(Arc::new(branches));
     repo.branches_rev += 1;
     repo.history_state.log = Loadable::Ready(Arc::new(log_page(
