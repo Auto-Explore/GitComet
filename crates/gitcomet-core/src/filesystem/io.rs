@@ -255,7 +255,7 @@ pub(super) fn entry_identity(path: &Path) -> io::Result<(u64, u64)> {
 /// A source may change between inspecting its directory entry and opening it.
 /// Refuse a replacement link or special file instead of following or blocking
 /// on it. Mutations separately validate the source identity before removal.
-fn open_regular_file(path: &Path) -> io::Result<File> {
+pub fn open_regular_file(path: &Path) -> io::Result<File> {
     #[cfg(unix)]
     let file = File::from(rustix::fs::open(
         path,
@@ -645,4 +645,23 @@ pub(super) fn encoded_path(path: &Path) -> String {
 #[cfg(windows)]
 pub(super) fn rename_exclusive(source: &Path, destination: &Path) -> io::Result<()> {
     gitcomet_filesystem_native::rename_exclusive(source, destination)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn regular_source_opener_rejects_fifo_and_link_before_reading() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    assert!(open_regular_file(&path).is_err());
+    let link = dir.path().join("link");
+    let file = dir.path().join("file");
+    fs::write(&file, b"test").unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(open_regular_file(&link).is_err());
+    assert_eq!(
+        std::io::read_to_string(open_regular_file(&file).unwrap()).unwrap(),
+        "test"
+    );
 }

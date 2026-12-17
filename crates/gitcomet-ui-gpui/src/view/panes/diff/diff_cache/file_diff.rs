@@ -201,7 +201,11 @@ const FILE_DIFF_INDEX_SCAN_BUFFER_BYTES: usize = 64 * 1024;
 enum IndexedFileDiffContent {
     Empty,
     Shared(Arc<str>),
-    File(Arc<std::path::PathBuf>, Arc<RecentFileLines>),
+    File {
+        path: Arc<std::path::PathBuf>,
+        identity: Arc<str>,
+        recent_lines: Arc<RecentFileLines>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -236,7 +240,7 @@ impl IndexedFileDiffSource {
     }
 
     fn is_file_backed(&self) -> bool {
-        matches!(self.content, IndexedFileDiffContent::File(..))
+        matches!(self.content, IndexedFileDiffContent::File { .. })
     }
 
     fn from_shared(text: Option<&Arc<str>>) -> Self {
@@ -258,7 +262,11 @@ impl IndexedFileDiffSource {
             return Err("file diff source is a directory".to_string().into());
         }
 
-        let mut reader = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut reader =
+            gitcomet_core::filesystem::open_regular_file(path).map_err(|e| e.to_string())?;
+        let metadata = reader.metadata().map_err(|e| e.to_string())?;
+        let identity =
+            gitcomet_core::domain::FileDiffTextSource::filesystem_identity(path, Some(&metadata));
         let source_len_hint = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
         let mut lines = LineIndexBuilder::new(source_len_hint);
         let mut utf8 = gitcomet_core::text_format::Utf8Validator::default();
@@ -284,7 +292,11 @@ impl IndexedFileDiffSource {
         }
         let index = lines.finish(LineIndexMode::FileDiff);
         Ok(Self {
-            content: IndexedFileDiffContent::File(Arc::new(path.to_path_buf()), Arc::default()),
+            content: IndexedFileDiffContent::File {
+                path: Arc::new(path.to_path_buf()),
+                identity,
+                recent_lines: Arc::default(),
+            },
             source_len: index.source_len,
             line_starts: index.starts,
             line_flags: index.flags,
@@ -324,7 +336,9 @@ impl IndexedFileDiffSource {
             IndexedFileDiffContent::Shared(text) => Some(
                 gitcomet_core::file_diff::FileDiffLineText::shared_slice(Arc::clone(text), range),
             ),
-            IndexedFileDiffContent::File(path, recent_lines) => {
+            IndexedFileDiffContent::File {
+                path, recent_lines, ..
+            } => {
                 let fresh = || {
                     gitcomet_core::file_diff::FileDiffLineText::file_slice(
                         Arc::clone(path),
@@ -1447,7 +1461,9 @@ impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffInlineRows {
 fn file_diff_source_text(source: &IndexedFileDiffSource) -> SharedString {
     match &source.content {
         IndexedFileDiffContent::Shared(text) => SharedString::from(Arc::clone(text)),
-        IndexedFileDiffContent::Empty | IndexedFileDiffContent::File(..) => SharedString::default(),
+        IndexedFileDiffContent::Empty | IndexedFileDiffContent::File { .. } => {
+            SharedString::default()
+        }
     }
 }
 
@@ -1459,37 +1475,35 @@ fn file_diff_source_text(source: &IndexedFileDiffSource) -> SharedString {
 /// it back from here on demand instead of forcing every diff to hold it.
 fn file_diff_source_path(source: &IndexedFileDiffSource) -> Option<Arc<std::path::PathBuf>> {
     match &source.content {
-        IndexedFileDiffContent::File(path, _) => Some(Arc::clone(path)),
+        IndexedFileDiffContent::File { path, .. } => Some(Arc::clone(path)),
         IndexedFileDiffContent::Shared(_) | IndexedFileDiffContent::Empty => None,
     }
 }
 
-/// What the file behind a source-backed side looked like when this generation
-/// indexed it: path, length and mtime, hashed.
-///
-/// Read back at click time to answer "is this still the document the rows are
-/// showing?". [`line_starts_describe`] cannot answer that -- it validates where
-/// the newlines are and says nothing about the bytes between them, so an edit
-/// that keeps the line lengths passes it while changing every column the pair
-/// projection is about to report.
-pub(in crate::view) fn file_diff_source_identity(
-    path: Option<&Arc<std::path::PathBuf>>,
-) -> Option<Arc<str>> {
-    path.map(|path| gitcomet_core::domain::FileDiffTextSource::new(path.as_ref().clone()).identity)
+/// Preserve the stamp taken from the file opened for indexing, including
+/// when the path is replaced while another side is being indexed.
+fn file_diff_source_identity(source: &IndexedFileDiffSource) -> Option<Arc<str>> {
+    match &source.content {
+        IndexedFileDiffContent::File { identity, .. } => Some(Arc::clone(identity)),
+        _ => None,
+    }
 }
 
 fn file_diff_source_plan_text(source: &IndexedFileDiffSource) -> Result<SharedString, String> {
     match &source.content {
         IndexedFileDiffContent::Shared(text) => Ok(SharedString::from(Arc::clone(text))),
         IndexedFileDiffContent::Empty => Ok(SharedString::default()),
-        IndexedFileDiffContent::File(path, _) => std::fs::read_to_string(path.as_ref())
-            .map(SharedString::from)
-            .map_err(|error| {
-                format!(
-                    "Unable to load file diff source `{}` for diff planning: {error}",
-                    path.display()
-                )
-            }),
+        IndexedFileDiffContent::File { path, .. } => {
+            gitcomet_core::filesystem::open_regular_file(path)
+                .and_then(std::io::read_to_string)
+                .map(SharedString::from)
+                .map_err(|error| {
+                    format!(
+                        "Unable to load file diff source `{}` for diff planning: {error}",
+                        path.display()
+                    )
+                })
+        }
     }
 }
 
@@ -1607,10 +1621,8 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     let new_text = file_diff_source_text(&new_source);
     let old_source_path = file_diff_source_path(&old_source);
     let new_source_path = file_diff_source_path(&new_source);
-    // Taken straight after the index read, so it describes the same bytes the
-    // rows and `line_starts` below were built from.
-    let old_source_identity = file_diff_source_identity(old_source_path.as_ref());
-    let new_source_identity = file_diff_source_identity(new_source_path.as_ref());
+    let old_source_identity = file_diff_source_identity(&old_source);
+    let new_source_identity = file_diff_source_identity(&new_source);
     let old_line_starts = Arc::clone(&old_source.line_starts);
     let new_line_starts = Arc::clone(&new_source.line_starts);
     let old_line_count = old_source.line_count();

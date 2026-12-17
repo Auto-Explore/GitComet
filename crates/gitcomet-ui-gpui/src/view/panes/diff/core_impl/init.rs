@@ -394,7 +394,7 @@ impl DiffRenderer {
             diff_search_horizontal_reveal: None,
             diff_text_pair_match: None,
             diff_text_occurrences: FxHashMap::default(),
-            diff_text_pending_syntax_click: None,
+            syntax_clicks: Default::default(),
             conflict_text_hitboxes: FxHashMap::default(),
             diff_text_layout_cache_epoch: 0,
             diff_text_layout_cache: FxHashMap::default(),

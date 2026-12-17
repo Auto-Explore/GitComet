@@ -6,6 +6,27 @@ use gitcomet_core::file_diff::LineToRowMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
+/// Every click has a distinct sequence even when it lands on the same
+/// character. A verification that predates a new click cannot authorize it.
+#[derive(Default)]
+pub(in crate::view) struct SyntaxClicks {
+    sequence: u64,
+    pub(in crate::view) pending: Option<(DiffTextPos, DiffTextRegion)>,
+}
+
+impl SyntaxClicks {
+    pub(in crate::view) fn defer(&mut self, pos: DiffTextPos, document_side: DiffTextRegion) {
+        self.sequence = self.sequence.wrapping_add(1);
+        self.pending = Some((pos, document_side));
+    }
+
+    pub(in crate::view) fn pending_for(&self, side: DiffTextRegion) -> Option<u64> {
+        self.pending
+            .filter(|(_, expected)| *expected == side)
+            .map(|_| self.sequence)
+    }
+}
+
 /// The viewer's own diff engine, and what ends with it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct DiffEngineOverride {
@@ -453,7 +474,7 @@ pub(in crate::view) type BlameTimeRangeCache = Option<(
 
 /// Test hook that observes the pane before a click worker completes.
 #[cfg(test)]
-pub(in crate::view) type ClickSyntaxCompleteHook = Arc<dyn Fn(&DiffRenderer) + Send + Sync>;
+pub(in crate::view) type ClickSyntaxCompleteHook = Arc<dyn Fn(&mut DiffRenderer) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::view) struct FileImagePreviewAnimationSide {
@@ -748,11 +769,8 @@ pub(crate) struct DiffRenderer {
     /// times matches, repeated at frame rate for as long as the highlight is up.
     pub(in crate::view) diff_text_occurrences:
         FxHashMap<(usize, DiffTextRegion), smallvec::SmallVec<[Range<usize>; 4]>>,
-    /// A click waiting for a cold full-document syntax parse. The second region
-    /// is the real old/new side to prepare (inline rows still belong to one of
-    /// those documents). Projection resets clear this before its worker can
-    /// replay stale coordinates.
-    pub(in crate::view) diff_text_pending_syntax_click: Option<(DiffTextPos, DiffTextRegion)>,
+    /// A pending click keeps the document side even for inline rows.
+    pub(in crate::view) syntax_clicks: SyntaxClicks,
     pub(in crate::view) diff_text_hitboxes: FxHashMap<(usize, DiffTextRegion), DiffTextHitbox>,
     /// Non-text Markdown blocks that still carry logical copy text. Rebuilt
     /// every frame alongside `diff_text_hitboxes`.
@@ -830,9 +848,8 @@ pub(crate) struct DiffRenderer {
     /// allocation of the same length can alias. Retaining it also means a second
     /// click resolves by identity instead of re-reading and re-parsing the file.
     ///
-    /// The read happens inline only for small files and otherwise on the click
-    /// syntax worker. Cleared whenever the cache rebuilds, so what it holds is
-    /// always the body the current generation's line index was built from.
+    /// The syntax worker verifies the indexed file identity before reusing a
+    /// body. A new generation or a moved source releases the retained text.
     pub(in crate::view) file_diff_pair_syntax_text: FxHashMap<DiffTextRegion, SharedString>,
     /// Source sides currently being read and parsed for an interactive click.
     /// Prevents repeated clicks from launching duplicate full-document work.

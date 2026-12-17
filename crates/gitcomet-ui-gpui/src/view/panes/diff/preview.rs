@@ -155,7 +155,8 @@ pub(in crate::view) fn read_worktree_file_for_editing(
     }
     // Between the parse ceiling and the editor's own limit the indexer stops
     // materializing UTF-8, so read it plainly. Already validated above.
-    std::fs::read_to_string(path)
+    gitcomet_core::filesystem::open_regular_file(path)
+        .and_then(std::io::read_to_string)
         .map(|text| {
             let hash = disk_content_hash(text.as_bytes());
             (SharedString::from(text), stamp, hash, indexed.format)
@@ -194,6 +195,13 @@ pub(in crate::view) fn read_worktree_file_version_for_editing(
         .map_err(|error| error.to_string())
 }
 
+fn read_preview_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    gitcomet_core::filesystem::open_regular_file(path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Index a file for the preview. Plain UTF-8 is indexed in place (and read
 /// lazily past the parse ceiling); anything else is decoded whole.
 fn index_worktree_preview_file(
@@ -206,7 +214,8 @@ fn index_worktree_preview_file(
             "Selected path is a directory. Select a file inside to preview, or stage the directory to add its contents.".to_string(),
         );
     }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = gitcomet_core::filesystem::open_regular_file(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
     index_worktree_preview_reader(path, request, &metadata, file)
 }
 
@@ -281,7 +290,7 @@ fn index_worktree_preview_reader(
     let raw = match source_bytes {
         Some(bytes) => bytes,
         None if sniff.len <= NON_UTF8_TEXT_MAX_BYTES => {
-            std::fs::read(path).map_err(|e| e.to_string())?
+            read_preview_bytes(path).map_err(|e| e.to_string())?
         }
         None => {
             return Err(format!(
@@ -2225,7 +2234,7 @@ struct PreparedTaskWrite {
 
 impl MarkdownTaskWrite {
     fn prepare(&self) -> Result<PreparedTaskWrite, &'static str> {
-        let bytes = std::fs::read(&self.file.absolute)
+        let bytes = read_preview_bytes(&self.file.absolute)
             .map_err(|_| "Couldn't read the file to update the checkbox")?;
         let baseline = WorktreeSaveBaseline::Present(Arc::from(bytes.as_slice()));
         let (text, contents) = toggle_task_marker_in_format(bytes, self.task, self.file.format)

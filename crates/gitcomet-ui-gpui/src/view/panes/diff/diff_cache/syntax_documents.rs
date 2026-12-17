@@ -21,6 +21,97 @@ impl FileDiffSideSyntaxFailure {
     }
 }
 
+/// Captured on the UI thread, resolved entirely on the syntax worker.
+/// A resident cache hit has no file to validate and never needs this job.
+struct FileDiffSyntaxSource {
+    path: Option<Arc<std::path::PathBuf>>,
+    identity: Option<Arc<str>>,
+    text: Option<SharedString>,
+    line_starts: Arc<[usize]>,
+    #[cfg(test)]
+    after_prepare: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl FileDiffSyntaxSource {
+    fn check_identity(&self) -> Result<(), FileDiffSideSyntaxFailure> {
+        use FileDiffSideSyntaxFailure as Failure;
+        let Some(path) = self.path.as_deref() else {
+            return Ok(());
+        };
+        let metadata = std::fs::symlink_metadata(path).map_err(|e| Failure::Read(e.kind()))?;
+        if metadata.is_dir() {
+            // A temporary replacement can disappear before a scheduled retry.
+            return Err(Failure::Read(std::io::ErrorKind::InvalidInput));
+        }
+        if !metadata.is_file()
+            || self.identity.as_ref().is_some_and(|indexed| {
+                gitcomet_core::domain::FileDiffTextSource::filesystem_identity(
+                    path,
+                    Some(&metadata),
+                ) != *indexed
+            })
+        {
+            return Err(Failure::SourceMoved);
+        }
+        if metadata.len() > rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES as u64 {
+            return Err(Failure::TooLarge);
+        }
+        Ok(())
+    }
+
+    fn prepare(
+        mut self,
+        language: rows::DiffSyntaxLanguage,
+        cached: bool,
+    ) -> Result<
+        Option<(SharedString, rows::BackgroundPreparedDiffSyntaxDocument)>,
+        FileDiffSideSyntaxFailure,
+    > {
+        use FileDiffSideSyntaxFailure as Failure;
+        const MAX: usize = rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES;
+        self.check_identity()?;
+        if cached {
+            return Ok(None);
+        }
+        let text = if let Some(text) = self.text.take() {
+            text
+        } else {
+            use std::io::Read;
+            let path = self.path.as_deref().ok_or(Failure::Empty)?;
+            let mut read = String::new();
+            gitcomet_core::filesystem::open_regular_file(path)
+                .and_then(|file| file.take(MAX as u64 + 1).read_to_string(&mut read))
+                .map_err(|e| Failure::Read(e.kind()))?;
+            self.check_identity()?;
+            SharedString::from(read)
+        };
+        if text.is_empty() {
+            return Err(Failure::Empty);
+        }
+        if text.len() > MAX {
+            return Err(Failure::TooLarge);
+        }
+        if !line_starts_describe(text.as_ref(), self.line_starts.as_ref()) {
+            return Err(Failure::LinesMoved);
+        }
+        let document = rows::prepare_diff_syntax_document_in_background_text_with_reuse(
+            language,
+            FULL_DOCUMENT_SYNTAX_MODE,
+            text.clone(),
+            Arc::clone(&self.line_starts),
+            None,
+            None,
+        )
+        .ok_or(Failure::Unparsed)?;
+        #[cfg(test)]
+        if let Some(hook) = self.after_prepare.take() {
+            hook();
+        }
+        self.check_identity()?;
+        Ok(Some((text, document)))
+    }
+}
+
 impl DiffRenderer {
     pub(super) fn prepared_syntax_document(
         &self,
@@ -307,53 +398,6 @@ impl DiffRenderer {
         self.prepared_syntax_document(&key)
     }
 
-    /// One side's document for a click-time lookup, preparing small cold
-    /// documents inline if the render path has not left one behind.
-    ///
-    /// The rendered document is keyed by the diff revision and is genuinely
-    /// often absent: an unstaged file's revision moves under it as the worktree
-    /// is polled, the first paint can blow its 1 ms foreground budget and defer
-    /// to a background build, and this view-level map holds only a handful of
-    /// entries. Rendering copes because it falls back to per-line tokens; a
-    /// delimiter pair cannot, because it needs the whole tree.
-    ///
-    /// Small files are prepared here instead of depending on having won that
-    /// race, from the in-memory text when there is one and from the side's file
-    /// when there is not. Larger syntax-sized files return `None` here and are
-    /// handed to [`Self::request_file_diff_click_syntax_document`], which
-    /// replays the click after its worker completes. When rendering got there
-    /// first this costs nothing: the cached document returns immediately.
-    /// Whether a source-backed side's file is still the one this generation
-    /// indexed.
-    ///
-    /// A worktree file can change under an open diff -- the poll is 250 ms --
-    /// and the click path reads that file back, while the rows are per-line
-    /// slices of whatever it holds now. Any answer computed across that boundary
-    /// is projected onto columns it does not describe, so a changed file means
-    /// decline until the rebuild catches up. Sides with no file (an in-memory
-    /// blob) cannot go stale and always pass.
-    ///
-    /// One `stat`, on a click.
-    pub(super) fn file_diff_source_is_current(&self, side: DiffTextRegion) -> bool {
-        let (source_path, indexed) = match side {
-            DiffTextRegion::SplitLeft => (
-                self.file_diff_old_source_path.as_ref(),
-                self.file_diff_old_source_identity.as_ref(),
-            ),
-            DiffTextRegion::SplitRight | DiffTextRegion::Inline => (
-                self.file_diff_new_source_path.as_ref(),
-                self.file_diff_new_source_identity.as_ref(),
-            ),
-        };
-        let Some(source_path) = source_path else {
-            return true;
-        };
-        let Some(indexed) = indexed else {
-            return true;
-        };
-        file_diff_source_identity(Some(source_path)).as_deref() == Some(indexed.as_ref())
-    }
-
     /// The split side a region reads its source from. Inline shares the new
     /// side's file, so only the left side is its own source.
     pub(super) fn split_side_for_region(region: DiffTextRegion) -> DiffTextRegion {
@@ -363,128 +407,23 @@ impl DiffRenderer {
         }
     }
 
+    /// Only resident hits are safe on the input path. File-backed hits
+    /// need a worker to check the indexed file, even between poll ticks.
     pub(in crate::view) fn file_diff_pair_syntax_document(
         &mut self,
         region: DiffTextRegion,
+        verified_side: Option<DiffTextRegion>,
     ) -> Option<rows::PreparedDiffSyntaxDocument> {
         let side = Self::split_side_for_region(region);
-        // A prepared cache hit is still source-dependent. The file can move in
-        // the 250 ms before the diff revision advances, while rows already read
-        // its current bytes, so freshness must precede every return path.
-        //
-        // A source-backed side is re-read further down, and a retained body is a
-        // read from an earlier click. Both describe the file as it was, and the
-        // rows beside them are slices of the file as it is -- so neither may be
-        // used once the file has moved on. The retained body is why this has to
-        // come first: it never re-reads, and would otherwise answer from bytes
-        // that are two edits old.
-        if !self.file_diff_source_is_current(side) {
-            self.file_diff_pair_syntax_text.remove(&side);
+        let source_backed = match side {
+            DiffTextRegion::SplitLeft => self.file_diff_old_source_path.is_some(),
+            _ => self.file_diff_new_source_path.is_some(),
+        };
+        if source_backed && verified_side != Some(side) {
             return None;
         }
-        if self.observe_file_diff_side_syntax_availability(side) {
-            return self.file_diff_split_prepared_syntax_document(region);
-        }
-        let language = self.file_diff_cache_language?;
-        let (text, line_starts, source_path) = match region {
-            DiffTextRegion::SplitLeft => (
-                self.file_diff_old_text.clone(),
-                Arc::clone(&self.file_diff_old_line_starts),
-                self.file_diff_old_source_path.clone(),
-            ),
-            DiffTextRegion::SplitRight | DiffTextRegion::Inline => (
-                self.file_diff_new_text.clone(),
-                Arc::clone(&self.file_diff_new_line_starts),
-                self.file_diff_new_source_path.clone(),
-            ),
-        };
-        let source_path = source_path.as_ref();
-        // A source-backed side keeps its text out of memory on purpose, so a
-        // huge diff can render from per-line slices. That is the ordinary case
-        // for a worktree file, whose new side *is* the file, and it leaves
-        // nothing to parse a document from. Small sources are read back here;
-        // larger syntax-sized sources are deliberately left for the worker.
-        let text = if text.is_empty() {
-            match self.file_diff_pair_syntax_text.get(&side) {
-                // Kept from an earlier click: the same allocation, so the parse
-                // below resolves by source identity instead of re-parsing. The
-                // guard above is what keeps it honest -- it is dropped when the
-                // cache rebuilds *and* when the file behind it changes.
-                Some(retained) => retained.clone(),
-                None => {
-                    let path = source_path?;
-                    let len = std::fs::metadata(path.as_ref()).ok()?.len();
-                    // Availability follows the prepared document's 8 MiB
-                    // ceiling, but only the smaller foreground allowance may
-                    // read synchronously. The request worker handles the rest.
-                    if len > rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES as u64 {
-                        return None;
-                    }
-                    if len > DIFF_CLICK_FOREGROUND_COMPLETION_MAX_TEXT_BYTES as u64 {
-                        return None;
-                    }
-                    let read = SharedString::from(std::fs::read_to_string(path.as_ref()).ok()?);
-                    // The rows' line numbers, and the `line_starts` the parse is
-                    // handed, were indexed from this file when the diff was
-                    // built. A worktree file can have changed since -- the poll
-                    // is 250 ms -- and then the index describes a document this
-                    // text no longer is: at best the pair lands on the wrong
-                    // line, at worst a start sits past the end of the shortened
-                    // text. Decline until the rebuild catches up.
-                    if !line_starts_describe(read.as_ref(), line_starts.as_ref()) {
-                        return None;
-                    }
-                    self.file_diff_pair_syntax_text.insert(side, read.clone());
-                    read
-                }
-            }
-        } else {
-            text.clone()
-        };
-        if text.is_empty() || line_starts.is_empty() {
-            return None;
-        }
-        // Text the view already holds is bounded by the ceiling the *render*
-        // path uses, not by the occurrence one: nothing is read here, so the
-        // only cost is the parse, and using a lower ceiling would mean the same
-        // file paired or did not depending on whether the render path had won
-        // the race to prepare its document. The occurrence scan, which really is
-        // O(document), keeps its own ceiling inside
-        // `prepared_document_occurrences_at_display_offset`.
-        if text.len() > rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES {
-            return None;
-        }
-        // A click is not a frame: it can afford a real parse where the render
-        // path deliberately cannot. It is still the UI thread, though, so the
-        // budget is the whole of what a click may spend here.
-        let budget = rows::DiffSyntaxBudget {
-            foreground_parse: std::time::Duration::from_millis(50),
-        };
-        let mode = match side {
-            DiffTextRegion::SplitLeft => PreparedSyntaxViewMode::FileDiffSplitLeft,
-            _ => PreparedSyntaxViewMode::FileDiffSplitRight,
-        };
-        let key = self.file_diff_prepared_syntax_key(mode)?;
-        let mut prepared = None;
-        self.install_file_diff_side_document(side, key, || {
-            prepared = match rows::prepare_diff_syntax_document_with_budget_reuse_text(
-                language,
-                FULL_DOCUMENT_SYNTAX_MODE,
-                text,
-                line_starts,
-                budget,
-                None,
-                None,
-            ) {
-                rows::PrepareDiffSyntaxDocumentResult::Ready(document) => Some(document),
-                // A timed-out click records a pending selection and lets the
-                // worker reuse the retained body, then replay the click.
-                rows::PrepareDiffSyntaxDocumentResult::TimedOut
-                | rows::PrepareDiffSyntaxDocumentResult::Unsupported => None,
-            };
-            prepared
-        });
-        prepared
+        self.observe_file_diff_side_syntax_availability(side);
+        self.file_diff_split_prepared_syntax_document(side)
     }
 
     /// Prepares a whole-document tree for every side whose content is a file.
@@ -604,6 +543,9 @@ impl DiffRenderer {
         failure: FileDiffSideSyntaxFailure,
         cx: &mut gpui::Context<Self>,
     ) {
+        if matches!(failure, FileDiffSideSyntaxFailure::SourceMoved) {
+            self.file_diff_pair_syntax_text.remove(&side);
+        }
         let Some(attempt) = self.file_diff_side_syntax_attempts.get_mut(&side) else {
             return;
         };
@@ -670,38 +612,10 @@ impl DiffRenderer {
         }
     }
 
-    /// Prepares one side off the UI thread. Render requests, retries and cold
-    /// clicks share the same ownership, size and source-freshness checks.
-    pub(in crate::view) fn request_file_diff_side_syntax_document(
-        &mut self,
+    fn file_diff_syntax_source(
+        &self,
         side: DiffTextRegion,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.file_diff_click_syntax_inflight.contains_key(&side)
-            || self
-                .file_diff_side_syntax_attempts
-                .get(&side)
-                .is_some_and(|attempt| attempt.stopped || attempt.retry_pending)
-        {
-            return;
-        }
-        let source_is_current = self.file_diff_source_is_current(side);
-        if !source_is_current {
-            self.file_diff_pair_syntax_text.remove(&side);
-        }
-        if source_is_current && self.observe_file_diff_side_syntax_availability(side) {
-            self.file_diff_side_syntax_attempts.remove(&side);
-            self.retry_pending_diff_text_syntax_click();
-            cx.notify();
-            return;
-        }
-        let syntax_generation = self.file_diff_syntax_generation;
-        let indexed_identity = self.file_diff_side_syntax_identity(side);
-        self.file_diff_side_syntax_attempts.entry(side).or_default();
-        let Some(language) = self.file_diff_cache_language else {
-            self.fail_file_diff_side_syntax(side, FileDiffSideSyntaxFailure::Unparsed, cx);
-            return;
-        };
+    ) -> (FileDiffSyntaxSource, PreparedSyntaxViewMode) {
         let (resident_text, line_starts, source_path, view_mode) = match side {
             DiffTextRegion::SplitLeft => (
                 self.file_diff_old_text.clone(),
@@ -720,6 +634,54 @@ impl DiffRenderer {
         let text = (!resident_text.is_empty())
             .then_some(resident_text)
             .or(retained_text);
+        let source = FileDiffSyntaxSource {
+            path: source_path,
+            identity: self.file_diff_side_syntax_identity(side),
+            text,
+            line_starts,
+            #[cfg(test)]
+            after_prepare: self.file_diff_click_syntax_after_prepare_hook.clone(),
+        };
+        (source, view_mode)
+    }
+
+    /// Prepares one side off the UI thread. Render requests, retries and cold
+    /// clicks share the same ownership, size and source-freshness checks.
+    pub(in crate::view) fn request_file_diff_side_syntax_document(
+        &mut self,
+        side: DiffTextRegion,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.file_diff_click_syntax_inflight.contains_key(&side)
+            || self
+                .file_diff_side_syntax_attempts
+                .get(&side)
+                .is_some_and(|attempt| attempt.stopped || attempt.retry_pending)
+        {
+            return;
+        }
+        let syntax_generation = self.file_diff_syntax_generation;
+        self.file_diff_side_syntax_attempts.entry(side).or_default();
+        let Some(language) = self.file_diff_cache_language else {
+            self.fail_file_diff_side_syntax(side, FileDiffSideSyntaxFailure::Unparsed, cx);
+            return;
+        };
+        let (source, view_mode) = self.file_diff_syntax_source(side);
+        let source_backed = source.path.is_some();
+        let indexed_identity = source.identity.clone();
+        let cached = self.observe_file_diff_side_syntax_availability(side);
+        let waiting = self.syntax_clicks.pending_for(side).is_some();
+        if cached && (!source_backed || !waiting) {
+            self.file_diff_side_syntax_attempts.remove(&side);
+            self.retry_pending_diff_text_syntax_click(None);
+            cx.notify();
+            return;
+        }
+        if !source_backed && self.file_diff_resident_syntax_inflight {
+            // The resident parse owns this generation. Its completion
+            // replays the click or retries just the side still missing.
+            return;
+        }
         let Some(key) = self.file_diff_prepared_syntax_key(view_mode) else {
             self.fail_file_diff_side_syntax(side, FileDiffSideSyntaxFailure::Unparsed, cx);
             return;
@@ -728,9 +690,6 @@ impl DiffRenderer {
             .insert(side, syntax_generation);
         let repo_id = self.file_diff_cache_repo_id;
         let diff_target = self.file_diff_cache_target.clone();
-        let source_backed = text.is_none();
-        #[cfg(test)]
-        let after_prepare_hook = self.file_diff_click_syntax_after_prepare_hook.clone();
         #[cfg(test)]
         let before_complete_hook = self.file_diff_click_syntax_before_complete_hook.clone();
 
@@ -738,88 +697,26 @@ impl DiffRenderer {
             async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| {
                 // A superseded queued request must not read or parse a file merely
                 // to reject its result later.
-                let still_current = view
+                let pending = view
                     .read_with(cx, |this, _| {
-                        this.file_diff_syntax_generation == syntax_generation
-                            && this.file_diff_side_syntax_identity(side) == indexed_identity
+                        (this.file_diff_syntax_generation == syntax_generation
+                            && this.file_diff_side_syntax_identity(side) == indexed_identity)
+                            .then(|| this.syntax_clicks.pending_for(side))
                     })
-                    .unwrap_or(false);
-                if !still_current {
+                    .ok()
+                    .flatten();
+                let Some(click) = pending else {
                     let _ = view.update(cx, |this, _| {
                         this.finish_file_diff_side_syntax_request(side, syntax_generation);
                     });
                     return;
-                }
-                let prepared_identity = indexed_identity.clone();
-                let prepare_document = move || {
-                    use FileDiffSideSyntaxFailure as Failure;
-                    let text = match text {
-                        Some(text) => text,
-                        None => {
-                            let path = source_path.ok_or(Failure::Empty)?;
-                            let metadata = std::fs::metadata(path.as_ref())
-                                .map_err(|error| Failure::Read(error.kind()))?;
-                            if metadata.len()
-                                > rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES as u64
-                            {
-                                return Err(Failure::TooLarge);
-                            }
-                            // A temporarily replaced directory is a read error,
-                            // not proof that a new text generation has arrived.
-                            if metadata.is_file()
-                                && prepared_identity.as_ref().is_some_and(|indexed| {
-                                    file_diff_source_identity(Some(&path)).as_deref()
-                                        != Some(indexed.as_ref())
-                                })
-                            {
-                                return Err(Failure::SourceMoved);
-                            }
-                            let read = SharedString::from(
-                                std::fs::read_to_string(path.as_ref())
-                                    .map_err(|error| Failure::Read(error.kind()))?,
-                            );
-                            if prepared_identity.as_ref().is_some_and(|indexed| {
-                                file_diff_source_identity(Some(&path)).as_deref()
-                                    != Some(indexed.as_ref())
-                            }) {
-                                return Err(Failure::SourceMoved);
-                            }
-                            read
-                        }
-                    };
-                    if text.is_empty() {
-                        return Err(Failure::Empty);
-                    }
-                    if text.len() > rows::PREPARED_DIFF_SYNTAX_DOCUMENT_MAX_TEXT_BYTES {
-                        return Err(Failure::TooLarge);
-                    }
-                    if !line_starts_describe(text.as_ref(), line_starts.as_ref()) {
-                        return Err(Failure::LinesMoved);
-                    }
-                    let document =
-                        rows::prepare_diff_syntax_document_in_background_text_with_reuse(
-                            language,
-                            FULL_DOCUMENT_SYNTAX_MODE,
-                            text.clone(),
-                            line_starts,
-                            None,
-                            None,
-                        )
-                        .ok_or(Failure::Unparsed)?;
-                    Ok((text, document))
                 };
                 let prepared = crate::ui_runtime::background_compute_with_priority(
                     cx.background_executor(),
                     gpui::Priority::High,
-                    prepare_document,
+                    move || source.prepare(language, cached),
                 )
                 .await;
-                #[cfg(test)]
-                if prepared.is_ok()
-                    && let Some(hook) = after_prepare_hook
-                {
-                    hook();
-                }
                 let _ = view.update(cx, |this, cx| {
                     #[cfg(test)]
                     if let Some(hook) = before_complete_hook {
@@ -833,47 +730,50 @@ impl DiffRenderer {
                     {
                         return;
                     }
-                    // Preserve a read failure before re-statting: a sharing failure
-                    // or temporary replacement can end before the retry, with the
-                    // original indexed identity restored and no new store revision.
-                    let (text, document) = match prepared {
+                    let pending = this.syntax_clicks.pending_for(side);
+                    let repeat = source_backed && pending.is_some() && pending != click;
+                    let prepared = match prepared {
                         Ok(prepared) => prepared,
+                        Err(_) if repeat => {
+                            this.request_file_diff_click_syntax_document(side, cx);
+                            return;
+                        }
                         Err(failure) => {
                             this.fail_file_diff_side_syntax(side, failure, cx);
                             return;
                         }
                     };
-                    if !this.file_diff_source_is_current(side) {
-                        this.file_diff_pair_syntax_text.remove(&side);
-                        this.fail_file_diff_side_syntax(
-                            side,
-                            FileDiffSideSyntaxFailure::SourceMoved,
-                            cx,
-                        );
-                        return;
-                    }
                     this.file_diff_side_syntax_attempts.remove(&side);
-                    if source_backed {
-                        // Keep the identity's source allocation alive for future
-                        // document lookups and occurrence scans.
-                        this.file_diff_pair_syntax_text.insert(side, text);
+                    if let Some((text, document)) = prepared {
+                        if source_backed {
+                            this.file_diff_pair_syntax_text.insert(side, text);
+                        }
+                        // A revision-only refresh keeps the same indexed
+                        // generation. Rekey it like an already prepared side.
+                        this.install_file_diff_side_document(
+                            side,
+                            PreparedSyntaxDocumentKey {
+                                target_rev: this.file_diff_cache_rev,
+                                ..key
+                            },
+                            || {
+                                Some(rows::inject_background_prepared_diff_syntax_document(
+                                    document,
+                                ))
+                            },
+                        );
                     }
-                    // Revision-only refreshes retain the indexed generation
-                    // and coalesce with this worker. Install under its current
-                    // revision, just as already-prepared documents are rekeyed.
-                    this.install_file_diff_side_document(
-                        side,
-                        PreparedSyntaxDocumentKey {
-                            target_rev: this.file_diff_cache_rev,
-                            ..key
-                        },
-                        || {
-                            Some(rows::inject_background_prepared_diff_syntax_document(
-                                document,
-                            ))
-                        },
-                    );
-                    this.retry_pending_diff_text_syntax_click();
+                    // An intervening click may postdate verification, or a
+                    // cached document may have been evicted during it.
+                    if repeat
+                        || (source_backed
+                            && pending.is_some()
+                            && !this.observe_file_diff_side_syntax_availability(side))
+                    {
+                        this.request_file_diff_click_syntax_document(side, cx);
+                    } else {
+                        this.retry_pending_diff_text_syntax_click(Some(side));
+                    }
                     cx.notify();
                 });
             },
@@ -1307,7 +1207,7 @@ impl DiffRenderer {
                 self.insert_worktree_preview_syntax_document(key, document);
                 // A click made before this landed is waiting on exactly this
                 // document -- the same replay the file-diff paths run.
-                self.retry_pending_diff_text_syntax_click();
+                self.retry_pending_diff_text_syntax_click(None);
                 cx.notify();
             }
             rows::PrepareDiffSyntaxDocumentResult::TimedOut => {
@@ -1358,7 +1258,7 @@ impl DiffRenderer {
                                 this.worktree_preview_style_cache_epoch =
                                     this.worktree_preview_style_cache_epoch.wrapping_add(1);
                             }
-                            this.retry_pending_diff_text_syntax_click();
+                            this.retry_pending_diff_text_syntax_click(None);
                             cx.notify();
                         });
                     },
@@ -1428,6 +1328,39 @@ impl DiffRenderer {
             );
         }
         applied
+    }
+
+    fn finish_resident_syntax(
+        &mut self,
+        syntax_generation: u64,
+        parsed_documents: FileDiffBackgroundPreparedSyntaxDocuments,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        // The generation names these rows; a new file or new content
+        // advances it. A revision-only refresh keeps the rows, so the
+        // documents go under the revision they carry now.
+        if self.file_diff_syntax_generation != syntax_generation {
+            return;
+        }
+        self.file_diff_resident_syntax_inflight = false;
+        let applied = self.apply_background_syntax_documents(
+            &self.file_diff_prepared_syntax_key(PreparedSyntaxViewMode::FileDiffSplitLeft),
+            parsed_documents.split_left,
+            &self.file_diff_prepared_syntax_key(PreparedSyntaxViewMode::FileDiffSplitRight),
+            parsed_documents.split_right,
+        );
+        if applied.any() {
+            self.retry_pending_diff_text_syntax_click(None);
+        }
+        if let Some((_, side)) = self.syntax_clicks.pending
+            && side != DiffTextRegion::Inline
+            && self.file_diff_side_syntax_identity(side).is_none()
+        {
+            self.request_file_diff_click_syntax_document(side, cx);
+        }
+        // Also lets visible-side recovery reconsider a side that this
+        // parse could not prepare.
+        cx.notify();
     }
 
     pub(super) fn refresh_file_diff_syntax_documents(
@@ -1585,25 +1518,7 @@ impl DiffRenderer {
                 }),
             },
             move |this, cx, parsed_documents| {
-                // The generation names these rows; a new file or new content
-                // advances it. A revision-only refresh keeps the rows, so the
-                // documents go under the revision they carry now.
-                if this.file_diff_syntax_generation != syntax_generation {
-                    return;
-                }
-                this.file_diff_resident_syntax_inflight = false;
-                let applied = this.apply_background_syntax_documents(
-                    &this.file_diff_prepared_syntax_key(PreparedSyntaxViewMode::FileDiffSplitLeft),
-                    parsed_documents.split_left,
-                    &this.file_diff_prepared_syntax_key(PreparedSyntaxViewMode::FileDiffSplitRight),
-                    parsed_documents.split_right,
-                );
-                if applied.any() {
-                    this.retry_pending_diff_text_syntax_click();
-                }
-                // Also lets visible-side recovery reconsider a side that this
-                // parse could not prepare.
-                cx.notify();
+                this.finish_resident_syntax(syntax_generation, parsed_documents, cx);
             },
         )
         .detach();

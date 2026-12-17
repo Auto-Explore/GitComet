@@ -10,7 +10,9 @@ pub use engine::{
     Filesystem, cleanup_on_shutdown, configure_journal_storage, global,
     sweep_leaked_journal_storage,
 };
-pub use io::{DiskVersion, absolute_identity, read_worktree_file_if_present, validate_name};
+pub use io::{
+    DiskVersion, absolute_identity, open_regular_file, read_worktree_file_if_present, validate_name,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;

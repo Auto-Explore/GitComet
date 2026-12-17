@@ -19,9 +19,7 @@ pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[allow(unused_imports)]
 pub(in crate::view) use self::file_diff::build_file_diff_cache_rebuild;
 pub(in crate::view) use self::file_diff::{PagedFileDiffInlineRows, PagedFileDiffRows};
-use self::file_diff::{
-    file_diff_source_identity, file_diff_source_len, file_diff_text_signature, line_starts_describe,
-};
+use self::file_diff::{file_diff_source_len, file_diff_text_signature, line_starts_describe};
 pub(in crate::view) use self::image_cache::render_raster_conflict_preview;
 pub(in crate::view) use self::image_cache::{
     render_raster_image_diff_preview, render_svg_image_diff_preview,
@@ -50,10 +48,6 @@ const FILE_DIFF_SOURCE_RETRY_DELAYS: [std::time::Duration; 3] = [
 const FILE_DIFF_PAGE_SIZE: usize = 256;
 const FILE_DIFF_MAX_CACHED_PAGES: usize = 64;
 const COLLAPSED_DIFF_REVEAL_STEP: usize = 20;
-// A cold click may do a small read/parse inline so ordinary files respond in
-// the same event. Larger syntax-sized documents are prepared by the dedicated
-// worker below and the click is replayed when it completes.
-const DIFF_CLICK_FOREGROUND_COMPLETION_MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 // Full-document views (file diff, worktree preview) always attempt prepared
 // syntax and fall back to plain/heuristic rendering until it is ready.
@@ -297,6 +291,8 @@ impl DiffRenderer {
     pub(in crate::view) fn advance_file_diff_syntax_generation(&mut self) {
         self.viewport_syntax.file = Default::default();
         self.file_diff_syntax_generation = self.file_diff_syntax_generation.wrapping_add(1);
+        self.clear_pending_diff_text_syntax_click_for(DiffTextRegion::SplitLeft);
+        self.clear_pending_diff_text_syntax_click_for(DiffTextRegion::SplitRight);
         self.file_diff_pair_syntax_text.clear();
         self.file_diff_click_syntax_inflight.clear();
         self.file_diff_side_syntax_attempts.clear();

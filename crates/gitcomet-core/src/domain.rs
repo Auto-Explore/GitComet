@@ -1805,7 +1805,7 @@ pub struct FileDiffTextSource {
 
 impl FileDiffTextSource {
     pub fn new(path: PathBuf) -> Self {
-        let identity = Self::filesystem_identity(&path);
+        let identity = Self::filesystem_identity(&path, std::fs::metadata(&path).ok().as_ref());
         Self::with_identity(path, identity)
     }
 
@@ -1864,10 +1864,27 @@ impl FileDiffTextSource {
         self
     }
 
-    fn filesystem_identity(path: &std::path::Path) -> Arc<str> {
+    /// A cheap stamp for display caches. Take metadata from the open handle
+    /// when indexing so a concurrent path replacement cannot label old bytes
+    /// with the replacement's identity. Saves verify a separate DiskVersion.
+    pub fn filesystem_identity(
+        path: &std::path::Path,
+        metadata: Option<&std::fs::Metadata>,
+    ) -> Arc<str> {
         let mut hasher = FxHasher::default();
         path.hash(&mut hasher);
-        if let Ok(metadata) = std::fs::metadata(path) {
+        if let Some(metadata) = metadata {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                metadata.dev().hash(&mut hasher);
+                metadata.ino().hash(&mut hasher);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                metadata.creation_time().hash(&mut hasher);
+            }
             metadata.len().hash(&mut hasher);
             metadata.is_file().hash(&mut hasher);
             if let Ok(modified) = metadata.modified()

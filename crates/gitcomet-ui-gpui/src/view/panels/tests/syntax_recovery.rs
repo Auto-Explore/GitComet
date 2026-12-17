@@ -60,6 +60,90 @@ fn make_right_cold(pane: &mut DiffRenderer, completions: Arc<AtomicUsize>) {
     }));
 }
 
+#[gpui::test]
+fn cold_click_selects_before_read_and_only_the_latest_brackets_are_painted(
+    cx: &mut gpui::TestAppContext,
+) {
+    crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::deterministic(), || {
+        let (_directory, view, cx, _old, new) = prepare_fixture(cx);
+        set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
+        let renderer = diff_renderer(cx, &view);
+        let side = DiffTextRegion::SplitRight;
+        let brace = wait_for_diff_text_click_position_for_offset_range(
+            cx,
+            &view,
+            0,
+            side,
+            13..14,
+            "opening brace",
+        );
+        let paren = wait_for_diff_text_click_position_for_offset_range(
+            cx,
+            &view,
+            0,
+            side,
+            10..11,
+            "opening parenthesis",
+        );
+        let completions = Arc::new(AtomicUsize::new(0));
+        // Hold the executor until both pointer events have returned. Even
+        // this tiny file must be read and parsed outside the input handler.
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                make_right_cold(pane, Arc::clone(&completions));
+                for (point, offset) in [(brace, 13), (paren, 10)] {
+                    pane.begin_diff_text_selection(0, side, point, cx);
+                    let head = pane.diff_text_head.expect("selection moved immediately");
+                    assert_eq!(head.offset, offset);
+                    assert_eq!(pane.syntax_clicks.pending, Some((head, side)));
+                    assert!(pane.diff_text_pair_match_for_tests().is_none());
+                    assert!(!pane.file_diff_pair_syntax_text.contains_key(&side));
+                    assert_eq!(completions.load(Ordering::SeqCst), 0);
+                }
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(completions.load(Ordering::SeqCst), 1);
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                let pair = pane.diff_text_pair_match_for_tests().unwrap();
+                assert_eq!(
+                    pair.spans
+                        .iter()
+                        .map(|s| s.range.clone())
+                        .collect::<Vec<_>>(),
+                    [10..11, 11..12]
+                );
+                assert!(pane.syntax_clicks.pending.is_none());
+
+                // Repeat at the very same byte after verification. The
+                // result for the earlier click must not authorize it.
+                pane.file_diff_click_syntax_before_complete_hook = Some(Arc::new(move |pane| {
+                    pane.file_diff_click_syntax_before_complete_hook = None;
+                    let edit = fixture_text(1).replace("fixture()", "foo(a: X)");
+                    assert_eq!(edit.len(), fixture_text(1).len());
+                    std::fs::write(&new, edit).unwrap();
+                    let file = std::fs::File::options().write(true).open(&new).unwrap();
+                    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(86400))
+                        .unwrap();
+                    pane.syntax_clicks.defer(pane.diff_text_head.unwrap(), side);
+                }));
+                // A cached source-backed document still needs validation.
+                pane.begin_diff_text_selection(0, side, brace, cx);
+                assert!(pane.diff_text_pair_match_for_tests().is_none());
+                assert!(pane.syntax_clicks.pending.is_some());
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert!(pane.syntax_clicks.pending.is_none());
+            assert!(pane.diff_text_pair_match_for_tests().is_none());
+            assert!(!pane.file_diff_pair_syntax_text.contains_key(&side));
+        });
+    });
+}
+
 fn fail_first_read(
     cx: &mut gpui::VisualTestContext,
     view: &View,
@@ -77,7 +161,7 @@ fn fail_first_read(
                     offset: 13,
                 };
                 pane.diff_text_head = Some(pos);
-                pane.diff_text_pending_syntax_click = Some((pos, DiffTextRegion::SplitRight));
+                pane.syntax_clicks.defer(pos, DiffTextRegion::SplitRight);
                 pane.request_file_diff_click_syntax_document(DiffTextRegion::SplitRight, cx);
             })
         });
@@ -93,6 +177,13 @@ fn retry_timer_uses_a_document_repaired_before_it_fires(cx: &mut gpui::TestAppCo
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::deterministic(), || {
         let (_directory, view, cx, _old, new) = prepare_fixture(cx);
         let completions = Arc::new(AtomicUsize::new(0));
+        let renderer = diff_renderer(cx, &view);
+        let existing = cx.update(|_, app| {
+            renderer
+                .read(app)
+                .file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight)
+                .unwrap()
+        });
         let hidden = fail_first_read(cx, &view, &new, Arc::clone(&completions));
         assert_eq!(completions.load(Ordering::SeqCst), 1);
         assert!(!sides_present(cx, &view).1);
@@ -106,10 +197,14 @@ fn retry_timer_uses_a_document_repaired_before_it_fires(cx: &mut gpui::TestAppCo
                         gitcomet_core::domain::FileDiffTextSource::new(new.clone()).identity,
                         pane.file_diff_new_source_identity.clone().unwrap(),
                     );
-                    // A small-file click can repair the document synchronously
-                    // while the earlier failed read still owns a retry timer.
-                    pane.file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
-                        .expect("the restored small source should prepare synchronously");
+                    // Simulate another pane reviving the shared document
+                    // while the first read still owns a retry timer.
+                    pane.cache_file_diff_pair_syntax_document_for_tests(
+                        DiffTextRegion::SplitRight,
+                        existing,
+                    );
+                    pane.file_diff_click_syntax_after_prepare_hook =
+                        Some(Arc::new(|| panic!("cache hit must not parse again")));
                     assert!(
                         pane.file_diff_side_syntax_attempts[&DiffTextRegion::SplitRight]
                             .retry_pending
@@ -129,8 +224,8 @@ fn retry_timer_uses_a_document_repaired_before_it_fires(cx: &mut gpui::TestAppCo
         cx.run_until_parked();
         assert_eq!(
             completions.load(Ordering::SeqCst),
-            1,
-            "the timer must use the repaired document without starting another worker"
+            2,
+            "the timer must verify the repaired source before replay"
         );
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app);
@@ -177,8 +272,7 @@ fn transient_read_retry_replays_the_original_bracket_click(cx: &mut gpui::TestAp
         wait_settled(cx, &view, 2, "src/retry.rs");
         set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
         // The real first row is `fn fixture() {`: click its `(` at byte 10.
-        // The source exceeds the foreground read ceiling, so this click must
-        // wait for the worker rather than preparing synchronously.
+        // A transient read failure must keep the original click pending.
         let click = wait_for_diff_text_click_position_for_offset_range(
             cx,
             &view,
@@ -194,7 +288,7 @@ fn transient_read_retry_replays_the_original_bracket_click(cx: &mut gpui::TestAp
                 this.diff_renderer.update(cx, |pane, cx| {
                     make_right_cold(pane, Arc::clone(&completions));
                     pane.begin_diff_text_selection(0, DiffTextRegion::SplitRight, click, cx);
-                    assert!(pane.diff_text_pending_syntax_click.is_some());
+                    assert!(pane.syntax_clicks.pending.is_some());
                     assert!(
                         pane.file_diff_click_syntax_inflight
                             .contains_key(&DiffTextRegion::SplitRight)
@@ -212,7 +306,7 @@ fn transient_read_retry_replays_the_original_bracket_click(cx: &mut gpui::TestAp
         assert_eq!(completions.load(Ordering::SeqCst), 1);
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app);
-            assert!(pane.diff_text_pending_syntax_click.is_some());
+            assert!(pane.syntax_clicks.pending.is_some());
             assert!(pane.diff_text_pair_match_for_tests().is_none());
         });
 
@@ -227,7 +321,7 @@ fn transient_read_retry_replays_the_original_bracket_click(cx: &mut gpui::TestAp
         assert_eq!(completions.load(Ordering::SeqCst), 2);
         cx.update(|_, app| {
             let pane = view.read(app).diff_renderer.read(app);
-            assert!(pane.diff_text_pending_syntax_click.is_none());
+            assert!(pane.syntax_clicks.pending.is_none());
             let pair = pane
                 .diff_text_pair_match_for_tests()
                 .expect("the original click must resolve after the retry without another click");
@@ -255,7 +349,8 @@ fn failed_reads_stop_after_three_retries_despite_repeated_frames(cx: &mut gpui::
                 view.read(app)
                     .diff_renderer
                     .read(app)
-                    .diff_text_pending_syntax_click
+                    .syntax_clicks
+                    .pending
                     .is_some(),
                 "a transient failure must retain the pending click during its retry window"
             );
@@ -289,7 +384,7 @@ fn failed_reads_stop_after_three_retries_despite_repeated_frames(cx: &mut gpui::
             let attempt = &pane.file_diff_side_syntax_attempts[&DiffTextRegion::SplitRight];
             assert!(attempt.stopped && !attempt.retry_pending);
             assert!(
-                pane.diff_text_pending_syntax_click.is_none(),
+                pane.syntax_clicks.pending.is_none(),
                 "the exhausted retry window must release the pending click"
             );
             assert!(pane.file_diff_click_syntax_inflight.is_empty());
