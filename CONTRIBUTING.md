@@ -123,6 +123,13 @@ cargo run --locked -p gitcomet --bin gitcomet -- /path/to/repo
 
 ### Testing
 
+Run the [component gallery and usage audit](docs/component-gallery.md) to
+compare live controls across themes and trace overrides to their callers.
+
+```bash
+cargo run --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery
+```
+
 The [CI runner](scripts/ci/run.py) separates package feature contexts and runs
 GPUI suites in their libtest process. Use the Python and `cargo-nextest` versions
 in [CI setup](.github/actions/ci-setup/action.yml); its nextest installer is
