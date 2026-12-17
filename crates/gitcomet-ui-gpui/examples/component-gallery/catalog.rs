@@ -165,8 +165,8 @@ pub const PAGES: &[Page] = &[
         behavior: "A flow list leaves vertical scrolling to its outer diff stream. The \
                   sidebar supplies measured heights for its variable list. The conflict \
                   resolver connects a minimap to a shared scroll driver.",
-        review: "Share the scrollbar and gutter setup where the axes match. Preserve \
-                separate scrolling models and marker coordinates.",
+        review: "The editors share their gutter and scrollbar layout. Conflict columns \
+                share a vertical track when synced and keep individual horizontal tracks.",
         build: |_, cx| cx.new(|_| crate::lists::Lists::default()).into(),
     },
     Page {

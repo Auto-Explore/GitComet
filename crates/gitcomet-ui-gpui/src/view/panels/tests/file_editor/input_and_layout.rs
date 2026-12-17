@@ -179,11 +179,15 @@ async fn an_svg_opened_from_the_explorer_can_show_its_code_and_be_edited(
 
 #[test]
 fn a_wrapped_line_owns_its_gutter_rows_and_numbers_only_the_first() {
-    use crate::view::panes::diff::file_editor_line_for_visual_row;
+    use crate::view::documents::editor::{
+        file_editor_line_for_visual_row, rebuild_wrap_row_starts,
+    };
 
     // Line 0 wraps to 3 rows, line 1 to 1, line 2 to 2 — so the gutter rows are
     // [0,0,0, 1, 2,2] and the number goes on the first row of each block.
-    let starts = [0usize, 3, 4];
+    let mut starts = Vec::new();
+    assert_eq!(rebuild_wrap_row_starts(&mut starts, 3, &[3, 1, 2]), 6);
+    assert_eq!(starts, [0usize, 3, 4]);
     let expected = [
         (0, false),
         (0, true),
@@ -200,10 +204,13 @@ fn a_wrapped_line_owns_its_gutter_rows_and_numbers_only_the_first() {
         );
     }
 
+    assert_eq!(rebuild_wrap_row_starts(&mut starts, 4, &[3, 1, 2]), 4);
+    assert!(starts.is_empty());
+
     // No wrap: the two row spaces coincide, and nothing is a continuation.
     for visual_ix in 0..4 {
         assert_eq!(
-            file_editor_line_for_visual_row(&[], visual_ix),
+            file_editor_line_for_visual_row(&starts, visual_ix),
             (visual_ix, false)
         );
     }

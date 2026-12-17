@@ -4,13 +4,16 @@
 )]
 
 use super::panes::diff::TextDecodeRequest;
-use super::panes::diff::file_editor::{file_editor_gutter_width, file_editor_line_for_visual_row};
 use super::panes::diff::helpers::state::FileImagePreviewAnimationSide;
 use super::panes::diff::preflight_worktree_file_for_editing;
 use super::panes::diff::read_worktree_file_version_for_editing;
 use super::*;
 use crate::kit::{TextInput, TextInputOptions, TextInputTab};
 use buffers::{BufferId, BufferSave, DocumentBuffer, DocumentOwner, SaveOrigin};
+use editor::{
+    EditorViewport, file_editor_gutter_width, file_editor_line_for_visual_row,
+    rebuild_wrap_row_starts,
+};
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, Operation, OperationId, Request};
 use gitcomet_core::text_format::{SideKind, SideTextFormat};
 use gitcomet_state::model::SidebarMode;
@@ -21,6 +24,7 @@ pub(crate) mod buffers;
 #[cfg(test)]
 mod diagram_tests;
 pub(in crate::view) mod disk;
+pub(in crate::view) mod editor;
 mod image_preview;
 mod picker;
 mod presenters;
@@ -1192,34 +1196,6 @@ impl StandaloneBuffer {
             })
     }
 
-    /// Refresh the wrapped-row projection and return the gutter's row count.
-    /// Falls back to one row per line until the input's wrap pass catches up.
-    fn rebuild_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        let mut starts = std::mem::take(&mut self.wrap_row_starts);
-        starts.clear();
-        let total = self.input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-        if total.is_none() {
-            starts.clear();
-        }
-        self.wrap_row_starts = starts;
-        total.unwrap_or(line_count)
-    }
-
     fn render_gutter_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -1267,162 +1243,34 @@ impl StandaloneBuffer {
             .input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
             .max(1);
-        let gutter_rows = if wrap {
-            self.rebuild_wrap_row_starts(line_count, cx)
-        } else {
-            self.wrap_row_starts.clear();
-            line_count
-        };
+        let gutter_rows = rebuild_wrap_row_starts(
+            &mut self.wrap_row_starts,
+            line_count,
+            self.input.read(cx).wrap_row_counts(),
+        );
         let gutter_width = file_editor_gutter_width(
             line_count,
             true,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         );
-        let editor_scroll = self.scroll.clone();
-        let gutter_scroll = self.gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter();
-        let horizontal_gutter = if wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter()
-        };
-        // The editor is the master: its offset is copied into the virtualized
-        // gutter before layout, and again after prepaint for caret autoscroll.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
-        }
         let gutter = uniform_list(
             "document_gutter_list",
             gutter_rows,
             cx.processor(Self::render_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.gutter_scroll);
-
-        div()
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("document_text")
-            .relative()
-            .flex()
-            .size_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(crate::font_preferences::current_editor_font_family(cx))
-            .child(
-                div()
-                    .id("document_gutter")
-                    .debug_selector(|| "document_gutter".into())
-                    .w(gutter_width)
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .flex_shrink_0()
-                    .bg(theme.colors.editor.gutter_background)
-                    .border_r_1()
-                    .border_color(theme.colors.editor.indent_guide)
-                    // A wheel over the numbers moves the text, not the gutter.
-                    .on_scroll_wheel({
-                        let editor_scroll = editor_scroll.clone();
-                        cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                            let delta = event.delta.pixel_delta(window.line_height());
-                            let offset = editor_scroll.offset();
-                            let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                            let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                            if next_y != offset.y {
-                                editor_scroll.set_offset(point(offset.x, next_y));
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        })
-                    })
-                    .child(gutter),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("document_editor_scroll")
-                            .debug_selector(|| "document_editor_scroll".into())
-                            // A column, so a content-width input overflows to
-                            // the right and gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(wrap, |d| d.items_stretch())
-                            .when(!wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.scroll)
-                            .child(self.input.clone()),
-                    )
-                    // Outside the moving surface, or the offset moves the track too.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(
-                                components::Scrollbar::new(
-                                    "document_editor_scrollbar",
-                                    editor_scroll.clone(),
-                                )
-                                .render(theme),
-                            ),
-                    )
-                    .when(!wrap, |container| {
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(
-                                    components::Scrollbar::horizontal(
-                                        "document_editor_hscrollbar",
-                                        editor_scroll.clone(),
-                                    )
-                                    .render(theme),
-                                ),
-                        )
-                    }),
-            )
-            .into_any_element()
+        );
+        EditorViewport {
+            id: "document_text",
+            gutter_id: "document_gutter",
+            scroll_id: "document_editor_scroll",
+            vertical_id: "document_editor_scrollbar",
+            horizontal_id: "document_editor_hscrollbar",
+            input: &self.input,
+            scroll: &self.scroll,
+            gutter_scroll: &self.gutter_scroll,
+            wrap,
+        }
+        .render(div().size_full(), Some((gutter_width, gutter)), theme, cx)
+        .into_any_element()
     }
 }
 

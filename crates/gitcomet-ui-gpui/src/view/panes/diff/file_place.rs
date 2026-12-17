@@ -10,9 +10,9 @@
 //! change under it later, as a save, a rebuild or a zoom changes them, are put
 //! back at the same line.
 
-use super::file_editor::file_editor_line_for_visual_row;
 use super::helpers::first_not_before;
 use super::*;
+use crate::view::documents::editor::file_editor_line_for_visual_row;
 
 /// Scroll state shared across file previews, reloads and the Edit toggle.
 #[derive(Default)]

@@ -72,7 +72,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/branch_sidebar.rs::sidebar_rows 357 -
 fn-lines crates/gitcomet-ui-gpui/src/view/chrome.rs::render 334 -
 fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
-fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 171 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 789 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 764 -
@@ -153,7 +152,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::diff_text_lin
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text.rs::selected_diff_text_string 156 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_text/editor_context_menu.rs::open_diff_editor_context_menu 169 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/file_editor.rs::rebind_file_editor_highlight_provider 153 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/file_editor.rs::render_file_editor 266 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/helpers/conflict_provenance.rs::apply_conflict_choice_provenance_hints_for_ranges 205 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/helpers/conflict_segments.rs::split_target_conflict_block_into_subchunks 175 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/hosted_binding.rs::render_projected 266 -

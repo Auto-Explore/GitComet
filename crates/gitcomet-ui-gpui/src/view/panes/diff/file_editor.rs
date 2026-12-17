@@ -20,6 +20,10 @@ use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
 use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit};
 use crate::view::documents::disk::DiskIdentity;
+use crate::view::documents::editor::{
+    EditorViewport, file_editor_gutter_width, file_editor_line_for_visual_row,
+    rebuild_wrap_row_starts,
+};
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -2034,7 +2038,6 @@ impl DiffRenderer {
             input.set_content_width_layout(!soft_wrap);
         });
 
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let line_count = self
             .file_editor_input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
@@ -2070,171 +2073,38 @@ impl DiffRenderer {
         // the buffer's own per-line row counts, so the two cannot drift; it is
         // rebuilt each frame into a retained buffer rather than cached, because
         // the element rebuilds its y-offsets from the same array just as often.
-        let gutter_rows = self.rebuild_file_editor_wrap_row_starts(line_count, cx);
+        let gutter_rows = rebuild_wrap_row_starts(
+            &mut self.file_editor_wrap_row_starts,
+            line_count,
+            self.file_editor_input.read(cx).wrap_row_counts(),
+        );
 
         let annotate_handle = (blame_width > px(0.0))
             .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
 
-        let gutter = uniform_list(
-            "file_editor_gutter_list",
-            gutter_rows,
-            cx.processor(Self::render_file_editor_gutter_rows),
-        )
-        .h_full()
-        .min_h(px(0.0))
-        .track_scroll(&self.file_editor_gutter_scroll);
+        let gutter = (show_line_numbers || show_blame).then(|| {
+            let list = uniform_list(
+                "file_editor_gutter_list",
+                gutter_rows,
+                cx.processor(Self::render_file_editor_gutter_rows),
+            );
+            (gutter_width, list)
+        });
 
-        let editor_scroll = self.file_editor_scroll.clone();
-        let gutter_scroll = self.file_editor_gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter();
-        let horizontal_gutter = if soft_wrap {
-            px(0.0)
-        } else {
-            components::Scrollbar::gutter()
-        };
-        let editor_scrollbar =
-            components::Scrollbar::new("file_editor_scrollbar", editor_scroll.clone());
-        #[cfg(test)]
-        let editor_scrollbar = editor_scrollbar.debug_selector("file_editor_scrollbar");
-
-        // Copy the editor's offset into the gutter *before* the list lays out,
-        // not only after its children prepaint. A wheel event updates the
-        // editor's handle before this render runs, so reading it here puts the
-        // gutter on the same offset in the same frame; the prepaint mirror below
-        // is left as the catch-up for offsets the layout itself moves (a caret
-        // autoscroll), which by definition are not known yet.
-        {
-            let target_y = editor_scroll.offset().y;
-            let base = gutter_scroll.0.borrow().base_handle.clone();
-            if base.offset().y != target_y {
-                base.set_offset(point(px(0.0), target_y));
-            }
+        EditorViewport {
+            id: "file_editor",
+            gutter_id: "file_editor_gutter",
+            scroll_id: "file_editor_scroll",
+            vertical_id: "file_editor_scrollbar",
+            horizontal_id: "file_editor_hscrollbar",
+            input: &self.file_editor_input,
+            scroll: &self.file_editor_scroll,
+            gutter_scroll: &self.file_editor_gutter_scroll,
+            wrap: soft_wrap,
         }
-
-        div()
-            // The gutter is virtualized, so it cannot simply share the editor's
-            // scroll container. Copy the editor's offset into it after layout
-            // instead: the editor is always the master, which is why there is no
-            // reverse sync and no last-synced bookkeeping.
-            .on_children_prepainted({
-                let editor_scroll = editor_scroll.clone();
-                let gutter_scroll = gutter_scroll.clone();
-                move |_bounds, _window, _cx| {
-                    let target_y = editor_scroll.offset().y;
-                    let base = gutter_scroll.0.borrow().base_handle.clone();
-                    if base.offset().y != target_y {
-                        base.set_offset(point(px(0.0), target_y));
-                    }
-                }
-            })
-            .id("file_editor")
-            .debug_selector(|| "file_editor".to_string())
-            .relative()
-            .flex()
-            .flex_1()
-            .h_full()
-            .min_h(px(0.0))
-            .min_w(px(0.0))
-            .bg(theme.colors.editor.background)
-            .font_family(editor_font_family)
-            .when(show_line_numbers || show_blame, |row| {
-                row.child(
-                    div()
-                        .id("file_editor_gutter")
-                        .w(gutter_width)
-                        .h_full()
-                        .pb(horizontal_gutter)
-                        .min_h(px(0.0))
-                        .flex_shrink_0()
-                        .bg(theme.colors.editor.gutter_background)
-                        .border_r_1()
-                        .border_color(theme.colors.editor.indent_guide)
-                        // A wheel over the numbers has to move the code, not
-                        // scroll the gutter out of step with it.
-                        .on_scroll_wheel({
-                            let editor_scroll = editor_scroll.clone();
-                            cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                                let delta = event.delta.pixel_delta(window.line_height());
-                                let offset = editor_scroll.offset();
-                                let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                                let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                                if next_y != offset.y {
-                                    editor_scroll.set_offset(point(offset.x, next_y));
-                                    cx.notify();
-                                }
-                                cx.stop_propagation();
-                            })
-                        })
-                        .child(gutter),
-                )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .pb(horizontal_gutter)
-                    .min_h(px(0.0))
-                    .child(
-                        div()
-                            .id("file_editor_scroll")
-                            .debug_selector(|| "file_editor_scroll".to_string())
-                            // flex-col so a content-width input overflows to the
-                            // right instead of being shrunk to the viewport,
-                            // which gives the container a horizontal range.
-                            .flex()
-                            .flex_col()
-                            .when(soft_wrap, |d| d.items_stretch())
-                            .when(!soft_wrap, |d| d.items_start())
-                            .w_full()
-                            .min_w(px(0.0))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pl_2()
-                            .pr(scrollbar_gutter)
-                            .when(soft_wrap, |d| {
-                                restrict_scroll_to_vertical_axis(
-                                    d.overflow_hidden().overflow_y_scroll(),
-                                )
-                            })
-                            .when(!soft_wrap, |d| d.overflow_scroll())
-                            .track_scroll(&self.file_editor_scroll)
-                            .child(self.file_editor_input.clone()),
-                    )
-                    // The track must be outside the moving scroll surface or
-                    // GPUI applies the content offset to the scrollbar itself.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .bottom(horizontal_gutter)
-                            .w(scrollbar_gutter)
-                            .child(editor_scrollbar.render(theme)),
-                    )
-                    .when(!soft_wrap, |container| {
-                        let scrollbar = components::Scrollbar::horizontal(
-                            "file_editor_hscrollbar",
-                            editor_scroll.clone(),
-                        );
-                        #[cfg(test)]
-                        let scrollbar = scrollbar.debug_selector("file_editor_hscrollbar");
-                        container.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right(scrollbar_gutter)
-                                .bottom_0()
-                                .h(horizontal_gutter)
-                                .child(scrollbar.render(theme)),
-                        )
-                    }),
-            )
-            .when_some(annotate_handle, |row, handle| row.child(handle))
-            .into_any_element()
+        .render(div().flex_1().h_full(), gutter, theme, cx)
+        .when_some(annotate_handle, |row, handle| row.child(handle))
+        .into_any_element()
     }
 
     fn render_file_editor_gutter_rows(
@@ -2322,52 +2192,6 @@ impl DiffRenderer {
         this.file_editor_wrap_row_starts = wrap_row_starts;
         elements
     }
-
-    /// Refresh the visual-row projection and return how many rows the gutter
-    /// has: one per line when the buffer is not wrapping, one per wrapped row
-    /// when it is.
-    ///
-    /// Returns `line_count` unchanged whenever the buffer's row counts are not
-    /// yet in step with the text — before the first prepaint, or in the frame
-    /// between an edit and the wrap pass — so the gutter falls back to the
-    /// unwrapped mapping rather than to a stale one.
-    fn rebuild_file_editor_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        // Taken out so the prefix sum can be written straight into the retained
-        // buffer while the input is borrowed — no per-frame allocation, and no
-        // copy of the row counts.
-        let mut starts = std::mem::take(&mut self.file_editor_wrap_row_starts);
-        starts.clear();
-
-        let total = self.file_editor_input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            starts.reserve(line_count);
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-
-        match total {
-            Some(total) => {
-                self.file_editor_wrap_row_starts = starts;
-                total
-            }
-            None => {
-                starts.clear();
-                self.file_editor_wrap_row_starts = starts;
-                line_count
-            }
-        }
-    }
 }
 
 /// The 1-based line of the *blamed revision* that editor line `line_ix`
@@ -2410,41 +2234,4 @@ pub(in crate::view) fn file_editor_blame_line_for_editor_line(
         return None;
     }
     u32::try_from(mapped).ok()
-}
-
-/// Map a gutter row to its logical line and whether it is a continuation of the
-/// line above.
-///
-/// `starts[line]` is the first gutter row that line owns; an empty `starts`
-/// means the buffer is not wrapping, where the two spaces coincide.
-pub(in crate::view) fn file_editor_line_for_visual_row(
-    starts: &[usize],
-    visual_ix: usize,
-) -> (usize, bool) {
-    if starts.is_empty() {
-        return (visual_ix, false);
-    }
-    // The last line whose first row is at or before this one.
-    let line_ix = starts.partition_point(|&start| start <= visual_ix).max(1) - 1;
-    (line_ix, starts[line_ix] != visual_ix)
-}
-
-/// Width of the editor's line-number gutter: the number cell plus the row's
-/// `px_2` padding, so the container hugs its content and the divider sits right
-/// against the code. The blame column, when shown, is added on top of this.
-pub(in crate::view) fn file_editor_gutter_width(
-    line_count: usize,
-    show_line_numbers: bool,
-    scale: impl Into<ui_scale::UiScale>,
-) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    if !show_line_numbers {
-        return px(0.0);
-    }
-    // `px_2` on each side, scaled with everything else so the number cell is not
-    // clipped once the digits grow with the UI. The digit width itself is already
-    // scaled by `resolved_output_line_no_width`.
-    let padding = ui_scale::design_px_from_percent(8.0 + 8.0, ui_scale_percent);
-    rows::resolved_output_line_no_width(line_count, scale) + padding
 }
