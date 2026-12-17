@@ -127,11 +127,8 @@ impl Lists {
                     .when_some(color(theme, change(index)), |d, c| d.bg(with_alpha(c, 0.14)).text_color(c))
                     .child(format!("{:03}     crates/desktop/src/components/scrollbar.rs       Paint the visible lines and align the viewport with the change markers on the right edge of the editor.", index + 1))
             }).collect()).with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained);
-        let vertical = Scrollbar::new("vertical", self.lines.clone())
-            .markers(markers)
-            .always_visible();
-        let horizontal =
-            Scrollbar::horizontal("horizontal", self.horizontal.clone()).always_visible();
+        let vertical = Scrollbar::new("vertical", self.lines.clone()).markers(markers);
+        let horizontal = Scrollbar::horizontal("horizontal", self.horizontal.clone());
         let body = div()
             .relative()
             .flex_1()
@@ -143,7 +140,7 @@ impl Lists {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.lines)
-                    .pr(Scrollbar::gutter(ScrollbarAxis::Vertical))
+                    .pr(Scrollbar::gutter())
                     .child(lines),
             )
             .child(vertical.render(theme));
@@ -151,7 +148,7 @@ impl Lists {
             .relative()
             .w_full()
             .min_w_0()
-            .pb(Scrollbar::gutter(ScrollbarAxis::Horizontal))
+            .pb(Scrollbar::gutter())
             .child(
                 div()
                     .flex()
@@ -199,7 +196,7 @@ impl Lists {
         div()
             .relative()
             .h(line * 5.)
-            .pr(Scrollbar::gutter(ScrollbarAxis::Vertical))
+            .pr(Scrollbar::gutter())
             .child(list)
             .child(scrollbar.render(theme))
     }

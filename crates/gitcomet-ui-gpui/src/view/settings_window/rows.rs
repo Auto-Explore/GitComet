@@ -117,11 +117,7 @@ impl SettingsWindowView {
             .flex_none()
             .relative()
             .child(restrict_scroll_to_vertical_axis(list))
-            .child(
-                components::Scrollbar::new(scrollbar_id, scroll.clone())
-                    .always_visible()
-                    .render(theme),
-            )
+            .child(components::Scrollbar::new(scrollbar_id, scroll.clone()).render(theme))
     }
 
     pub(super) fn detail_container(

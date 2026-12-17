@@ -1710,7 +1710,7 @@ impl DiffRenderer {
                 .h(search_input_height)
                 .py(pad_y)
                 .pr(components::Scrollbar::visible_gutter(
-                    self.diff_search_scroll.clone(),
+                    &self.diff_search_scroll,
                     components::ScrollbarAxis::Vertical,
                 ))
                 .overflow_y_scroll()
@@ -2613,7 +2613,7 @@ impl DiffRenderer {
                             let scroll_handle =
                                 self.worktree_preview_scroll.0.borrow().base_handle.clone();
                             let scrollbar_gutter = components::Scrollbar::visible_gutter(
-                                scroll_handle.clone(),
+                                &scroll_handle,
                                 components::ScrollbarAxis::Vertical,
                             );
                             let annotate_handle = self
@@ -2649,7 +2649,6 @@ impl DiffRenderer {
                                             "worktree_preview_hscrollbar",
                                             scroll_handle,
                                         )
-                                        .always_visible()
                                         .render(theme),
                                     )
                                 })
@@ -2711,7 +2710,7 @@ impl DiffRenderer {
                             // header has to reserve it too or the two halves split a wider
                             // box than the rows do and the labels drift off their columns.
                             let compare_scrollbar_gutter = components::Scrollbar::visible_gutter(
-                                self.diff_scroll.clone(),
+                                &self.diff_scroll,
                                 components::ScrollbarAxis::Vertical,
                             );
                             let columns_header = components::split_columns_header(
@@ -2770,7 +2769,6 @@ impl DiffRenderer {
                                                     "conflict_compare_scrollbar",
                                                     self.diff_scroll.clone(),
                                                 )
-                                                .always_visible()
                                                 .render(theme),
                                             )
                                             .child(
@@ -2778,7 +2776,6 @@ impl DiffRenderer {
                                                     "conflict_compare_hscrollbar",
                                                     scroll_handle,
                                                 )
-                                                .always_visible()
                                                 .render(theme),
                                             ),
                                     )

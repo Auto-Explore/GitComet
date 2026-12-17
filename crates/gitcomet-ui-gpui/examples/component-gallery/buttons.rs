@@ -280,7 +280,7 @@ impl Render for Buttons {
                 .left_0()
                 .right_0()
                 .top_full()
-                .h(Scrollbar::gutter(ScrollbarAxis::Horizontal))
+                .h(Scrollbar::gutter())
                 .child(
                     Scrollbar::horizontal("matrix-scroll", self.horizontal.clone()).render(theme),
                 ),

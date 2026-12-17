@@ -1280,11 +1280,11 @@ impl StandaloneBuffer {
         );
         let editor_scroll = self.scroll.clone();
         let gutter_scroll = self.gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+        let scrollbar_gutter = components::Scrollbar::gutter();
         let horizontal_gutter = if wrap {
             px(0.0)
         } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
+            components::Scrollbar::gutter()
         };
         // The editor is the master: its offset is copied into the virtualized
         // gutter before layout, and again after prepaint for caret autoscroll.

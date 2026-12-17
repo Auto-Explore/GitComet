@@ -292,7 +292,6 @@ impl DiffRenderer {
                         .child(
                             components::Scrollbar::new("diff_scrollbar", self.diff_scroll.clone())
                                 .markers(markers)
-                                .always_visible()
                                 .render(theme),
                         )
                         .when(!self.diff_word_wrap, |d| {
@@ -450,7 +449,6 @@ impl DiffRenderer {
                                                             self.diff_scroll.clone(),
                                                         )
                                                         .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -493,7 +491,6 @@ impl DiffRenderer {
                                                             self.diff_split_right_scroll.clone(),
                                                         )
                                                         .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -515,7 +512,6 @@ impl DiffRenderer {
                                             self.diff_scroll.clone(),
                                         )
                                         .markers(markers)
-                                        .always_visible()
                                         .render(theme),
                                     )
                                 }),

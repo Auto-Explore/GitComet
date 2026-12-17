@@ -611,10 +611,7 @@ fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
         let row = cx.debug_bounds("settings_window_nav_general").unwrap();
         assert_eq!(*row_size.get_or_insert(row.size), row.size);
         let nav = cx.debug_bounds("settings_window_nav").unwrap();
-        assert_eq!(
-            nav.right() - row.right(),
-            components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
-        );
+        assert_eq!(nav.right() - row.right(), components::Scrollbar::gutter());
         assert_eq!(
             cx.update(|_, app| settings.read(app).nav_scroll.max_offset().y > px(0.)),
             scrollable
@@ -650,7 +647,7 @@ fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
             );
             assert_eq!(
                 pane.right() - content.right(),
-                components::Scrollbar::gutter(components::ScrollbarAxis::Vertical),
+                components::Scrollbar::gutter(),
             );
         }
     }

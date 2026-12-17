@@ -151,7 +151,6 @@ impl gpui::Render for DragFeedbackView {
                     )
                     .child(
                         scrollbar
-                            .always_visible()
                             .debug_selector("feedback_scrollbar")
                             .render(self.theme),
                     ),

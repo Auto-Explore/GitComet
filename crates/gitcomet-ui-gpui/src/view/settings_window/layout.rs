@@ -28,7 +28,7 @@ pub(super) fn navigation(
     theme: AppTheme,
     scale: UiScale,
 ) -> Stateful<Div> {
-    let gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+    let gutter = components::Scrollbar::gutter();
     let list = div()
         .id("settings_window_nav_list")
         .debug_selector(|| "settings_window_nav_list".to_string())
@@ -87,7 +87,6 @@ pub(super) fn navigation(
                 .child(restrict_scroll_to_vertical_axis(list))
                 .child(
                     components::Scrollbar::new("settings_window_nav_scrollbar", scroll.clone())
-                        .always_visible()
                         .render(theme),
                 ),
         )
@@ -132,16 +131,13 @@ pub(super) fn page(
                 .h_full()
                 .min_w(px(0.0))
                 .min_h(px(0.0))
-                .pr(components::Scrollbar::gutter(
-                    components::ScrollbarAxis::Vertical,
-                ))
+                .pr(components::Scrollbar::gutter())
                 .child(scroll_surface),
         )
         .child(
             {
                 let scrollbar =
-                    components::Scrollbar::new("settings_window_scrollbar", scroll.clone())
-                        .always_visible();
+                    components::Scrollbar::new("settings_window_scrollbar", scroll.clone());
                 #[cfg(test)]
                 let scrollbar = scrollbar.debug_selector("settings_window_scrollbar");
                 scrollbar

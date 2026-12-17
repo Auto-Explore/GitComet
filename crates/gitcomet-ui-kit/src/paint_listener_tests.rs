@@ -50,7 +50,6 @@ impl Render for Owner {
                 )
                 .child(
                     Scrollbar::new("bar", self.scroll.clone())
-                        .always_visible()
                         .debug_selector("subject")
                         .render(theme),
                 )

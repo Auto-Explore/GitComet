@@ -208,7 +208,7 @@ impl Render for TextInput {
                     d.min_h(line_height * self.min_lines as f32 + pad_y * 2.0 - border)
                 })
                 .max_h((scaled_px(*max_height) - border).max(px(0.0)))
-                .pr(crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
+                .pr(crate::Scrollbar::gutter())
                 .overflow_hidden()
                 .overflow_y_scroll()
                 .track_scroll(scroll)

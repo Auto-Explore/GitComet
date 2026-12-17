@@ -336,9 +336,7 @@ impl SettingsWindowView {
                     .h_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .pr(components::Scrollbar::gutter(
-                        components::ScrollbarAxis::Vertical,
-                    ))
+                    .pr(components::Scrollbar::gutter())
                     .child(list),
             )
             .child(
@@ -346,8 +344,7 @@ impl SettingsWindowView {
                     let scrollbar = components::Scrollbar::new(
                         "settings_window_open_source_licenses_scrollbar",
                         self.open_source_licenses_scroll.clone(),
-                    )
-                    .always_visible();
+                    );
                     #[cfg(test)]
                     let scrollbar =
                         scrollbar.debug_selector("settings_window_open_source_licenses_scrollbar");

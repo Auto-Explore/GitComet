@@ -67,7 +67,7 @@ pub fn scroll(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(handle)
-        .pr(Scrollbar::gutter(ScrollbarAxis::Vertical))
+        .pr(Scrollbar::gutter())
         .child(content);
     div()
         .relative()

@@ -1763,7 +1763,7 @@ impl Render for CommandPaletteView {
                 .into_any_element()
         } else {
             let scrollbar_gutter =
-                Scrollbar::visible_gutter(self.scroll_handle.clone(), ScrollbarAxis::Vertical);
+                Scrollbar::visible_gutter(&self.scroll_handle, ScrollbarAxis::Vertical);
             let list = uniform_list(
                 "command_palette_list",
                 self.rows.len(),

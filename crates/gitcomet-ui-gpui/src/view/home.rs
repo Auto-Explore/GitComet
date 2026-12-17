@@ -729,7 +729,7 @@ impl HomeView {
                 gpui::AbsoluteLength::Pixels(row) => (row * visible).into(),
                 gpui::AbsoluteLength::Rems(row) => (row * visible).into(),
             };
-            let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
+            let gutter = Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical);
             let list = uniform_list(labels.list_id, count, cx.processor(rows))
                 .h(height)
                 .pr(gutter)

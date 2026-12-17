@@ -239,25 +239,13 @@ impl Scrollbar {
 
     pub fn horizontal(id: impl Into<ElementId>, driver: impl ScrollbarDriver) -> Self {
         Self {
-            id: id.into(),
-            driver: Arc::new(driver),
             axis: ScrollbarAxis::Horizontal,
-            markers: Vec::new(),
-            always_visible: true,
-            max_thumb_length: None,
-            focus_on_press: None,
-            #[cfg(any(test, feature = "test-support"))]
-            debug_selector: None,
+            ..Self::new(id, driver)
         }
     }
 
     pub fn markers(mut self, markers: Vec<ScrollbarMarker>) -> Self {
         self.markers = markers;
-        self
-    }
-
-    pub fn always_visible(mut self) -> Self {
-        self.always_visible = true;
         self
     }
 
@@ -692,13 +680,13 @@ impl Scrollbar {
         base
     }
 
-    pub fn gutter(_axis: ScrollbarAxis) -> Pixels {
+    pub fn gutter() -> Pixels {
         px(SCROLLBAR_GUTTER_PX)
     }
 
-    pub fn visible_gutter(driver: impl ScrollbarDriver, axis: ScrollbarAxis) -> Pixels {
+    pub fn visible_gutter(driver: &impl ScrollbarDriver, axis: ScrollbarAxis) -> Pixels {
         if driver.max_offset(axis) > px(0.0) {
-            Self::gutter(axis)
+            Self::gutter()
         } else {
             px(0.0)
         }
@@ -875,7 +863,7 @@ mod tests {
                 item: viewport,
                 contents,
             });
-            let visible = |axis| Scrollbar::visible_gutter(list.clone(), axis);
+            let visible = |axis| Scrollbar::visible_gutter(&list, axis);
             assert_eq!(visible(ScrollbarAxis::Horizontal), horizontal);
             assert_eq!(visible(ScrollbarAxis::Vertical), vertical);
         }

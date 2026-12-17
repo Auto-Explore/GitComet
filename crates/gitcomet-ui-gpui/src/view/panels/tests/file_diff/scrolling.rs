@@ -1428,7 +1428,7 @@ fn diff_vertical_scrollbar_gutter_stays_reserved_when_unmeasured(cx: &mut gpui::
     cx.update(|_window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, _cx| {
-            let gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+            let gutter = components::Scrollbar::gutter();
             pane.diff_scroll.0.borrow_mut().last_item_size = None;
             pane.diff_split_right_scroll.0.borrow_mut().last_item_size = None;
 
@@ -2435,8 +2435,7 @@ fn assert_collapsed_diff_trailing_down_button_clickable_above_hscrollbar(
         .unwrap_or_else(|| panic!("expected `{down_selector}` bounds"));
     let scrollbar_top = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        pane.diff_scroll.0.borrow().base_handle.bounds().bottom()
-            - components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
+        pane.diff_scroll.0.borrow().base_handle.bounds().bottom() - components::Scrollbar::gutter()
     });
     assert!(
         down_bounds.center().y < scrollbar_top,

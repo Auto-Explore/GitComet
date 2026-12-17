@@ -990,7 +990,7 @@ impl DiffRenderer {
                                 self.diff_scroll_sync.includes_vertical();
                             let scrollbar_gutter = if vertical_sync_enabled {
                                 components::Scrollbar::visible_gutter(
-                                    self.conflict_resolver_diff_scroll.clone(),
+                                    &self.conflict_resolver_diff_scroll,
                                     components::ScrollbarAxis::Vertical,
                                 )
                             } else {
@@ -1091,7 +1091,7 @@ impl DiffRenderer {
                                                     .includes_vertical()
                                                 {
                                                     components::Scrollbar::visible_gutter(
-                                                        this.conflict_resolver_diff_scroll.clone(),
+                                                        &this.conflict_resolver_diff_scroll,
                                                         components::ScrollbarAxis::Vertical,
                                                     )
                                                 } else {
@@ -1392,17 +1392,17 @@ impl DiffRenderer {
                                     ConflictResolverViewMode::ThreeWay => {
                                         let base_scrollbar_gutter =
                                             components::Scrollbar::visible_gutter(
-                                                self.conflict_resolver_diff_scroll.clone(),
+                                                &self.conflict_resolver_diff_scroll,
                                                 components::ScrollbarAxis::Vertical,
                                             );
                                         let ours_scrollbar_gutter =
                                             components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_ours_scroll.clone(),
+                                                &self.conflict_preview_ours_scroll,
                                                 components::ScrollbarAxis::Vertical,
                                             );
                                         let theirs_scrollbar_gutter =
                                             components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_theirs_scroll.clone(),
+                                                &self.conflict_preview_theirs_scroll,
                                                 components::ScrollbarAxis::Vertical,
                                             );
                                         let base_list = uniform_list(
@@ -1536,7 +1536,6 @@ impl DiffRenderer {
                                                                         "conflict_base_scrollbar",
                                                                         self.conflict_resolver_diff_scroll.clone(),
                                                                     )
-                                                                    .always_visible()
                                                                     .render(theme),
                                                                 )
                                                             })
@@ -1545,7 +1544,6 @@ impl DiffRenderer {
                                                                     "conflict_base_hscrollbar",
                                                                     self.conflict_resolver_diff_scroll.clone(),
                                                                 )
-                                                                .always_visible()
                                                                 .render(theme),
                                                             ),
                                                     )
@@ -1578,7 +1576,6 @@ impl DiffRenderer {
                                                                         "conflict_ours_scrollbar",
                                                                         self.conflict_preview_ours_scroll.clone(),
                                                                     )
-                                                                    .always_visible()
                                                                     .render(theme),
                                                                 )
                                                             })
@@ -1587,7 +1584,6 @@ impl DiffRenderer {
                                                                     "conflict_ours_hscrollbar",
                                                                     self.conflict_preview_ours_scroll.clone(),
                                                                 )
-                                                                .always_visible()
                                                                 .render(theme),
                                                             ),
                                                     )
@@ -1621,7 +1617,6 @@ impl DiffRenderer {
                                                                         "conflict_theirs_scrollbar",
                                                                         self.conflict_preview_theirs_scroll.clone(),
                                                                     )
-                                                                    .always_visible()
                                                                     .render(theme),
                                                                 )
                                                             })
@@ -1630,7 +1625,6 @@ impl DiffRenderer {
                                                                     "conflict_theirs_hscrollbar",
                                                                     self.conflict_preview_theirs_scroll.clone(),
                                                                 )
-                                                                .always_visible()
                                                                 .render(theme),
                                                             ),
                                                     ),
@@ -1641,7 +1635,6 @@ impl DiffRenderer {
                                                         "conflict_resolver_diff_scrollbar",
                                                         self.conflict_resolver_diff_scroll.clone(),
                                                     )
-                                                    .always_visible()
                                                     .render(theme),
                                                 )
                                             })
@@ -1652,12 +1645,12 @@ impl DiffRenderer {
                                             self.conflict_diff_split_col_widths;
                                         let left_scrollbar_gutter =
                                             components::Scrollbar::visible_gutter(
-                                                self.conflict_resolver_diff_scroll.clone(),
+                                                &self.conflict_resolver_diff_scroll,
                                                 components::ScrollbarAxis::Vertical,
                                             );
                                         let right_scrollbar_gutter =
                                             components::Scrollbar::visible_gutter(
-                                                self.conflict_preview_theirs_scroll.clone(),
+                                                &self.conflict_preview_theirs_scroll,
                                                 components::ScrollbarAxis::Vertical,
                                             );
 
@@ -1764,7 +1757,6 @@ impl DiffRenderer {
                                                                         "conflict_diff_left_scrollbar",
                                                                         self.conflict_resolver_diff_scroll.clone(),
                                                                     )
-                                                                    .always_visible()
                                                                     .render(theme),
                                                                 )
                                                             })
@@ -1773,7 +1765,6 @@ impl DiffRenderer {
                                                                     "conflict_diff_left_hscrollbar",
                                                                     self.conflict_resolver_diff_scroll.clone(),
                                                                 )
-                                                                .always_visible()
                                                                 .render(theme),
                                                             ),
                                                     )
@@ -1806,7 +1797,6 @@ impl DiffRenderer {
                                                                         "conflict_diff_right_scrollbar",
                                                                         self.conflict_preview_theirs_scroll.clone(),
                                                                     )
-                                                                    .always_visible()
                                                                     .render(theme),
                                                                 )
                                                             })
@@ -1815,7 +1805,6 @@ impl DiffRenderer {
                                                                     "conflict_diff_right_hscrollbar",
                                                                     self.conflict_preview_theirs_scroll.clone(),
                                                                 )
-                                                                .always_visible()
                                                                 .render(theme),
                                                             ),
                                                     ),
@@ -1826,7 +1815,6 @@ impl DiffRenderer {
                                                         "conflict_resolver_diff_scrollbar",
                                                         self.conflict_resolver_diff_scroll.clone(),
                                                     )
-                                                    .always_visible()
                                                     .render(theme),
                                                 )
                                             })
@@ -2209,12 +2197,12 @@ impl DiffRenderer {
                                                                         .pr(
                                                                             if streamed {
                                                                                 components::Scrollbar::visible_gutter(
-                                                                                    self.conflict_resolved_preview_scroll.clone(),
+                                                                                    &self.conflict_resolved_preview_scroll,
                                                                                     components::ScrollbarAxis::Vertical,
                                                                                 )
                                                                             } else {
                                                                                 components::Scrollbar::visible_gutter(
-                                                                                    self.conflict_resolved_output_editor_scroll.clone(),
+                                                                                    &self.conflict_resolved_output_editor_scroll,
                                                                                     components::ScrollbarAxis::Vertical,
                                                                                 )
                                                                             },
@@ -2318,7 +2306,6 @@ impl DiffRenderer {
                                                                 self.conflict_resolved_preview_scroll
                                                                     .clone(),
                                                             )
-                                                            .always_visible()
                                                             .render(theme)
                                                             .into_any_element()
                                                         } else {
@@ -2327,7 +2314,6 @@ impl DiffRenderer {
                                                                 self.conflict_resolved_output_editor_scroll
                                                                     .clone(),
                                                             )
-                                                            .always_visible()
                                                             .render(theme)
                                                             .into_any_element()
                                                         })
@@ -2566,7 +2552,7 @@ impl DiffRenderer {
         let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
         let scrollbar_gutter = if vertical_sync_enabled {
             components::Scrollbar::visible_gutter(
-                vertical_handle.clone(),
+                &vertical_handle,
                 components::ScrollbarAxis::Vertical,
             )
         } else {
@@ -2617,7 +2603,6 @@ impl DiffRenderer {
                         "conflict_markdown_preview_scrollbar",
                         vertical_handle,
                     )
-                    .always_visible()
                     .render(theme),
                 )
             })
@@ -2712,7 +2697,7 @@ impl DiffRenderer {
                     px(0.0)
                 } else {
                     components::Scrollbar::visible_gutter(
-                        handle.clone(),
+                        &handle,
                         components::ScrollbarAxis::Vertical,
                     )
                 };
@@ -2733,11 +2718,7 @@ impl DiffRenderer {
                             )),
                     )
                     .when(!vertical_sync_enabled, |d| {
-                        d.child(
-                            components::Scrollbar::new(vscrollbar_id, handle)
-                                .always_visible()
-                                .render(theme),
-                        )
+                        d.child(components::Scrollbar::new(vscrollbar_id, handle).render(theme))
                     })
                     .into_any_element()
             }

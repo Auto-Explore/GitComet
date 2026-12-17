@@ -377,7 +377,7 @@ pub(super) fn visible_scroll_surface(
     scroll: ScrollHandle,
     child: impl IntoElement,
 ) -> AnyElement {
-    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone()).always_visible();
+    let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone());
     #[cfg(test)]
     let scrollbar = scrollbar.debug_selector(scrollbar_id);
 
@@ -390,7 +390,7 @@ pub(super) fn visible_scroll_surface(
             .min_w(px(0.0))
             .min_h(px(0.0))
             .pr(components::Scrollbar::visible_gutter(
-                scroll.clone(),
+                &scroll,
                 components::ScrollbarAxis::Vertical,
             ))
             .overflow_y_scroll()

@@ -1254,7 +1254,7 @@ impl MainPaneView {
                 .size_full();
 
                 let scrollbar_gutter = components::Scrollbar::visible_gutter(
-                    scroll.clone(),
+                    &scroll,
                     components::ScrollbarAxis::Vertical,
                 );
 

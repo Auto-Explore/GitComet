@@ -594,10 +594,7 @@ pub(super) fn panel(
                         .flex()
                         .flex_col()
                         .size_full()
-                        .pr(Scrollbar::visible_gutter(
-                            scroll.clone(),
-                            ScrollbarAxis::Vertical,
-                        ))
+                        .pr(Scrollbar::visible_gutter(&scroll, ScrollbarAxis::Vertical))
                         .child(rows(this, theme, scale, cx))
                         .child(estimate_unmeasured_rows),
                 )

@@ -972,8 +972,7 @@ impl PickerPrompt {
             }
         }
 
-        let scrollbar_gutter =
-            Scrollbar::visible_gutter(scroll_handle.clone(), ScrollbarAxis::Vertical);
+        let scrollbar_gutter = Scrollbar::visible_gutter(&scroll_handle, ScrollbarAxis::Vertical);
         // Mirrors the list's left padding so rows stay centred in the list, with
         // the scrollbar's own gutter added on top of it when one is showing.
         let list = list.pr(scrollbar_gutter + scaled_px(LIST_PAD_PX));

@@ -738,7 +738,7 @@ impl ReflogPaneView {
                     .h_full()
                     .min_h(px(0.0))
                     .pr(components::Scrollbar::visible_gutter(
-                        scroll.clone(),
+                        &scroll,
                         components::ScrollbarAxis::Vertical,
                     ))
                     .child(list),

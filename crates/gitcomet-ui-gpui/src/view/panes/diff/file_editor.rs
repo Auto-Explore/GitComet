@@ -2086,11 +2086,11 @@ impl DiffRenderer {
 
         let editor_scroll = self.file_editor_scroll.clone();
         let gutter_scroll = self.file_editor_gutter_scroll.clone();
-        let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+        let scrollbar_gutter = components::Scrollbar::gutter();
         let horizontal_gutter = if soft_wrap {
             px(0.0)
         } else {
-            components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
+            components::Scrollbar::gutter()
         };
         let editor_scrollbar =
             components::Scrollbar::new("file_editor_scrollbar", editor_scroll.clone());

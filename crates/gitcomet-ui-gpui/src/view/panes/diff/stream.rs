@@ -1928,11 +1928,10 @@ impl Render for DiffStreamView {
         .restrict_scroll_to_axis()
         .size_full();
         let gutter = components::Scrollbar::visible_gutter(
-            self.scroll.clone(),
+            &self.scroll,
             components::ScrollbarAxis::Vertical,
         );
-        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone())
-            .always_visible();
+        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone());
         #[cfg(test)]
         let scrollbar = scrollbar.debug_selector("diff_stream_scrollbar");
         div()

@@ -167,7 +167,7 @@ fn option_row(
         .flex_none()
         .pl_2()
         // Keep text clear of the scrollbar without cutting off the row fill.
-        .pr(scale.px(8.0) + crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
+        .pr(scale.px(8.0) + crate::Scrollbar::gutter())
         .flex()
         .items_start()
         .gap_2()
