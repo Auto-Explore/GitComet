@@ -173,7 +173,7 @@ impl Render for Actions {
             .child(section(theme, "SplitButton", "Pull uses the borderless toolbar style. The main action and the menu have separate click targets.", split))
             .child(caption(theme, self.last_action.map_or_else(|| "No action taken".into(), |action| format!("Last action · {action}"))))
             .child(section(theme, "Bottom bar", "Move through the three files to test the first and last arrow states. Save uses a primary BarButton.", self.bar(theme, scale, cx)))
-            .child(section(theme, "Shortcut keys", "The primary modifier follows the platform. Zoom changes the key size. Density changes the surrounding spacing.", keys));
+            .child(section(theme, "Shortcut keys", "Keycaps scale with zoom and use the platform’s primary modifier.", keys));
         if let Some((style, anchor)) = self.menu {
             let entries = match style {
                 SplitButtonStyle::Borderless => ["Pull with merge", "Pull with rebase"],

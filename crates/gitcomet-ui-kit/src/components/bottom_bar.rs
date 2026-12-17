@@ -115,7 +115,7 @@ impl BarButton {
             button = button.start_slot(svg_icon(icon, text, scale.px(14.0)));
         }
         if let Some(shortcut) = self.shortcut {
-            button = button.end_slot(ButtonSlot::keys(shortcut, text, scale));
+            button = button.end_slot(ButtonSlot::keys(shortcut, text, None));
         }
         button
     }

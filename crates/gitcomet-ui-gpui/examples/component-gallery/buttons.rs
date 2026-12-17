@@ -203,7 +203,7 @@ impl Buttons {
                 Button::new("save", "Save")
                     .style(ButtonStyle::Filled)
                     .start_slot(svg_icon("icons/disk.svg", accent, scale.px(14.)))
-                    .separated_end_slot(ButtonSlot::keys(shortcut.clone(), accent, scale))
+                    .separated_end_slot(ButtonSlot::keys(shortcut.clone(), accent, None))
                     .on_click(theme, cx, |this, _, _, cx| this.pressed("Save", cx))
                     .gitcomet_tooltip_keyed(theme, "Save changes".into(), vec![shortcut.into()]),
             )

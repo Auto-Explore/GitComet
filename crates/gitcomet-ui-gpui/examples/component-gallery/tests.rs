@@ -216,8 +216,11 @@ fn escape_dismisses_the_sample_dialog_then_the_theme_picker(cx: &mut TestAppCont
     click(cx, "Menus and dialogs");
     click(cx, "open-dialog");
     assert!(cx.debug_bounds("cancel").is_some());
+    let hint = cx.debug_bounds("cancel-hint").expect("Escape shortcut");
+    assert_eq!(hint.size.height, px(16.));
     cx.simulate_keystrokes("escape");
     refresh_and_draw(cx);
+    assert!(cx.debug_bounds("cancel-hint").is_none());
     assert!(cx.debug_bounds("open-dialog").is_some());
     click(cx, "choose-theme");
     assert!(cx.debug_bounds("gitcomet_light").is_some());

@@ -829,15 +829,11 @@ pub(super) fn hotkey_hint(
     debug_selector: &'static str,
     label: impl Into<SharedString>,
 ) -> components::ButtonSlot {
-    let label = label.into();
-    components::ButtonSlot::custom(move |disabled| {
-        div()
-            .debug_selector(move || debug_selector.to_string())
-            .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.disabled_color_if(disabled, theme.colors.foreground.secondary))
-            .child(label)
-    })
+    components::ButtonSlot::keys(
+        label,
+        theme.colors.foreground.secondary,
+        Some(debug_selector),
+    )
 }
 
 /// Shared Cancel button for confirm dialogs and prompt popovers: consistent

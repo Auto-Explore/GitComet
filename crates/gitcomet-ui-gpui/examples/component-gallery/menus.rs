@@ -95,10 +95,16 @@ impl Menus {
             }));
             let buttons = row()
                 .child(
-                    Button::new("cancel", "Cancel").on_click(theme, cx, |this, _, _, cx| {
-                        this.dialog_open = false;
-                        this.choose("Cancel", cx);
-                    }),
+                    Button::new("cancel", "Cancel")
+                        .separated_end_slot(ButtonSlot::keys(
+                            "Esc",
+                            theme.colors.foreground.secondary,
+                            Some("cancel-hint"),
+                        ))
+                        .on_click(theme, cx, |this, _, _, cx| {
+                            this.dialog_open = false;
+                            this.choose("Cancel", cx);
+                        }),
                 )
                 .child(
                     Button::new("discard", "Discard")

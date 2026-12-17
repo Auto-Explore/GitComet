@@ -335,7 +335,11 @@ impl DiffRenderer {
                          tooltip: &'static str| {
                             components::Button::new(id, label)
                                 .style(components::ButtonStyle::Outlined)
-                                .separated_end_slot(Self::diff_nav_hotkey_hint(theme, hint))
+                                .separated_end_slot(components::ButtonSlot::keys(
+                                    hint,
+                                    theme.colors.foreground.secondary,
+                                    None,
+                                ))
                                 .selected(selected.contains(&choice))
                                 .disabled(!enabled)
                                 .on_click(theme, cx, move |this, _e, _w, cx| {
