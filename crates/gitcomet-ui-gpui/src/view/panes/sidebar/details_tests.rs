@@ -263,6 +263,99 @@ fn a_double_click_runs_the_rows_action_and_leaves_the_row_under_the_pointer(
     assert!(stash_row(cx, 1).contains(&at), "still under the pointer");
 }
 
+/// GPUI paints SVGs as monochrome sprites. Check the actual paint at the
+/// icon slot, so a correctly coloured branch icon cannot hide a grey arrow.
+#[test]
+fn sidebar_arrows_match_their_ref_icons_when_the_pointer_moves_over_the_row() {
+    use crate::view::lane_colors::BranchLaneColors;
+    use palette::IntoColor;
+
+    let mut cx = gpui::HeadlessAppContext::with_asset_source(
+        Arc::new(gpui::TestTextSystem),
+        Arc::new(crate::assets::GitCometAssets::default()),
+    );
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let selected = "shared/topic-000000";
+    let current = "shared/topic-000001";
+    repo.head_branch = Loadable::Ready(current.into());
+    repo.history_state.selected_commit = Some(CommitId("a".into()));
+    let lane = BranchLaneColors::for_repo(repo).branch(selected);
+    let id = repo.id;
+    store.replace_snapshot_for_test(state.clone());
+    let handle = cx
+        .open_window(gpui::size(px(1100.0), px(1100.0)), |window, app| {
+            app.new(|cx| GitCometView::new(store, events, None, window, cx))
+        })
+        .unwrap();
+    let (list, theme, scale) = handle
+        .update(&mut cx, |view, window, cx| {
+            test_support::push_test_state(view, state, cx);
+            view.set_sidebar_collapsed(false, cx);
+            let list = view.sidebar_pane.update(cx, |pane, cx| {
+                pane.set_selected_branch(id, BranchMenuTarget::local(selected), None, cx);
+                pane.branch_sidebar_presentation_cached().unwrap()
+            });
+            (list, AppTheme::current(cx), window.scale_factor())
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let branch = |branch: BranchMenuTarget| {
+        list.rows
+            .iter()
+            .position(
+                |row| matches!(row, BranchSidebarRow::Branch { target, .. } if *target == branch),
+            )
+            .unwrap()
+    };
+    let tag = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+        .unwrap();
+    let colors = theme.colors.sidebar;
+    let lane_color = theme.graph_lane_palette.color_at(lane);
+    for (ix, expected) in [
+        (branch(BranchMenuTarget::local(selected)), lane_color),
+        (branch(BranchMenuTarget::local(current)), colors.accent),
+        (
+            branch(BranchMenuTarget::remote("origin", selected)),
+            colors.icon,
+        ),
+        (tag, colors.icon),
+    ] {
+        let assert_painted = |cx: &mut gpui::HeadlessAppContext, selector: String| {
+            let slot = cx
+                .debug_bounds(handle.into(), &selector)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{selector}"));
+            let sprites = cx
+                .glyph_bounds(handle.into(), expected.into_color())
+                .unwrap();
+            let area = slot.scale(scale);
+            assert!(
+                sprites.iter().any(|b| area.contains(&b.center())),
+                "{selector} {slot:?} missing {expected:?}"
+            );
+            slot.center()
+        };
+        let position = assert_painted(&mut cx, format!("sidebar_item_glyph_{ix}"));
+        cx.update_window(handle.into(), |_, window, app| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }),
+                app,
+            );
+            let _ = window.draw(app);
+        })
+        .unwrap();
+        assert_painted(&mut cx, format!("sidebar_fold_closed_{ix}"));
+    }
+}
+
 #[gpui::test]
 fn the_fold_arrow_shows_on_hover_and_points_by_the_rows_state(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_sidebar(cx);
