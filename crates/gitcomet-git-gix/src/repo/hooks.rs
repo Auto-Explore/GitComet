@@ -2,7 +2,7 @@
 //! Flow's.
 
 use super::GixRepo;
-use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for, run_git_background_output};
+use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for, run_git_flow_hook_output};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::hooks::FlowHookRequest;
 use gitcomet_core::git_flow::run::FlowRefusal;
@@ -82,7 +82,7 @@ impl GixRepo {
             .args(&request.args)
             .envs(request.env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.spec.workdir);
-        let output = run_git_background_output(command, &request.name, cancellation)?;
+        let output = run_git_flow_hook_output(command, &request.name, cancellation)?;
         Ok(Some(CommandOutput {
             command: request.name.clone(),
             stdout: bytes_to_text_preserving_utf8(&output.stdout),

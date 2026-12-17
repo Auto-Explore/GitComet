@@ -2697,6 +2697,7 @@ dependencies = [
  "itertools 0.16.0",
  "lru",
  "memchr",
+ "process-wrap",
  "rustc-hash 2.1.4",
  "rustix",
  "same-file",
