@@ -21,8 +21,28 @@ const TOGGLE_KNOB_COMFORTABLE_SIZE_PX: f32 = 16.0;
 /// Width of the navigation column that lists settings pages.
 pub const SETTINGS_NAV_COLUMN_WIDTH_PX: f32 = 200.0;
 
-/// One choice in a settings list: a check mark when selected, the label, and
-/// an optional one-line detail. The caller attaches activation.
+/// The two row heights used by settings lists. Round once per row so the
+/// scroll viewport and its rows still agree at fractional zoom.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsOptionLayout {
+    SingleLine,
+    TwoLines,
+}
+
+impl SettingsOptionLayout {
+    pub fn height(self, scale: UiScale) -> gpui::Pixels {
+        (super::control_height_md(scale) + self.detail_height(scale)).ceil()
+    }
+
+    fn detail_height(self, scale: UiScale) -> gpui::Pixels {
+        match self {
+            Self::SingleLine => px(0.0),
+            Self::TwoLines => scale.px(2.0) + scale.ui_text(16.0),
+        }
+    }
+}
+
+/// One choice in a settings list, with an optional second line.
 pub fn settings_option_row(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -31,73 +51,158 @@ pub fn settings_option_row(
     theme: AppTheme,
     ui_scale: impl Into<UiScale>,
 ) -> Stateful<Div> {
-    let ui_scale = ui_scale.into();
-    let id: SharedString = id.into();
-    let debug_id = id.clone();
-    let text_color = if selected {
-        theme.colors.foreground.primary
+    let layout = if detail.is_some() {
+        SettingsOptionLayout::TwoLines
     } else {
-        theme.colors.foreground.secondary
+        SettingsOptionLayout::SingleLine
     };
+    option_row(
+        id.into(),
+        label.into(),
+        detail,
+        layout,
+        OptionMark::Choice(selected),
+        theme,
+        ui_scale.into(),
+    )
+}
+
+/// A choice with a secondary hint on the same line, such as a time zone and cities.
+pub fn settings_inline_option_row(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    selected: bool,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    option_row(
+        id.into(),
+        label.into(),
+        Some(hint.into()),
+        SettingsOptionLayout::SingleLine,
+        OptionMark::Choice(selected),
+        theme,
+        scale,
+    )
+}
+
+/// A list entry that can be enabled independently of its neighbours.
+/// The entire row owns activation, including clicks on the checkbox.
+pub fn settings_checkbox_row(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    checked: bool,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    option_row(
+        id.into(),
+        label.into(),
+        Some(detail.into()),
+        SettingsOptionLayout::TwoLines,
+        OptionMark::Checkbox(checked),
+        theme,
+        scale,
+    )
+}
+
+enum OptionMark {
+    Choice(bool),
+    Checkbox(bool),
+}
+
+fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiScale) -> Div {
+    let slot = div()
+        .size(scale.px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    let accent = theme.colors.accent;
+    match mark {
+        OptionMark::Choice(selected) => slot.when(selected, |d| {
+            d.child(svg_icon(
+                "icons/check.svg",
+                accent.foreground,
+                scale.px(14.0),
+            ))
+        }),
+        OptionMark::Checkbox(checked) => slot
+            .debug_selector(selector(id, "box"))
+            .rounded(scale.px(theme.radii.control * 0.5))
+            .border_1()
+            .border_color(theme.colors.foreground.secondary)
+            .when(checked, |d| {
+                d.border_color(accent.solid).bg(accent.solid).child(
+                    svg_icon("icons/check.svg", accent.on_solid, scale.px(12.0))
+                        .debug_selector(selector(id, "check")),
+                )
+            }),
+    }
+}
+
+fn option_row(
+    id: SharedString,
+    label: SharedString,
+    detail: Option<SharedString>,
+    layout: SettingsOptionLayout,
+    mark: OptionMark,
+    theme: AppTheme,
+    scale: UiScale,
+) -> Stateful<Div> {
+    let selected = matches!(mark, OptionMark::Choice(true));
+    let marker = option_mark(&id, mark, theme, scale);
     let selected_bg = with_alpha(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.16 } else { 0.10 },
     );
+    let stacked = layout == SettingsOptionLayout::TwoLines;
 
     div()
-        .id(id)
-        .debug_selector(move || debug_id.to_string())
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
         .w_full()
-        .px_2()
-        .py_1()
+        .h(layout.height(scale))
+        .flex_none()
+        .pl_2()
+        // Keep text clear of the scrollbar without cutting off the row fill.
+        .pr(scale.px(8.0) + crate::Scrollbar::gutter(crate::ScrollbarAxis::Vertical))
         .flex()
-        .items_start()
+        .items_center()
         .gap_2()
-        .rounded(px(theme.radii.row))
         .control_interaction(
-            InteractionStyle::new(theme),
+            InteractionStyle::new(theme).selection_outline(false),
             InteractionState::default().selected(selected, selected_bg),
         )
-        .child(
-            div()
-                .w(ui_scale.px(16.0))
-                // Match the label's line box so the check mark centers on
-                // the first text line instead of hugging the row's top.
-                .h(ui_scale.px(20.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(selected, |d| {
-                    d.child(svg_icon(
-                        "icons/check.svg",
-                        theme.colors.accent.foreground,
-                        ui_scale.px(12.0),
-                    ))
-                }),
-        )
+        // Center the mark on the label, even with a second line.
+        .child(marker.mb(layout.detail_height(scale)))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
-                .flex_col()
-                .gap_0p5()
+                .when(stacked, |d| d.flex_col().gap(scale.px(2.0)))
+                .when(!stacked, |d| d.items_center().gap_2())
                 .child(
                     div()
+                        .min_w(px(0.0))
                         .text_size(theme.ui_text(14.0))
                         .line_height(theme.ui_text(20.0))
-                        .text_color(text_color)
-                        .child(label.into()),
+                        .text_color(theme.colors.foreground.primary)
+                        .truncate()
+                        .child(label),
                 )
                 .when_some(detail, |this, detail| {
                     this.child(
                         div()
+                            .min_w(px(0.0))
+                            .when(!stacked, |d| d.flex_1())
                             .text_size(theme.ui_text(12.0))
+                            .line_height(theme.ui_text(16.0))
                             .text_color(theme.colors.foreground.secondary)
-                            .line_clamp(1)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
+                            .truncate()
                             .child(detail),
                     )
                 }),
@@ -123,7 +228,7 @@ pub fn settings_dropdown_background(theme: AppTheme) -> Rgba {
         mix_rgba(
             theme.colors.surface.raised,
             theme.colors.stroke.default,
-            0.55,
+            0.16,
         )
     }
 }
@@ -264,7 +369,6 @@ pub fn settings_detail_container(id: impl Into<SharedString>, theme: AppTheme) -
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .rounded(px(theme.radii.row))
         .border_1()
         .border_color(settings_dropdown_border_color(theme))
         .bg(settings_dropdown_background(theme))
@@ -295,7 +399,6 @@ pub fn settings_summary_row_with_value_prefix(
 ) -> Stateful<Div> {
     let id = id.into();
     row_shell(&id, theme)
-        .rounded(px(theme.radii.row))
         .control_interaction(InteractionStyle::new(theme), InteractionState::default())
         .child(row_label(&id, label.into(), theme))
         .child(
@@ -389,7 +492,6 @@ fn toggle_row(
     let knob_fill = color(gpui::rgba(0xFFFFFFF2));
     row_shell(&id, theme)
         .border_color(separator)
-        .rounded(px(theme.radii.row))
         .text_color(text)
         .control_interaction(interaction, state)
         .child(row_label(&id, label, theme))
@@ -484,7 +586,6 @@ pub fn settings_link_row(
         .flex_col()
         .items_stretch()
         .gap_0p5()
-        .rounded(px(theme.radii.row))
         .border_b_1()
         .border_color(settings_row_separator_color(theme))
         .control_interaction(InteractionStyle::new(theme), InteractionState::default())

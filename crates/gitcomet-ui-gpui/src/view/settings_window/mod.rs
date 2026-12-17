@@ -24,12 +24,6 @@ const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
 const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 1120.0;
 const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 860.0;
-const SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX: f32 = 224.0;
-const SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX: f32 = 28.0;
-const SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX: f32 = 20.0;
-const SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX: f32 = 42.0;
-const SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX: f32 = 24.0;
-const SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX: f32 = 28.0;
 const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
@@ -1030,22 +1024,9 @@ fn uniform_list_should_stop_scroll_propagation(
     }
 }
 
-use crate::view::components::{
-    settings_dropdown_background, settings_dropdown_border_color, settings_row_separator_color,
-};
-
-fn settings_dropdown_height(
-    item_count: usize,
-    estimated_row_height_px: f32,
-    extra_height_px: f32,
-    ui_scale_percent: u32,
-) -> Pixels {
-    ui_scale::design_px_from_percent(
-        (((item_count.max(1) as f32) * estimated_row_height_px) + extra_height_px)
-            .min(SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX),
-        ui_scale_percent,
-    )
-}
+#[cfg(test)]
+use crate::view::components::settings_dropdown_background;
+use crate::view::components::{SettingsOptionLayout, settings_row_separator_color};
 
 fn history_columns_settings_label(
     show_graph: bool,

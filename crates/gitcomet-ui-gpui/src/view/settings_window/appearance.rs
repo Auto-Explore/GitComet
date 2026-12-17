@@ -249,30 +249,22 @@ impl SettingsWindowView {
         ));
         card = card.child(ui_font_row);
         if self.expanded_section == Some(SettingsSection::UiFont) {
+            let id = "settings_window_ui_font_list_container";
             let list = if self.font_pickers.ui_options.is_empty() {
-                self.empty_dropdown_list("No fonts available.", theme)
+                self.empty_dropdown_list(id, "No fonts available.", theme)
             } else {
-                restrict_scroll_to_vertical_axis(
+                self.dropdown_list(
+                    id,
+                    "settings_window_ui_font_scrollbar",
+                    &self.ui_font_scroll,
+                    SettingsOptionLayout::SingleLine,
                     uniform_list(
                         "settings_window_ui_font_list",
                         self.font_pickers.ui_options.len(),
                         cx.processor(Self::render_ui_font_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.ui_font_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.ui_font_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
+                    ),
+                    theme,
                 )
-                .into_any_element()
             };
             card = card
                 .child(
@@ -283,44 +275,27 @@ impl SettingsWindowView {
                         .text_color(theme.colors.foreground.secondary)
                         .child(self.font_options_hint(self.ui_font_family.as_str())),
                 )
-                .child(self.dropdown_list_container(
-                    "settings_window_ui_font_list_container",
-                    "settings_window_ui_font_scrollbar",
-                    self.ui_font_scroll.clone(),
-                    self.font_pickers.ui_options.len(),
-                    SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
-                    0.0,
-                    list,
-                    theme,
-                ));
+                .child(list);
         }
 
         card = card.child(editor_font_row);
         if self.expanded_section == Some(SettingsSection::EditorFont) {
+            let id = "settings_window_editor_font_list_container";
             let list = if self.font_pickers.editor_options.is_empty() {
-                self.empty_dropdown_list("No fonts available.", theme)
+                self.empty_dropdown_list(id, "No fonts available.", theme)
             } else {
-                restrict_scroll_to_vertical_axis(
+                self.dropdown_list(
+                    id,
+                    "settings_window_editor_font_scrollbar",
+                    &self.editor_font_scroll,
+                    SettingsOptionLayout::SingleLine,
                     uniform_list(
                         "settings_window_editor_font_list",
                         self.font_pickers.editor_options.len(),
                         cx.processor(Self::render_editor_font_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.editor_font_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.editor_font_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
+                    ),
+                    theme,
                 )
-                .into_any_element()
             };
             card = card
                 .child(
@@ -331,16 +306,7 @@ impl SettingsWindowView {
                         .text_color(theme.colors.foreground.secondary)
                         .child(self.font_options_hint(self.editor_font_family.as_str())),
                 )
-                .child(self.dropdown_list_container(
-                    "settings_window_editor_font_list_container",
-                    "settings_window_editor_font_scrollbar",
-                    self.editor_font_scroll.clone(),
-                    self.font_pickers.editor_options.len(),
-                    SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
-                    0.0,
-                    list,
-                    theme,
-                ));
+                .child(list);
         }
 
         card = self
