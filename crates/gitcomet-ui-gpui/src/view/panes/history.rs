@@ -111,15 +111,11 @@ impl HistoryLaneHighlight {
     }
 }
 
-/// Keyed on the base cache's whole request rather than its `log_source`:
-/// the answer is read out of `graph_rows`, which is recomputed for every field
-/// of that request. Creating, deleting or checking out a branch changes which
-/// rows `force_branch_head_lane` fires on and so which colour index each lane
-/// draws, all without touching the fingerprint — a fingerprint-only key would
-/// keep saturating the lane the selection used to be on.
+/// Lane geometry comes from the base cache. Its owner also depends on the
+/// decorations, which can change independently in Current Branch mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HistorySelectedLaneColorCache {
-    base_request: HistoryBaseCacheRequest,
+    decoration_request: HistoryDecorationCacheRequest,
     anchor: HistoryLaneAnchor,
     /// `None` when the anchor is not on screen — then no lane is highlighted.
     selection: Option<HistoryLaneSelection>,
@@ -133,23 +129,21 @@ pub(in crate::view) struct HistoryLaneSelection {
 
 fn history_lane_selection<'a>(
     lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
-    head: Option<&str>,
+    reserved_head: Option<&str>,
     decoration: impl FnOnce(usize) -> Option<&'a HistoryDecorationRowVm>,
 ) -> Option<HistoryLaneSelection> {
     use crate::view::caches::HistoryRefListItemKind as Kind;
     let lane = lane?;
     let branch = lane.origin().and_then(|(first, col)| {
-        let items = decoration(first).map_or(&[][..], |row| row.ref_items.as_ref());
-        // Column zero can be reserved for a HEAD further down the log.
-        // In that case the first row's decorations describe a different tip.
+        // Row zero's decorations identify its lane unless the graph
+        // reserved column zero for a HEAD further down the log.
         if col == 0
             && first == 0
-            && !items
-                .iter()
-                .any(|item| matches!(item.kind, Kind::AttachedHead { .. } | Kind::DetachedHead))
+            && let Some(head) = reserved_head
         {
-            return head.filter(|name| *name != "HEAD").map(SharedString::new);
+            return (head != "HEAD").then(|| SharedString::new(head));
         }
+        let items = decoration(first).map_or(&[][..], |row| row.ref_items.as_ref());
         items
             .iter()
             .filter_map(|item| match &item.kind {
@@ -2473,10 +2467,10 @@ impl HistoryView {
         let Some(anchor) = anchor else {
             return HistoryLaneHighlight::Resolved(None);
         };
-        let base_request = &cache.base.request;
+        let decoration_request = &cache.decorations.request;
 
         if let Some(memo) = &self.history_selected_lane_color_cache
-            && memo.base_request == *base_request
+            && memo.decoration_request == *decoration_request
             && memo.anchor == anchor
         {
             return HistoryLaneHighlight::Resolved(memo.selection.clone());
@@ -2496,13 +2490,18 @@ impl HistoryView {
                 )
             });
 
-        let selection =
-            history_lane_selection(lane, repo.head_branch.ready().map(String::as_str), |row| {
-                cache.decorations.row_vms.get(row)
-            });
-        let base_request = base_request.clone();
+        let reserved_head = cache
+            .base
+            .graph_rows
+            .first()
+            .and_then(|row| row.lanes_now.first())
+            .filter(|lane| lane.reserved())
+            .and_then(|_| repo.head_branch.ready().map(String::as_str));
+        let selection = history_lane_selection(lane, reserved_head, |row| {
+            cache.decorations.row_vms.get(row)
+        });
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
-            base_request,
+            decoration_request: decoration_request.clone(),
             anchor,
             selection: selection.clone(),
         });

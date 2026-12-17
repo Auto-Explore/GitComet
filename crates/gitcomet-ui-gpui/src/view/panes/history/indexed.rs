@@ -40,6 +40,12 @@ fn empty_decoration() -> HistoryDecorationRowVm {
 }
 
 impl Presentation {
+    fn reserved_head(&self) -> Option<&str> {
+        self.head_branch
+            .as_deref()
+            .filter(|_| self.graph.has_reserved_head())
+    }
+
     fn window_selection(
         &self,
         key: &WindowKey,
@@ -52,11 +58,9 @@ impl Presentation {
         let lane = self
             .graph
             .selected_lane(row, worktree_color, key.start, cancellation)?;
-        Ok(history_lane_selection(
-            lane,
-            self.head_branch.as_deref(),
-            |row| decorations.get(&row),
-        ))
+        Ok(history_lane_selection(lane, self.reserved_head(), |row| {
+            decorations.get(&row)
+        }))
     }
 
     fn window_base(
@@ -177,7 +181,7 @@ impl WindowCache {
             Some(lane.relative_to(self.start))
         });
         self.selected_lane =
-            history_lane_selection(lane, self.presentation.head_branch.as_deref(), |row| {
+            history_lane_selection(lane, self.presentation.reserved_head(), |row| {
                 self.decorations.get(&row)
             });
         self.key.selection = self.selected_lane.as_ref().and(selection);

@@ -1513,6 +1513,88 @@ fn three_commit_page() -> Arc<LogPage> {
     ))
 }
 
+fn selected_branch(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> Option<SharedString> {
+    cx.update(|_, app| {
+        let entity = view.read(app).main_pane.read(app).history_view.clone();
+        entity.update(app, |history, _| match history.history_lane_highlight() {
+            HistoryLaneHighlight::Resolved(Some(selection)) => selection.branch,
+            _ => None,
+        })
+    })
+}
+
+#[gpui::test]
+fn the_first_visible_branch_owns_its_lane_when_head_is_filtered_out(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = indexed_fixture(500);
+    let tip = commits[0].id.clone();
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("main", "outside"),
+        branch("topic", tip.as_ref()),
+    ]));
+    repo.branches_rev += 1;
+    repo.history_state.selected_commit = Some(tip);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+    let paged = selected_branch(cx, &view);
+    install_index(&mut state, index);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state));
+    wait_until(cx, "first indexed window", |cx| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            history.indexed.window.is_some()
+        })
+    });
+    let indexed = selected_branch(cx, &view);
+    assert_eq!(
+        (paged.as_deref(), indexed.as_deref()),
+        (Some("topic"), Some("topic"))
+    );
+}
+
+#[gpui::test]
+fn a_decoration_only_rename_updates_the_selected_lane_owner(cx: &mut gpui::TestAppContext) {
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let repo = &mut state.repos[0];
+    repo.history_state.history_scope = LogScope::CurrentBranch;
+    repo.history_state.selected_commit = Some(CommitId("mid".into()));
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    let slot = lane_colors::preferred_color(b"alpha");
+    let renamed = (0..10000)
+        .map(|i| format!("alias-{i}"))
+        .find(|name| lane_colors::preferred_color(name.as_bytes()) == slot)
+        .unwrap();
+    let mut previous = None;
+    for name in ["alpha", renamed.as_str()] {
+        state.repos[0].branches =
+            Loadable::Ready(Arc::new(vec![branch("main", "tip"), branch(name, "mid")]));
+        state.repos[0].branches_rev += 1;
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+        let rows = cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            let cache = history.history_cache.as_ref().unwrap();
+            assert_eq!(
+                cache.decorations.request.branches_rev,
+                state.repos[0].branches_rev
+            );
+            cache.base.graph_rows.clone()
+        });
+        if let Some(old) = previous.replace(rows.clone()) {
+            assert!(Arc::ptr_eq(&old, &rows), "only the decoration changed");
+        }
+        assert_eq!(selected_branch(cx, &view).as_deref(), Some(name));
+    }
+}
+
 #[test]
 fn the_sidebar_uses_the_graphs_owner_when_head_shares_a_tip() {
     use crate::view::rows::history_graph_paint::selected_lane_at;
@@ -1538,8 +1620,7 @@ fn the_sidebar_uses_the_graphs_owner_when_head_shares_a_tip() {
         lane_branch: None,
     };
     let lane = selected_lane_at(&rows, &routes, 1, None);
-    let selected =
-        history_lane_selection(lane, Some("feature"), |ix| (ix == 0).then_some(&head_row)).unwrap();
+    let selected = history_lane_selection(lane, None, |ix| (ix == 0).then_some(&head_row)).unwrap();
     assert_eq!(selected.lane.color_ix, colors.branch("main"));
     assert_eq!(selected.branch.as_deref(), Some("main"));
 }

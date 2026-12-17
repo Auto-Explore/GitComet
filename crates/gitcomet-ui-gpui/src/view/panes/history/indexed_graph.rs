@@ -707,6 +707,10 @@ impl IndexedGraph {
         resolved.map(|(label, _)| label)
     }
 
+    pub(super) fn has_reserved_head(&self) -> bool {
+        self.main.is_some_and(|(row, _)| row > 0)
+    }
+
     pub fn selected_lane(
         &self,
         anchor: usize,
