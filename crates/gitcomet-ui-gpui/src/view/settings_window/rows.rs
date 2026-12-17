@@ -90,9 +90,12 @@ impl SettingsWindowView {
             SettingsOptionLayout::SingleLine => 8,
             SettingsOptionLayout::TwoLines => 5,
         };
-        let max_height = layout.height(self.row_scale(theme)) * visible_rows;
+        let row_height = layout.height(self.row_scale(theme));
+        let max_height = row_height * visible_rows;
         let list = list
             .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
+            // GPUI uses this for line-based wheel events. Pixel deltas pass through.
+            .line_height(row_height)
             .w_full()
             .min_w(px(0.0))
             .flex_none()
@@ -100,8 +103,9 @@ impl SettingsWindowView {
             .track_scroll(scroll)
             .on_scroll_wheel({
                 let scroll = scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
+                move |event, _, cx| {
+                    let delta_y = event.delta.pixel_delta(row_height).y;
+                    if uniform_list_should_stop_scroll_propagation(&scroll, delta_y) {
                         cx.stop_propagation();
                     }
                 }

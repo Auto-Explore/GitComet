@@ -968,10 +968,6 @@ fn settings_window_frame(
     }
 }
 
-fn uniform_list_vertical_wheel_delta(event: &gpui::ScrollWheelEvent, window: &Window) -> Pixels {
-    event.delta.pixel_delta(window.line_height()).y
-}
-
 fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
     if max_offset <= px(0.0) {
         return px(0.0);
@@ -999,10 +995,8 @@ fn uniform_list_vertical_scroll_metrics(
 
 fn uniform_list_should_stop_scroll_propagation(
     handle: &UniformListScrollHandle,
-    event: &gpui::ScrollWheelEvent,
-    window: &Window,
+    delta_y: Pixels,
 ) -> bool {
-    let delta_y = uniform_list_vertical_wheel_delta(event, window);
     if delta_y.is_zero() {
         return false;
     }

@@ -406,6 +406,42 @@ fn narrow_settings_wrap_choice_descriptions_without_overlapping(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(1075.), px(657.)));
+    settings.update(cx, |view, cx| {
+        view.set_expanded_section(Some(SettingsSection::AllowedRemoteProtocols), cx);
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    let row = cx
+        .debug_bounds("settings_window_remote_protocol_https")
+        .unwrap();
+    let position = row.center();
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    let mut scroll = |delta| {
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        cx.update(|_, app| {
+            uniform_list_vertical_scroll_metrics(&settings.read(app).remote_protocols_scroll).1
+        })
+    };
+    let three_rows = row.size.height * 3;
+    assert_eq!(scroll(ScrollDelta::Lines(point(0., -3.))), three_rows);
+    assert_eq!(
+        scroll(ScrollDelta::Pixels(point(px(0.), px(-7.)))),
+        three_rows + px(7.)
+    );
+}
+
+#[gpui::test]
 fn protocol_checkboxes_toggle_independently_from_either_the_box_or_row(
     cx: &mut gpui::TestAppContext,
 ) {
