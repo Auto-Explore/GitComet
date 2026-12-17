@@ -516,47 +516,37 @@ impl SidebarPaneView {
     /// Whether every row the branch search covers has loaded, so no more
     /// matches can arrive.
     fn branch_search_rows_loaded(&self) -> bool {
-        self.active_repo()
-            .is_some_and(|repo| match &self.collapsed_popover_section {
-                // An extension's rows are whole when it hands them over.
-                Some(CollapsedSidebarSection::Contributed(_)) => true,
-                Some(CollapsedSidebarSection::Local) => {
-                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Remote) => {
-                    matches!(
-                        repo.remote_branches,
-                        Loadable::Ready(_) | Loadable::Error(_)
-                    )
-                }
-                Some(CollapsedSidebarSection::Worktrees) => {
-                    matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Submodules) => {
-                    matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Stashes) => {
-                    matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Tags) => {
-                    matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Annex) => matches!(
-                    repo.large_file_support,
-                    Loadable::Ready(_) | Loadable::Error(_)
-                ),
-                _ => {
-                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(
-                            repo.remote_branches,
-                            Loadable::Ready(_) | Loadable::Error(_)
-                        )
-                        && matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
-                }
-            })
+        fn loaded<T>(source: &Loadable<T>) -> bool {
+            matches!(source, Loadable::Ready(_) | Loadable::Error(_))
+        }
+
+        let Some(repo) = self.active_repo() else {
+            return false;
+        };
+        use CollapsedSidebarSection as Section;
+        let ready = |section: &Section| match section {
+            Section::Local => loaded(&repo.branches),
+            Section::Remote => loaded(&repo.remote_branches),
+            Section::Worktrees => loaded(&repo.worktrees),
+            Section::Submodules => loaded(&repo.submodules),
+            Section::Stashes => loaded(&repo.stashes),
+            Section::Tags => loaded(&repo.tags),
+            Section::Annex => loaded(&repo.large_file_support),
+            Section::Contributed(_) | Section::Files => true,
+        };
+        if let Some(section) = &self.collapsed_popover_section {
+            return ready(section);
+        }
+        Section::ALL.iter().all(|section| {
+            // Pinned branches remain searchable even when their section is hidden.
+            let pinned_source = matches!(section, Section::Local | Section::Remote);
+            ready(section)
+                || !section.is_available(Some(repo))
+                || (!pinned_source
+                    && section
+                        .storage_key()
+                        .is_some_and(|key| self.hidden_sections.contains(key)))
+        })
     }
 
     fn sidebar_search_status(&mut self, files: bool, cx: &gpui::App) -> (QuickSearchStatus, usize) {
@@ -985,7 +975,48 @@ mod tests {
     use super::*;
     use crate::view::test_support::{self, TestBackend};
 
-    /// The production keymap, so Cmd/Ctrl-F and Escape route as in the app.
+    #[gpui::test]
+    fn search_waits_only_for_visible_lazy_sections(cx: &mut gpui::TestAppContext) {
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::NotLoaded;
+        repo.stashes = Loadable::NotLoaded;
+        repo.submodules = Loadable::NotLoaded;
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                let mut hidden = BTreeSet::from([
+                    branch_sidebar::tags_section_storage_key().to_owned(),
+                    branch_sidebar::stash_section_storage_key().to_owned(),
+                    branch_sidebar::submodules_section_storage_key().to_owned(),
+                ]);
+                pane.set_hidden_sections(Arc::new(hidden.clone()), cx);
+                pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
+                assert_eq!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::NoMatches, 0)
+                );
+                pane.set_extension_branch_search("topic".into(), Default::default(), cx);
+                assert!(matches!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::Position { complete: true, .. }, 2)
+                ));
+                hidden.remove(branch_sidebar::tags_section_storage_key());
+                pane.set_hidden_sections(Arc::new(hidden), cx);
+                assert!(matches!(
+                    pane.sidebar_search_status(false, cx),
+                    (
+                        QuickSearchStatus::Position {
+                            complete: false,
+                            ..
+                        },
+                        2
+                    )
+                ));
+            });
+        });
+    }
+
     /// The match count includes an extension's rows, so stepping through the
     /// matches has to stop on them too; in a contributed section's rail
     /// popover they are the only rows there are.
