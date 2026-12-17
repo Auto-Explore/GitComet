@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -635,7 +635,7 @@ fn normalize_store_workdir(path: &Path) -> PathBuf {
     canonicalize_or_original(path.to_path_buf())
 }
 
-pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
+pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if ready() {

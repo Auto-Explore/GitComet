@@ -604,7 +604,7 @@ impl GitCometView {
             }
             Command::Stash => {
                 if let Some(window) = window {
-                    self.open_popover_centered(PopoverKind::StashPrompt, window, cx);
+                    self.open_popover_centered(PopoverKind::stash_all(), window, cx);
                 }
             }
             Command::StashPop | Command::StashApply | Command::StashDrop => {

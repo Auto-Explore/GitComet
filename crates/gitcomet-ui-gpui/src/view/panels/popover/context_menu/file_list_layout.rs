@@ -14,7 +14,7 @@ pub(super) fn model(
     model_for_layout(repo_id, list, current)
 }
 
-fn model_for_layout(
+pub(in super::super) fn model_for_layout(
     repo_id: RepoId,
     list: crate::view::rows::FileListId,
     current: crate::view::FileListLayout,

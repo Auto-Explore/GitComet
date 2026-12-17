@@ -106,7 +106,7 @@ impl PopoverHost {
         cx: &mut gpui::App,
         update: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>) + 'static,
     ) {
-        let renderer = self.diff_renderer.clone();
+        let renderer = self.diff_menu_renderer().clone();
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
@@ -1538,9 +1538,7 @@ impl PopoverHost {
                 });
             }
         }
-        // A menu floating over a picker is not the popover: it closed itself on
-        // the way in, and whether the picker underneath survives is the picker's
-        // call, not the action's.
+        // A picker owns its nested menus and decides when to dismiss them.
         if close_after_action && !self.suppress_popover_close_after_action {
             if restore_invoker_focus_after_action {
                 self.close_popover_and_restore_focus(window, cx);
@@ -1550,7 +1548,8 @@ impl PopoverHost {
             }
         } else {
             if restore_diff_panel_focus_after_action {
-                let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+                let renderer = self.diff_menu_renderer();
+                let focus = renderer.read(cx).diff_panel_focus_handle.clone();
                 window.focus(&focus, cx);
             }
             cx.notify();

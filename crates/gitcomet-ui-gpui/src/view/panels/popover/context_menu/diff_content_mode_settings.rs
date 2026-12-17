@@ -1,9 +1,9 @@
 use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffContentMode};
 
-pub(super) fn model(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
+pub(super) fn model(mode: DiffContentMode, stream: Option<bool>) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());
 
-    ContextMenuModel::new(vec![
+    let mut items = vec![
         ContextMenuItem::Header("Diff mode".into()),
         ContextMenuItem::Description(
             "Collapsed hides unchanged sections. Full shows the entire file.".into(),
@@ -27,15 +27,18 @@ pub(super) fn model(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
                 mode: DiffContentMode::Full,
             }),
         },
-        ContextMenuItem::Separator,
-        ContextMenuItem::Entry {
+    ];
+    if let Some(stream) = stream {
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::Entry {
             label: "Scroll through all files".into(),
             icon: check(stream),
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::SetDiffStream { on: !stream }),
-        },
-    ])
+        });
+    }
+    ContextMenuModel::new(items)
 }
 
 #[cfg(test)]
@@ -44,7 +47,7 @@ mod tests {
 
     #[test]
     fn model_marks_current_mode() {
-        let model = super::model(DiffContentMode::Collapsed, false);
+        let model = super::model(DiffContentMode::Collapsed, Some(false));
 
         assert!(model.items.iter().any(|item| {
             matches!(

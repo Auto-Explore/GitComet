@@ -1,6 +1,7 @@
 use crate::model::{BranchExistsPromptOperation, BranchExistsPromptState, StashTarget};
 use crate::msg::{
     InternalMsg, Msg, RepoActionKind, RepoPathList, StageGuard, StageRequest, StageSelection,
+    StashSubmission,
 };
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
@@ -1014,6 +1015,99 @@ pub(super) fn schedule_commit(
 }
 
 pub(super) fn schedule_stash(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    submission: StashSubmission,
+    state: Arc<std::sync::RwLock<Arc<crate::model::AppState>>>,
+) {
+    use gitcomet_core::stash::StashOutcome;
+    let (lifetime, request, completion) = match submission {
+        StashSubmission::All {
+            message,
+            include_untracked,
+        } => {
+            return schedule_stash_all(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                message,
+                include_untracked,
+            );
+        }
+        StashSubmission::Selected {
+            lifetime,
+            request,
+            completion,
+        } => (lifetime, request, completion),
+    };
+    let missing = completion.clone();
+    spawn_with_repo_or_else(
+        executor,
+        repos,
+        repo_id,
+        msg_tx,
+        move |repo, tx| {
+            let operation = GitOperationTask::start(
+                repo_id,
+                RepoActionKind::Stash.hook_activity_label(),
+                message_subject(&request.message),
+                &tx,
+            );
+            let outcome = {
+                let _scope = operation.attach();
+                super::super::mutation_gate::with_exclusive_worktree(
+                    repo.as_ref(),
+                    tx.filesystem,
+                    || {
+                        if !state
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .repos
+                            .iter()
+                            .any(|r| r.id == repo_id && r.lifetime() == lifetime)
+                        {
+                            return Err(Error::new(ErrorKind::RepositoryChanged));
+                        }
+                        repo.stash_create_selected(&request)
+                    },
+                )
+            };
+            if outcome.is_ok() {
+                send_or_log(&tx, Msg::LoadStashes { repo_id });
+            }
+            let _ = completion.try_send(outcome.clone());
+            let result = outcome.and_then(|outcome| match outcome {
+                StashOutcome::Created => Ok(()),
+                StashOutcome::CleanupIncomplete { stash, detail } => {
+                    Err(Error::new(ErrorKind::Backend(format!(
+                        "Stash {} was saved, but cleanup failed. {detail}",
+                        stash.short()
+                    ))))
+                }
+            });
+            operation.finish(
+                GitOperationTask::outcome(&result),
+                repo_action_finished(RepoActionKind::Stash)(repo_id, result),
+            );
+        },
+        move |tx| {
+            let error = missing_repo_error(repo_id);
+            let _ = missing.try_send(Err(error.clone()));
+            send_or_log(
+                &tx,
+                Msg::Internal(repo_action_finished(RepoActionKind::Stash)(
+                    repo_id,
+                    Err(error),
+                )),
+            );
+        },
+    );
+}
+
+fn schedule_stash_all(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,

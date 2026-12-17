@@ -1071,15 +1071,14 @@ pub(super) fn schedule_effect(
         }
         Effect::Stash {
             repo_id,
-            message,
-            include_untracked,
+            submission,
         } => repo_actions::schedule_stash(
             executor,
             repos,
             msg_tx,
             repo_id,
-            message,
-            include_untracked,
+            submission,
+            Arc::clone(thread_state),
         ),
         Effect::ApplyStash { repo_id, stash } => {
             StashAction::Apply.schedule(executor, repos, msg_tx, repo_id, stash);

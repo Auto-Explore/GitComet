@@ -461,8 +461,10 @@ fn repo_operations_emit_effects() {
         &mut state,
         Msg::Stash {
             repo_id: RepoId(1),
-            message: "wip".to_string(),
-            include_untracked: true,
+            submission: crate::msg::StashSubmission::All {
+                message: "wip".to_string(),
+                include_untracked: true,
+            },
         },
     );
     assert!(matches!(

@@ -53,6 +53,52 @@ pub(in crate::view) enum DiffPaneInput {
 }
 
 impl DiffPaneInput {
+    pub fn snapshot(
+        path: PathBuf,
+        patch: Option<Arc<gitcomet_core::domain::Diff>>,
+        file: Option<Arc<gitcomet_core::domain::FileDiffText>>,
+        revision: u64,
+    ) -> Self {
+        use gitcomet_core::domain::DiffTarget;
+        use gitcomet_state::model::Loadable;
+        let target = patch
+            .as_ref()
+            .map(|patch| patch.target.clone())
+            .unwrap_or_else(|| DiffTarget::working_tree(path.clone(), DiffArea::Unstaged));
+        Self::from_snapshot(
+            path,
+            DiffState {
+                diff_target: Some(target),
+                diff: patch.map(Loadable::Ready).unwrap_or(Loadable::NotLoaded),
+                diff_file: Loadable::Ready(file),
+                ..Default::default()
+            },
+            revision,
+        )
+    }
+
+    pub fn from_snapshot(path: PathBuf, state: DiffState, revision: u64) -> Self {
+        Self::Snapshot {
+            state: Arc::new(DiffState {
+                diff_target_rev: revision,
+                diff_state_rev: revision,
+                diff_rev: revision,
+                diff_file_rev: revision,
+                ..state
+            }),
+            path,
+        }
+    }
+
+    /// A hosted patch can name a single file without supplying either text.
+    /// Only the lines in the patch are available in that case.
+    pub(super) fn is_patch_only_snapshot(&self) -> bool {
+        use gitcomet_state::model::Loadable;
+        matches!(self, Self::Snapshot { state, .. }
+            if matches!(state.diff, Loadable::Ready(_))
+                && matches!(state.diff_file, Loadable::Ready(None)))
+    }
+
     #[cfg(test)]
     pub fn selected(state: Arc<AppState>) -> Self {
         Self::selected_with_index(state, &Default::default())

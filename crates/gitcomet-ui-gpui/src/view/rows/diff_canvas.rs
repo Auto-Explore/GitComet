@@ -34,9 +34,7 @@ use gpui::point;
 use gpui::px;
 use gpui::size;
 use interaction::DiffRowMouseHandlers;
-use interaction::DiffRowMouseUpBehavior;
-use interaction::DiffRowRightClickBehavior;
-use interaction::DiffRowTextRegions;
+use interaction::DiffRowTextRegion;
 use interaction::diff_canvas_click_target;
 use interaction::install_diff_row_mouse_handlers;
 use palette::IntoColor;
@@ -358,53 +356,31 @@ fn paint_row_background(
     }
 }
 
-fn inline_row_canvas_revision_key(
-    old: &SharedString,
-    new: &SharedString,
+#[derive(Clone, Copy, Debug, Hash)]
+pub(super) struct DiffLineNumbers {
+    pub(super) cells: LineNumberCells,
+    pub(super) old: Option<u32>,
+    pub(super) new: Option<u32>,
+}
+
+impl DiffLineNumbers {
+    fn labels(self) -> [Option<u32>; 2] {
+        match self.cells {
+            LineNumberCells::Hidden => [None, None],
+            LineNumberCells::One => [self.new.or(self.old), None],
+            LineNumberCells::Both => [self.old, self.new],
+        }
+    }
+}
+
+fn diff_row_canvas_revision_key(
+    numbers: DiffLineNumbers,
     colors: DiffRowColors,
     text_hash: u64,
     highlights_hash: u64,
 ) -> u64 {
     let mut hasher = FxHasher::default();
-    hash_shared_string(&mut hasher, old);
-    hash_shared_string(&mut hasher, new);
-    colors.hash_into(&mut hasher);
-    text_hash.hash(&mut hasher);
-    highlights_hash.hash(&mut hasher);
-    hasher.finish()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn split_row_canvas_revision_key(
-    old: &SharedString,
-    new: &SharedString,
-    left_colors: DiffRowColors,
-    right_colors: DiffRowColors,
-    left_text_hash: u64,
-    left_highlights_hash: u64,
-    right_text_hash: u64,
-    right_highlights_hash: u64,
-) -> u64 {
-    let mut hasher = FxHasher::default();
-    hash_shared_string(&mut hasher, old);
-    hash_shared_string(&mut hasher, new);
-    left_colors.hash_into(&mut hasher);
-    right_colors.hash_into(&mut hasher);
-    left_text_hash.hash(&mut hasher);
-    left_highlights_hash.hash(&mut hasher);
-    right_text_hash.hash(&mut hasher);
-    right_highlights_hash.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn patch_split_row_canvas_revision_key(
-    line_no: &SharedString,
-    colors: DiffRowColors,
-    text_hash: u64,
-    highlights_hash: u64,
-) -> u64 {
-    let mut hasher = FxHasher::default();
-    hash_shared_string(&mut hasher, line_no);
+    numbers.hash(&mut hasher);
     colors.hash_into(&mut hasher);
     text_hash.hash(&mut hasher);
     highlights_hash.hash(&mut hasher);
@@ -604,23 +580,6 @@ pub(in crate::view) fn is_streamable_diff_text(
     text.len() >= STREAMED_DIFF_TEXT_MIN_BYTES && !text.has_tabs_without_loading()
 }
 
-/// A row's text as its producer holds it. The paint payload reads a
-/// source-backed line only when it needs the whole line.
-#[derive(Clone, Copy)]
-pub(super) enum DiffRowText<'a> {
-    Str(&'a str),
-    Line(&'a gitcomet_core::file_diff::FileDiffLineText),
-}
-
-impl<'a> DiffRowText<'a> {
-    fn as_str(self) -> &'a str {
-        match self {
-            Self::Str(text) => text,
-            Self::Line(line) => line.as_ref(),
-        }
-    }
-}
-
 pub(in crate::view) fn whitespace_visible_diff_offset_map(
     tab_width: usize,
     text: &str,
@@ -692,865 +651,287 @@ pub(in crate::view) fn whitespace_visible_diff_offset_map(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn inline_diff_line_row_canvas(
-    tab_width: usize,
-    theme: AppTheme,
-    view: Entity<DiffRenderer>,
-    ui_scale_percent: u32,
-    visible_ix: usize,
-    min_width: Pixels,
-    selected: bool,
-    old: SharedString,
-    new: SharedString,
-    colors: DiffRowColors,
-    styled: Option<&CachedDiffStyledText>,
-    streamed_spec: Option<StreamedDiffTextPaintSpec>,
-    raw_text: Option<DiffRowText<'_>>,
-    reveal_whitespace_chars: bool,
-    show_line_numbers: bool,
-    wrap: Option<DiffTextWrapSlice>,
-    annotation_width: Pixels,
-    line_end_views: bool,
-    blame: Option<RowBlamePaint>,
-    annot_hover: Option<(usize, AnnotArea)>,
-    stage: Option<StageGutterSpec>,
-    stage_hover: Option<DiffStageHover>,
-) -> AnyElement {
-    let paint_payload = diff_text_paint_payload(
-        tab_width,
-        styled,
-        streamed_spec.as_ref(),
-        raw_text,
-        reveal_whitespace_chars,
-        DiffTextRegion::Inline,
-        wrap,
-    );
-    let revision = inline_row_canvas_revision_key(
-        &old,
-        &new,
-        colors,
-        paint_payload.text_hash,
-        paint_payload.highlights_hash,
-    );
-    let row_hover = annot_hover.and_then(|(ix, area)| (ix == visible_ix).then_some(area));
-    let revision = mix_blame_revision(revision, annotation_width, row_hover, blame.as_ref());
-    let revision = mix_stage_gutter_revision(revision, &[stage], stage_hover, visible_ix);
-    let text = paint_payload.text;
-    let highlights = paint_payload.highlights;
-    let highlights_hash = paint_payload.highlights_hash;
-    let text_hash = paint_payload.text_hash;
-    let offset_map = paint_payload.offset_map;
-    let canvas_id = diff_row_canvas_id("diff_row_canvas_inline", visible_ix, revision);
-    let test_row_bg = semantic_diff_row_bg(theme, colors.bg);
-    let text_end = line_end_views.then(|| {
-        RowTextEnd::new(
-            &view,
-            DiffTextRegion::Inline,
-            &text,
-            &highlights,
-            text_hash,
-            highlights_hash,
-            streamed_spec.as_ref(),
-            reveal_whitespace_chars,
-            wrap,
-            colors.fg,
-            show_line_numbers,
-            ui_scale_percent,
+/// A visible line occupies one canvas in either layout. Split passes one
+/// column at a time, with its own line number, text region and scroll offset.
+pub(super) struct DiffLineCanvas {
+    pub(super) tab_width: usize,
+    pub(super) theme: AppTheme,
+    pub(super) ui_scale_percent: u32,
+    pub(super) region: DiffTextRegion,
+    pub(super) visible_ix: usize,
+    pub(super) selected: bool,
+    pub(super) numbers: DiffLineNumbers,
+    pub(super) colors: DiffRowColors,
+    pub(super) streamed_spec: Option<StreamedDiffTextPaintSpec>,
+    pub(super) reveal_whitespace_chars: bool,
+    pub(super) wrap: Option<DiffTextWrapSlice>,
+}
+
+impl DiffLineCanvas {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn element(
+        self,
+        view: Entity<DiffRenderer>,
+        min_width: Pixels,
+        styled: Option<&CachedDiffStyledText>,
+        raw_text: Option<&gitcomet_core::file_diff::FileDiffLineText>,
+        annotation_width: Pixels,
+        line_end_views: bool,
+        blame: Option<RowBlamePaint>,
+        annot_hover: Option<(usize, AnnotArea)>,
+        stage: Option<StageGutterSpec>,
+        stage_hover: Option<DiffStageHover>,
+    ) -> AnyElement {
+        let Self {
             theme,
-        )
-    });
-
-    keyed_canvas(
-        canvas_id,
-        move |bounds, window, cx| {
-            let pad = px_2(window);
-            let gutter_total = if show_line_numbers {
-                gutter_cell_total_width(
-                    pad,
-                    ui_scale::UiScale::from_percent(ui_scale_percent)
-                        .with_appearance(theme.metrics),
-                )
-            } else {
-                px(0.0)
-            };
-            let content_bounds = inset_left(bounds, annotation_width);
-            let text_bounds = inline_text_bounds(content_bounds, gutter_total, pad);
-            if let Some(text_end) = &text_end {
-                text_end.place(visible_ix, text_bounds, window, cx);
-            }
-            // Everything but the annotation column, which owns its own clicks.
-            let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
-            let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
-            let stage_gutter = build_stage_gutter(
-                window,
-                stage,
-                content_bounds.left(),
-                bounds,
-                ui_scale_percent,
-            );
-
-            InlineRowPrepaintState {
-                bounds,
-                pad,
-                gutter_total,
-                annot_w: annotation_width,
-                text_bounds,
-                row_hitbox,
-                text_hitbox,
-                blame: BlameColumn::prepaint(
-                    window,
-                    bounds,
-                    annotation_width,
-                    ui_scale_percent,
-                    blame,
-                ),
-                stage_gutter,
-            }
-        },
-        move |bounds, prepaint, window, cx| {
-            let gutter_style = diff_text_style(window);
-            let line_metrics = line_metrics(window, theme);
-            let y = center_text_y(bounds, line_metrics.line_height);
-
-            window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
-
-            paint_row_background(
-                window,
-                inset_left(bounds, prepaint.annot_w),
-                colors.bg,
-                colors.bar,
-                ui_scale_percent,
-            );
-
-            if let Some(row) = view
-                .read(cx)
-                .diff_focused_change_block_row(visible_ix, window)
-            {
-                let outline = Some(row.inline_outline());
-                paint_focused_change_block_marks(
-                    window,
-                    prepaint.bounds,
-                    prepaint.bounds.left() + prepaint.annot_w,
-                    prepaint.bounds.right(),
-                    row,
-                    outline,
-                    theme,
-                    ui_scale_percent,
-                );
-                #[cfg(test)]
-                record_focused_change_block_for_tests(
-                    visible_ix,
-                    DiffTextRegion::Inline,
-                    row,
-                    outline,
-                );
-            }
-
-            if show_line_numbers {
-                paint_gutter_text_right_aligned(
-                    &old,
-                    prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total
-                        - prepaint.pad,
-                    y,
-                    colors.gutter,
-                    line_metrics,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-                paint_gutter_text_right_aligned(
-                    &new,
-                    prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total * 2.0
-                        - prepaint.pad,
-                    y,
-                    colors.gutter,
-                    line_metrics,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
-
-            window.paint_layer(prepaint.text_bounds, |window| {
-                paint_selectable_diff_text(
-                    tab_width,
-                    &view,
-                    visible_ix,
-                    DiffTextRegion::Inline,
-                    prepaint.text_bounds,
-                    &text,
-                    &highlights,
-                    streamed_spec.as_ref(),
-                    test_row_bg,
-                    highlights_hash,
-                    text_hash,
-                    offset_map.as_ref(),
-                    reveal_whitespace_chars,
-                    y,
-                    colors.fg,
-                    line_metrics,
-                    ui_scale_percent,
-                    show_line_numbers,
-                    wrap,
-                    theme,
-                    window,
-                    cx,
-                );
-            });
-
-            let stage_buttons = paint_stage_gutter(
-                prepaint.stage_gutter.as_ref(),
-                visible_ix,
-                theme,
-                colors.bg,
-                ui_scale_percent,
-                &prepaint.row_hitbox,
-                None,
-                &view,
-                window,
-                cx,
-            )
-            .into_iter()
-            .collect();
-
-            let text_bounds = prepaint.text_bounds;
-            let clip_bounds = window.content_mask().bounds;
-            let visible_text_bounds = text_bounds.intersect(&clip_bounds);
-            install_diff_row_mouse_handlers(
-                window,
-                &view,
-                visible_ix,
-                DiffRowMouseHandlers {
-                    row_hitbox: prepaint.row_hitbox.clone(),
-                    regions: DiffRowTextRegions::single(
-                        DiffTextRegion::Inline,
-                        visible_text_bounds,
-                    ),
-                    right_click: DiffRowRightClickBehavior::OpenContextMenu,
-                    mouse_up: DiffRowMouseUpBehavior::HandlePatchRowClick,
-                    stage: stage_buttons,
-                },
-                cx,
-            );
-
-            if selected {
-                window.paint_quad(
-                    gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
-                        .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, colors.bg)),
-                );
-            }
-            if let Some(column) = prepaint.blame {
-                column.paint(theme, visible_ix, &view, window, cx);
-            }
-        },
-    )
-    .h(theme.editor_row_height(ui_scale_percent))
-    .min_w(min_width)
-    .w_full()
-    .bg(colors.bg)
-    .text_size(theme.editor_font_size(ui_scale_percent))
-    .whitespace_nowrap()
-    .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn split_diff_line_row_canvas(
-    tab_width: usize,
-    theme: AppTheme,
-    view: Entity<DiffRenderer>,
-    ui_scale_percent: u32,
-    visible_ix: usize,
-    min_width: Pixels,
-    selected: bool,
-    old: SharedString,
-    new: SharedString,
-    left_colors: DiffRowColors,
-    right_colors: DiffRowColors,
-    left_styled: Option<&CachedDiffStyledText>,
-    right_styled: Option<&CachedDiffStyledText>,
-    left_streamed_spec: Option<StreamedDiffTextPaintSpec>,
-    right_streamed_spec: Option<StreamedDiffTextPaintSpec>,
-    left_raw_text: Option<DiffRowText<'_>>,
-    right_raw_text: Option<DiffRowText<'_>>,
-    reveal_whitespace_chars: bool,
-    show_line_numbers: bool,
-    wrap: Option<DiffTextWrapSlice>,
-    annotation_width: Pixels,
-    blame: Option<RowBlamePaint>,
-    annot_hover: Option<(usize, AnnotArea)>,
-    stage_left: Option<StageGutterSpec>,
-    stage_right: Option<StageGutterSpec>,
-    stage_hover: Option<DiffStageHover>,
-) -> AnyElement {
-    let left_payload = diff_text_paint_payload(
-        tab_width,
-        left_styled,
-        left_streamed_spec.as_ref(),
-        left_raw_text,
-        reveal_whitespace_chars,
-        DiffTextRegion::SplitLeft,
-        wrap,
-    );
-    let right_payload = diff_text_paint_payload(
-        tab_width,
-        right_styled,
-        right_streamed_spec.as_ref(),
-        right_raw_text,
-        reveal_whitespace_chars,
-        DiffTextRegion::SplitRight,
-        wrap,
-    );
-    let revision = split_row_canvas_revision_key(
-        &old,
-        &new,
-        left_colors,
-        right_colors,
-        left_payload.text_hash,
-        left_payload.highlights_hash,
-        right_payload.text_hash,
-        right_payload.highlights_hash,
-    );
-    let row_hover = annot_hover.and_then(|(ix, area)| (ix == visible_ix).then_some(area));
-    let revision = mix_blame_revision(revision, annotation_width, row_hover, blame.as_ref());
-    let revision = mix_stage_gutter_revision(
-        revision,
-        &[stage_left, stage_right],
-        stage_hover,
-        visible_ix,
-    );
-    let left_text = left_payload.text;
-    let left_highlights = left_payload.highlights;
-    let left_highlights_hash = left_payload.highlights_hash;
-    let left_text_hash = left_payload.text_hash;
-    let left_offset_map = left_payload.offset_map;
-    let right_text = right_payload.text;
-    let right_highlights = right_payload.highlights;
-    let right_highlights_hash = right_payload.highlights_hash;
-    let right_text_hash = right_payload.text_hash;
-    let right_offset_map = right_payload.offset_map;
-    let canvas_id = diff_row_canvas_id("diff_row_canvas_split", visible_ix, revision);
-    let left_test_row_bg = semantic_diff_row_bg(theme, left_colors.bg);
-    let right_test_row_bg = semantic_diff_row_bg(theme, right_colors.bg);
-
-    keyed_canvas(
-        canvas_id,
-        move |bounds, window, _cx| {
-            let pad = px_2(window);
-            let gutter_total = if show_line_numbers {
-                gutter_cell_total_width(
-                    pad,
-                    ui_scale::UiScale::from_percent(ui_scale_percent)
-                        .with_appearance(theme.metrics),
-                )
-            } else {
-                px(0.0)
-            };
-            let content_bounds = inset_left(bounds, annotation_width);
-            let (left_col, sep_bounds, right_col) = split_columns(content_bounds);
-            let left_text_bounds = column_text_bounds(left_col, gutter_total, pad);
-            let right_text_bounds = column_text_bounds(right_col, gutter_total, pad);
-
-            // Everything but the annotation column, which owns its own clicks.
-            let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
-            let left_hitbox = window.insert_hitbox(left_text_bounds, HitboxBehavior::Normal);
-            let right_hitbox = window.insert_hitbox(right_text_bounds, HitboxBehavior::Normal);
-            let left_stage_gutter = build_stage_gutter(
-                window,
-                stage_left,
-                left_col.left(),
-                bounds,
-                ui_scale_percent,
-            );
-            let right_stage_gutter = build_stage_gutter(
-                window,
-                stage_right,
-                right_col.left(),
-                bounds,
-                ui_scale_percent,
-            );
-
-            SplitRowPrepaintState {
-                bounds,
-                pad,
-                annot_w: annotation_width,
-                left_col,
-                sep_bounds,
-                right_col,
-                left_text_bounds,
-                right_text_bounds,
-                row_hitbox,
-                left_hitbox,
-                right_hitbox,
-                blame: BlameColumn::prepaint(
-                    window,
-                    bounds,
-                    annotation_width,
-                    ui_scale_percent,
-                    blame,
-                ),
-                left_stage_gutter,
-                right_stage_gutter,
-            }
-        },
-        move |bounds, prepaint, window, cx| {
-            let gutter_style = diff_text_style(window);
-            let line_metrics = line_metrics(window, theme);
-            let y = center_text_y(bounds, line_metrics.line_height);
-
-            window.set_cursor_style(CursorStyle::IBeam, &prepaint.left_hitbox);
-            window.set_cursor_style(CursorStyle::IBeam, &prepaint.right_hitbox);
-
-            paint_row_background(
-                window,
-                prepaint.left_col,
-                left_colors.bg,
-                left_colors.bar,
-                ui_scale_percent,
-            );
-            window.paint_quad(
-                PaintQuad::new(row_bg_fill_bounds(prepaint.sep_bounds))
-                    .background(theme.colors.stroke.default),
-            );
-            paint_row_background(
-                window,
-                prepaint.right_col,
-                right_colors.bg,
-                right_colors.bar,
-                ui_scale_percent,
-            );
-
-            if let Some(row) = view
-                .read(cx)
-                .diff_focused_change_block_row(visible_ix, window)
-            {
-                for (column, old_side) in [(prepaint.left_col, true), (prepaint.right_col, false)] {
-                    let outline = row.column_outline(old_side);
-                    paint_focused_change_block_marks(
-                        window,
-                        prepaint.bounds,
-                        column.left(),
-                        column.right(),
-                        row,
-                        outline,
-                        theme,
-                        ui_scale_percent,
-                    );
-                    #[cfg(test)]
-                    record_focused_change_block_for_tests(
-                        visible_ix,
-                        if old_side {
-                            DiffTextRegion::SplitLeft
-                        } else {
-                            DiffTextRegion::SplitRight
-                        },
-                        row,
-                        outline,
-                    );
-                }
-            }
-
-            if show_line_numbers {
-                let gutter_total = gutter_cell_total_width(
-                    prepaint.pad,
-                    ui_scale::UiScale::from_percent(ui_scale_percent)
-                        .with_appearance(theme.metrics),
-                );
-                paint_gutter_text_right_aligned(
-                    &old,
-                    prepaint.left_col.left() + gutter_total - prepaint.pad,
-                    y,
-                    left_colors.gutter,
-                    line_metrics,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-                paint_gutter_text_right_aligned(
-                    &new,
-                    prepaint.right_col.left() + gutter_total - prepaint.pad,
-                    y,
-                    right_colors.gutter,
-                    line_metrics,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
-
-            window.paint_layer(prepaint.left_text_bounds, |window| {
-                paint_selectable_diff_text(
-                    tab_width,
-                    &view,
-                    visible_ix,
-                    DiffTextRegion::SplitLeft,
-                    prepaint.left_text_bounds,
-                    &left_text,
-                    &left_highlights,
-                    left_streamed_spec.as_ref(),
-                    left_test_row_bg,
-                    left_highlights_hash,
-                    left_text_hash,
-                    left_offset_map.as_ref(),
-                    reveal_whitespace_chars,
-                    y,
-                    left_colors.fg,
-                    line_metrics,
-                    ui_scale_percent,
-                    show_line_numbers,
-                    wrap,
-                    theme,
-                    window,
-                    cx,
-                );
-            });
-
-            window.paint_layer(prepaint.right_text_bounds, |window| {
-                paint_selectable_diff_text(
-                    tab_width,
-                    &view,
-                    visible_ix,
-                    DiffTextRegion::SplitRight,
-                    prepaint.right_text_bounds,
-                    &right_text,
-                    &right_highlights,
-                    right_streamed_spec.as_ref(),
-                    right_test_row_bg,
-                    right_highlights_hash,
-                    right_text_hash,
-                    right_offset_map.as_ref(),
-                    reveal_whitespace_chars,
-                    y,
-                    right_colors.fg,
-                    line_metrics,
-                    ui_scale_percent,
-                    show_line_numbers,
-                    wrap,
-                    theme,
-                    window,
-                    cx,
-                );
-            });
-
-            let stage_buttons = paint_stage_gutter(
-                prepaint.left_stage_gutter.as_ref(),
-                visible_ix,
-                theme,
-                left_colors.bg,
-                ui_scale_percent,
-                &prepaint.row_hitbox,
-                Some(prepaint.left_col),
-                &view,
-                window,
-                cx,
-            )
-            .into_iter()
-            .chain(paint_stage_gutter(
-                prepaint.right_stage_gutter.as_ref(),
-                visible_ix,
-                theme,
-                right_colors.bg,
-                ui_scale_percent,
-                &prepaint.row_hitbox,
-                Some(prepaint.right_col),
-                &view,
-                window,
-                cx,
-            ))
-            .collect();
-
-            let left_text_bounds = prepaint.left_text_bounds;
-            let right_text_bounds = prepaint.right_text_bounds;
-            let clip_bounds = window.content_mask().bounds;
-            let visible_left_text_bounds = left_text_bounds.intersect(&clip_bounds);
-            let visible_right_text_bounds = right_text_bounds.intersect(&clip_bounds);
-            install_diff_row_mouse_handlers(
-                window,
-                &view,
-                visible_ix,
-                DiffRowMouseHandlers {
-                    row_hitbox: prepaint.row_hitbox.clone(),
-                    regions: DiffRowTextRegions::split(
-                        visible_left_text_bounds,
-                        visible_right_text_bounds,
-                    ),
-                    right_click: DiffRowRightClickBehavior::OpenContextMenu,
-                    mouse_up: DiffRowMouseUpBehavior::HandlePatchRowClick,
-                    stage: stage_buttons,
-                },
-                cx,
-            );
-
-            if selected {
-                window.paint_quad(
-                    gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
-                        .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, left_colors.bg)),
-                );
-            }
-            if let Some(column) = prepaint.blame {
-                column.paint(theme, visible_ix, &view, window, cx);
-            }
-        },
-    )
-    .h(theme.editor_row_height(ui_scale_percent))
-    .min_w(min_width)
-    .w_full()
-    .text_size(theme.editor_font_size(ui_scale_percent))
-    .whitespace_nowrap()
-    .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn patch_split_column_row_canvas(
-    tab_width: usize,
-    theme: AppTheme,
-    view: Entity<DiffRenderer>,
-    ui_scale_percent: u32,
-    column: super::diff::PatchSplitColumn,
-    visible_ix: usize,
-    min_width: Pixels,
-    selected: bool,
-    colors: DiffRowColors,
-    line_no: SharedString,
-    styled: Option<&CachedDiffStyledText>,
-    streamed_spec: Option<StreamedDiffTextPaintSpec>,
-    raw_text: Option<DiffRowText<'_>>,
-    reveal_whitespace_chars: bool,
-    show_line_numbers: bool,
-    wrap: Option<DiffTextWrapSlice>,
-    annotation_width: Pixels,
-    line_end_views: bool,
-    blame: Option<RowBlamePaint>,
-    annot_hover: Option<(usize, AnnotArea)>,
-    stage: Option<StageGutterSpec>,
-    stage_hover: Option<DiffStageHover>,
-) -> AnyElement {
-    let region = match column {
-        super::diff::PatchSplitColumn::Left => DiffTextRegion::SplitLeft,
-        super::diff::PatchSplitColumn::Right => DiffTextRegion::SplitRight,
-    };
-    let paint_payload = diff_text_paint_payload(
-        tab_width,
-        styled,
-        streamed_spec.as_ref(),
-        raw_text,
-        reveal_whitespace_chars,
-        region,
-        wrap,
-    );
-    let text = paint_payload.text;
-    let highlights = paint_payload.highlights;
-    let highlights_hash = paint_payload.highlights_hash;
-    let text_hash = paint_payload.text_hash;
-    let offset_map = paint_payload.offset_map;
-    let revision =
-        patch_split_row_canvas_revision_key(&line_no, colors, text_hash, highlights_hash);
-    let row_hover = annot_hover.and_then(|(ix, area)| (ix == visible_ix).then_some(area));
-    let revision = mix_blame_revision(revision, annotation_width, row_hover, blame.as_ref());
-    let revision = mix_stage_gutter_revision(revision, &[stage], stage_hover, visible_ix);
-    let canvas_id = diff_row_canvas_id(
-        match column {
-            super::diff::PatchSplitColumn::Left => "diff_row_canvas_file_split_left",
-            super::diff::PatchSplitColumn::Right => "diff_row_canvas_file_split_right",
-        },
-        visible_ix,
-        revision,
-    );
-    let test_row_bg = semantic_diff_row_bg(theme, colors.bg);
-    let text_end = line_end_views.then(|| {
-        RowTextEnd::new(
-            &view,
+            ui_scale_percent,
             region,
-            &text,
-            &highlights,
-            text_hash,
-            highlights_hash,
-            streamed_spec.as_ref(),
-            reveal_whitespace_chars,
-            wrap,
-            colors.fg,
-            show_line_numbers,
-            ui_scale_percent,
-            theme,
-        )
-    });
+            visible_ix,
+            numbers,
+            ..
+        } = self;
+        let payload = diff_text_paint_payload(
+            self.tab_width,
+            styled,
+            self.streamed_spec.as_ref(),
+            raw_text,
+            self.reveal_whitespace_chars,
+            region,
+            self.wrap,
+        );
+        let revision = diff_row_canvas_revision_key(
+            numbers,
+            self.colors,
+            payload.text_hash,
+            payload.highlights_hash,
+        );
+        let row_hover = annot_hover.and_then(|(ix, area)| (ix == visible_ix).then_some(area));
+        let revision = mix_blame_revision(revision, annotation_width, row_hover, blame.as_ref());
+        let revision = mix_stage_gutter_revision(revision, stage, stage_hover, visible_ix);
+        let id = match region {
+            DiffTextRegion::Inline => "diff_row_canvas_inline",
+            DiffTextRegion::SplitLeft => "diff_row_canvas_file_split_left",
+            DiffTextRegion::SplitRight => "diff_row_canvas_file_split_right",
+        };
+        let text_end = line_end_views.then(|| {
+            RowTextEnd::new(
+                &view,
+                region,
+                &payload.text,
+                &payload.highlights,
+                payload.text_hash,
+                payload.highlights_hash,
+                self.streamed_spec.as_ref(),
+                self.reveal_whitespace_chars,
+                self.wrap,
+                self.colors.fg,
+                numbers.cells,
+                ui_scale_percent,
+                theme,
+            )
+        });
 
-    keyed_canvas(
-        canvas_id,
-        move |bounds, window, cx| {
-            let pad = px_2(window);
-            let gutter_total = if show_line_numbers {
-                gutter_cell_total_width(
+        keyed_canvas(
+            diff_row_canvas_id(id, visible_ix, revision),
+            move |bounds, window, cx| {
+                let pad = px_2(window);
+                let gutter_total = gutter_cell_total_width(
                     pad,
                     ui_scale::UiScale::from_percent(ui_scale_percent)
                         .with_appearance(theme.metrics),
-                )
-            } else {
-                px(0.0)
-            };
-            let content_bounds = inset_left(bounds, annotation_width);
-            let text_bounds = single_column_text_bounds(content_bounds, gutter_total, pad);
-            if let Some(text_end) = &text_end {
-                text_end.place(visible_ix, text_bounds, window, cx);
-            }
-            // Everything but the annotation column, which owns its own clicks.
-            let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
-            let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
-            let stage_gutter = build_stage_gutter(
-                window,
-                stage,
-                content_bounds.left(),
-                bounds,
-                ui_scale_percent,
-            );
-            SingleColumnRowPrepaintState {
-                bounds,
-                pad,
-                annot_w: annotation_width,
-                text_bounds,
-                row_hitbox,
-                text_hitbox,
-                blame: BlameColumn::prepaint(
+                );
+                let content_bounds = inset_left(bounds, annotation_width);
+                let text_bounds = single_column_text_bounds(
+                    content_bounds,
+                    numbers.cells.width(gutter_total),
+                    pad,
+                );
+                if let Some(text_end) = &text_end {
+                    text_end.place(visible_ix, text_bounds, window, cx);
+                }
+                // Everything but the annotation column, which owns its own clicks.
+                let row_hitbox = window.insert_hitbox(content_bounds, HitboxBehavior::Normal);
+                let text_hitbox = window.insert_hitbox(text_bounds, HitboxBehavior::Normal);
+                let stage_gutter = build_stage_gutter(
                     window,
+                    stage,
+                    content_bounds.left(),
                     bounds,
-                    annotation_width,
                     ui_scale_percent,
-                    blame,
-                ),
-                stage_gutter,
-            }
-        },
-        move |bounds, prepaint, window, cx| {
-            let gutter_style = diff_text_style(window);
-            let line_metrics = line_metrics(window, theme);
-            let y = center_text_y(bounds, line_metrics.line_height);
+                );
 
-            window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
+                DiffRowPrepaintState {
+                    bounds,
+                    pad,
+                    gutter_total,
+                    annot_w: annotation_width,
+                    text_bounds,
+                    row_hitbox,
+                    text_hitbox,
+                    blame: BlameColumn::prepaint(
+                        window,
+                        bounds,
+                        annotation_width,
+                        ui_scale_percent,
+                        blame,
+                    ),
+                    stage_gutter,
+                }
+            },
+            move |_, prepaint, window, cx| self.paint(view, payload, prepaint, window, cx),
+        )
+        .h(theme.editor_row_height(ui_scale_percent))
+        .min_w(min_width)
+        .w_full()
+        .text_size(theme.editor_font_size(ui_scale_percent))
+        .whitespace_nowrap()
+        .into_any_element()
+    }
 
-            paint_row_background(
+    fn paint(
+        self,
+        view: Entity<DiffRenderer>,
+        payload: streamed_text::DiffTextPaintPayload,
+        prepaint: DiffRowPrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Self {
+            tab_width,
+            theme,
+            ui_scale_percent,
+            region,
+            visible_ix,
+            selected,
+            numbers,
+            colors,
+            streamed_spec,
+            reveal_whitespace_chars,
+            wrap,
+        } = self;
+        let bounds = prepaint.bounds;
+        let gutter_style = diff_text_style(window);
+        let line_metrics = line_metrics(window, theme);
+        let y = center_text_y(bounds, line_metrics.line_height);
+
+        window.set_cursor_style(CursorStyle::IBeam, &prepaint.text_hitbox);
+
+        paint_row_background(
+            window,
+            inset_left(bounds, prepaint.annot_w),
+            colors.bg,
+            colors.bar,
+            ui_scale_percent,
+        );
+
+        if let Some(row) = view
+            .read(cx)
+            .diff_focused_change_block_row(visible_ix, window)
+        {
+            let outline = match region {
+                DiffTextRegion::Inline => Some(row.inline_outline()),
+                DiffTextRegion::SplitLeft => row.column_outline(true),
+                DiffTextRegion::SplitRight => row.column_outline(false),
+            };
+            paint_focused_change_block_marks(
                 window,
-                inset_left(bounds, prepaint.annot_w),
-                colors.bg,
-                colors.bar,
-                ui_scale_percent,
-            );
-
-            if let Some(row) = view
-                .read(cx)
-                .diff_focused_change_block_row(visible_ix, window)
-            {
-                let outline = row.column_outline(region == DiffTextRegion::SplitLeft);
-                paint_focused_change_block_marks(
-                    window,
-                    prepaint.bounds,
-                    prepaint.bounds.left() + prepaint.annot_w,
-                    prepaint.bounds.right(),
-                    row,
-                    outline,
-                    theme,
-                    ui_scale_percent,
-                );
-                #[cfg(test)]
-                record_focused_change_block_for_tests(visible_ix, region, row, outline);
-            }
-
-            if show_line_numbers {
-                let gutter_total = gutter_cell_total_width(
-                    prepaint.pad,
-                    ui_scale::UiScale::from_percent(ui_scale_percent)
-                        .with_appearance(theme.metrics),
-                );
-                paint_gutter_text_right_aligned(
-                    &line_no,
-                    prepaint.bounds.left() + prepaint.annot_w + gutter_total - prepaint.pad,
-                    y,
-                    colors.gutter,
-                    line_metrics,
-                    &gutter_style,
-                    window,
-                    cx,
-                );
-            }
-
-            window.paint_layer(prepaint.text_bounds, |window| {
-                paint_selectable_diff_text(
-                    tab_width,
-                    &view,
-                    visible_ix,
-                    region,
-                    prepaint.text_bounds,
-                    &text,
-                    &highlights,
-                    streamed_spec.as_ref(),
-                    test_row_bg,
-                    highlights_hash,
-                    text_hash,
-                    offset_map.as_ref(),
-                    reveal_whitespace_chars,
-                    y,
-                    colors.fg,
-                    line_metrics,
-                    ui_scale_percent,
-                    show_line_numbers,
-                    wrap,
-                    theme,
-                    window,
-                    cx,
-                );
-            });
-
-            let stage_buttons = paint_stage_gutter(
-                prepaint.stage_gutter.as_ref(),
-                visible_ix,
+                prepaint.bounds,
+                prepaint.bounds.left() + prepaint.annot_w,
+                prepaint.bounds.right(),
+                row,
+                outline,
                 theme,
-                colors.bg,
                 ui_scale_percent,
-                &prepaint.row_hitbox,
-                None,
-                &view,
-                window,
-                cx,
-            )
-            .into_iter()
-            .collect();
+            );
+            #[cfg(test)]
+            record_focused_change_block_for_tests(visible_ix, region, row, outline);
+        }
 
-            let text_bounds = prepaint.text_bounds;
-            let clip_bounds = window.content_mask().bounds;
-            let visible_text_bounds = text_bounds.intersect(&clip_bounds);
-            install_diff_row_mouse_handlers(
+        for (ix, number) in numbers.labels().into_iter().enumerate() {
+            let Some(number) = number else { continue };
+            let right =
+                prepaint.bounds.left() + prepaint.annot_w + prepaint.gutter_total * (ix + 1) as f32
+                    - prepaint.pad;
+            paint_gutter_text_right_aligned(
+                &line_number_string(Some(number)),
+                right,
+                y,
+                colors.gutter,
+                line_metrics,
+                &gutter_style,
                 window,
-                &view,
-                visible_ix,
-                DiffRowMouseHandlers {
-                    row_hitbox: prepaint.row_hitbox.clone(),
-                    regions: DiffRowTextRegions::single(region, visible_text_bounds),
-                    right_click: DiffRowRightClickBehavior::OpenContextMenu,
-                    mouse_up: DiffRowMouseUpBehavior::HandlePatchRowClick,
-                    stage: stage_buttons,
-                },
                 cx,
             );
+        }
 
-            if selected {
-                window.paint_quad(
-                    gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
-                        .border_widths(1f32)
-                        .border_color(focused_row_outline_color(theme, colors.bg)),
-                );
-            }
-            if let Some(column) = prepaint.blame {
-                column.paint(theme, visible_ix, &view, window, cx);
-            }
-        },
-    )
-    .h(theme.editor_row_height(ui_scale_percent))
-    .min_w(min_width)
-    .w_full()
-    .text_size(theme.editor_font_size(ui_scale_percent))
-    .whitespace_nowrap()
-    .into_any_element()
+        window.paint_layer(prepaint.text_bounds, |window| {
+            paint_selectable_diff_text(
+                tab_width,
+                &view,
+                visible_ix,
+                region,
+                prepaint.text_bounds,
+                &payload.text,
+                &payload.highlights,
+                streamed_spec.as_ref(),
+                semantic_diff_row_bg(theme, colors.bg),
+                payload.highlights_hash,
+                payload.text_hash,
+                payload.offset_map.as_ref(),
+                reveal_whitespace_chars,
+                y,
+                colors.fg,
+                line_metrics,
+                ui_scale_percent,
+                numbers.cells,
+                wrap,
+                theme,
+                window,
+                cx,
+            );
+        });
+
+        let stage = paint_stage_gutter(
+            prepaint.stage_gutter.as_ref(),
+            visible_ix,
+            theme,
+            colors.bg,
+            ui_scale_percent,
+            &prepaint.row_hitbox,
+            &view,
+            window,
+            cx,
+        );
+
+        let text_bounds = prepaint.text_bounds;
+        let clip_bounds = window.content_mask().bounds;
+        let visible_text_bounds = text_bounds.intersect(&clip_bounds);
+        install_diff_row_mouse_handlers(
+            window,
+            &view,
+            visible_ix,
+            DiffRowMouseHandlers {
+                row_hitbox: prepaint.row_hitbox,
+                text: DiffRowTextRegion {
+                    region,
+                    bounds: visible_text_bounds,
+                },
+                stage,
+            },
+            cx,
+        );
+
+        if selected {
+            window.paint_quad(
+                gpui::PaintQuad::new(inset_left(bounds, prepaint.annot_w))
+                    .border_widths(1f32)
+                    .border_color(focused_row_outline_color(theme, colors.bg)),
+            );
+        }
+        if let Some(column) = prepaint.blame {
+            column.paint(theme, visible_ix, &view, window, cx);
+        }
+    }
 }
 
 /// The blame column for one row of the file editor's gutter.
@@ -1599,7 +980,7 @@ pub(super) fn worktree_preview_row_canvas(
     line_no: SharedString,
     styled: Option<&CachedDiffStyledText>,
     streamed_spec: Option<StreamedDiffTextPaintSpec>,
-    raw_text: Option<DiffRowText<'_>>,
+    raw_text: Option<&gitcomet_core::file_diff::FileDiffLineText>,
     reveal_whitespace_chars: bool,
     wrap: Option<DiffTextWrapSlice>,
 ) -> AnyElement {
@@ -1709,7 +1090,7 @@ pub(super) fn worktree_preview_row_canvas(
                     theme.colors.foreground.primary,
                     line_metrics,
                     ui_scale_percent,
-                    true,
+                    LineNumberCells::One,
                     None,
                     theme,
                     window,
@@ -1781,38 +1162,10 @@ pub(super) fn worktree_preview_row_canvas(
     .into_any_element()
 }
 
-struct InlineRowPrepaintState {
+struct DiffRowPrepaintState {
     bounds: Bounds<Pixels>,
     pad: Pixels,
     gutter_total: Pixels,
-    annot_w: Pixels,
-    text_bounds: Bounds<Pixels>,
-    row_hitbox: Hitbox,
-    text_hitbox: Hitbox,
-    blame: Option<BlameColumn>,
-    stage_gutter: Option<StageGutterPrepaint>,
-}
-
-struct SplitRowPrepaintState {
-    bounds: Bounds<Pixels>,
-    pad: Pixels,
-    annot_w: Pixels,
-    left_col: Bounds<Pixels>,
-    sep_bounds: Bounds<Pixels>,
-    right_col: Bounds<Pixels>,
-    left_text_bounds: Bounds<Pixels>,
-    right_text_bounds: Bounds<Pixels>,
-    row_hitbox: Hitbox,
-    left_hitbox: Hitbox,
-    right_hitbox: Hitbox,
-    blame: Option<BlameColumn>,
-    left_stage_gutter: Option<StageGutterPrepaint>,
-    right_stage_gutter: Option<StageGutterPrepaint>,
-}
-
-struct SingleColumnRowPrepaintState {
-    bounds: Bounds<Pixels>,
-    pad: Pixels,
     annot_w: Pixels,
     text_bounds: Bounds<Pixels>,
     row_hitbox: Hitbox,
@@ -1872,6 +1225,36 @@ pub(in crate::view) fn diff_row_horizontal_padding(ui_scale_percent: u32) -> Pix
     diff_scaled_px(DIFF_ROW_HORIZONTAL_PADDING_PX, ui_scale_percent)
 }
 
+/// The line numbers reserved and painted before a row's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::view) enum LineNumberCells {
+    Hidden,
+    One,
+    Both,
+}
+
+impl LineNumberCells {
+    pub(in crate::view) fn single(show: bool) -> Self {
+        if show { Self::One } else { Self::Hidden }
+    }
+
+    pub(in crate::view) fn width(self, cell: Pixels) -> Pixels {
+        match self {
+            Self::Hidden => px(0.0),
+            Self::One => cell,
+            Self::Both => cell * 2.0,
+        }
+    }
+
+    pub(in crate::view) fn text_start(self, scale: ui_scale::UiScale) -> Pixels {
+        match self {
+            Self::Hidden => diff_row_horizontal_padding(scale.percent()),
+            Self::One => diff_single_column_text_start(scale),
+            Self::Both => diff_inline_text_start(scale),
+        }
+    }
+}
+
 pub(super) fn diff_gutter_total_width(scale: impl Into<ui_scale::UiScale>) -> Pixels {
     let scale = scale.into();
     let ui_scale_percent = scale.percent();
@@ -1907,12 +1290,6 @@ fn gutter_cell_total_width(pad: Pixels, scale: impl Into<ui_scale::UiScale>) -> 
     ) + pad * 2.0
 }
 
-fn inline_text_bounds(bounds: Bounds<Pixels>, gutter_total: Pixels, pad: Pixels) -> Bounds<Pixels> {
-    let left = bounds.left() + gutter_total * 2.0 + pad;
-    let width = (bounds.size.width - gutter_total * 2.0 - pad * 2.0).max(px(0.0));
-    Bounds::new(point(left, bounds.top()), size(width, bounds.size.height))
-}
-
 /// Shrink `bounds` from the left by `dx`, reserving that space (e.g. for the
 /// annotation column). Width is clamped to zero.
 fn inset_left(bounds: Bounds<Pixels>, dx: Pixels) -> Bounds<Pixels> {
@@ -1930,28 +1307,6 @@ fn single_column_text_bounds(
     let left = bounds.left() + gutter_total + pad;
     let width = (bounds.size.width - gutter_total - pad * 2.0).max(px(0.0));
     Bounds::new(point(left, bounds.top()), size(width, bounds.size.height))
-}
-
-fn split_columns(bounds: Bounds<Pixels>) -> (Bounds<Pixels>, Bounds<Pixels>, Bounds<Pixels>) {
-    let sep = px(1.0);
-    let total_w = bounds.size.width.max(px(0.0));
-    let inner_w = (total_w - sep).max(px(0.0));
-    let left_w = (inner_w * 0.5).floor();
-    let right_w = (inner_w - left_w).max(px(0.0));
-    let left = Bounds::new(bounds.origin, size(left_w, bounds.size.height));
-    let sep_bounds = Bounds::new(
-        point(bounds.left() + left_w, bounds.top()),
-        size(sep, bounds.size.height),
-    );
-    let right = Bounds::new(
-        point(bounds.left() + left_w + sep, bounds.top()),
-        size(right_w, bounds.size.height),
-    );
-    (left, sep_bounds, right)
-}
-
-fn column_text_bounds(col: Bounds<Pixels>, gutter_total: Pixels, pad: Pixels) -> Bounds<Pixels> {
-    single_column_text_bounds(col, gutter_total, pad)
 }
 
 /// Paints `text` with its right edge at `right`; used for line numbers so the
@@ -2011,14 +1366,14 @@ fn paint_selectable_diff_text(
     base_fg: gpui::Rgba,
     metrics: LineMetrics,
     ui_scale_percent: u32,
-    show_line_numbers: bool,
+    numbers: LineNumberCells,
     wrap: Option<DiffTextWrapSlice>,
     theme: AppTheme,
     window: &mut Window,
     cx: &mut App,
 ) {
     let base_style = diff_text_base_style(window, base_fg);
-    let row_extra = diff_row_text_extra(region, show_line_numbers, ui_scale_percent, theme, window);
+    let row_extra = diff_row_text_extra(numbers, ui_scale_percent, theme, window);
     let mut total_text_len = streamed_spec
         .filter(|spec| should_stream_diff_text(Some(spec)))
         .map(|spec| streamed_drawn_len(&spec.raw_text, reveal_whitespace_chars))
@@ -2337,8 +1692,7 @@ fn diff_text_base_style(window: &Window, fg: gpui::Rgba) -> TextStyle {
 
 /// A row's width beside its text: its gutters and padding.
 fn diff_row_text_extra(
-    region: DiffTextRegion,
-    show_line_numbers: bool,
+    numbers: LineNumberCells,
     ui_scale_percent: u32,
     theme: AppTheme,
     window: &Window,
@@ -2348,13 +1702,7 @@ fn diff_row_text_extra(
         pad,
         ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
     );
-    match region {
-        DiffTextRegion::Inline if show_line_numbers => gutter_total * 2.0 + pad * 2.0,
-        DiffTextRegion::SplitLeft | DiffTextRegion::SplitRight if show_line_numbers => {
-            gutter_total + pad * 2.0
-        }
-        _ => pad * 2.0,
-    }
+    numbers.width(gutter_total) + pad * 2.0
 }
 
 /// The monospace cells a streamed slice of a line `len` long takes, with the
@@ -2387,7 +1735,7 @@ struct RowTextEnd {
     reveal_whitespace_chars: bool,
     wrap: Option<DiffTextWrapSlice>,
     fg: gpui::Rgba,
-    show_line_numbers: bool,
+    numbers: LineNumberCells,
     ui_scale_percent: u32,
     theme: AppTheme,
 }
@@ -2405,7 +1753,7 @@ impl RowTextEnd {
         reveal_whitespace_chars: bool,
         wrap: Option<DiffTextWrapSlice>,
         fg: gpui::Rgba,
-        show_line_numbers: bool,
+        numbers: LineNumberCells,
         ui_scale_percent: u32,
         theme: AppTheme,
     ) -> Self {
@@ -2422,7 +1770,7 @@ impl RowTextEnd {
             reveal_whitespace_chars,
             wrap,
             fg,
-            show_line_numbers,
+            numbers,
             ui_scale_percent,
             theme,
         }
@@ -2473,14 +1821,10 @@ impl RowTextEnd {
             }
         };
         line_end.x.set(Some(text_bounds.left() + width));
-        let text_width = diff_row_text_extra(
-            self.region,
-            self.show_line_numbers,
-            self.ui_scale_percent,
-            self.theme,
-            window,
-        ) + width
-            + diff_scaled_px(DIFF_ROW_TEXT_TRAILING_PADDING_PX, self.ui_scale_percent);
+        let text_width =
+            diff_row_text_extra(self.numbers, self.ui_scale_percent, self.theme, window)
+                + width
+                + diff_scaled_px(DIFF_ROW_TEXT_TRAILING_PADDING_PX, self.ui_scale_percent);
         view.update(cx, |this, cx| {
             if let Some((key, shaped)) = layout {
                 this.touch_diff_text_layout_cache(key, shaped);

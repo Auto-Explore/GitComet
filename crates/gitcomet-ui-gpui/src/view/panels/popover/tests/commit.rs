@@ -275,13 +275,7 @@ fn failed_commit_prompt_submission_keeps_draft(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(22);
     let (view, _repo, cx) = submit_prompt_with_staged_repo(cx, repo_id);
 
-    crate::view::test_support::drain_store_worker(&view, cx);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx);
-        });
-    });
-    cx.run_until_parked();
+    drain_and_sync_store(&view, cx);
 
     assert_eq!(reopened_prompt_text(&view, cx, repo_id), "finish merge");
 }

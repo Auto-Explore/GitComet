@@ -217,35 +217,12 @@ impl DiffPaneView {
                 self.host.state(cx).ok()?,
                 self.binding()?,
             )),
-            PaneSource::Snapshot(snapshot) => {
-                let target = snapshot
-                    .patch
-                    .as_ref()
-                    .map(|patch| patch.target.clone())
-                    .unwrap_or_else(|| {
-                        DiffTarget::working_tree(snapshot.path.clone(), DiffArea::Unstaged)
-                    });
-                let state = gitcomet_state::model::DiffState {
-                    diff_target: Some(target),
-                    diff_target_rev: self.snapshot_rev,
-                    diff_state_rev: self.snapshot_rev,
-                    diff_rev: self.snapshot_rev,
-                    diff_file_rev: self.snapshot_rev,
-                    diff: snapshot
-                        .patch
-                        .clone()
-                        .map(Loadable::Ready)
-                        .unwrap_or(Loadable::NotLoaded),
-                    diff_file: Loadable::Ready(
-                        self.file_cache.as_ref().map(|cache| cache.file.clone()),
-                    ),
-                    ..Default::default()
-                };
-                Some(DiffPaneInput::Snapshot {
-                    state: Arc::new(state),
-                    path: snapshot.path.clone(),
-                })
-            }
+            PaneSource::Snapshot(snapshot) => Some(DiffPaneInput::snapshot(
+                snapshot.path.clone(),
+                snapshot.patch.clone(),
+                self.file_cache.as_ref().map(|cache| cache.file.clone()),
+                self.snapshot_rev,
+            )),
         }
     }
 
@@ -292,7 +269,7 @@ impl DiffPaneView {
                 );
                 pane.hosted_decor.as_mut().unwrap().file_cache = self.file_cache.clone();
                 pane.annotate_enabled = self.options.policy.blame;
-                pane.sync_hosted_layout(Some(diff_view_mode(self.options.layout, preferred)), cx);
+                pane.set_diff_view_mode(diff_view_mode(self.options.layout, preferred), cx);
                 pane.diff_engine_override = self
                     .options
                     .engine_override
@@ -419,7 +396,6 @@ impl DiffPaneView {
                         .set_linked(pane.store.shows_linked_worktree(state));
                 }
                 pane.apply_input(input, cx);
-                pane.sync_hosted_layout(None, cx);
             });
         }
     }
@@ -1303,7 +1279,7 @@ impl DiffPaneImpl for HostedDiffPane {
             let preferred = pane.preferred_view_mode(cx);
             if let Some(renderer) = &pane.renderer {
                 renderer.update(cx, |pane, cx| {
-                    pane.sync_hosted_layout(Some(diff_view_mode(layout, preferred)), cx)
+                    pane.set_diff_view_mode(diff_view_mode(layout, preferred), cx)
                 });
             }
             cx.notify();

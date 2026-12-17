@@ -26,6 +26,7 @@ pub(in crate::view) use self::image_cache::{
     render_raster_image_diff_preview, render_svg_image_diff_preview,
 };
 
+pub(in crate::view::panes::diff) use self::patch_diff::PatchEdit;
 use self::patch_diff::{
     PATCH_DIFF_PAGE_SIZE, PatchSplitVisibleMeta, build_patch_split_visible_meta_from_src,
     scrollbar_markers_from_visible_flags, should_hide_unified_diff_header_raw,
@@ -613,6 +614,7 @@ impl DiffRenderer {
                             this.file_diff_cache_path = Some(expected_abs_path.clone());
                             this.file_diff_cache_content_signature = Some(content_signature);
                             this.file_diff_cache_error = Some(error);
+                            this.diff_search_start_background(cx);
                             cx.notify();
                             this.retry_file_diff_cache(seq, retry, cx);
                             return;
@@ -620,9 +622,8 @@ impl DiffRenderer {
                     };
                     this.diff_engine_status = rebuild.engine_status;
                     this.file_diff_cache_error = None;
-                    // The old rows remained interactive during a same-target
-                    // rebuild. Invalidate their workers and retained source only
-                    // now that every replacement field is ready to be swapped.
+                    // Same-target rows remained interactive until the replacement
+                    // was ready. Their workers can now be invalidated.
                     this.advance_file_diff_syntax_generation();
                     // A worker that finished before this swap could legitimately
                     // serve the still-visible old rows, but the cache rev already

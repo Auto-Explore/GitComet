@@ -14,7 +14,7 @@ mod browse_history;
 mod change_tracking_settings;
 mod commit;
 mod commit_file;
-mod commit_file_sort;
+pub(super) mod commit_file_sort;
 mod commit_sha_link;
 mod conflict_resolver_chunk;
 mod conflict_resolver_input_row;
@@ -30,7 +30,7 @@ mod file_browser_file;
 mod file_browser_folder;
 pub(super) mod file_history_commit;
 mod file_list_folder;
-mod file_list_layout;
+pub(super) mod file_list_layout;
 mod focus;
 mod history_branch_filter;
 mod history_refs;
@@ -339,12 +339,15 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
 }
 
 impl DiffMenu {
-    fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
+    pub(super) fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
             Self::ContentMode => diff_content_mode_settings::model(
-                host.diff_renderer.read(cx).diff_content_mode,
-                host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream,
+                host.diff_menu_renderer().read(cx).diff_content_mode,
+                (!host.showing_stash_prompt()).then_some(
+                    host.state.diff_selection_mode
+                        == gitcomet_state::model::DiffSelectionMode::Stream,
+                ),
             ),
             Self::Placement => diff_placement::model(host, cx),
         }

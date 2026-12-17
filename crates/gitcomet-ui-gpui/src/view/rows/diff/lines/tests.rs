@@ -1,9 +1,15 @@
+use super::super::headers::{
+    collapsed_hunk_header_colors, collapsed_hunk_header_row_height,
+    collapsed_hunk_reveal_button_size,
+};
 use super::*;
+use crate::view::with_alpha;
+use gpui::px;
 
 #[test]
 fn whole_file_colors_only_mark_the_present_sides_border() {
     use DiffPreviewTextSide::{New, Old};
-    use PatchSplitColumn::{Left, Right};
+    use SplitColumn::{Left, Right};
 
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         let neutral = diff_line_colors(theme, DiffLineKind::Context);
@@ -197,10 +203,6 @@ fn collapsed_hunk_headers_use_uniform_diff_row_height() {
         assert_eq!(
             collapsed_hunk_header_row_height(AppTheme::gitcomet_dark(), ui_scale_percent),
             AppTheme::gitcomet_dark().editor_row_height(ui_scale_percent)
-        );
-        assert_ne!(
-            collapsed_hunk_header_row_height(AppTheme::gitcomet_dark(), ui_scale_percent),
-            diff_hunk_header_height(AppTheme::gitcomet_dark(), ui_scale_percent)
         );
     }
 }

@@ -36,6 +36,7 @@ fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext)
     let again = session_of_first(cx).expect("the first file loaded again");
 
     assert_ne!(again, first, "its session is a new one");
+    drain_store_worker(&view, cx);
     let open = cx.update(|_, app| {
         let state = view.read(app).store.snapshot();
         let sessions = &state.repos[0].diff_sessions;
@@ -46,7 +47,6 @@ fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext)
 
 #[gpui::test]
 fn a_tab_size_chosen_through_the_section_survives_unloading(cx: &mut gpui::TestAppContext) {
-    use crate::view::test_support::drain_store_worker;
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -101,11 +101,14 @@ fn focus_second_file(
         stream.top() + (tops[1] + tops[2]) / 2.0,
     );
     cx.simulate_click(inside_second, gpui::Modifiers::default());
-    wait_until(cx, "the pressed file is selected", |cx| {
-        sync_store_snapshot(cx, view);
-        selected_path(cx, view).as_deref() == Some(Path::new("file_01.rs"))
-    });
     let target = DiffTarget::working_tree("file_01.rs".into(), DiffArea::Unstaged);
+    wait_for_viewed_file(
+        cx,
+        view,
+        target.file_path(),
+        None,
+        "the pressed file is selected",
+    );
     let focused = cx.update(|window, app| {
         let section = renderers_of(view, app)
             .into_iter()
@@ -858,7 +861,7 @@ fn a_changed_rename_source_retargets_the_live_session(cx: &mut gpui::TestAppCont
     });
     let paths = vec!["new.rs".to_string(), "other.rs".to_string()];
     apply_state(cx, &view, commit_stream_state(&paths, "new.rs"));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
     let old_side = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {
             view.read(app).store.snapshot().repos[0]
@@ -902,12 +905,6 @@ fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::T
         &view,
         stream_state(&[path.into(), "z.txt".into()], path),
     );
-    draw_and_drain_test_window(cx);
-    let mut state = cx.update(|_, app| (*view.read(app).store.snapshot()).clone());
-    let session = Arc::make_mut(&mut state.repos[0].diff_sessions)
-        .values_mut()
-        .find(|session| session.target.file_path() == Some(Path::new(path)))
-        .unwrap();
     let old = "old wide line ".repeat(48);
     let new = "new wide line ".repeat(48);
     let patch = format!(
@@ -915,18 +912,15 @@ fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::T
         format!("-{old}\n").repeat(80),
         format!("+{new}\n").repeat(80)
     );
-    session.rev += 1;
-    let diff = &mut session.diff_state;
-    diff.diff_state_rev += 1;
-    diff.diff_rev += 1;
-    diff.diff_file_rev += 1;
-    diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(session.target.clone(), &patch)));
-    diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
-        path.into(),
-        Some(format!("{old}\n").repeat(80)),
-        Some(format!("{new}\n").repeat(80)),
-    ))));
-    apply_state(cx, &view, Arc::new(state));
+    previews::load_section(cx, &view, path, |diff| {
+        let target = diff.diff_target.clone().unwrap();
+        diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(target, &patch)));
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            path.into(),
+            Some(format!("{old}\n").repeat(80)),
+            Some(format!("{new}\n").repeat(80)),
+        ))));
+    });
     for (mode, selector) in [
         (DiffViewMode::Inline, "diff_hscrollbar"),
         (DiffViewMode::Split, "diff_split_right_hscrollbar"),

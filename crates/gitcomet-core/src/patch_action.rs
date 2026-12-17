@@ -107,7 +107,7 @@ pub fn prepare(
     displayed_old: &str,
     displayed_new: &str,
 ) -> Result<PreparedDiffPatch, PatchActionError> {
-    let DiffTarget::WorkingTree { area, ref path, .. } = snapshot.diff.target else {
+    let DiffTarget::WorkingTree { area, .. } = snapshot.diff.target else {
         return Err(PatchActionError::Target);
     };
     if area != operation.area() {
@@ -116,6 +116,35 @@ pub fn prepare(
     if snapshot.old.as_ref() != displayed_old || snapshot.new.as_ref() != displayed_new {
         return Err(PatchActionError::Stale);
     }
+    let rows = validated_patch_rows(&snapshot)?;
+    let selected = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(index, row)| selection.contains(row).then_some(index))
+        .collect();
+    let (rows, selected) = interleave_replacements(&rows, &selected, |_| true);
+    let patch = match operation {
+        PatchOperation::Stage => {
+            build_unified_patch_for_selected_lines_across_hunks(&rows, &selected)
+        }
+        PatchOperation::Unstage | PatchOperation::Discard => {
+            build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(&rows, &selected)
+        }
+    }
+    .ok_or(PatchActionError::Empty)?;
+    Ok(PreparedDiffPatch {
+        snapshot,
+        operation,
+        patch: content_patch_headers(patch)?.into(),
+    })
+}
+
+pub(crate) fn validated_patch_rows(
+    snapshot: &DiffActionSnapshot,
+) -> Result<Vec<AnnotatedDiffLine>, PatchActionError> {
+    let DiffTarget::WorkingTree { ref path, .. } = snapshot.diff.target else {
+        return Err(PatchActionError::Target);
+    };
     if snapshot
         .diff
         .lines
@@ -143,8 +172,7 @@ pub fn prepare(
     let rows = annotate_unified(&snapshot.diff);
     let old: Vec<_> = snapshot.old.split_terminator('\n').collect();
     let new: Vec<_> = snapshot.new.split_terminator('\n').collect();
-    let mut selected = FxHashSet::default();
-    for (index, row) in rows.iter().enumerate() {
+    for row in &rows {
         if row.text.raw_bytes().starts_with(b"\\") {
             continue;
         }
@@ -165,33 +193,17 @@ pub fn prepare(
                 }
             }
         }
-        if (row.kind == DiffLineKind::Remove
-            && row
-                .old_line
-                .is_some_and(|line| selection.old.contains(&line)))
+    }
+    Ok(rows)
+}
+
+impl SourceLineSelection {
+    pub fn contains(&self, row: &AnnotatedDiffLine) -> bool {
+        (row.kind == DiffLineKind::Remove
+            && row.old_line.is_some_and(|line| self.old.contains(&line)))
             || (row.kind == DiffLineKind::Add
-                && row
-                    .new_line
-                    .is_some_and(|line| selection.new.contains(&line)))
-        {
-            selected.insert(index);
-        }
+                && row.new_line.is_some_and(|line| self.new.contains(&line)))
     }
-    let (rows, selected) = interleave_replacements(&rows, &selected, |_| true);
-    let patch = match operation {
-        PatchOperation::Stage => {
-            build_unified_patch_for_selected_lines_across_hunks(&rows, &selected)
-        }
-        PatchOperation::Unstage | PatchOperation::Discard => {
-            build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(&rows, &selected)
-        }
-    }
-    .ok_or(PatchActionError::Empty)?;
-    Ok(PreparedDiffPatch {
-        snapshot,
-        operation,
-        patch: content_patch_headers(patch)?.into(),
-    })
 }
 
 fn content_patch_headers(patch: Vec<u8>) -> Result<Vec<u8>, PatchActionError> {

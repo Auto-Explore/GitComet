@@ -673,9 +673,28 @@ impl DiffRenderer {
         }))
     }
 
-    pub(super) fn diff_search_start_background(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view::panes::diff) fn diff_search_start_background(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.diff_search_worker_running || self.diff_search_pending_previous_query.is_none() {
             return;
+        }
+        // The file build and the first wrapped layout both change the row
+        // numbers. Each resumes the pending search once its rows are ready.
+        if matches!(
+            self.diff_search_pending_finalize,
+            DiffSearchFinalizeMode::RevealLine(_)
+        ) {
+            if self.diff_surface().wants_file_diff && self.file_diff_cache_inflight.is_some() {
+                return;
+            }
+            if self.diff_word_wrap && self.file_diff_cache_error.is_none() {
+                self.ensure_diff_visible_indices_for_search();
+                if !self.diff_wrap_projection_active() && self.diff_source_visible_len() > 0 {
+                    return;
+                }
+            }
         }
         self.diff_search_pending_previous_query.take();
         if !self.diff_search_active {

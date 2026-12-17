@@ -1232,7 +1232,7 @@ impl BarItemOwner for ActionBarView {
                 .disabled(!can_stash)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
-                        PopoverKind::StashPrompt.invoked_by(stash_prompt_invoker.clone()),
+                        PopoverKind::stash_all().invoked_by(stash_prompt_invoker.clone()),
                         bounds,
                         window,
                         cx,

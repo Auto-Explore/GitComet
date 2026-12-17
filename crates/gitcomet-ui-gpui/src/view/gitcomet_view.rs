@@ -2532,6 +2532,10 @@ impl GitCometView {
                 .external_diff_accepts_keys(window, cx)
                 .then(|| self.diff_renderer.clone());
         }
+        let popover = self.popover_host.read(cx);
+        if popover.showing_stash_prompt() {
+            return popover.stash_preview_renderer().cloned();
+        }
         let slot = self.mounted_slot();
         let scope = match slot {
             MainSlot::Document | MainSlot::History => None,

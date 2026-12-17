@@ -775,8 +775,9 @@ impl DiffRenderer {
     /// Whether the selected file's bytes showed an image that its name does
     /// not announce.
     pub(in crate::view) fn selected_content_is_image(&self) -> bool {
-        self.active_repo()
-            .is_some_and(|repo| self.bound_diff_state(repo).selected_content_is_image())
+        self.input
+            .diff()
+            .is_some_and(|diff| diff.selected_content_is_image())
     }
 
     /// Whether the rendered markdown preview — of the file, or of its diff —
@@ -1096,6 +1097,11 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn is_worktree_target_directory(&self) -> bool {
+        // A snapshot path identifies supplied content, even if a directory
+        // with that name exists relative to the application.
+        if matches!(self.input, DiffPaneInput::Snapshot { .. }) {
+            return false;
+        }
         let Some(DiffTarget::WorkingTree { path, .. }) = self.rendered_diff_target() else {
             return false;
         };
@@ -1913,6 +1919,31 @@ impl DiffRenderer {
         &self,
     ) -> Option<gitcomet_core::domain::DiffPreviewTextSide> {
         self.input.present_file_side()
+    }
+
+    /// One column for a whole-file change, including a patch that contains
+    /// only additions and deletions of entire files. Empty sides still exist.
+    pub(super) fn one_sided_diff_rows(&self) -> bool {
+        let Some(target) = self.rendered_diff_target() else {
+            return false;
+        };
+        if self.pending_target.is_some()
+            || self.stream_body().is_some()
+            || target.old_file_path().is_some()
+        {
+            return false;
+        }
+        if self.one_sided_change_side().is_some() {
+            return true;
+        }
+        if let Some(Loadable::Ready(Some(file))) = self.rendered_file_diff_loadable() {
+            return file.present_side().is_some();
+        }
+        // A single path with two sections can be a file type change.
+        let files = &self.diff_file_stats;
+        !files.is_empty()
+            && (files.len() == 1 || target.file_path().is_none())
+            && files.iter().all(|file| file.side.is_some())
     }
 
     pub(in crate::view) fn text_change_side(

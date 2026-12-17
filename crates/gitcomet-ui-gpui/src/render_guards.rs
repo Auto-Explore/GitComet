@@ -286,7 +286,8 @@ mod tests {
             // list and on both split columns.
             ("view/panels/main/diff_text.rs", 17),
             ("view/panels/main/diff_view.rs", 4),
-            ("view/rows/diff/file_rows.rs", 6),
+            // Pinned headers read the column width and cancel horizontal scroll.
+            ("view/rows/diff/headers.rs", 2),
             ("view/panes/diff/hosted_views.rs", 3),
             ("view/panes/diff/stream/scrollbars.rs", 2),
             // The place kept across edit mode and a preview re-read: reads of

@@ -262,7 +262,7 @@ impl DiffRenderer {
                     line_no,
                     styled,
                     streamed_spec,
-                    Some(diff_canvas::DiffRowText::Line(&raw_text)),
+                    Some(&raw_text),
                     this.reveal_whitespace_chars,
                     wrap,
                 )

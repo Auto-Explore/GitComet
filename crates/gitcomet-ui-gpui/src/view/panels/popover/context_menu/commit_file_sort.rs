@@ -9,7 +9,7 @@ pub(super) fn model(
     model_for_sort(list, current)
 }
 
-fn model_for_sort(
+pub(in super::super) fn model_for_sort(
     list: crate::view::rows::FileListId,
     current: crate::view::rows::CommitFileSort,
 ) -> ContextMenuModel {

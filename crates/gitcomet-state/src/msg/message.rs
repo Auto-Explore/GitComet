@@ -1401,8 +1401,7 @@ pub enum Msg {
     },
     Stash {
         repo_id: RepoId,
-        message: String,
-        include_untracked: bool,
+        submission: super::StashSubmission,
     },
     ApplyStash {
         repo_id: RepoId,

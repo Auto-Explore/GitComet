@@ -2912,8 +2912,10 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (
             Effect::Stash {
                 repo_id,
-                message: "wip".to_string(),
-                include_untracked: false,
+                submission: crate::msg::StashSubmission::All {
+                    message: "wip".to_string(),
+                    include_untracked: false,
+                },
             },
             1,
         ),

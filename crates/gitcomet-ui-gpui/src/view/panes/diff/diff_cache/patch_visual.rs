@@ -203,6 +203,7 @@ impl DiffRenderer {
         &mut self,
         diff: &gitcomet_core::domain::Diff,
     ) {
+        self.patch_line_kinds.changes.take();
         (
             self.patch_line_kinds.visual,
             self.patch_line_kinds.case_only,
@@ -214,6 +215,7 @@ impl DiffRenderer {
             let diff = Arc::clone(&provider.diff);
             self.rebuild_patch_visual_line_kinds_from_ready_diff(&diff);
         } else {
+            self.patch_line_kinds.changes.take();
             self.patch_line_kinds.visual = self.patch_line_kinds.original.clone();
             self.patch_line_kinds.case_only.clear();
         }
@@ -251,12 +253,42 @@ impl DiffRenderer {
         }
     }
 
+    pub(super) fn patch_no_newline_marker(&self, src_ix: usize) -> bool {
+        if let Some(provider) = &self.diff_row_provider {
+            provider
+                .diff
+                .lines
+                .get(src_ix)
+                .is_some_and(|line| is_unified_no_newline_marker(&line.text))
+        } else {
+            self.diff_cache
+                .get(src_ix)
+                .is_some_and(|line| is_unified_no_newline_marker(&line.text))
+        }
+    }
+
+    pub(in crate::view) fn patch_file_for_source(
+        &self,
+        src_ix: usize,
+    ) -> Option<&crate::view::diff_utils::PatchFileStats> {
+        let end = self
+            .diff_file_stats
+            .partition_point(|file| file.header <= src_ix);
+        self.diff_file_stats[..end].last()
+    }
+
+    pub(super) fn one_sided_patch_row(&self, src_ix: usize) -> bool {
+        self.patch_file_for_source(src_ix)
+            .is_some_and(|file| file.side.is_some())
+    }
+
     pub(super) fn patch_split_visible_meta_from_source(&self) -> PatchSplitVisibleMeta {
         build_patch_split_visible_meta_from_src(
             self.patch_line_kinds.original.as_slice(),
             self.patch_line_kinds.visual.as_slice(),
-            self.diff_click_kinds.as_slice(),
             self.diff_hide_unified_header_for_src_ix.as_slice(),
+            |ix| self.patch_no_newline_marker(ix),
+            |ix| self.one_sided_patch_row(ix),
         )
     }
 
@@ -264,100 +296,51 @@ impl DiffRenderer {
         use gitcomet_core::domain::DiffLineKind as DK;
 
         let len = self.patch_diff_row_len();
-        if src_ix >= len {
+        if src_ix >= len || !matches!(self.patch_visual_line_kind(src_ix), DK::Add | DK::Remove) {
             return;
         }
         if self.diff_word_highlights.len() != len {
             self.diff_word_highlights.resize(len, None);
         }
-        if self
-            .diff_word_highlights
-            .get(src_ix)
-            .and_then(Option::as_ref)
-            .is_some()
-        {
+        if self.diff_word_highlights[src_ix].is_some() {
             return;
         }
 
-        if self.patch_diff_row(src_ix).is_none() {
+        // A whole-file change is marked in the margin. There is no other
+        // side to compare words against, even in a mixed commit patch.
+        if self.one_sided_layout() || self.one_sided_patch_row(src_ix) {
+            self.diff_word_highlights[src_ix] = Some(Vec::new());
             return;
         }
-        if !matches!(self.patch_visual_line_kind(src_ix), DK::Add | DK::Remove) {
-            return;
-        }
 
-        let mut group_start = src_ix;
-        while group_start > 0 {
-            let Some(prev) = self.patch_diff_row(group_start.saturating_sub(1)) else {
-                break;
+        // Highlight just the requested pair. Even an empty range list is a
+        // result: an insertion inside a line can leave its old side unchanged.
+        let kinds = &self.patch_line_kinds.original;
+        let pair = self.patch_line_kinds.word_edit.pair_for(src_ix, |ix| {
+            kinds
+                .get(ix)
+                .copied()
+                .or_else(|| self.diff_cache.get(ix).map(|row| row.kind))
+        });
+        if let Some((old_ix, new_ix)) = pair {
+            let (Some(old), Some(new)) = (self.patch_diff_row(old_ix), self.patch_diff_row(new_ix))
+            else {
+                return;
             };
-            if matches!(prev.kind, DK::Remove) {
-                group_start = group_start.saturating_sub(1);
-            } else {
-                break;
-            }
-        }
-
-        let mut ix = group_start;
-        let mut removed: Vec<(usize, AnnotatedDiffLine)> = Vec::new();
-        while ix < len {
-            let Some(line) = self.patch_diff_row(ix) else {
-                break;
-            };
-            if !matches!(line.kind, DK::Remove) {
-                break;
-            }
-            removed.push((ix, line));
-            ix += 1;
-        }
-
-        let mut added: Vec<(usize, AnnotatedDiffLine)> = Vec::new();
-        while ix < len {
-            let Some(line) = self.patch_diff_row(ix) else {
-                break;
-            };
-            if !matches!(line.kind, DK::Add) {
-                break;
-            }
-            added.push((ix, line));
-            ix += 1;
-        }
-
-        let pairs = removed.len().min(added.len());
-        for i in 0..pairs {
-            let (old_ix, old_line) = &removed[i];
-            let (new_ix, new_line) = &added[i];
-            let (old_text, new_text) = (diff_content_text(old_line), diff_content_text(new_line));
+            let (old_text, new_text) = (diff_content_text(&old), diff_content_text(&new));
             let (old_ranges, new_ranges) = match self.diff_case_mode {
                 DiffCaseMode::Sensitive => capped_word_diff_ranges(old_text, new_text),
                 DiffCaseMode::Ignore => capped_word_diff_ranges_ignoring_case(old_text, new_text),
             };
-            if matches!(self.patch_visual_line_kind(*old_ix), DK::Remove) && !old_ranges.is_empty()
-            {
-                self.diff_word_highlights[*old_ix] = Some(old_ranges);
+            if self.patch_visual_line_kind(old_ix) == DK::Remove {
+                self.diff_word_highlights[old_ix] = Some(old_ranges);
             }
-            if matches!(self.patch_visual_line_kind(*new_ix), DK::Add) && !new_ranges.is_empty() {
-                self.diff_word_highlights[*new_ix] = Some(new_ranges);
+            if self.patch_visual_line_kind(new_ix) == DK::Add {
+                self.diff_word_highlights[new_ix] = Some(new_ranges);
             }
-        }
-
-        for (old_ix, old_line) in removed.into_iter().skip(pairs) {
-            let text = diff_content_text(&old_line);
-            if matches!(self.patch_visual_line_kind(old_ix), DK::Remove) && !text.is_empty() {
-                self.diff_word_highlights[old_ix] = Some(vec![Range {
-                    start: 0,
-                    end: text.len(),
-                }]);
-            }
-        }
-        for (new_ix, new_line) in added.into_iter().skip(pairs) {
-            let text = diff_content_text(&new_line);
-            if matches!(self.patch_visual_line_kind(new_ix), DK::Add) && !text.is_empty() {
-                self.diff_word_highlights[new_ix] = Some(vec![Range {
-                    start: 0,
-                    end: text.len(),
-                }]);
-            }
+        } else {
+            // An unpaired line only has a line tint, just as in a file diff.
+            self.diff_word_highlights[src_ix] = Some(Vec::new());
         }
     }
 }

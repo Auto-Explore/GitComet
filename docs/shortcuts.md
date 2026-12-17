@@ -75,7 +75,7 @@ that chord (AltGr-S is `ś` on Polish), the shortcut does not run.
 | Unstage all changes | `Cmd-Option-U` | `Ctrl-Alt-U` | |
 | Create branch | `Cmd-Option-N` | `Ctrl-Alt-N` | Opens the branch creation dialog. |
 | Checkout branch | `Cmd-Option-C` | `Ctrl-Alt-C` | Opens the branch picker. |
-| Stash changes | `Cmd-Shift-S` | `Ctrl-Shift-S` | Opens the stash dialog. |
+| Stash changes | `Cmd-Shift-S` | `Ctrl-Shift-S` | Opens [Create stash](appearance-and-push.md#stash-selected-changes) with all changes checked. |
 | Toggle sidebar | `Cmd-B` | `Ctrl-B` | |
 | Toggle details pane | `Cmd-Option-B`, `Cmd-Shift-B` | `Ctrl-Alt-B`, `Ctrl-Shift-B` | |
 | Toggle embedded terminal | `Cmd-J` | `Ctrl-J`, `Ctrl-Shift-J` | With terminal focus on Windows/Linux, use `Ctrl-Shift-J`. Closing an active session keeps the existing confirmation. |

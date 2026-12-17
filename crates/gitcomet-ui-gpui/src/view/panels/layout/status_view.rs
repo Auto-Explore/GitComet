@@ -508,13 +508,15 @@ impl DetailsPaneView {
             .min_h(px(STATUS_SECTION_MIN_HEIGHT_PX))
             .overflow_hidden()
             .child(status_section_header(
-                v,
+                components::content_header_height(
+                    ui_scale::UiScale::from_percent(v.ui_scale_percent)
+                        .with_appearance(v.theme.metrics),
+                ),
                 names.header_id,
                 title,
                 watch_controls_for(names.section, v.watch_disabled)
                     .map(|reason| Self::watch_controls(v, reason, cx)),
-                v.state(names.section).count > 0,
-                actions,
+                (v.state(names.section).count > 0).then_some(actions),
             ))
             .child(
                 div()
@@ -1147,19 +1149,16 @@ impl DetailsPaneView {
 
 /// A section header: the title takes the slack and clips, the actions keep
 /// their width. With watch controls, the actions wrap below the title instead.
-fn status_section_header(
-    v: &StatusViewInputs,
-    id: &'static str,
+pub(in crate::view::panels) fn status_section_header(
+    height: Pixels,
+    id: impl Into<SharedString>,
     title: AnyElement,
     watch_controls: Option<Div>,
-    show_action: bool,
-    action: AnyElement,
+    action: Option<AnyElement>,
 ) -> AnyElement {
-    let height = components::content_header_height(
-        ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
-    );
+    let id = id.into();
     let header = div()
-        .id(id)
+        .id(id.clone())
         .debug_selector(move || id.to_string())
         .flex()
         .items_center()
@@ -1181,7 +1180,7 @@ fn status_section_header(
                     .child(title)
                     .child(controls),
             )
-            .when(show_action, |d| d.child(action))
+            .children(action)
             .into_any_element();
     }
     header
@@ -1197,7 +1196,7 @@ fn status_section_header(
                 .overflow_hidden()
                 .child(title),
         )
-        .when(show_action, |d| d.child(div().flex_none().child(action)))
+        .when_some(action, |d, action| d.child(div().flex_none().child(action)))
         .into_any_element()
 }
 
@@ -1239,7 +1238,10 @@ fn status_action_label_chars(section: StatusSection, selected: usize) -> (usize,
 }
 
 /// A plain bold section title (the staged section's).
-fn status_section_title(theme: AppTheme, label: &'static str) -> AnyElement {
+pub(in crate::view::panels) fn status_section_title(
+    theme: AppTheme,
+    label: &'static str,
+) -> AnyElement {
     div()
         .text_size(theme.ui_text(14.0))
         .font_weight(FontWeight::BOLD)

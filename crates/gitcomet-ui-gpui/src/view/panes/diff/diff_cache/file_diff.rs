@@ -1378,6 +1378,15 @@ pub(in crate::view) struct PagedFileDiffRows {
 }
 
 impl PagedFileDiffRows {
+    #[cfg(test)]
+    pub(in crate::view) fn materialized_row_count(&self) -> usize {
+        let pages = self.pages.lock().unwrap();
+        (0..self.source.split_len().div_ceil(self.page_size))
+            .filter_map(|ix| pages.peek(&ix))
+            .map(|rows| rows.len())
+            .sum()
+    }
+
     pub(super) fn case_only(&self, row_ix: usize) -> bool {
         self.source.case_only.split.get(row_ix) == Some(&true)
     }
@@ -2148,14 +2157,16 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
         .and_then(rows::diff_syntax_language_for_path);
     let inline_text = SharedString::default();
 
+    // Keep the convenience copies used by tests separate from the pages
+    // the real renderer loads, so a viewport test starts with cold caches.
     #[cfg(test)]
-    let rows = row_provider
-        .slice(0, row_provider.len_hint())
-        .collect::<Vec<_>>();
+    let rows = (0..source.split_len())
+        .map(|ix| source.split_row(ix).unwrap())
+        .collect();
     #[cfg(test)]
-    let inline_rows = inline_row_provider
-        .slice(0, inline_row_provider.len_hint())
-        .collect::<Vec<_>>();
+    let inline_rows = (0..source.inline_len())
+        .map(|ix| source.inline_row(ix).unwrap())
+        .collect();
 
     Ok(FileDiffCacheRebuild {
         engine_status: structural.status,

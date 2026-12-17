@@ -134,7 +134,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
             false,
             None,
             ContextMenuAction::OpenPopover {
-                kind: PopoverKind::StashPrompt
+                kind: PopoverKind::StashPrompt(StashSeed::All)
             }
         )
     ));

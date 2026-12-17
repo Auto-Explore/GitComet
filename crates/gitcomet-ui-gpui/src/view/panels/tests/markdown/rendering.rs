@@ -3676,7 +3676,7 @@ fn a_reveal_of_a_row_only_the_new_side_draws_brings_that_row_into_view(
 }
 
 #[gpui::test]
-fn split_markdown_diff_says_why_a_side_shows_nothing(cx: &mut gpui::TestAppContext) {
+fn markdown_diff_only_shows_a_side_notice_for_a_present_file(cx: &mut gpui::TestAppContext) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     // A side missing from the change is not an empty file, and neither is one
     // whose text renders nothing.
@@ -3694,6 +3694,7 @@ fn split_markdown_diff_says_why_a_side_shows_nothing(cx: &mut gpui::TestAppConte
     let _ = std::fs::remove_dir_all(&workdir);
     std::fs::create_dir_all(&workdir).expect("create workdir");
     let path = std::path::PathBuf::from("docs/notes.md");
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
     let cases = [
         (
             Some("# Gone\n\nOld words.\n"),
@@ -3706,6 +3707,12 @@ fn split_markdown_diff_says_why_a_side_shows_nothing(cx: &mut gpui::TestAppConte
             Some("# Added\n\nNew words.\n"),
             DiffTextRegion::SplitLeft,
             "File added.",
+        ),
+        (
+            Some(""),
+            Some("# Added\n"),
+            DiffTextRegion::SplitLeft,
+            "Empty file.",
         ),
         (
             Some("# Was\n"),
@@ -3733,10 +3740,10 @@ fn split_markdown_diff_says_why_a_side_shows_nothing(cx: &mut gpui::TestAppConte
                     ),
                 )));
                 push_test_state(this, app_state_with_repo(repo, repo_id), cx);
-                this.diff_renderer.update(cx, |pane, cx| {
+                renderer.update(cx, |pane, cx| {
                     pane.rendered_preview_modes
                         .set(RenderedPreviewKind::Markdown, RenderedPreviewMode::Rendered);
-                    pane.diff_view = DiffViewMode::Split;
+                    pane.set_diff_view_mode(DiffViewMode::Split, cx);
                     cx.notify();
                 });
             });
@@ -3756,11 +3763,19 @@ fn split_markdown_diff_says_why_a_side_shows_nothing(cx: &mut gpui::TestAppConte
             |pane| (pane.diff_markdown.cache_rev, pane.diff_markdown.inflight),
         );
         draw_frames(cx, 2);
-        assert!(
+        let split = old.is_some() && new.is_some();
+        assert!(cx.debug_bounds("diff_markdown_preview_container").is_some());
+        assert_eq!(cx.debug_bounds("diff_view_toggle").is_some(), split);
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            assert_eq!(pane.diff_view == DiffViewMode::Split, split);
+        });
+        assert_eq!(
             cx.debug_bounds(leaked_selector(format!(
                 "markdown_diff_side_notice_{region:?}_{notice}"
             )))
             .is_some(),
+            split,
             "{region:?} says {notice:?}"
         );
     }

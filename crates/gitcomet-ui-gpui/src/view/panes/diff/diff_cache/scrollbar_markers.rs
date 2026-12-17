@@ -19,6 +19,9 @@ impl DiffRenderer {
                     let Some(src_ix) = self.diff_mapped_ix_for_visible_ix(visible_ix) else {
                         return 0;
                     };
+                    if self.one_sided_patch_row(src_ix) {
+                        return 0;
+                    }
                     match self.patch_visual_line_kind(src_ix) {
                         gitcomet_core::domain::DiffLineKind::Add => 1,
                         gitcomet_core::domain::DiffLineKind::Remove => 2,
@@ -43,7 +46,17 @@ impl DiffRenderer {
                         return 0;
                     };
                     match &row {
-                        PatchSplitRow::Aligned { .. } => {
+                        PatchSplitRow::Aligned {
+                            old_src_ix,
+                            new_src_ix,
+                            ..
+                        } => {
+                            if old_src_ix
+                                .or(*new_src_ix)
+                                .is_some_and(|ix| self.one_sided_patch_row(ix))
+                            {
+                                return 0;
+                            }
                             match self.patch_split_visual_row_kind(&row) {
                                 gitcomet_core::file_diff::FileDiffRowKind::Add => 1,
                                 gitcomet_core::file_diff::FileDiffRowKind::Remove => 2,
@@ -58,10 +71,14 @@ impl DiffRenderer {
         }
     }
 
+    pub(in crate::view) fn shows_diff_scrollbar_markers(&self) -> bool {
+        !self.one_sided_layout() && self.effective_diff_content_mode() != DiffContentMode::Collapsed
+    }
+
     pub(in crate::view) fn compute_diff_scrollbar_markers(
         &self,
     ) -> Vec<components::ScrollbarMarker> {
-        if self.effective_diff_content_mode() == DiffContentMode::Collapsed {
+        if !self.shows_diff_scrollbar_markers() {
             return Vec::new();
         }
 
@@ -167,6 +184,7 @@ impl DiffRenderer {
             && self.diff_visible_view == self.diff_view
             && self.diff_visible_is_file_view == is_file_view;
 
+        self.patch_line_kinds.changes.take();
         self.diff_visible_cache_len = current_len;
         self.diff_visible_view = self.diff_view;
         self.diff_visible_is_file_view = is_file_view;
@@ -228,6 +246,7 @@ impl DiffRenderer {
                 if self.diff_split_row_provider.is_some() {
                     let meta = self.patch_split_visible_meta_from_source();
                     debug_assert_eq!(meta.total_rows, current_len);
+                    self.patch_line_kinds.changes = meta.change_blocks().into();
                     self.diff_visible_indices = meta.visible_indices.into();
                     split_visible_flags = Some(meta.visible_flags);
                 } else {
@@ -250,14 +269,13 @@ impl DiffRenderer {
             }
         }
 
-        self.diff_scrollbar_markers_cache =
-            if self.effective_diff_content_mode() == DiffContentMode::Collapsed {
-                Vec::new()
-            } else {
-                split_visible_flags
-                    .map(|flags| scrollbar_markers_from_visible_flags(flags.as_slice()))
-                    .unwrap_or_else(|| self.compute_diff_scrollbar_markers())
-            };
+        self.diff_scrollbar_markers_cache = if !self.shows_diff_scrollbar_markers() {
+            Vec::new()
+        } else {
+            split_visible_flags
+                .map(|flags| scrollbar_markers_from_visible_flags(flags.as_slice()))
+                .unwrap_or_else(|| self.compute_diff_scrollbar_markers())
+        };
 
         if recompute_search && self.diff_search_has_query() {
             self.diff_search_recompute_matches_for_current_view_preserving_current();

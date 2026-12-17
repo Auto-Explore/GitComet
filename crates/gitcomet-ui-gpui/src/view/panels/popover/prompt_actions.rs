@@ -2,6 +2,22 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 
 impl PopoverHost {
+    fn on_prompt_scrim_click(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.showing_stash_prompt() {
+            cx.stop_propagation();
+            return;
+        }
+        self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
+        if !self.dismiss_hook_activity_workflow(window, cx) {
+            self.close_popover_and_restore_focus(window, cx);
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -28,7 +44,10 @@ impl PopoverHost {
         }
         let menu_layout =
             is_context_menu.then(|| self.context_menu_layout(&kind, window, ui_scale));
-        let center_hook_workflow = matches!(&kind, PopoverKind::HookActivity { .. });
+        let center_vertically = matches!(
+            &kind,
+            PopoverKind::HookActivity { .. } | PopoverKind::StashPrompt(_)
+        );
         let mut anchor_corner = popover_anchor_corner(&kind);
 
         let anchor_for_corner = |corner: Anchor| match &anchor_source {
@@ -103,7 +122,7 @@ impl PopoverHost {
                 target,
                 operation,
             } => branch_exists_prompt::panel(self, repo_id, name, target, operation, cx),
-            PopoverKind::StashPrompt => stash_prompt::panel(self, cx),
+            PopoverKind::StashPrompt(_) => stash_prompt::panel(self, window, cx),
             PopoverKind::CommitPrompt { repo_id } => commit_prompt::panel(self, repo_id, cx),
             PopoverKind::FileHistoryFilePicker { repo_id } => {
                 file_history_file_picker::panel(self, repo_id, cx)
@@ -833,7 +852,7 @@ impl PopoverHost {
             .p_1()
             .child(panel);
 
-        if popover_is_prompt || center_hook_workflow {
+        if popover_is_prompt || center_vertically {
             popover_container = popover_container
                 .key_context("PopoverPrompt")
                 .on_action(cx.listener(Self::dismiss_prompt));
@@ -841,22 +860,17 @@ impl PopoverHost {
 
         if is_centered {
             let top_offset = scaled_px(80.0);
-            let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
-                if !this.dismiss_hook_activity_workflow(window, cx) {
-                    this.close_popover_and_restore_focus(window, cx);
-                }
-            });
+            let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
                 .left_0()
                 .w_full()
                 .flex()
                 .justify_center()
-                .when(center_hook_workflow, |placement| {
+                .when(center_vertically, |placement| {
                     placement.top_0().h_full().items_center()
                 })
-                .when(!center_hook_workflow, |placement| placement.top(top_offset))
+                .when(!center_vertically, |placement| placement.top(top_offset))
                 .child(div().child(popover_container));
             div()
                 .absolute()

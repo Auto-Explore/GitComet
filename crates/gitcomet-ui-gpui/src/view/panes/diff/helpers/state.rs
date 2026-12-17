@@ -173,6 +173,9 @@ pub(in crate::view::panes::diff) struct PatchLineKinds {
     pub(in crate::view::panes::diff) original: Vec<gitcomet_core::domain::DiffLineKind>,
     pub(in crate::view::panes::diff) visual: Vec<gitcomet_core::domain::DiffLineKind>,
     pub(in crate::view::panes::diff) case_only: Vec<bool>,
+    pub(in crate::view::panes::diff) word_edit: super::super::diff_cache::PatchEdit,
+    /// Change navigation in source-visible rows, shared across scroll frames.
+    pub(in crate::view::panes::diff) changes: std::cell::OnceCell<Vec<Range<usize>>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -595,6 +598,8 @@ pub(crate) struct DiffRenderer {
     /// base-present conflicts default to this; toolbar toggle persists it.
     pub(in crate::view) mergetool_view_three_way: bool,
     pub(in crate::view) diff_view: DiffViewMode,
+    /// The requested layout while a single file side fills the pane.
+    pub(in crate::view::panes::diff) layout_before_one_sided: Option<DiffViewMode>,
     pub(in crate::view) annotate_enabled: bool,
     pub(in crate::view) placement: DiffPlacement,
     /// Width (design px) of the annotate column; user-resizable, session-local.
@@ -912,8 +917,6 @@ pub(crate) struct DiffRenderer {
     // Markdown preview and the resolved preview surface.
     pub(in crate::view) diff_markdown: DiffMarkdownPreview,
     pub(in crate::view) markdown_interaction: MarkdownPreviewInteraction,
-    /// Frames drawn, which is how often the preview surface re-reads the disk.
-    pub(in crate::view) diff_surface_frame: u64,
     /// The preview surface this frame, once resolved; see
     /// [`DiffRenderer::diff_surface`].
     pub(in crate::view) diff_surface_memo: RefCell<Option<DiffSurfaceMemo>>,

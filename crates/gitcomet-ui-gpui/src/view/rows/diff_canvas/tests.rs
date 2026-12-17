@@ -78,132 +78,62 @@ fn row_colors(bg: gpui::Rgba) -> DiffRowColors {
 }
 
 #[test]
-fn inline_row_canvas_revision_key_tracks_rendered_payload() {
-    let base = inline_row_canvas_revision_key(
-        &"1".into(),
-        &"2".into(),
-        row_colors(rgba(0.0, 0.0, 0.0)),
-        11,
-        17,
-    );
-
-    let mut marked = row_colors(rgba(0.0, 0.0, 0.0));
-    marked.bar = Some(rgba(0.0, 1.0, 0.0));
-    assert_ne!(
-        base,
-        inline_row_canvas_revision_key(&"1".into(), &"2".into(), marked, 11, 17)
-    );
+fn diff_row_canvas_revision_key_tracks_rendered_payload() {
+    let two = DiffLineNumbers {
+        cells: LineNumberCells::Both,
+        old: Some(1),
+        new: Some(2),
+    };
+    let one = DiffLineNumbers {
+        cells: LineNumberCells::One,
+        ..two
+    };
+    let hidden = DiffLineNumbers {
+        cells: LineNumberCells::Hidden,
+        ..two
+    };
+    assert_eq!(two.labels(), [Some(1), Some(2)]);
+    assert_eq!(one.labels(), [Some(2), None]);
+    assert_eq!(hidden.labels(), [None, None]);
     assert_eq!(
-        base,
-        inline_row_canvas_revision_key(
-            &"1".into(),
-            &"2".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            11,
-            17,
-        )
-    );
-    assert_ne!(
-        base,
-        inline_row_canvas_revision_key(
-            &"1".into(),
-            &"3".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            11,
-            17,
-        )
-    );
-    assert_ne!(
-        base,
-        inline_row_canvas_revision_key(
-            &"1".into(),
-            &"2".into(),
-            row_colors(rgba(1.0, 0.0, 0.0)),
-            11,
-            17,
-        )
-    );
-    assert_ne!(
-        base,
-        inline_row_canvas_revision_key(
-            &"1".into(),
-            &"2".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            12,
-            17,
-        )
-    );
-}
-
-#[test]
-fn split_row_canvas_revision_key_tracks_both_sides() {
-    let base = split_row_canvas_revision_key(
-        &"10".into(),
-        &"20".into(),
-        row_colors(rgba(0.0, 0.0, 0.0)),
-        row_colors(rgba(0.0, 0.0, 0.0)),
-        3,
-        5,
-        7,
-        11,
+        DiffLineNumbers { new: None, ..one }.labels(),
+        [Some(1), None]
     );
 
+    let colors = row_colors(rgba(0.0, 0.0, 0.0));
+    let key = diff_row_canvas_revision_key;
+    let base = key(two, colors, 11, 17);
+    let mut marked = colors;
+    marked.bar = Some(rgba(0.0, 1.0, 0.0));
+    assert_ne!(base, key(two, marked, 11, 17));
+    assert_eq!(base, key(two, colors, 11, 17));
+    assert_ne!(base, key(one, colors, 11, 17));
+    assert_ne!(base, key(hidden, colors, 11, 17));
     assert_ne!(
         base,
-        split_row_canvas_revision_key(
-            &"10".into(),
-            &"20".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            4,
-            5,
-            7,
+        key(
+            DiffLineNumbers {
+                old: Some(3),
+                ..two
+            },
+            colors,
             11,
+            17
         )
     );
     assert_ne!(
         base,
-        split_row_canvas_revision_key(
-            &"10".into(),
-            &"20".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            row_colors(rgba(1.0, 0.0, 0.0)),
-            3,
-            5,
-            7,
+        key(
+            DiffLineNumbers {
+                new: Some(3),
+                ..two
+            },
+            colors,
             11,
+            17
         )
     );
-    assert_ne!(
-        base,
-        split_row_canvas_revision_key(
-            &"10".into(),
-            &"21".into(),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            row_colors(rgba(0.0, 0.0, 0.0)),
-            3,
-            5,
-            7,
-            11,
-        )
-    );
-}
-
-#[test]
-fn patch_split_row_canvas_revision_key_tracks_line_number_and_style() {
-    let base =
-        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 0.0, 0.0)), 13, 17);
-
-    assert_ne!(
-        base,
-        patch_split_row_canvas_revision_key(&"43".into(), row_colors(rgba(0.0, 0.0, 0.0)), 13, 17,)
-    );
-    assert_ne!(
-        base,
-        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 1.0, 0.0)), 13, 17,)
-    );
-    assert_ne!(
-        base,
-        patch_split_row_canvas_revision_key(&"42".into(), row_colors(rgba(0.0, 0.0, 0.0)), 14, 17,)
-    );
+    assert_ne!(base, key(two, row_colors(rgba(1.0, 0.0, 0.0)), 11, 17));
+    assert_ne!(base, key(two, colors, 12, 17));
+    assert_ne!(base, key(two, colors, 11, 18));
 }

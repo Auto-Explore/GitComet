@@ -34,6 +34,11 @@ pub(super) struct PickerRowMenu {
 #[derive(Clone)]
 pub(super) enum PickerRowMenuTarget {
     Repo(repo_picker::RepoPickerEntry),
+    StashFiles(stash_prompt::FileMenu),
+    StashDiff {
+        menu: DiffMenu,
+        pane: Entity<DiffRenderer>,
+    },
     /// A row of the branch badge's checkout picker. Reuses the menu the branch's
     /// sidebar row opens, so the two offer the same actions by construction.
     Branch {
@@ -54,6 +59,8 @@ impl PickerRowMenuTarget {
     fn model(&self, this: &PopoverHost, cx: &gpui::Context<PopoverHost>) -> ContextMenuModel {
         match self {
             Self::Repo(entry) => this.repo_picker_row_menu_model(entry),
+            Self::StashFiles(menu) => menu.model(this),
+            Self::StashDiff { menu, .. } => menu.model(this, cx),
             Self::Branch { .. } | Self::Worktree { .. } => self
                 .popover_kind(this)
                 .and_then(|kind| this.context_menu_model(&kind, cx))
@@ -64,7 +71,7 @@ impl PickerRowMenuTarget {
     /// The popover whose menu this row borrows, for the targets that borrow one.
     fn popover_kind(&self, this: &PopoverHost) -> Option<PopoverKind> {
         match self {
-            Self::Repo(_) => None,
+            Self::Repo(_) | Self::StashFiles(_) | Self::StashDiff { .. } => None,
             Self::Branch { repo_id, row } => match row {
                 branch_picker::BranchPickerNavTarget::Ref(name) => Some(PopoverKind::BranchMenu {
                     repo_id: *repo_id,
@@ -105,6 +112,8 @@ impl PickerRowMenuTarget {
     pub(super) fn has_menu(&self, this: &PopoverHost) -> bool {
         match self {
             Self::Repo(entry) => !this.repo_picker_row_menu_model(entry).items.is_empty(),
+            Self::StashFiles(menu) => !menu.model(this).items.is_empty(),
+            Self::StashDiff { .. } => true,
             Self::Branch { .. } | Self::Worktree { .. } => self.popover_kind(this).is_some(),
         }
     }
@@ -114,6 +123,7 @@ impl PickerRowMenuTarget {
     /// gone — filtered out, or closed from under the menu.
     fn row_position(&self, this: &PopoverHost, query: &str) -> Option<usize> {
         match self {
+            Self::StashFiles(_) | Self::StashDiff { .. } => None,
             Self::Repo(entry) => repo_picker::filtered_layout(this, query)
                 .0
                 .iter()
@@ -132,6 +142,7 @@ impl PickerRowMenuTarget {
     /// entries that take you somewhere else are the exceptions.
     fn keeps_picker_open(&self, action: &ContextMenuAction) -> bool {
         match self {
+            Self::StashFiles(_) | Self::StashDiff { .. } => true,
             Self::Repo(_) => matches!(
                 action,
                 ContextMenuAction::PinRepository { .. }
@@ -143,6 +154,17 @@ impl PickerRowMenuTarget {
             // prompt of its own, and the picker has nothing left to offer once
             // it has.
             Self::Branch { .. } | Self::Worktree { .. } => false,
+        }
+    }
+}
+
+impl PopoverHost {
+    /// Keep a nested menu bound to the preview that opened it, even when
+    /// the main comparison is in another window.
+    pub(super) fn diff_menu_renderer(&self) -> &Entity<DiffRenderer> {
+        match self.picker_row_menu.as_ref().map(|menu| &menu.target) {
+            Some(PickerRowMenuTarget::StashDiff { pane, .. }) => pane,
+            _ => &self.diff_renderer,
         }
     }
 }
@@ -259,6 +281,11 @@ pub(super) fn close(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         // whatever the arrow keys were on alone.
         return;
     };
+    if let PickerRowMenuTarget::StashDiff { pane, .. } = &menu.target {
+        pane.update(cx, |pane, cx| {
+            pane.set_active_context_menu_invoker(None, cx)
+        });
+    }
     this.prepare_worktree_menu_location(None, cx);
     // The rows can have been re-filtered, re-sorted or closed out from under the
     // menu while it floated over them, so look the invoking row up again rather
@@ -301,10 +328,8 @@ fn close_for_action(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
     cx.notify();
 }
 
-/// Runs one of the row menu's entries. The menu goes first — unlike a
-/// dismissal this drops the selection, since pinning, closing and forgetting all
-/// reorder the rows — and then the entry runs through the shared context-menu
-/// executor, the same path every other menu in the app takes.
+/// Most actions can reorder the rows, so close the list menu first. The diff
+/// menu supplies the target of its actions and stays bound through dispatch.
 pub(super) fn activate(
     this: &mut PopoverHost,
     action: ContextMenuAction,
@@ -318,13 +343,29 @@ pub(super) fn activate(
     else {
         return;
     };
-    close_for_action(this, cx);
+    let diff_menu = matches!(target, PickerRowMenuTarget::StashDiff { .. });
+    let close_diff_menu = diff_menu
+        && matches!(
+            action,
+            ContextMenuAction::SetDiffContentMode { .. }
+                | ContextMenuAction::SetDiffEngineOverride { .. }
+        );
+    if !diff_menu {
+        close_for_action(this, cx);
+    }
+    if let PickerRowMenuTarget::StashFiles(menu) = target {
+        menu.apply(this, action, cx);
+        return;
+    }
     // Acting on a row leaves the picker up so the next one can be acted on
     // straight after; the entries that take you somewhere else are the ones that
     // close it, and they close it themselves.
     this.suppress_popover_close_after_action = target.keeps_picker_open(&action);
     this.context_menu_activate_action(action, window, cx);
     this.suppress_popover_close_after_action = false;
+    if close_diff_menu {
+        close(this, cx);
+    }
 }
 
 /// Hands the tooltip host a pointer position it would otherwise never see. Both

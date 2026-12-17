@@ -41,10 +41,7 @@ impl DiffRenderer {
             Some(map) => map.src_ix_for_visible_ix(visible_ix),
             None => self.diff_visible_indices.get(visible_ix).copied(),
         };
-        let is_marker = |src_ix: usize| {
-            self.patch_diff_row(src_ix)
-                .is_some_and(|line| is_unified_no_newline_marker(&line.text))
-        };
+        let is_marker = |src_ix| self.patch_no_newline_marker(src_ix);
         let len = self.diff_source_visible_len();
 
         match self.diff_view {

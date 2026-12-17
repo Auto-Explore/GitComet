@@ -314,9 +314,38 @@ Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
 local tags. Fetching tags never moves a local tag that differs from the
 remote's.
 
-Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
-holds the stash's actions. If several entries reference the same commit, each
-gets a separate menu labeled with its number, such as `stash@{1}`.
+Selecting a stash shows **Stash details**. **Stashed files** includes new files
+that were untracked when saved. The **Stash** pill opens the stash's actions.
+If several entries reference the same commit, each gets a separate menu
+labeled with its number, such as `stash@{1}`.
+
+### Stash selected changes
+
+Click **Stash** in the toolbar to start with all changes checked. To start
+with specific files, select them in the changes panel, right-click the
+selection and choose **Stash selected changes**.
+
+In **Create stash**, enter a name and review the files. The dialog follows
+your **Change tracking** setting. Untracked files appear under **Unstaged**
+or in a separate **Untracked** section above it. Each list starts with the
+panel's grouping and sort order. You can change them in the dialog without
+changing the panel. If a file appears in both **Staged** and **Unstaged**,
+check both rows to include all its edits.
+
+Click a tracked text file to choose hunks or individual changed lines in the
+diff. The row shows how many lines you picked. The dialog flags overlapping
+edits that must move together. Untracked files are stashed whole.
+
+If files change while the dialog is open, GitComet flags the affected files.
+Click **Refresh** to reload the list and diff. This keeps the stash name and
+your choices on unchanged files. Changed and newly listed files start
+unchecked. You can also uncheck the affected files and stash the rest
+without refreshing. If HEAD moves, you must refresh and select the changes
+again.
+
+Click **Stash** to save the checked changes and remove them locally. Unchecked
+edits stay in place. If you later apply the stash while the same file still
+has local edits, Git can refuse to overwrite them.
 
 ## Rows that extensions add
 

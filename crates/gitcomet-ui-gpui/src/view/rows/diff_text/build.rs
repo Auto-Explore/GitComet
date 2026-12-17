@@ -1402,10 +1402,7 @@ pub(in super::super) fn diff_line_colors(
     kind: gitcomet_core::domain::DiffLineKind,
 ) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
     use gitcomet_core::domain::DiffLineKind::*;
-    // Canvas-backed inline rows reuse this value for their element fill, their
-    // paint pass, and the stage-action mask. Flatten theme overlays once here
-    // so those consumers all receive the same opaque color instead of stacking
-    // the alpha in inline mode or letting text bleed through the action mask.
+    // The row and its stage-action mask share the same opaque background.
     let row_background =
         |background| crate::theme::composite_over(theme.colors.editor.background, background);
 

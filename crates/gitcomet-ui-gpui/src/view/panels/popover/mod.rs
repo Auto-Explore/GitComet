@@ -417,6 +417,7 @@ pub(in super::super) struct PopoverHost {
     worktree_remove_delete_branch_focus_handle: FocusHandle,
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
+    stash_prompt: Option<Box<stash_prompt::StashPromptState>>,
     stash_focus: DialogFocus,
     stash_picker_prompt_selected_index: Option<usize>,
     file_history_file_picker_selected_index: Option<usize>,
@@ -570,17 +571,16 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
         )
 }
 
-/// A check box with its label. The caller toggles it from `on_activate`.
-pub(super) fn checkbox_row(
-    id: &'static str,
-    debug_selector: &'static str,
-    label: impl Into<SharedString>,
-    checked: bool,
-    focus_handle: &FocusHandle,
-    theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Stateful<gpui::Div> {
-    let scaled_px = popover_scaled_px_fn(cx);
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckState {
+    Clear,
+    Mixed,
+    Checked,
+}
+
+fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div {
+    let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx));
+    let checked = state != CheckState::Clear;
     let border = if checked {
         theme.colors.status.success.foreground
     } else {
@@ -594,6 +594,40 @@ pub(super) fn checkbox_row(
     } else {
         gpui::rgba(0x00000000)
     };
+
+    div()
+        .size(scaled_px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(border)
+        .rounded(scaled_px(theme.radii.control * 0.5))
+        .bg(background)
+        .when(checked, |this| {
+            this.child(crate::view::icons::svg_icon(
+                if state == CheckState::Mixed {
+                    "icons/minus.svg"
+                } else {
+                    "icons/check.svg"
+                },
+                theme.colors.status.success.foreground,
+                scaled_px(10.0),
+            ))
+        })
+}
+
+pub(super) fn checkbox_row(
+    id: &'static str,
+    debug_selector: &'static str,
+    label: impl Into<SharedString>,
+    checked: bool,
+    focus_handle: &FocusHandle,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Stateful<gpui::Div> {
+    let scaled_px = popover_scaled_px_fn(cx);
 
     // The label's line box: GPUI's default for 14 px text (φ × 14 px), set
     // explicitly so the box's slot can match it and a one-line row keeps its
@@ -617,24 +651,16 @@ pub(super) fn checkbox_row(
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .debug_selector(move || format!("{debug_selector}_box"))
-                        .size(scaled_px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(border)
-                        .rounded(scaled_px(theme.radii.control * 0.5))
-                        .bg(background)
-                        .when(checked, |this| {
-                            this.child(crate::view::icons::svg_icon(
-                                "icons/check.svg",
-                                theme.colors.status.success.foreground,
-                                scaled_px(10.0),
-                            ))
-                        }),
+                    checkbox_mark(
+                        if checked {
+                            CheckState::Checked
+                        } else {
+                            CheckState::Clear
+                        },
+                        theme,
+                        cx,
+                    )
+                    .debug_selector(move || format!("{debug_selector}_box")),
                 ),
         )
         .child(
@@ -1056,7 +1082,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::PushPicker
         | PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(_)
         | PopoverKind::StashDropConfirm { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::ResetPrompt { .. }
@@ -1180,16 +1206,15 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
             purpose: BranchPickerPurpose::Checkout,
         }
         | PopoverKind::UpstreamPicker { .. } => Some(LARGE_PICKER_WIDTH),
-        PopoverKind::StashPrompt
-        | PopoverKind::CommitPrompt { .. }
+        PopoverKind::CommitPrompt { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::FileHistoryFilePicker { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::CreateTagPrompt { .. }
         | PopoverKind::SquashPrompt { .. } => Some(DIALOG_420_WIDTH),
-        PopoverKind::HookActivity { .. } | PopoverKind::ErrorDetails { .. } => {
-            Some(DIALOG_900_WIDTH)
-        }
+        PopoverKind::HookActivity { .. }
+        | PopoverKind::ErrorDetails { .. }
+        | PopoverKind::StashPrompt(_) => Some(DIALOG_900_WIDTH),
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
