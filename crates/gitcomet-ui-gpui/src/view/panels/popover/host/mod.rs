@@ -308,6 +308,7 @@ impl PopoverHost {
         // Any repo load can cancel the parent lookup an open confirmation
         // waits on; re-issue it instead of leaving the dialog disabled.
         self.request_confirm_dialog_parents();
+        self.retry_unloaded_stashes();
 
         let Some(popover) = self.popover.as_ref() else {
             return;
@@ -1823,6 +1824,24 @@ impl PopoverHost {
         self.open_popover(kind, PopoverAnchor::Bounds(anchor_bounds), window, cx);
     }
 
+    /// Repository opens and cancelled background reads can leave a picker
+    /// or branch prompt with no list. A folded sidebar won't request one.
+    fn retry_unloaded_stashes(&self) {
+        let Some(
+            PopoverKind::StashPickerPrompt { repo_id, .. }
+            | PopoverKind::StashBranchPrompt { repo_id, .. },
+        ) = &self.popover
+        else {
+            return;
+        };
+        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
+            && matches!(repo.open, Loadable::Ready(()))
+            && matches!(repo.stashes, Loadable::NotLoaded)
+        {
+            self.store.dispatch(Msg::LoadStashes { repo_id: *repo_id });
+        }
+    }
+
     pub(super) fn request_lazy_popover_repo_data(&self, kind: &PopoverKind) {
         let repo_id = match kind {
             PopoverKind::CommitMenu { repo_id, .. } | PopoverKind::TagMenu { repo_id, .. } => {
@@ -1856,7 +1875,9 @@ impl PopoverHost {
         }
 
         if matches!(kind, PopoverKind::StashPickerPrompt { .. }) {
-            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_)) {
+            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_))
+                || repo.stashes.ready().is_some_and(|rows| rows.is_empty())
+            {
                 self.store.dispatch(Msg::LoadStashes { repo_id });
             }
             return;

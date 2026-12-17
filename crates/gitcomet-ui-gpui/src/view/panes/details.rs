@@ -404,6 +404,7 @@ impl DetailsPaneView {
 
         self.notify_fingerprint = next_fingerprint;
         self.apply_state_snapshot(next, cx);
+        self.request_selected_stash();
         self.answer_pending_diff_follow();
         cx.notify();
     }
@@ -672,12 +673,12 @@ impl DetailsPaneView {
             staged_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
             commit_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
             range_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
-            worktree_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(
-            ),
+            worktree_files_path_alignment_group: Default::default(),
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
         };
         pane.sync_scaled_section_heights_from_design();
+        pane.request_selected_stash();
         pane
     }
 

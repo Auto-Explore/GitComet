@@ -157,13 +157,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
     ));
 }
 
-#[gpui::test]
-fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::TestAppContext) {
-    use crate::view::test_support;
-    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker");
-    let repo_id = store.snapshot().active_repo.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+fn hide_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     cx.update(|_, app| {
         view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
             pane.set_hidden_sections(
@@ -174,7 +168,17 @@ fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::Te
             );
         })
     });
-    test_support::drain_store_worker(&view, cx);
+    crate::view::test_support::drain_store_worker(view, cx);
+}
+
+#[gpui::test]
+fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
     let saved = stash(0, "abcd", "On main: saved");
     *repo.stashes.lock().unwrap() = vec![saved.clone()];
     cx.update(|window, app| {
@@ -207,6 +211,136 @@ fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::Te
             .ready()
             .is_some_and(|entries| entries.as_slice() == std::slice::from_ref(&saved))
     });
+}
+
+#[gpui::test]
+fn the_stash_picker_retries_a_cancelled_load_with_the_section_hidden(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) =
+        super::branch::create_tracking_store("stash-picker-cancelled");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    let saved = stash(0, "abcd", "On main: saved");
+    let publish = |state_of_list, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                let mut state = store.snapshot();
+                let repo = &mut Arc::make_mut(&mut state).repos[0];
+                assert!(!repo.sidebar_data_request.stashes);
+                repo.stashes = state_of_list;
+                repo.stashes_rev += 1;
+                store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            });
+        });
+    };
+    publish(Loadable::Loading, cx);
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Pop,
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    *repo.stashes.lock().unwrap() = vec![saved];
+    publish(Loadable::NotLoaded, cx);
+    test_support::drain_store_worker(&view, cx);
+    super::branch::wait_until("picker refresh", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|rows| rows.len() == 1 && rows[0].id.as_ref() == "abcd")
+    });
+}
+
+#[gpui::test]
+fn the_stash_picker_refreshes_an_empty_list_after_an_external_stash(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-empty");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    replace_stashes(&view, cx, vec![]);
+    *repo.stashes.lock().unwrap() = vec![stash(0, "abcd", "On main: saved")];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Apply,
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    super::branch::wait_until("picker refresh", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|rows| rows.len() == 1 && rows[0].id.as_ref() == "abcd")
+    });
+}
+
+#[gpui::test]
+fn a_history_stash_loads_its_menu_without_unhiding_the_section(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-history-hidden");
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    let chosen = stash(0, "abcdef0123456789", "On main: saved");
+    *backend.stashes.lock().unwrap() = vec![chosen.clone()];
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            assert!(!repo.sidebar_data_request.stashes);
+            repo.stashes = Loadable::NotLoaded;
+            repo.stashes_rev += 1;
+            repo.history_state.selected_commit = Some(chosen.id.clone());
+            repo.history_state.commit_details =
+                Loadable::Ready(Arc::new(gitcomet_core::domain::CommitDetails {
+                    id: chosen.id.clone(),
+                    message: chosen.message.to_string(),
+                    author_name: "User".into(),
+                    author_email: String::new(),
+                    authored_at_unix: 0,
+                    committed_at: String::new(),
+                    committed_at_unix: 0,
+                    parent_ids: vec![CommitId("aaaaaa11".into()), CommitId("bbbbbb22".into())],
+                    files: vec![],
+                }));
+            store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state, cx);
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    assert!(!matches!(
+        store.snapshot().repos[0].stashes,
+        Loadable::NotLoaded
+    ));
+    super::branch::wait_until("selected stash's menu", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|s| s.as_slice() == std::slice::from_ref(&chosen))
+    });
+    test_support::redraw_from_store(&view, cx);
+    assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_some());
 }
 
 #[gpui::test]
