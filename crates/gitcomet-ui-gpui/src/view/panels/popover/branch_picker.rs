@@ -398,7 +398,9 @@ pub(super) fn source_label(reference: &str) -> &str {
 
 #[cfg(test)]
 pub(super) fn ref_nav_targets(this: &PopoverHost, spec: RefRowsSpec, query: &str) -> Vec<String> {
-    ref_rows_cached(this, spec, query).filtered_payloads()
+    use super::picker_nav::PickerNavRows as _;
+
+    ref_rows_cached(this, spec, query).to_vec()
 }
 
 /// The shared look of a plain ref list: a branch icon in the leading slot, the

@@ -118,12 +118,12 @@ impl Picker {
             field.update(cx, |field, cx| field.set_text("", cx));
             return;
         }
-        let count = self.layout.item_indices.len();
+        let count = self.layout.row_count();
         if count == 0 {
             return;
         }
         if enter {
-            self.marked = Some(self.layout.item_indices[self.cursor]);
+            self.marked = self.layout.original_index(self.cursor);
             cx.notify();
         }
         if up || down {
@@ -190,9 +190,7 @@ impl Render for Picker {
                 this.marked = Some(index);
                 this.cursor = this
                     .layout
-                    .item_indices
-                    .iter()
-                    .position(|&i| i == index)
+                    .display_index(index)
                     .expect("clicked row is visible");
                 cx.notify();
             },

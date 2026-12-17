@@ -1,3 +1,4 @@
+use super::super::picker_nav::PickerNavRows as _;
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
 use gitcomet_core::domain::{Branch, CommitId};
@@ -560,7 +561,7 @@ fn repo_picker_search_omits_workspaces_and_enter_targets_a_repository(
             let rows = repo_picker::cached(host, "");
             assert_eq!(rows.filtered_len(), 4);
             assert!(
-                rows.filtered_payloads()
+                rows.to_vec()
                     .contains(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
             );
             assert_eq!(
@@ -618,7 +619,7 @@ fn repo_picker_search_omits_workspaces_and_enter_targets_a_repository(
             let host = popover_host.read(app);
             assert!(
                 repo_picker::cached(host, query)
-                    .filtered_payloads()
+                    .to_vec()
                     .contains(&repo_picker::RepoPickerEntry::Workspace(workspace_id))
             );
             assert_eq!(host.repo_picker_selected_index, None);
@@ -904,7 +905,7 @@ fn repo_picker_finds_every_recent_repository_at_the_cap(cx: &mut gpui::TestAppCo
             let rows = repo_picker::cached(host, query);
             assert_eq!(rows.filtered_len(), matches, "matches for {query:?}");
             assert!(
-                rows.filtered_payloads()
+                rows.to_vec()
                     .contains(&repo_picker::RepoPickerEntry::Closed(oldest.clone())),
                 "{query:?} has to find the oldest recent repository"
             );
@@ -2420,10 +2421,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
                 "Apollo · zephyr - /work/zephyr"
             );
             for query in ["apollo", "zephyr", "/work/zephyr"] {
-                assert_eq!(
-                    repo_picker::cached(host, query).filtered_payloads(),
-                    [entry.clone()]
-                );
+                assert_eq!(repo_picker::cached(host, query).to_vec(), [entry.clone()]);
             }
             let model = host.repo_picker_row_menu_model(&entry);
             assert!(model.items.iter().any(|item| {

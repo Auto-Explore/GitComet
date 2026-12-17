@@ -1,4 +1,6 @@
 use super::components;
+use super::rows_cache::CachedRows;
+use std::rc::Rc;
 
 /// Resolves only the selected payload, without cloning the filtered list.
 pub(super) trait PickerNavRows: 'static {
@@ -17,13 +19,38 @@ pub(super) trait PickerNavRows: 'static {
     }
 }
 
-impl<T: Clone + 'static> PickerNavRows for Vec<T> {
+impl<T: Clone + 'static> PickerNavRows for Rc<CachedRows<T>> {
     type Item = T;
+
     fn len(&self) -> usize {
-        Vec::len(self)
+        self.filtered_len()
     }
+
     fn get(&self, index: usize) -> Option<T> {
-        self.as_slice().get(index).cloned()
+        self.filtered_payload(index).cloned()
+    }
+}
+
+pub(super) enum RowsOrMenu<T, Action> {
+    Rows(Rc<CachedRows<T>>, fn(T) -> Action),
+    Menu(Vec<Action>),
+}
+
+impl<T: Clone + 'static, Action: Clone + 'static> PickerNavRows for RowsOrMenu<T, Action> {
+    type Item = Action;
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Rows(rows, _) => rows.len(),
+            Self::Menu(actions) => actions.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<Action> {
+        match self {
+            Self::Rows(rows, action) => rows.get(index).map(action),
+            Self::Menu(actions) => actions.get(index).cloned(),
+        }
     }
 }
 

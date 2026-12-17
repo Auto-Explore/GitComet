@@ -210,6 +210,20 @@ pub struct PickerPromptLayout {
     pub headers: Vec<(usize, PickerPromptHeader)>,
 }
 
+impl PickerPromptLayout {
+    pub fn row_count(&self) -> usize {
+        self.item_indices.len()
+    }
+
+    pub fn original_index(&self, display_index: usize) -> Option<usize> {
+        self.item_indices.get(display_index).copied()
+    }
+
+    pub fn display_index(&self, original_index: usize) -> Option<usize> {
+        self.item_indices.iter().position(|&i| i == original_index)
+    }
+}
+
 /// Resolve the display layout the same way [`PickerPrompt::render`] does, so
 /// keyboard navigation over a filtered list stays in lockstep with the rows the
 /// user sees.
@@ -268,7 +282,7 @@ pub fn picker_prompt_layout_ordered(
         {
             // A header is drawn before the row this loop has not pushed yet.
             layout.headers.push((
-                layout.item_indices.len(),
+                layout.row_count(),
                 PickerPromptHeader {
                     label,
                     collapsed: is_collapsed,
@@ -332,7 +346,7 @@ impl PickerPromptGeometry {
         ui_scale: impl Into<UiScale>,
     ) -> Self {
         let ui_scale = ui_scale.into();
-        let row_count = layout.item_indices.len();
+        let row_count = layout.row_count();
         let mut geometry = Self {
             ui_scale_percent: ui_scale.percent(),
             appearance: ui_scale.appearance,
@@ -623,6 +637,10 @@ impl PickerPrompt {
         self
     }
 
+    pub fn clamp_selection(selected: Option<usize>, row_count: usize) -> Option<usize> {
+        Some(selected?.min(row_count.checked_sub(1)?))
+    }
+
     pub fn selected_index(mut self, ix: Option<usize>) -> Self {
         self.selected_index = ix;
         self
@@ -747,17 +765,11 @@ impl PickerPrompt {
                 ))
             }
         };
-        let row_count = layout.item_indices.len();
+        let row_count = layout.row_count();
         let on_toggle_section = self.on_toggle_section;
         let on_context_menu = self.on_context_menu;
 
-        let selected_index = self.selected_index.and_then(|ix| {
-            if row_count == 0 {
-                None
-            } else {
-                Some(ix.min(row_count - 1))
-            }
-        });
+        let selected_index = Self::clamp_selection(self.selected_index, row_count);
 
         let body = div()
             .flex()

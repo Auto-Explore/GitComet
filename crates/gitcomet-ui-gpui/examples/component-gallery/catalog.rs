@@ -101,8 +101,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The repository picker supplies ordering, row geometry, removal and \
                   sections. The highlighted row is a position in the filtered list. The \
                   check mark belongs to the original item.",
-        review: "Share the mapping between visible rows and original items. Test removal \
-                and filtering together before combining the different pickers.",
+        review: "PickerPromptLayout maps filtered rows to original items and back. \
+                Selection follows the visible order. Removal and check marks use the original item.",
         build: |_, cx| cx.new(crate::picker::Picker::new).into(),
     },
     Page {

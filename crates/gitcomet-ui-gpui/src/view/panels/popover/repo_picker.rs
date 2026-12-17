@@ -551,9 +551,7 @@ pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<Popov
         this.repository_names = names;
         let rows = cached(this, query);
         this.repo_picker_selected_index = selection
-            .and_then(|entry| {
-                (0..rows.filtered_len()).find(|ix| rows.filtered_payload(*ix) == Some(&entry))
-            })
+            .and_then(|entry| rows.position(&entry))
             .or_else(|| (!query.is_empty() && rows.filtered_len() > 0).then_some(0));
         this.repo_picker_selected_index
     };
@@ -567,12 +565,15 @@ pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<Popov
 
 /// The picker rows in display order for the current query, paired with the
 /// scroll-child index each row occupies (section headers take child slots too).
+#[cfg(test)]
 pub(super) fn filtered_layout(
     this: &PopoverHost,
     query: &str,
 ) -> (Vec<RepoPickerEntry>, components::PickerPromptLayout) {
+    use super::picker_nav::PickerNavRows as _;
+
     let rows = cached(this, query);
-    (rows.filtered_payloads(), (*rows.layout).clone())
+    (rows.to_vec(), (*rows.layout).clone())
 }
 
 /// Open a workspace row from this picker's window: an empty window adopts it,
@@ -607,24 +608,24 @@ pub(super) fn nav_targets(
     this: &PopoverHost,
     query: &str,
     cx: &gpui::Context<PopoverHost>,
-) -> Vec<RepoPickerNavTarget> {
+) -> super::picker_nav::RowsOrMenu<RepoPickerEntry, RepoPickerNavTarget> {
+    use super::picker_nav::RowsOrMenu;
     if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-        return (0..actions.len())
-            .map(RepoPickerNavTarget::RowAction)
-            .collect();
+        return RowsOrMenu::Menu(
+            (0..actions.len())
+                .map(RepoPickerNavTarget::RowAction)
+                .collect(),
+        );
     }
     if this.repo_picker_sort_menu_open {
-        return RepoPickerSort::ALL
-            .into_iter()
-            .map(RepoPickerNavTarget::Sort)
-            .collect();
+        return RowsOrMenu::Menu(
+            RepoPickerSort::ALL
+                .into_iter()
+                .map(RepoPickerNavTarget::Sort)
+                .collect(),
+        );
     }
-
-    cached(this, query)
-        .filtered_payloads()
-        .into_iter()
-        .map(RepoPickerNavTarget::Entry)
-        .collect()
+    RowsOrMenu::Rows(cached(this, query), RepoPickerNavTarget::Entry)
 }
 
 pub(super) fn activate_nav_target(

@@ -140,9 +140,9 @@ impl PickerPromptFrameFixture {
     pub fn run_rows_build_with_metrics(&mut self) -> (u64, PickerPromptFrameMetrics) {
         let (items, layout) = self.build_rows();
         let mut metrics = self.base_metrics();
-        metrics.rows_matched = layout.item_indices.len() as u64;
+        metrics.rows_matched = layout.row_count() as u64;
         metrics.rows_rendered = metrics.rows_matched;
-        self.count_parts(&items, &layout, 0..layout.item_indices.len(), &mut metrics);
+        self.count_parts(&items, &layout, 0..layout.row_count(), &mut metrics);
         (hash_picker_rows(&items, &layout), metrics)
     }
 
@@ -195,7 +195,7 @@ impl PickerPromptFrameFixture {
         };
         let rendered = geometry.visible_rows(px(0.0), max_height);
         let mut metrics = self.base_metrics();
-        metrics.rows_matched = layout.item_indices.len() as u64;
+        metrics.rows_matched = layout.row_count() as u64;
         metrics.rows_rendered = rendered.len() as u64;
         metrics.content_height_px = f32::from(geometry.total_height()).round() as u64;
         self.count_parts(&items, &layout, rendered, &mut metrics);
@@ -296,9 +296,8 @@ impl PickerPromptFrameFixture {
     ) {
         for display_ix in rendered {
             let Some(item) = layout
-                .item_indices
-                .get(display_ix)
-                .and_then(|ix| items.get(*ix))
+                .original_index(display_ix)
+                .and_then(|ix| items.get(ix))
             else {
                 continue;
             };
@@ -343,7 +342,7 @@ fn build_synthetic_ref_metadata(
 
 fn hash_picker_rows(items: &[PickerPromptItem], layout: &PickerPromptLayout) -> u64 {
     let mut hasher = FxHasher::default();
-    layout.item_indices.len().hash(&mut hasher);
+    layout.row_count().hash(&mut hasher);
     for (display_ix, item_ix) in layout.item_indices.iter().enumerate() {
         display_ix.hash(&mut hasher);
         item_ix.hash(&mut hasher);

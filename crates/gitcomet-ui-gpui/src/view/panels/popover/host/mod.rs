@@ -1286,7 +1286,9 @@ impl PopoverHost {
         &self,
         query: &str,
     ) -> Vec<std::path::PathBuf> {
-        file_history_file_picker::nav_targets(self, query)
+        use super::picker_nav::PickerNavRows as _;
+
+        file_history_file_picker::cached(self, query).to_vec()
     }
 
     #[cfg(test)]

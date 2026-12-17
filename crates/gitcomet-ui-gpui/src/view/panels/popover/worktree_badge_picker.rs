@@ -187,16 +187,6 @@ pub(super) fn cached(
     })
 }
 
-/// Payloads for the rows surviving `query`, in the order the picker renders them
-/// — the list keyboard navigation walks.
-pub(super) fn nav_targets(
-    this: &PopoverHost,
-    repo_id: RepoId,
-    query: &str,
-) -> Vec<WorktreeBadgeRow> {
-    cached(this, repo_id, query).filtered_payloads()
-}
-
 /// Activates a row: opens the worktree, or hands the query to the Add dialog.
 pub(super) fn activate(
     this: &mut PopoverHost,

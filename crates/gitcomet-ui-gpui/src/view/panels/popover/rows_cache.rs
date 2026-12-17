@@ -176,14 +176,14 @@ impl<T> CachedRows<T> {
     }
 
     pub(in crate::view) fn filtered_len(&self) -> usize {
-        self.layout.item_indices.len()
+        self.layout.row_count()
     }
 
     pub(in crate::view) fn filtered_payload(&self, index: usize) -> Option<&T> {
-        self.payloads.get(*self.layout.item_indices.get(index)?)
+        self.payloads.get(self.layout.original_index(index)?)
     }
 
-    pub(super) fn position(&self, target: &T) -> Option<usize>
+    pub(in crate::view) fn position(&self, target: &T) -> Option<usize>
     where
         T: Eq,
     {
@@ -199,20 +199,6 @@ impl<T> CachedRows<T> {
             marked_index: None,
             geometry: RefCell::new(None),
         })
-    }
-
-    /// Payloads of the rows that survived the filter, in the order the picker
-    /// renders them — the list keyboard navigation walks, so Enter can never
-    /// land on a different row than the highlighted one.
-    pub(in crate::view) fn filtered_payloads(&self) -> Vec<T>
-    where
-        T: Clone,
-    {
-        self.layout
-            .item_indices
-            .iter()
-            .filter_map(|ix| self.payloads.get(*ix).cloned())
-            .collect()
     }
 }
 
@@ -478,6 +464,8 @@ mod tests {
 
     #[test]
     fn filtered_payloads_follow_the_layout_order() {
+        use super::super::picker_nav::PickerNavRows as _;
+
         let items = vec![
             components::PickerPromptItem::plain("zulu-a"),
             components::PickerPromptItem::plain("alpha"),
@@ -493,7 +481,7 @@ mod tests {
 
         // "alpha" matches at index 0 and sorts ahead of "zulu-a"'s later hit, so
         // the payloads come back in render order, not declaration order.
-        assert_eq!(cached.filtered_payloads(), vec![20u8, 10u8]);
+        assert_eq!(Rc::new(cached).to_vec(), vec![20u8, 10u8]);
     }
     #[test]
     fn filtering_shares_models_but_invalidates_geometry_and_data_changes_rebuild() {

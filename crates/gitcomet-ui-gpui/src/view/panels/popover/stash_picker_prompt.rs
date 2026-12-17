@@ -57,10 +57,6 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<StashTarget> {
-    cached(this, query).filtered_payloads()
-}
-
 /// Runs the picker's purpose against one row. Shared by the click handler and by
 /// Enter, so the two cannot drift apart.
 pub(super) fn activate(
