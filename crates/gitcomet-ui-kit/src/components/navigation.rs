@@ -1,34 +1,8 @@
-//! Tabs inside a bar (the repository views in the action bar) and read-only
-//! selectable fields. A side panel's tabs are a
-//! [`PanelHeader`](super::PanelHeader).
-
 use super::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, Rgba, SharedString, Stateful, StyleRefinement, div, px};
-
-/// A labelled read-only value; pair it with a selectable text input
-/// ([`crate::TextInputOptions::selectable`]) so the value can be copied.
-pub fn selectable_field(theme: AppTheme, label: impl Into<SharedString>, value: AnyElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_size(theme.ui_text(14.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(label.into()),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w(px(0.0))
-                .text_size(theme.ui_text(14.0))
-                .child(value),
-        )
-}
+use gpui::{Div, FontWeight, Rgba, SharedString, Stateful, StyleRefinement, div};
 
 /// A tab in a bar of mutually exclusive views, such as the repository views
 /// in the action bar: an icon and a label on the bar itself, without a fill,
@@ -172,6 +146,7 @@ impl BarTab {
 #[cfg(test)]
 mod bar_tab_tests {
     use super::*;
+    use gpui::px;
 
     struct Bar {
         theme: AppTheme,

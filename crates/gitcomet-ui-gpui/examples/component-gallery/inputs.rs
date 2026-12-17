@@ -103,11 +103,19 @@ impl Render for Inputs {
                     .child(div().min_w_0().flex_1().child(self.secret.clone()))
                     .child(reveal),
             )
-            .child(selectable_field(
-                theme,
-                "Source file",
-                self.path.clone().into_any_element(),
-            ));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(theme.ui_text(14.0))
+                    .child(
+                        div()
+                            .text_color(theme.colors.foreground.secondary)
+                            .child("Source file"),
+                    )
+                    .child(div().w_full().min_w_0().child(self.path.clone())),
+            );
         let read_only = self.editor.read(cx).is_read_only();
         let lock = settings_toggle_row("read-only", "Read only", read_only, theme, scale)
             .on_activate(

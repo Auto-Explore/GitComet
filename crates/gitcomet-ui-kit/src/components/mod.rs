@@ -62,7 +62,7 @@ pub use interactive_row::{InteractiveRowExt, InteractiveRowState, InteractiveRow
 pub use interstitial::{INTERSTITIAL_CARD_MAX_WIDTH_PX, interstitial, interstitial_cta_button};
 pub use list_layout::{ListLayout, ListLayoutButton, list_layout_button};
 pub use modal::{modal_scrim, modal_surface, popover_surface};
-pub use navigation::{BarTab, selectable_field};
+pub use navigation::BarTab;
 pub use painted_when::{
     PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds, painted_when_in_view,
 };

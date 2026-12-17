@@ -61,7 +61,7 @@ pub const PAGES: &[Page] = &[
     Page {
         title: "Text inputs",
         icon: "icons/keyboard.svg",
-        calls: "TextInput::new TextInputOptions selectable_field \
+        calls: "TextInput::new TextInputOptions \
                 TextInputOptions::selectable TextInputOptions::selectable_multiline",
         aliases: "TextInputTab placeholder masked password editor multiline",
         source: "panes/details.rs",
