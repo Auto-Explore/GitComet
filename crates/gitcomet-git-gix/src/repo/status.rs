@@ -46,19 +46,9 @@ pub(super) fn overlapping_index_path<'a>(
 }
 
 impl GixRepo {
-    fn may_have_gitlink_status_supplement(
-        &self,
-        repo: &gix::Repository,
-        index_stamp: &RepoFileStamp,
-    ) -> bool {
+    fn may_have_gitlink_status_supplement(&self, snapshot: &StatusIndex) -> bool {
         let gitmodules = repo_file_stamp(self.spec.workdir.join(".gitmodules").as_path());
-        // Key on the content-exact index stamp (not the collision-prone length/mtime one) so the
-        // gitlink-capability cache cannot be served stale on an index rewrite whose length and
-        // mtime collide — the same hardening the staged-status cache relies on. The caller already
-        // computed this stamp (also used for the staged cache), so reuse it rather than re-reading
-        // `.git/index`.
-        let index = index_stamp.clone();
-
+        let index = snapshot.stamp.clone();
         if let Some(cached) = self
             .gitlink_status_capability
             .lock()
@@ -73,10 +63,8 @@ impl GixRepo {
         let may_have_gitlinks = if gitmodules.exists {
             true
         } else {
-            let Ok(index_state) = current_index(repo) else {
-                return false;
-            };
-            index_state
+            snapshot
+                .index
                 .entries()
                 .iter()
                 .any(|entry| entry.mode == gix::index::entry::Mode::COMMIT)
@@ -116,8 +104,8 @@ impl GixRepo {
         }
         #[cfg(feature = "benchmarks")]
         let timing = crate::status_trace::StageTimer::new("index-fingerprint-gitlinks");
-        let index_stamp = repo_index_stamp(&repo);
-        let may_have_gitlinks = self.may_have_gitlink_status_supplement(&repo, &index_stamp);
+        let snapshot = StatusIndex::read(&repo)?;
+        let may_have_gitlinks = self.may_have_gitlink_status_supplement(&snapshot);
         cancellation.check_cancelled()?;
         #[cfg(feature = "benchmarks")]
         drop(timing);
@@ -131,8 +119,8 @@ impl GixRepo {
         let head_oid = super::history::gix_head_id_or_none(&repo)?;
         cancellation.check_cancelled()?;
 
-        let cached_staged =
-            self.with_cached_staged_status(head_oid, &index_stamp, |cached| cached.staged.clone());
+        let cached_staged = self
+            .with_cached_staged_status(head_oid, &snapshot.stamp, |cached| cached.staged.clone());
         let used_cached_staged = cached_staged.is_some();
 
         let mut rename_sources = FxHashMap::default();
@@ -140,7 +128,12 @@ impl GixRepo {
             cached_staged
         } else {
             let tree = crate::refs::head_tree_id_or_empty(&repo)?;
-            collect_staged_status_from_tree_index(&repo, &tree, &mut rename_sources)?
+            collect_staged_status_from_tree_index(
+                &repo,
+                &snapshot.index,
+                &tree,
+                &mut rename_sources,
+            )?
         };
         cancellation.check_cancelled()?;
         #[cfg(feature = "benchmarks")]
@@ -151,11 +144,12 @@ impl GixRepo {
         // This walk retains clean-file stats in memory immediately instead
         // of hashing touched-but-unchanged files again on the second scan.
         let mut unstaged = Vec::new();
-        let query = gitlink_query(&repo, may_have_gitlinks, &staged);
+        let query = gitlink_query(&repo, &snapshot.index, may_have_gitlinks, &staged);
         let (direct, gitlinks) =
             walk_beside_gitlink_query(&self.spec.workdir, query, cancellation, || {
                 collect_index_worktree_status_direct(
                     &repo,
+                    &snapshot.index,
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -167,12 +161,13 @@ impl GixRepo {
         #[cfg(feature = "benchmarks")]
         let _timing = crate::status_trace::StageTimer::new("finalize-and-gitlink-supplement");
         if !used_cached_staged {
-            self.store_staged_status_cache(head_oid, index_stamp, &staged, rename_sources);
+            self.store_staged_status_cache(head_oid, snapshot.stamp, &staged, rename_sources);
         }
 
         cancellation.check_cancelled()?;
         finalize_status(
             &repo,
+            &snapshot.index,
             gitlinks,
             staged,
             unstaged,
@@ -189,14 +184,15 @@ impl GixRepo {
         if repo.workdir().is_none() {
             return Ok(Vec::new());
         }
-        let index_stamp = repo_index_stamp(&repo);
-        let may_have_gitlinks = self.may_have_gitlink_status_supplement(&repo, &index_stamp);
+        let snapshot = StatusIndex::read(&repo)?;
+        let may_have_gitlinks = self.may_have_gitlink_status_supplement(&snapshot);
         let mut unstaged = Vec::new();
-        let query = gitlink_query(&repo, may_have_gitlinks, &[]);
+        let query = gitlink_query(&repo, &snapshot.index, may_have_gitlinks, &[]);
         let (direct, gitlinks) =
             walk_beside_gitlink_query(&self.spec.workdir, query, cancellation, || {
                 collect_index_worktree_status_direct(
                     &repo,
+                    &snapshot.index,
                     &self.stat_refreshed_index,
                     &mut unstaged,
                     cancellation,
@@ -209,7 +205,7 @@ impl GixRepo {
             crate::refs::operation_state(&repo)?.is_some(),
             direct.has_conflicted_unstaged,
         ) {
-            apply_unmerged_conflicts(&repo, &mut unstaged)?;
+            apply_unmerged_conflicts(&snapshot.index, &mut unstaged)?;
             cancellation.check_cancelled()?;
         }
 
@@ -230,11 +226,11 @@ impl GixRepo {
             return Ok(Vec::new());
         }
         let head_oid = super::history::gix_head_id_or_none(&repo)?;
-        let index_stamp = repo_index_stamp(&repo);
+        let snapshot = StatusIndex::read(&repo)?;
         cancellation.check_cancelled()?;
 
-        if let Some(cached) =
-            self.with_cached_staged_status(head_oid, &index_stamp, |cached| cached.staged.clone())
+        if let Some(cached) = self
+            .with_cached_staged_status(head_oid, &snapshot.stamp, |cached| cached.staged.clone())
         {
             return Ok(cached);
         }
@@ -249,12 +245,17 @@ impl GixRepo {
         // while continuing to cache by commit id.
         let head_tree_id = tree_id_for_commit(&repo, &head_oid)?;
         let mut rename_sources = FxHashMap::default();
-        let mut staged =
-            collect_staged_status_from_tree_index(&repo, &head_tree_id, &mut rename_sources)?;
+        let mut staged = collect_staged_status_from_tree_index(
+            &repo,
+            &snapshot.index,
+            &head_tree_id,
+            &mut rename_sources,
+        )?;
         cancellation.check_cancelled()?;
         let mut query = gitlink_query(
             &repo,
-            self.may_have_gitlink_status_supplement(&repo, &index_stamp),
+            &snapshot.index,
+            self.may_have_gitlink_status_supplement(&snapshot),
             &staged,
         );
         // A checkout asked directly has nothing staged, by its selection.
@@ -265,11 +266,11 @@ impl GixRepo {
         sort_and_dedup_status_entries(&mut staged);
         remove_conflicted_paths_from_staged(
             &mut staged,
-            gix_unmerged_conflicts(&repo)?
+            unmerged_conflicts(&snapshot.index)?
                 .into_iter()
                 .map(|(path, _)| path),
         );
-        self.store_staged_status_cache(Some(head_oid), index_stamp, &staged, rename_sources);
+        self.store_staged_status_cache(Some(head_oid), snapshot.stamp, &staged, rename_sources);
         Ok(staged)
     }
 
@@ -403,6 +404,7 @@ fn should_supplement_unmerged_conflicts(
 
 fn finalize_status(
     repo: &gix::Repository,
+    index: &gix::index::State,
     gitlinks: GitlinkOutputs,
     mut staged: Vec<FileStatus>,
     mut unstaged: Vec<FileStatus>,
@@ -416,7 +418,7 @@ fn finalize_status(
         crate::refs::operation_state(repo)?.is_some(),
         has_conflicted_unstaged,
     ) {
-        apply_unmerged_conflicts(repo, &mut unstaged)?;
+        apply_unmerged_conflicts(index, &mut unstaged)?;
     }
 
     apply_gitlink_outputs(gitlinks, &mut staged, &mut unstaged)?;
@@ -437,8 +439,11 @@ fn finalize_status(
     })
 }
 
-fn apply_unmerged_conflicts(repo: &gix::Repository, unstaged: &mut Vec<FileStatus>) -> Result<()> {
-    merge_unmerged_conflicts(unstaged, gix_unmerged_conflicts(repo)?);
+fn apply_unmerged_conflicts(
+    index: &gix::index::State,
+    unstaged: &mut Vec<FileStatus>,
+) -> Result<()> {
+    merge_unmerged_conflicts(unstaged, unmerged_conflicts(index)?);
     Ok(())
 }
 
@@ -513,8 +518,6 @@ pub(super) fn tree_index_changes(
     on_change: impl FnMut(gix::diff::index::ChangeRef<'_, '_>) -> gix::Result<gix::diff::index::Action>,
 ) -> Result<()> {
     let index = current_index(repo)?;
-    // Comparing means reading every tree below `tree_id`: most of a first
-    // status when nothing is staged, the usual case.
     if index_is_tree(&index, tree_id) {
         return Ok(());
     }
@@ -542,9 +545,9 @@ fn compare_tree_with_index(
         gix::diff::index::ChangeRef<'_, '_>,
     ) -> gix::Result<gix::diff::index::Action>,
 ) -> Result<()> {
-    // Without an on-disk index there can be no staged rename. Avoid gix's
-    // diff-cache fallback to its files-only HEAD reader.
-    let renames = if repo.try_index().map_err(crate::refs::failure)?.is_none() {
+    // An empty index cannot have a rename destination. This also avoids
+    // gix's files-only HEAD reader for an absent index.
+    let renames = if index.entries().is_empty() {
         gix::status::tree_index::TrackRenames::Disabled
     } else {
         gix::status::tree_index::TrackRenames::AsConfigured
@@ -563,11 +566,15 @@ fn compare_tree_with_index(
 
 fn collect_staged_status_from_tree_index(
     repo: &gix::Repository,
+    index: &gix::index::State,
     head_oid: &gix::ObjectId,
     rename_sources: &mut FxHashMap<PathBuf, PathBuf>,
 ) -> Result<Vec<FileStatus>> {
     let mut staged = Vec::new();
-    tree_index_changes(repo, head_oid, "gix tree/index status", |change| {
+    if index_is_tree(index, head_oid) {
+        return Ok(staged);
+    }
+    compare_tree_with_index(repo, head_oid, index, "gix tree/index status", |change| {
         collect_tree_index_change(change, &mut staged, rename_sources).or_error()?;
         Ok(std::ops::ControlFlow::Continue(()))
     })?;
@@ -636,14 +643,8 @@ fn remove_conflicted_paths_from_staged(
     }
 }
 
-/// File stamp for `.git/index`, hardened so the staged-status cache is invalidated
-/// whenever the index changes even when length and mtime collide (atomic rewrite of
-/// the same tracked entries on a filesystem with coarse or cached timestamps, e.g.
-/// f2fs). Combines the trailing content hash (content-exact when present) with the
-/// inode + ctime, which change on every lock-file + rename index rewrite and so also
-/// cover `index.skipHash` repositories whose trailer is a useless null hash.
-///
-/// Opens `.git/index` a single time and derives every field from that one handle.
+/// A missing index is stable. A present index without a usable trailer
+/// must miss even when the file metadata matches an earlier snapshot.
 pub(super) fn repo_index_stamp(repo: &gix::Repository) -> RepoFileStamp {
     index_stamp_for(repo.index_path().as_path(), repo.object_hash())
 }
@@ -675,15 +676,16 @@ fn index_stamp_for(path: &Path, hash_kind: gix::hash::Kind) -> RepoFileStamp {
         ..RepoFileStamp::default()
     };
     set_index_stat_discriminators(&mut stamp, &metadata);
+    if stamp.content_id.is_none() {
+        stamp.uncacheable_nonce = RepoFileStamp::uncacheable().uncacheable_nonce;
+    }
     stamp
 }
 
 /// Reads the trailing checksum that git/gix append to `.git/index` (a hash over the
 /// entire index content), from an already-open handle. Returns `None` if the file is
 /// truncated, the trailer cannot be read, or it is the null hash (written by
-/// `index.skipHash`, where it cannot distinguish index states). Callers then rely on
-/// the stat discriminators / length / mtime, which only risk a redundant recompute,
-/// never a stale cache hit.
+/// `index.skipHash`, where it cannot distinguish index states).
 fn read_index_trailing_hash(
     file: &mut std::fs::File,
     len: u64,
@@ -705,36 +707,66 @@ fn read_index_trailing_hash(
     (!oid.is_null()).then_some(oid)
 }
 
-/// The index as it is on disk. gix shares one index snapshot between handles
-/// and reloads it only once the file's modification time moves on, so an index
-/// that Git rewrote within the same timestamp tick is still served from the
-/// old snapshot. Its checksum then differs from the file's trailer.
-pub(super) fn current_index(repo: &gix::Repository) -> Result<gix::worktree::Index> {
-    let index = repo
-        .index_or_empty()
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix index: {e}"))))?;
-    index_as_on_disk(repo, index)
+/// A single snapshot for every lane of a status refresh. Only the matching
+/// trailer permits reuse of gix's mtime-based shared index. In particular,
+/// two null checksums are never evidence that two versions are the same.
+struct StatusIndex {
+    index: gix::worktree::Index,
+    stamp: RepoFileStamp,
 }
 
-/// `index` from gix's shared snapshot, or the file again where Git has
-/// rewritten it since; see [`current_index`].
+impl StatusIndex {
+    fn read(repo: &gix::Repository) -> Result<Self> {
+        Self::open(repo, repo_index_stamp(repo), None)
+    }
+
+    fn open(
+        repo: &gix::Repository,
+        mut stamp: RepoFileStamp,
+        shared: Option<gix::worktree::Index>,
+    ) -> Result<Self> {
+        if !stamp.exists && stamp.uncacheable_nonce.is_none() {
+            let empty = gix::index::File::from_state(
+                gix::index::State::new(repo.object_hash()),
+                repo.index_path(),
+            );
+            return Ok(Self {
+                stamp,
+                index: gix::worktree::Index::new(gix_fs::FileSnapshot::new(empty)),
+            });
+        }
+        let failure = |error| Error::new(ErrorKind::Backend(format!("gix index: {error}")));
+        if let Some(checksum) = stamp.content_id {
+            let index = match shared {
+                Some(index) => index,
+                None => repo.index_or_empty().map_err(failure)?,
+            };
+            if index.checksum() == Some(checksum) {
+                return Ok(Self { index, stamp });
+            }
+        }
+        let fresh = repo.open_index().map_err(failure)?;
+        if fresh.checksum() != stamp.content_id {
+            // The file changed between probing the trailer and parsing.
+            // Never publish the new rows under the previous file's stamp.
+            stamp = RepoFileStamp::uncacheable();
+        }
+        Ok(Self {
+            stamp,
+            index: gix::worktree::Index::new(gix_fs::FileSnapshot::new(fresh)),
+        })
+    }
+}
+
+pub(super) fn current_index(repo: &gix::Repository) -> Result<gix::worktree::Index> {
+    Ok(StatusIndex::read(repo)?.index)
+}
+
 pub(super) fn index_as_on_disk(
     repo: &gix::Repository,
     index: gix::worktree::Index,
 ) -> Result<gix::worktree::Index> {
-    let on_disk = std::fs::File::open(repo.index_path())
-        .ok()
-        .and_then(|mut file| {
-            let len = file.metadata().ok()?.len();
-            read_index_trailing_hash(&mut file, len, repo.object_hash())
-        });
-    if on_disk.is_none() || index.checksum() == on_disk {
-        return Ok(index);
-    }
-    let fresh = repo
-        .open_index()
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix index: {e}"))))?;
-    Ok(gix::worktree::Index::new(gix_fs::FileSnapshot::new(fresh)))
+    Ok(StatusIndex::open(repo, repo_index_stamp(repo), Some(index))?.index)
 }
 
 #[cfg(unix)]
@@ -751,8 +783,11 @@ fn set_index_stat_discriminators(_stamp: &mut RepoFileStamp, _metadata: &std::fs
 pub(super) fn gix_unmerged_conflicts(
     repo: &gix::Repository,
 ) -> Result<Vec<(PathBuf, FileConflictKind)>> {
-    let index = crate::refs::index_or_load_from_head_or_empty(repo)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix index: {e}"))).with_source(e))?;
+    let index = current_index(repo)?;
+    unmerged_conflicts(&index)
+}
+
+fn unmerged_conflicts(index: &gix::index::State) -> Result<Vec<(PathBuf, FileConflictKind)>> {
     let path_backing = index.path_backing();
     let mut stage_entries = Vec::new();
 
@@ -823,18 +858,18 @@ const STAT_REFRESH_SMALL_INDEX_ENTRIES: usize = 128;
 
 fn collect_index_worktree_status_direct(
     repo: &gix::Repository,
+    index: &gix::worktree::Index,
     stat_refresh: &std::sync::Mutex<Option<StatRefreshedIndex>>,
     unstaged: &mut Vec<FileStatus>,
     cancellation: &CancellationToken,
 ) -> Result<DirectIndexWorktreeStatus> {
     #[cfg(feature = "benchmarks")]
     let timing = crate::status_trace::StageTimer::new("index-snapshot");
-    let index = current_index(repo)?;
     let refreshed = stat_refresh
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
-        .filter(|refreshed| std::sync::Arc::ptr_eq(&refreshed.base, &index));
+        .filter(|refreshed| std::sync::Arc::ptr_eq(&refreshed.base, index));
     // Every stat the walk records is read after this instant. gix compares
     // the stamp with mtimes in whole seconds, and a write landing just after
     // it can carry a coarser mtime from the second before (the file clock
@@ -850,7 +885,7 @@ fn collect_index_worktree_status_direct(
         repo,
         refreshed
             .as_ref()
-            .map_or(&index, |refreshed| &refreshed.index),
+            .map_or(index, |refreshed| &refreshed.index),
         unstaged,
         cancellation,
     )
@@ -872,7 +907,7 @@ fn collect_index_worktree_status_direct(
     };
     #[cfg(feature = "benchmarks")]
     let _timing = crate::status_trace::StageTimer::new("retain-index-stats");
-    let refreshed = apply_stat_refresh(refreshed, &index, changes, stamp);
+    let refreshed = apply_stat_refresh(refreshed, index, changes, stamp);
     *stat_refresh
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = refreshed;
@@ -1723,13 +1758,15 @@ impl GitlinkQuery {
 /// common case a `git status` subprocess on every refresh.
 fn gitlink_query(
     repo: &gix::Repository,
+    index: &gix::index::State,
     may_have_gitlinks: bool,
     staged: &[FileStatus],
 ) -> GitlinkQuery {
     if !may_have_gitlinks {
         return GitlinkQuery::NOTHING;
     }
-    let Some(GitlinkSelection { checkouts, paths }) = gitlink_selection(repo, staged) else {
+    let Some(GitlinkSelection { checkouts, paths }) = gitlink_selection_in(repo, index, staged)
+    else {
         return GitlinkQuery {
             checkouts: Vec::new(),
             repository: RepositoryQuery::Everything,
@@ -1897,12 +1934,21 @@ impl GitlinkSelection {
     }
 }
 
+#[cfg(test)]
+fn gitlink_selection(repo: &gix::Repository, staged: &[FileStatus]) -> Option<GitlinkSelection> {
+    let index = current_index(repo).ok()?;
+    gitlink_selection_in(repo, &index, staged)
+}
+
 // Restrict only the supplemental Git queries; gix remains responsible for
 // ordinary paths. None means the selection is uncertain and requires a full
 // Git query, while an empty selection proves there is nothing to supplement.
-fn gitlink_selection(repo: &gix::Repository, staged: &[FileStatus]) -> Option<GitlinkSelection> {
+fn gitlink_selection_in(
+    repo: &gix::Repository,
+    index: &gix::index::State,
+    staged: &[FileStatus],
+) -> Option<GitlinkSelection> {
     use gix::index::entry::Flags;
-    let index = current_index(repo).ok()?;
     // Collapsed sparse directories can hide gitlinks. Let Git expand them for
     // the existing complete query instead of treating this as an empty list.
     if index.is_sparse() {
@@ -1911,7 +1957,7 @@ fn gitlink_selection(repo: &gix::Repository, staged: &[FileStatus]) -> Option<Gi
     let mut selection = GitlinkSelection::default();
     for entry in index.entries() {
         if entry.mode == gix::index::entry::Mode::COMMIT {
-            let path = path_buf_from_git_bytes(entry.path(&index), "gitlink status path").ok()?;
+            let path = path_buf_from_git_bytes(entry.path(index), "gitlink status path").ok()?;
             // Recheck the filesystem each time: initializing the child must
             // change who is asked without an index rewrite.
             let checkout = if entry.stage_raw() == 0

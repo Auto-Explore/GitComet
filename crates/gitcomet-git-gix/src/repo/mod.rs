@@ -108,7 +108,7 @@ struct RepoFileStamp {
     /// content-exact. `None` for files where no fingerprint is read, and also when
     /// the trailer is the null hash (`index.skipHash`/`feature.manyFiles` write a
     /// null trailer regardless of content, so it cannot distinguish index states —
-    /// the stat discriminators below cover that case instead).
+    /// each such read gets its own uncacheable stamp).
     content_id: Option<gix::ObjectId>,
     /// Inode of `.git/index` (Unix only). Git rewrites the index atomically via a
     /// lock file + rename, so every rewrite yields a fresh inode. This detects index
@@ -123,8 +123,8 @@ struct RepoFileStamp {
     /// `.git/index` exists but is momentarily unreadable (a permission flip, or a Windows sharing
     /// / AV lock). A fresh value on every such call guarantees two of these stamps never compare
     /// equal, forcing a cache miss (a fresh read) instead of risking a stale cache hit from a weak
-    /// length+mtime stamp that could collide with an atomic rewrite. `None` for every normally
-    /// computed stamp.
+    /// length+mtime stamp that could collide with an atomic rewrite. Checksumless
+    /// indexes also receive a nonce even if all the stat fields were available.
     uncacheable_nonce: Option<u64>,
 }
 

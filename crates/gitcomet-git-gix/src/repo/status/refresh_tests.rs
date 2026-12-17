@@ -599,7 +599,7 @@ fn cached_tree_says_nothing_is_staged(root: &Path) -> bool {
     let says = super::index_is_tree(&index, &tree);
     assert!(!says || compared.is_empty(), "{compared:?}");
     let mut staged =
-        super::collect_staged_status_from_tree_index(&repo, &tree, &mut Default::default())
+        super::collect_staged_status_from_tree_index(&repo, &index, &tree, &mut Default::default())
             .unwrap();
     staged.sort_by(|a, b| a.path.cmp(&b.path));
     compared.sort_by(|a, b| a.path.cmp(&b.path));
