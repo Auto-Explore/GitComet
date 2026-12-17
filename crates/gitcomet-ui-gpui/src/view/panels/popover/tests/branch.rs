@@ -1002,6 +1002,59 @@ fn create_branch_popover_escape_cancels(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn changing_tabs_dismisses_branch_pickers_before_enter_can_target_another_repository(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _) = create_tracking_store("branch-tab-switch");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let initial = cx.update(|_, app| view.read(app).state.clone());
+    for prompt in [
+        PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Delete,
+        },
+        PopoverKind::CreateBranchFromRefPrompt {
+            repo_id,
+            target: "main".into(),
+            source_selectable: true,
+            name_prefix: String::new(),
+        },
+        PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                crate::view::test_support::push_test_state(view, initial.clone(), cx);
+            })
+        });
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(prompt.clone(), window, cx);
+            })
+        });
+        cx.update(|_, app| assert!(view.read(app).popover_host.read(app).is_open()));
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                let mut state = (*initial).clone();
+                let mut other = state.repos[0].clone();
+                other.id = RepoId(repo_id.0 + 1);
+                other.spec.workdir.push("other");
+                state.active_repo = Some(other.id);
+                state.repos.push(other);
+                crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+            })
+        });
+        cx.update(|_, app| {
+            assert!(
+                !view.read(app).popover_host.read(app).is_open(),
+                "{prompt:?}"
+            )
+        });
+    }
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
 fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
     cx: &mut gpui::TestAppContext,
 ) {
