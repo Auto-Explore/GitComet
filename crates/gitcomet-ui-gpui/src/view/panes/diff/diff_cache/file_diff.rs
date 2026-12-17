@@ -1,5 +1,6 @@
 #![allow(clippy::disallowed_methods, reason = "indexes file-backed diff sides")]
 
+use super::paged_rows::{PageCursor, PageLoader, cached_page};
 use super::*;
 use crate::view::diff_utils::scrollbar_markers_from_visible_ranges;
 use gitcomet_core::file_diff::{LineToRowMap, build_file_diff_plan_from_patch};
@@ -1168,108 +1169,6 @@ impl StreamedFileDiffSource {
     }
 }
 
-pub(crate) struct PagedFileDiffRowsSliceIter<'a> {
-    provider: &'a PagedFileDiffRows,
-    next_ix: usize,
-    end_ix: usize,
-    current_page_ix: Option<usize>,
-    current_page: Option<Arc<[FileDiffRow]>>,
-}
-
-impl<'a> PagedFileDiffRowsSliceIter<'a> {
-    fn empty(provider: &'a PagedFileDiffRows) -> Self {
-        Self {
-            provider,
-            next_ix: 0,
-            end_ix: 0,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-
-    fn new(provider: &'a PagedFileDiffRows, start: usize, end: usize) -> Self {
-        Self {
-            provider,
-            next_ix: start,
-            end_ix: end,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-}
-
-impl Iterator for PagedFileDiffRowsSliceIter<'_> {
-    type Item = FileDiffRow;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next_ix >= self.end_ix {
-            return None;
-        }
-
-        let page_ix = self.next_ix / self.provider.page_size;
-        if self.current_page_ix != Some(page_ix) {
-            self.current_page = self.provider.load_page(page_ix);
-            self.current_page_ix = Some(page_ix);
-        }
-
-        let page_row_ix = self.next_ix % self.provider.page_size;
-        let row = self.current_page.as_ref()?.get(page_row_ix)?.clone();
-        self.next_ix += 1;
-        Some(row)
-    }
-}
-
-pub(crate) struct PagedFileDiffInlineRowsSliceIter<'a> {
-    provider: &'a PagedFileDiffInlineRows,
-    next_ix: usize,
-    end_ix: usize,
-    current_page_ix: Option<usize>,
-    current_page: Option<Arc<[AnnotatedDiffLine]>>,
-}
-
-impl<'a> PagedFileDiffInlineRowsSliceIter<'a> {
-    fn empty(provider: &'a PagedFileDiffInlineRows) -> Self {
-        Self {
-            provider,
-            next_ix: 0,
-            end_ix: 0,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-
-    fn new(provider: &'a PagedFileDiffInlineRows, start: usize, end: usize) -> Self {
-        Self {
-            provider,
-            next_ix: start,
-            end_ix: end,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-}
-
-impl Iterator for PagedFileDiffInlineRowsSliceIter<'_> {
-    type Item = AnnotatedDiffLine;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next_ix >= self.end_ix {
-            return None;
-        }
-
-        let page_ix = self.next_ix / self.provider.page_size;
-        if self.current_page_ix != Some(page_ix) {
-            self.current_page = self.provider.load_page(page_ix);
-            self.current_page_ix = Some(page_ix);
-        }
-
-        let page_row_ix = self.next_ix % self.provider.page_size;
-        let row = self.current_page.as_ref()?.get(page_row_ix)?.clone();
-        self.next_ix += 1;
-        Some(row)
-    }
-}
-
 #[derive(Debug)]
 pub(in crate::view) struct PagedFileDiffRows {
     source: Arc<StreamedFileDiffSource>,
@@ -1307,44 +1206,13 @@ impl PagedFileDiffRows {
         }
     }
 
-    fn page_bounds(&self, page_ix: usize) -> Option<(usize, usize)> {
-        let start = page_ix.saturating_mul(self.page_size);
-        (start < self.source.split_len()).then(|| {
-            let end = start
-                .saturating_add(self.page_size)
-                .min(self.source.split_len());
-            (start, end)
-        })
-    }
-
     fn build_page(&self, page_ix: usize) -> Option<Arc<[FileDiffRow]>> {
-        let (start, end) = self.page_bounds(page_ix)?;
-        let mut rows = Vec::with_capacity(end.saturating_sub(start));
-        for row_ix in start..end {
+        let range = self.page_bounds(page_ix)?;
+        let mut rows = Vec::with_capacity(range.len());
+        for row_ix in range {
             rows.push(self.source.split_row(row_ix)?);
         }
         Some(Arc::from(rows))
-    }
-
-    fn load_page(&self, page_ix: usize) -> Option<Arc<[FileDiffRow]>> {
-        if let Ok(mut pages) = self.pages.lock()
-            && let Some(page) = pages.get(&page_ix)
-        {
-            return Some(Arc::clone(page));
-        }
-
-        let page = self.build_page(page_ix)?;
-        if let Ok(mut pages) = self.pages.lock() {
-            pages.put(page_ix, Arc::clone(&page));
-        }
-        Some(page)
-    }
-
-    fn row_at(&self, row_ix: usize) -> Option<FileDiffRow> {
-        let page_ix = row_ix / self.page_size;
-        let page_row_ix = row_ix % self.page_size;
-        let page = self.load_page(page_ix)?;
-        page.get(page_row_ix).cloned()
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
@@ -1387,10 +1255,20 @@ impl PagedFileDiffRows {
     }
 }
 
+impl PageLoader for PagedFileDiffRows {
+    fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    fn load_page(&self, page_ix: usize) -> Option<Arc<[Self::RowRef]>> {
+        cached_page(&self.pages, page_ix, || self.build_page(page_ix))
+    }
+}
+
 impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffRows {
     type RowRef = FileDiffRow;
     type SliceIter<'a>
-        = PagedFileDiffRowsSliceIter<'a>
+        = PageCursor<'a, Self>
     where
         Self: 'a;
 
@@ -1403,11 +1281,7 @@ impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        if start >= end || start >= self.source.split_len() {
-            return PagedFileDiffRowsSliceIter::empty(self);
-        }
-        let end = end.min(self.source.split_len());
-        PagedFileDiffRowsSliceIter::new(self, start, end)
+        PageCursor::new(self, start, end)
     }
 }
 
@@ -1453,44 +1327,13 @@ impl PagedFileDiffInlineRows {
         }
     }
 
-    fn page_bounds(&self, page_ix: usize) -> Option<(usize, usize)> {
-        let start = page_ix.saturating_mul(self.page_size);
-        (start < self.source.inline_len()).then(|| {
-            let end = start
-                .saturating_add(self.page_size)
-                .min(self.source.inline_len());
-            (start, end)
-        })
-    }
-
     fn build_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        let (start, end) = self.page_bounds(page_ix)?;
-        let mut rows = Vec::with_capacity(end.saturating_sub(start));
-        for inline_ix in start..end {
+        let range = self.page_bounds(page_ix)?;
+        let mut rows = Vec::with_capacity(range.len());
+        for inline_ix in range {
             rows.push(self.source.inline_row(inline_ix)?);
         }
         Some(Arc::from(rows))
-    }
-
-    fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        if let Ok(mut pages) = self.pages.lock()
-            && let Some(page) = pages.get(&page_ix)
-        {
-            return Some(Arc::clone(page));
-        }
-
-        let page = self.build_page(page_ix)?;
-        if let Ok(mut pages) = self.pages.lock() {
-            pages.put(page_ix, Arc::clone(&page));
-        }
-        Some(page)
-    }
-
-    fn row_at(&self, inline_ix: usize) -> Option<AnnotatedDiffLine> {
-        let page_ix = inline_ix / self.page_size;
-        let page_row_ix = inline_ix % self.page_size;
-        let page = self.load_page(page_ix)?;
-        page.get(page_row_ix).cloned()
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
@@ -1571,10 +1414,20 @@ impl PagedFileDiffInlineRows {
     }
 }
 
+impl PageLoader for PagedFileDiffInlineRows {
+    fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    fn load_page(&self, page_ix: usize) -> Option<Arc<[Self::RowRef]>> {
+        cached_page(&self.pages, page_ix, || self.build_page(page_ix))
+    }
+}
+
 impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffInlineRows {
     type RowRef = AnnotatedDiffLine;
     type SliceIter<'a>
-        = PagedFileDiffInlineRowsSliceIter<'a>
+        = PageCursor<'a, Self>
     where
         Self: 'a;
 
@@ -1587,11 +1440,7 @@ impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffInlineRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        if start >= end || start >= self.source.inline_len() {
-            return PagedFileDiffInlineRowsSliceIter::empty(self);
-        }
-        let end = end.min(self.source.inline_len());
-        PagedFileDiffInlineRowsSliceIter::new(self, start, end)
+        PageCursor::new(self, start, end)
     }
 }
 

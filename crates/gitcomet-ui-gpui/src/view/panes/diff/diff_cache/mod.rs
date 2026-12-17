@@ -8,6 +8,7 @@ use rustc_hash::FxHasher;
 
 mod file_diff;
 mod image_cache;
+mod paged_rows;
 mod patch_diff;
 mod shared_file;
 mod word_highlight;
