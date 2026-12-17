@@ -345,8 +345,9 @@ impl RepositoryWindow {
                 .text_size(theme.ui_text(13.))
                 .text_color(theme.colors.foreground.secondary)
         };
-        card.child(detail().child(message))
-            .when(self.dirty(cx), |card| {
+        card.child(self.checkout_header(theme))
+            .child(detail().pt_2().child(message))
+            .when(self.dirty(cx) && matches!(self.save_state, super::SaveState::Idle), |card| {
                 card.child(detail().child("Git Flow uses the checkout shown above. Save or discard the name before switching worktrees."))
             })
     }

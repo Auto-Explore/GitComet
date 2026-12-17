@@ -26,6 +26,45 @@ fn open_app_menu(
 }
 
 #[gpui::test]
+fn app_menu_lists_repository_settings_directly_after_settings(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_app_menu(cx);
+    let global = cx.debug_bounds("app_menu_settings").unwrap();
+    let repository = cx.debug_bounds("app_menu_repository_settings").unwrap();
+    let workspace = cx.debug_bounds("app_menu_open_workspace").unwrap();
+    assert!(global.bottom() <= repository.top() && repository.bottom() <= workspace.top());
+    assert_settings_entries(cx, &view, true);
+}
+
+#[gpui::test]
+fn app_menu_enables_repository_settings_for_the_active_checkout(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = app_menu_view_with_remotes(cx, Vec::new());
+    assert_settings_entries(cx, &view, false);
+}
+
+fn assert_settings_entries(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    repository_disabled: bool,
+) {
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        let model = super::super::app_menu::model(host);
+        let pair = model.items.windows(2).find(|pair| {
+            matches!(&pair[0], ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == "Settings")
+        }).unwrap();
+        let ContextMenuItem::Entry { label, disabled, action, .. } = &pair[1] else {
+            panic!("expected a repository settings entry after Settings");
+        };
+        assert_eq!(label.as_ref(), "Repository Settings");
+        assert_eq!(*disabled, repository_disabled);
+        let ContextMenuAction::AppMenu(AppMenuAction::RepositorySettings { path }) = action.as_ref() else {
+            panic!("expected the repository settings action");
+        };
+        assert_eq!(path.as_ref(), host.active_repo().map(|repo| &repo.spec.workdir));
+    });
+}
+
+#[gpui::test]
 fn app_menu_offers_close_window_rather_than_a_dismiss_entry(cx: &mut gpui::TestAppContext) {
     let (_view, cx) = open_app_menu(cx);
 

@@ -17,6 +17,9 @@ pub(in crate::view) enum AppMenuAction {
     /// Open the active repository's remote in the browser, or its picker.
     OpenRemoteInBrowser,
     Settings,
+    RepositorySettings {
+        path: Option<std::path::PathBuf>,
+    },
     OpenWorkspace,
     /// Zoom this window; its footer zoom button offers the presets.
     ZoomIn,

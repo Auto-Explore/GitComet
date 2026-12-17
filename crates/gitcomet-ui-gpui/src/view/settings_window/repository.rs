@@ -1,22 +1,16 @@
-use super::{
-    SettingsWindowView, ThemeMode, settings_window_client_inset_for_scale, settings_window_frame,
-    settings_window_options_for_scale,
-};
-use crate::kit::window_chrome::{self, TitleBarState, TitledWindow};
+use super::{SettingsCategory, SettingsWindowView, ThemeMode, layout, settings_window_options};
+use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
+use crate::kit::window_chrome::{TitleBarState, TitledWindow};
+use crate::menu_labels::REPOSITORY_SETTINGS;
 use crate::theme::AppTheme;
 use crate::ui_scale;
 use crate::view::{GitCometTooltipExt, UiPreferences, components, path_display, repository_names};
+use gitcomet_state::model::RepoState;
 use gitcomet_state::session;
 use gitcomet_state::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
 use gpui::prelude::*;
-use gpui::{App, Bounds, Entity, FontWeight, Render, Stateful, Window, WindowOptions, div, px};
-use std::path::PathBuf;
-
-const TITLE: &str = "Repository Settings";
-const DEFAULT_WIDTH: f32 = 560.0;
-const DEFAULT_HEIGHT: f32 = 448.0;
-const MIN_WIDTH: f32 = 360.0;
-const MIN_HEIGHT: f32 = 320.0;
+use gpui::{App, ClickEvent, Entity, FontWeight, Render, ScrollHandle, Stateful, Window, div, px};
+use std::path::{Path, PathBuf};
 
 mod git_flow;
 #[cfg(test)]
@@ -26,6 +20,10 @@ mod tests;
 struct WorkspaceSource {
     id: session::WorkspaceId,
     path: PathBuf,
+}
+
+pub(crate) fn menu_path(repo: &RepoState) -> Option<&Path> {
+    (!repo.is_provisional_external_drop_open()).then_some(&repo.spec.workdir)
 }
 
 pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
@@ -114,24 +112,10 @@ fn show(
     }
 
     let percent = ui_scale::default_percent(cx);
-    let minimum = ui_scale::design_size_from_percent(MIN_WIDTH, MIN_HEIGHT, percent);
-    let bounds = Bounds::centered(
-        None,
-        crate::app::fit_default_window_size(
-            ui_scale::design_size_from_percent(DEFAULT_WIDTH, DEFAULT_HEIGHT, percent),
-            minimum,
-            cx,
-        ),
-        cx,
-    );
-    let options = WindowOptions {
-        titlebar: Some(window_chrome::titlebar_options(TITLE)),
-        window_min_size: Some(minimum),
-        ..settings_window_options_for_scale(bounds, percent)
-    };
+    let options = settings_window_options(REPOSITORY_SETTINGS, percent, cx);
     cx.open_window(options, move |window, cx| {
         ui_scale::apply_to_window(window, percent);
-        window.set_window_title(TITLE);
+        window.set_window_title(REPOSITORY_SETTINGS);
         window.on_window_should_close(cx, |window, cx| {
             if let Some(Some(view)) = window.root::<RepositoryWindow>() {
                 view.update(cx, |view, cx| view.request_close(false, window, cx));
@@ -142,6 +126,28 @@ fn show(
     })
     .expect("failed to open Repository Settings");
     cx.activate(true);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepositoryCategory {
+    General,
+    GitFlow,
+}
+
+impl RepositoryCategory {
+    const ALL: [Self; 2] = [Self::General, Self::GitFlow];
+
+    fn matches_query(self, query: &str) -> bool {
+        let terms = match self {
+            Self::General => {
+                "general custom repository name display name custom name rename alias folder checkout worktree workspace"
+            }
+            Self::GitFlow => {
+                "git flow git-flow gitflow set up setup branches prefixes features releases hotfixes"
+            }
+        };
+        terms.contains(query)
+    }
 }
 
 enum SaveState {
@@ -156,6 +162,11 @@ pub(crate) struct RepositoryWindow {
     theme: AppTheme,
     target: RepositorySettingsTarget,
     settings: RepositorySettings,
+    search_input: Entity<components::TextInput>,
+    search_query: String,
+    selected_category: RepositoryCategory,
+    nav_scroll: ScrollHandle,
+    settings_window_scroll: ScrollHandle,
     input: Entity<components::TextInput>,
     save_state: SaveState,
     confirming: bool,
@@ -196,6 +207,22 @@ impl RepositoryWindow {
             }
         })
         .detach();
+        let search_input = layout::search_input(window, cx);
+        cx.observe(&search_input, |view, input, cx| {
+            let query = input.read(cx).text().trim().to_lowercase();
+            if view.search_query != query {
+                if !view.selected_category.matches_query(&query)
+                    && let Some(category) = RepositoryCategory::ALL
+                        .into_iter()
+                        .find(|category| category.matches_query(&query))
+                {
+                    view.select_category(category);
+                }
+                view.search_query = query;
+                cx.notify();
+            }
+        })
+        .detach();
         let input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
@@ -227,6 +254,11 @@ impl RepositoryWindow {
             theme_mode,
             settings,
             target,
+            search_input,
+            search_query: String::new(),
+            selected_category: RepositoryCategory::General,
+            nav_scroll: ScrollHandle::default(),
+            settings_window_scroll: ScrollHandle::default(),
             input,
             save_state: SaveState::Idle,
             confirming: false,
@@ -330,7 +362,64 @@ impl RepositoryWindow {
         .detach();
     }
 
-    fn content(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
+    fn select_category(&mut self, category: RepositoryCategory) {
+        self.selected_category = category;
+        self.settings_window_scroll
+            .set_offset(gpui::point(px(0.), px(0.)));
+    }
+
+    fn navigation(
+        &self,
+        theme: AppTheme,
+        percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let scale = ui_scale::UiScale::from_percent(percent).with_appearance(theme.metrics);
+        let mut items = Vec::new();
+        for category in RepositoryCategory::ALL {
+            if !category.matches_query(&self.search_query) {
+                continue;
+            }
+            let (id, icon, label) = match category {
+                RepositoryCategory::General => {
+                    let general = SettingsCategory::General;
+                    (general.nav_id(), general.icon(), general.label())
+                }
+                RepositoryCategory::GitFlow => (
+                    "settings_window_nav_git_flow",
+                    "icons/git_flow.svg",
+                    "Git Flow",
+                ),
+            };
+            items.push(
+                components::settings_nav_item(
+                    id,
+                    icon,
+                    label,
+                    category == self.selected_category,
+                    theme,
+                    scale,
+                )
+                .on_activate(
+                    false,
+                    ControlActivation::Action,
+                    cx.listener(move |view, _: &ClickEvent, window, cx| {
+                        view.select_category(category);
+                        match category {
+                            RepositoryCategory::General => {
+                                window.focus(&view.input.read(cx).focus_handle(), cx)
+                            }
+                            RepositoryCategory::GitFlow => window.blur(cx),
+                        }
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+        layout::navigation(&self.search_input, &self.nav_scroll, items, theme, scale)
+    }
+
+    fn checkout_header(&self, theme: AppTheme) -> gpui::Div {
         let target = &self.target;
         let name = repository_names::label(
             &target.workdir,
@@ -338,6 +427,36 @@ impl RepositoryWindow {
             target.linked,
         );
         let path = path_display::home_relative_display(&target.workdir);
+        div()
+            .px_2()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .id("repository_settings_name")
+                    .debug_selector(|| "repository_settings_name".into())
+                    .text_size(theme.ui_text(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(name.clone())
+                    .gitcomet_tooltip(theme, name),
+            )
+            .child(
+                div()
+                    .text_size(theme.ui_text(13.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .id("repository_settings_path")
+                    .debug_selector(|| "repository_settings_path".into())
+                    .truncate()
+                    .text_ellipsis_start()
+                    .child(path.clone())
+                    .gitcomet_tooltip(theme, path),
+            )
+    }
+
+    fn general_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         let secondary = || {
             div()
                 .text_size(theme.ui_text(13.0))
@@ -352,12 +471,14 @@ impl RepositoryWindow {
             .style(components::ButtonStyle::Filled)
             .disabled(!enabled)
             .on_click(theme, cx, |view, _, _, cx| view.save(cx));
-        let general = components::settings_card("repository_general", "General", theme)
+        components::settings_card("repository_general", SettingsCategory::General.label(), theme)
+            .child(self.checkout_header(theme))
             .child(
                 div()
                     .px_2()
+                    .pt_2()
                     .text_size(theme.ui_text(14.0))
-                    .child("Display name"),
+                    .child("Repository name"),
             )
             .child(
                 div()
@@ -366,72 +487,16 @@ impl RepositoryWindow {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w(px(0.0)).child(self.input.clone()))
+                    .child(div()
+                        .debug_selector(|| "repository_name_input".into())
+                        .flex_1().min_w(px(0.0)).child(self.input.clone()))
                     .child(save),
             )
             .child(
                 secondary()
                     .px_2()
-                    .child("Leave empty to use the checkout folder name."),
+                    .child("All workspaces and linked worktrees share this name. Leave it empty to use the checkout folder name."),
             )
-            .when_some(
-                match &self.save_state {
-                    SaveState::Failed { error, .. } => Some(error.clone()),
-                    _ => None,
-                },
-                |content, error| {
-                    content.child(
-                        secondary()
-                            .px_2()
-                            .text_color(theme.colors.status.danger.foreground)
-                            .child(format!("Could not save the name. {error}")),
-                    )
-                },
-            );
-        let header =
-            div()
-                .px_2()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .id("repository_settings_name")
-                        .debug_selector(|| "repository_settings_name".into())
-                        .text_size(theme.ui_text(18.0))
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .child(name.clone())
-                        .gitcomet_tooltip(theme, name),
-                )
-                .child(
-                    secondary()
-                        .id("repository_settings_path")
-                        .debug_selector(|| "repository_settings_path".into())
-                        .truncate()
-                        .text_ellipsis_start()
-                        .child(path.clone())
-                        .gitcomet_tooltip(theme, path),
-                )
-                .child(secondary().pt_1().child(
-                    "All workspaces and linked worktrees on this computer share this name.",
-                ));
-        let content = div()
-            .p_4()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(header)
-            .child(general)
-            .child(self.git_flow_card(theme, cx));
-        div()
-            .id("repository_settings_content")
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .child(content)
     }
 }
 
@@ -469,36 +534,30 @@ impl Render for RepositoryWindow {
         let percent = ui_scale::percent_for_window(cx, id);
         let theme = self.theme.with_appearance(crate::appearance::current(cx));
         crate::theme::set_window_theme(cx, id, theme);
-        let rounding = window_chrome::client_frame_corner_rounding(theme, window);
-        let body = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.surface.canvas)
-            .font(crate::font_preferences::current_ui_font(cx))
-            .text_color(theme.colors.foreground.primary)
-            .when_some(rounding, |body, rounding| {
-                body.when(rounding.bottom_left, |d| d.rounded_bl(rounding.radius))
-                    .when(rounding.bottom_right, |d| d.rounded_br(rounding.radius))
-            })
-            .when(
-                !crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window),
-                |body| body.child(window_chrome::title_bar(TITLE, theme, window, cx)),
-            )
-            .child(self.content(theme, cx));
-        let root = div().size_full().relative();
-        window_chrome::resizable_frame(
-            self,
-            root,
-            settings_window_client_inset_for_scale(percent),
-            window,
-            cx,
-        )
-        .child(settings_window_frame(
+        let mut card = match self.selected_category {
+            RepositoryCategory::General => self.general_card(theme, cx),
+            RepositoryCategory::GitFlow => self.git_flow_card(theme, cx),
+        };
+        if let SaveState::Failed { error, .. } = &self.save_state {
+            let retry = match self.selected_category {
+                RepositoryCategory::General => "",
+                RepositoryCategory::GitFlow => " Return to General to retry.",
+            };
+            card = card.child(
+                div()
+                    .debug_selector(|| "repository_name_save_error".into())
+                    .px_2()
+                    .text_size(theme.ui_text(13.0))
+                    .text_color(theme.colors.status.danger.foreground)
+                    .child(format!("Could not save the name. {error}{retry}")),
+            );
+        }
+        let page = layout::page(
+            self.navigation(theme, percent, cx),
+            card,
+            &self.settings_window_scroll,
             theme,
-            window.window_decorations(),
-            body.into_any_element(),
-            percent,
-        ))
+        );
+        layout::frame(self, REPOSITORY_SETTINGS, page, theme, percent, window, cx)
     }
 }

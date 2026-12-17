@@ -750,13 +750,10 @@ impl GitCometView {
 
         #[cfg(target_os = "macos")]
         if self.view_mode == GitCometViewMode::Normal {
-            let next_mode = self
-                .repositories
-                .active
-                .get(&next)
-                .and_then(|repo| repo.repository_mode);
+            let next_menu =
+                crate::app::RepositoryMenuState::new(self.repositories.active.get(&next));
             if self.state.active_repo != next.active_repo
-                || self.active_repo().and_then(|repo| repo.repository_mode) != next_mode
+                || crate::app::RepositoryMenuState::new(self.active_repo()) != next_menu
             {
                 cx.defer(crate::app::refresh_macos_app_menus);
             }

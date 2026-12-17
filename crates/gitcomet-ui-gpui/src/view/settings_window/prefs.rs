@@ -378,11 +378,7 @@ impl SettingsWindowView {
         }
 
         self.ui_scale_percent = percent;
-        ui_scale::apply_to_window(window, percent);
-        crate::app::ensure_window_respects_min_size(
-            window,
-            settings_window_min_size_for_percent(percent),
-        );
+        apply_settings_window_scale(window, percent);
         cx.notify();
     }
 

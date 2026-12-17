@@ -109,6 +109,8 @@ impl ExternalDiffView {
         });
         cx.observe_window_activation(window, |view, window, cx| {
             if window.is_window_active() {
+                #[cfg(target_os = "macos")]
+                cx.defer(crate::app::refresh_macos_app_menus);
                 if window.focused(cx).is_none() && !view.menu_open(cx) {
                     let focus = view.diff.read(cx).diff_panel_focus_handle.clone();
                     window.focus(&focus, cx);

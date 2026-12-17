@@ -301,6 +301,11 @@ fn routing_follows_the_requested_tab_and_tracks_setup_and_close(cx: &mut gpui::T
     publish(&view, vec![first.clone(), second.clone()], main);
     assert_eq!(status(&mut editor), Status::Activate);
     test_support::redraw(&mut editor);
+    test_support::click_with(
+        &mut editor,
+        "settings_window_nav_git_flow",
+        gpui::Modifiers::default(),
+    );
     let button = editor.debug_bounds("repository_git_flow_action").unwrap();
     editor.simulate_click(button.center(), gpui::Modifiers::default());
     editor.run_until_parked();
