@@ -1579,6 +1579,7 @@ impl PopoverHost {
     }
 
     fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
+        self.dismiss_git_flow_dialog();
         self.menu_generation = self.menu_generation.wrapping_add(1);
         self.clear_truncated_tooltip(cx);
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);

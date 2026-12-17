@@ -9,6 +9,7 @@ use super::super::{
 };
 use super::availability::flow_config;
 use super::dialog_parts::{field, has_remote, planned_sections, published_branches, runnable_plan};
+use super::preflight::Review;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
@@ -117,7 +118,7 @@ impl PopoverHost {
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,
             request: form.options.facts_request(),
-            fetch: integrate_fetch(config, branch, published_branches(repo, config).as_deref()),
+            fetch: integrate_fetch(config, branch, Some(&published_branches(repo, config))),
         }));
     }
 
@@ -146,12 +147,15 @@ impl PopoverHost {
         let Some(plan) = runnable(&options, repo, config) else {
             return;
         };
-        self.store.dispatch(Msg::GitFlow(GitFlowMsg::Integrate {
-            repo_id: form.repo_id,
-            options,
-            plan,
-        }));
-        self.close_popover_and_restore_focus(window, cx);
+        self.submit_git_flow_plan(
+            GitFlowMsg::Integrate {
+                repo_id: form.repo_id,
+                options,
+                plan,
+            },
+            window,
+            cx,
+        );
     }
 }
 
@@ -237,9 +241,10 @@ pub(in crate::view::panels::popover) fn panel(
     };
     let options = form.current_options(cx);
     let dialog = ConfirmDialog::new(format!("Integrate {}", options.branch), DIALOG_540_WIDTH);
-    let can_integrate = runnable(&options, repo, config).is_some();
+    let review = Review::for_plan(this, repo, runnable(&options, repo, config).as_ref());
     let dialog = planned_sections(
         dialog,
+        &review,
         repo,
         config,
         &options.facts_request(),
@@ -256,7 +261,7 @@ pub(in crate::view::panels::popover) fn panel(
             theme,
             cx,
         ),
-        components::Button::new("git_flow_integrate_submit", "Integrate")
+        components::Button::new("git_flow_integrate_submit", review.label("Integrate"))
             .focus_handle(form.submit_focus.clone())
             .separated_end_slot(hotkey_hint(
                 theme,
@@ -264,7 +269,7 @@ pub(in crate::view::panels::popover) fn panel(
                 "Enter",
             ))
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_integrate)
+            .disabled(!review.enabled())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_integrate(window, cx);
             }),

@@ -4,13 +4,14 @@
 
 use super::super::{ConfirmDialog, PopoverHost, input_label};
 use super::availability::{COMMAND_PAUSED, branch_names, checked_out_branch, git_flow_paused};
+use super::preflight::Review;
 use crate::theme::AppTheme;
 use crate::view::components::{self, TextInput};
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowPlan, PlanResult};
 use gitcomet_core::services::PullMode;
-use gitcomet_state::model::{FlowFetchState, Loadable, RepoState};
+use gitcomet_state::model::{FlowFetchState, FlowPreflight, Loadable, RepoState};
 use gitcomet_state::msg::Msg;
 use gpui::prelude::*;
 use gpui::{Entity, SharedString, div, px};
@@ -30,12 +31,41 @@ const BLANK_LINE: &str = "\u{a0}";
 /// The dialog's fetch, while it runs or after it failed, in a one-line slot
 /// each Git Flow dialog keeps just above its steps, so nothing moves as the
 /// fetch comes and goes.
-pub(super) fn fetch_slot(repo: &RepoState, config: &FlowConfig, theme: AppTheme) -> gpui::Div {
+pub(super) fn fetch_slot(
+    repo: &RepoState,
+    config: &FlowConfig,
+    review: &Review,
+    theme: AppTheme,
+) -> gpui::Div {
+    if let Some(warning) = review.warning() {
+        return div()
+            .debug_selector(|| "git_flow_fetch_slot".to_owned())
+            .child(
+                note(
+                    theme,
+                    theme.colors.status.warning.foreground,
+                    warning.to_owned(),
+                )
+                .debug_selector(|| "git_flow_preflight_warning".to_owned()),
+            );
+    }
     let fetch = repo.git_flow_facts.as_ref().map(|asked| &asked.fetch);
     let (color, text) = match fetch {
         Some(FlowFetchState::Running(_)) => (
             theme.colors.foreground.secondary,
             format!("Fetching from {}…", config.remote),
+        ),
+        Some(FlowFetchState::CheckingRemote(_)) => (
+            theme.colors.foreground.secondary,
+            format!("Checking for remote {}…", config.remote),
+        ),
+        _ if matches!(repo.git_flow_preflight, FlowPreflight::Refreshing) => (
+            theme.colors.foreground.secondary,
+            "Refreshing branch information…".to_owned(),
+        ),
+        _ if matches!(review, Review::Checking) => (
+            theme.colors.foreground.secondary,
+            "Checking Git Flow steps…".to_owned(),
         ),
         Some(FlowFetchState::Failed) => (
             theme.colors.status.warning.foreground,
@@ -54,9 +84,11 @@ pub(super) fn fetch_slot(repo: &RepoState, config: &FlowConfig, theme: AppTheme)
 /// The dialog's fetch still runs: the facts shown are the local ones, so
 /// nothing runs until they are read again after it.
 pub(super) fn fetch_running(repo: &RepoState) -> bool {
-    repo.git_flow_facts
-        .as_ref()
-        .is_some_and(|asked| matches!(asked.fetch, FlowFetchState::Running(_)))
+    matches!(repo.git_flow_preflight, FlowPreflight::Refreshing)
+        || repo
+            .git_flow_facts
+            .as_ref()
+            .is_some_and(|asked| matches!(asked.fetch, FlowFetchState::Running(_)))
 }
 
 pub(super) fn field(input: &Entity<TextInput>) -> gpui::Div {
@@ -69,18 +101,21 @@ pub(super) fn field(input: &Entity<TextInput>) -> gpui::Div {
 }
 
 pub(super) fn has_remote(repo: &RepoState, config: &FlowConfig) -> bool {
-    repo.remotes
-        .ready()
-        .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == config.remote))
+    repo.git_flow_facts
+        .as_ref()
+        .and_then(|asked| asked.facts.ready())
+        .map_or_else(
+            || {
+                repo.remotes.ready().is_some_and(|remotes| {
+                    remotes.iter().any(|remote| remote.name == config.remote)
+                })
+            },
+            |facts| facts.remote_branches.is_some(),
+        )
 }
 
-/// The Git Flow remote's branch names, which a dialog's fetch may ask for;
-/// `None` without that remote.
-pub(super) fn published_branches<'a>(
-    repo: &'a RepoState,
-    config: &'a FlowConfig,
-) -> Option<Vec<&'a str>> {
-    has_remote(repo, config).then(|| branch_names(repo, &config.remote).1.collect())
+pub(super) fn published_branches<'a>(repo: &'a RepoState, config: &'a FlowConfig) -> Vec<&'a str> {
+    branch_names(repo, &config.remote).1.collect()
 }
 
 /// What the steps block shows: the plan's steps, or one note in their place.
@@ -214,6 +249,7 @@ pub(super) fn runnable_plan(
 /// fetch slot and Checking in the steps, or the read's error.
 pub(super) fn planned_sections(
     mut dialog: ConfirmDialog,
+    review: &Review,
     repo: &RepoState,
     config: &FlowConfig,
     request: &FactsRequest,
@@ -223,7 +259,7 @@ pub(super) fn planned_sections(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> ConfirmDialog {
     let theme = AppTheme::current(cx);
-    let fetch = fetch_slot(repo, config, theme);
+    let fetch = fetch_slot(repo, config, review, theme);
     let facts = match facts_status(repo, request) {
         FactsStatus::Ready(facts) => facts,
         FactsStatus::Unreadable(message) => {

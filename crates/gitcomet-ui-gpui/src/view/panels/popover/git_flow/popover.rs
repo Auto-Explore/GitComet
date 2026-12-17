@@ -11,6 +11,9 @@ pub(in crate::view::panels::popover) fn panel(
     kind: GitFlowPopoverKind,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
+    if let Some(panel) = super::preflight::confirmation_panel(this, repo_id, cx) {
+        return panel;
+    }
     match kind {
         GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings => {
             dialog::panel(this, repo_id, cx)

@@ -84,6 +84,10 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.git_flow.confirmation = None;
+        self.git_flow.opened_revision = self
+            .git_flow_repo(repo_id)
+            .map_or(0, |repo| repo.git_flow_facts_rev);
         match kind {
             GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings => {}
             GitFlowPopoverKind::Start {

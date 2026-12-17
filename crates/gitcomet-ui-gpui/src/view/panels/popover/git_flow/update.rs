@@ -6,8 +6,9 @@ use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail, segment_button, segmented_row,
 };
-use super::availability::{finishable_topic, flow_config};
+use super::availability::{finishable_topic, flow_config, topic_target};
 use super::dialog_parts::{note, planned_sections, published_branches, runnable_plan};
+use super::preflight::Review;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _};
@@ -89,9 +90,6 @@ impl PopoverHost {
         self.request_git_flow_update_facts();
     }
 
-    /// The one fetch and the facts the dialog plans from. The fetch asks for
-    /// the type's parent; a branch started from another base reads that
-    /// base's remote copy as last fetched.
     fn request_git_flow_update_facts(&self) {
         let Some((form, repo, config)) = self.git_flow_update_repo() else {
             return;
@@ -102,8 +100,8 @@ impl PopoverHost {
                 config,
                 topic,
                 branch,
-                &topic.parent,
-                published_branches(repo, config).as_deref(),
+                topic_target(repo, topic, branch),
+                Some(&published_branches(repo, config)),
             )
         });
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
@@ -135,12 +133,15 @@ impl PopoverHost {
         let Some(plan) = runnable(form, repo, config) else {
             return;
         };
-        self.store.dispatch(Msg::GitFlow(GitFlowMsg::Update {
-            repo_id: form.repo_id,
-            options: form.options.clone(),
-            plan,
-        }));
-        self.close_popover_and_restore_focus(window, cx);
+        self.submit_git_flow_plan(
+            GitFlowMsg::Update {
+                repo_id: form.repo_id,
+                options: form.options.clone(),
+                plan,
+            },
+            window,
+            cx,
+        );
     }
 }
 
@@ -191,7 +192,7 @@ fn option_sections(
                 theme,
                 theme.colors.status.warning.foreground,
                 format!(
-                    "{} is on {}. After the rebase, its next push must force.",
+                    "{} is on {}. Rebasing may require a force push.",
                     options.branch, config.remote
                 ),
             )
@@ -234,9 +235,10 @@ pub(in crate::view::panels::popover) fn panel(
         return div();
     };
     let dialog = ConfirmDialog::new(format!("Update {}", form.options.branch), DIALOG_540_WIDTH);
-    let can_update = runnable(form, repo, config).is_some();
+    let review = Review::for_plan(this, repo, runnable(form, repo, config).as_ref());
     let dialog = planned_sections(
         dialog,
+        &review,
         repo,
         config,
         &form.options.facts_request(),
@@ -253,11 +255,11 @@ pub(in crate::view::panels::popover) fn panel(
             theme,
             cx,
         ),
-        components::Button::new("git_flow_update_submit", "Update")
+        components::Button::new("git_flow_update_submit", review.label("Update"))
             .focus_handle(form.submit_focus.clone())
             .separated_end_slot(hotkey_hint(theme, "git_flow_update_submit_hint", "Enter"))
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_update)
+            .disabled(!review.enabled())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_update(window, cx);
             }),

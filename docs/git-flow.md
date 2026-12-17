@@ -53,16 +53,30 @@ Start creates the branch, checks it out and records `gitflow.branch.<branch>.bas
 
 ## Every command's shape
 
-Start, Finish, Update and Integrate work the same way:
+Start, Finish, Update and Integrate share these checks.
 
-1. Opening the dialog runs one fetch of the branches involved, through the ordinary fetch with its sign-in prompt. While it runs, the dialog shows its options from the local branches and the command's button waits.
-   - The fetch goes to the command log without a toast, and a failure shows as a warning in the dialog.
-   - `gitflow.<type>.<command>.fetch = false` or a missing remote skips it.
-2. The dialog shows what stops the command, with its fix, and the exact steps it will run.
-3. Running it re-reads local branches. If any branch the preview read has moved, it stops before changing anything and asks to open the dialog again.
-4. The steps run, between the [hooks](#hooks-and-filters) for Start, Finish and Update.
+1. Opening the dialog fetches from the Git Flow remote (`gitflow.origin`, usually `origin`). GitComet uses the usual sign-in prompt and records the fetch in the command log. You can edit the options while it runs.
+2. GitComet reads the refreshed branches, tags and worktrees. It lists the steps and explains anything that prevents the plan from running, such as an unfinished merge or uncommitted changes in a required worktree.
+3. Before enabling the action, GitComet checks the selected merges, squashes and rebases for conflicts. Changing the merge method or the branches involved updates the checks.
+4. If GitComet finds a risk, choose **Review warnings**. **Cancel** closes the dialog so you can resolve the problem and reopen it. The fetched refs stay up to date. No Git Flow steps have run. **Proceed anyway** starts the plan you reviewed. If the checks find no risks, use the usual command button.
+5. GitComet reads the repository again before running the plan. If a branch the plan depends on has moved, GitComet stops and asks you to reopen the dialog. Start, Finish and Update run the configured [hooks](#hooks-and-filters).
 
-The remote is `gitflow.origin`, by default `origin`. Without that remote, the fetch, remote checks, push and remote delete are skipped and their options hidden.
+GitComet fetches the relevant branches, including a topic's recorded base when applicable. Start also checks the configured topic prefixes for newly published names. Selecting a source outside the previous fetch or switching from a type with fetching disabled can trigger another fetch. A prefix pattern for branch names GitComet hasn't seen yet may refresh similarly named branches. This fetch never prunes remote-tracking branches. Set `gitflow.<type>.<command>.fetch = false` to skip fetching. Without the configured remote, remote checks, push and remote delete are also unavailable.
+
+### Reviewing warnings
+
+The conflict preview follows the planned fast-forwards and merges in order. For example, a hotfix may merge cleanly into `main` and then conflict when its new tag is merged into `develop`. The warning identifies the step, the branches and the affected files Git reports. A rebase preview checks individual commits and names the first one that conflicts. A later step that depends on a conflict resolution stays unverified.
+
+GitComet also checks the following risks.
+
+- If a fetch or preview fails, the warning explains what GitComet couldn't verify. A failed fetch leaves the plan using locally available refs. Check the command log for the fetch error.
+- Skipping a fast-forward leaves remote changes out of the plan. **Pushing that branch could overwrite remote commits.** Fast-forward it first or turn off Push.
+- A fast-forward updates any checkout of that branch. Commit or stash all changes there, including untracked files, and finish any active Git operation first.
+- Start checks that a new worktree's folder is empty or doesn't exist. Choose a different path if it already contains files.
+- Rebasing a published branch can rewrite commits that other people use.
+- Removing a worktree deletes its files. Abort won't recreate it.
+
+The preview uses temporary Git objects. It leaves local branches, tags, the index and working files alone. It can't predict custom merge drivers, hook or signing failures, remote permissions or changes made after the fetch. If Git pauses, follow [Conflicts](#conflicts) in the worktree where the command is running.
 
 ## Finish
 
@@ -149,7 +163,7 @@ A paused command belongs to its worktree; other worktrees don't see it. Its reco
 
 ## Update and integrate
 
-**Update from `<parent>`**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push must force.
+**Update from `<parent>`**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push may require a force push.
 
 **Integrate into `<parent>`**, on a base branch with a parent such as GitLab flow's `main` → `staging` → `production`, and **Integrate Into Parent** in the palette, merges the base branch into its parent with a merge commit. It tags the parent when given a name, updates every base branch under the parent that auto-updates, the integrated one included, lands back on the base branch and pushes when asked. It never deletes a branch.
 
@@ -217,7 +231,7 @@ Only a state file marks a paused finish. A plain conflicting merge of `feature/x
 - **Squash message.** Git's list of the squashed commits, as in AVH. git-flow-next writes "Squashed commit of branch '`<branch>`'".
 - **Tag message.** Without a tag-message filter, AVH appends the tag name to the message. GitComet keeps the message as typed.
 - **Remote branch deletion** only when you tick it; see [Options](#options). AVH and git-flow-next delete it by default.
-- **One fetch, one push**, and the preview is what runs; see [Every command's shape](#every-commands-shape).
+- GitComet [fetches before previewing the plan](#every-commands-shape) and sends the selected changes in one push.
 - **No Force delete.** GitComet deletes a squashed branch itself after its own squash succeeded.
 - **Undo finish** has no counterpart in the other tools.
 - **Hooks** for publish, track and delete don't run; see [Hooks and filters](#hooks-and-filters).

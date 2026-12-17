@@ -11,6 +11,7 @@ use super::dialog_parts::{
     CHECKING, Steps, fetch_running, fetch_slot, field, note, published_branches,
     reserved_steps_section,
 };
+use super::preflight::Review;
 use super::type_pills::type_pills;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
@@ -21,7 +22,7 @@ use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::facts::FlowFacts;
 use gitcomet_core::git_flow::next_action::type_label;
 use gitcomet_core::git_flow::plan::{
-    FlowBlocker, FlowPlan, PlanResult, START_MAX_STEPS, StartOptions, open_branches,
+    FlowBlocker, FlowFetch, FlowPlan, PlanResult, START_MAX_STEPS, StartOptions, open_branches,
     stale_start_branch, start_fetch, start_plan,
 };
 use gitcomet_core::services::CheckoutRemoteBranchMode;
@@ -79,7 +80,46 @@ pub(in crate::view) struct StartForm {
     pub(in crate::view::panels::popover) worktree_focus: FocusHandle,
     /// The version was offered for this type, so typed text is never replaced.
     version_offered: bool,
+    fetch: Option<FlowFetch>,
     _subscriptions: [Subscription; 2],
+}
+
+fn start_refresh(
+    repo: &RepoState,
+    config: &FlowConfig,
+    options: &StartOptions,
+    previous: Option<&FlowFetch>,
+) -> Option<FlowFetch> {
+    if config.bool_option(&options.type_id, "start", "fetch") == Some(false) {
+        return None;
+    }
+    let published = published_branches(repo, config);
+    let input = options.start_point.trim();
+    let local = input.strip_prefix("refs/heads/").unwrap_or(input);
+    let branch = if repo
+        .branches
+        .ready()
+        .is_some_and(|branches| branches.iter().any(|branch| branch.name == local))
+    {
+        Some(local)
+    } else {
+        input
+            .strip_prefix("refs/remotes/")
+            .unwrap_or(input)
+            .strip_prefix(&config.remote)
+            .and_then(|name| name.strip_prefix('/'))
+            .filter(|name| published.contains(name))
+    };
+    if previous.is_some_and(|fetch| {
+        fetch.remote == config.remote && branch.is_none_or(|name| fetch.covers(name))
+    }) {
+        return None;
+    }
+    let mut fetch = start_fetch(config, Some(&published))?;
+    if let Some(name) = branch {
+        fetch.include_branch(name, &published);
+    }
+    Some(fetch)
 }
 
 impl StartForm {
@@ -218,26 +258,34 @@ impl PopoverHost {
             worktree,
             worktree_focus: focus_order::field(cx),
             version_offered: false,
+            fetch: None,
             _subscriptions: [name_subscription, start_subscription],
         });
         self.request_git_flow_start_facts(true, cx);
         self.sync_git_flow_start(cx);
     }
 
-    /// Asks for the facts the typed options plan from; the fetch runs only
-    /// when the dialog opens.
-    fn request_git_flow_start_facts(&self, with_fetch: bool, cx: &App) {
+    fn request_git_flow_start_facts(&mut self, opening: bool, cx: &App) {
         let Some((form, repo, config)) = self.git_flow_start_repo() else {
             return;
         };
-        let fetch = with_fetch
-            .then(|| start_fetch(config, published_branches(repo, config).as_deref()))
-            .flatten();
-        self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
-            repo_id: form.repo_id,
-            request: form.options(cx).dialog_facts_request(),
-            fetch,
-        }));
+        let repo_id = form.repo_id;
+        let options = form.options(cx);
+        let request = options.dialog_facts_request();
+        let fetch = start_refresh(repo, config, &options, form.fetch.as_ref());
+        let message = if opening || fetch.is_some() {
+            if let Some(form) = &mut self.git_flow.start {
+                form.fetch = fetch.clone();
+            }
+            GitFlowMsg::LoadFacts {
+                repo_id,
+                request,
+                fetch,
+            }
+        } else {
+            GitFlowMsg::ChangeStartPoint { repo_id, request }
+        };
+        self.store.dispatch(Msg::GitFlow(message));
     }
 
     fn mark_git_flow_start_name(&self, cx: &mut App) {
@@ -263,7 +311,10 @@ impl PopoverHost {
             return;
         }
         let suggestion = self.git_flow_start_repo().and_then(|(form, repo, config)| {
-            if form.version_offered {
+            if form.version_offered
+                || repo.git_flow_facts_rev == self.git_flow.opened_revision
+                || fetch_running(repo)
+            {
                 return None;
             }
             let StartStatus::Planned { facts, .. } = start_status(repo, config, &form.options(cx))
@@ -309,6 +360,7 @@ impl PopoverHost {
         form.worktree = worktree;
         let start = form.start_point.clone();
         start.update(cx, |input, cx| input.set_text(start_point, cx));
+        self.request_git_flow_start_facts(false, cx);
         self.sync_git_flow_start(cx);
         cx.notify();
     }
@@ -325,12 +377,15 @@ impl PopoverHost {
         let Some(plan) = runnable(repo, config, &options) else {
             return;
         };
-        self.store.dispatch(Msg::GitFlow(GitFlowMsg::Start {
-            repo_id: form.repo_id,
-            options,
-            plan,
-        }));
-        self.close_popover_and_restore_focus(window, cx);
+        self.submit_git_flow_plan(
+            GitFlowMsg::Start {
+                repo_id: form.repo_id,
+                options,
+                plan,
+            },
+            window,
+            cx,
+        );
     }
 
     fn check_out_remote_git_flow_branch(
@@ -493,7 +548,7 @@ pub(in crate::view::panels::popover) fn panel(
     ));
 
     let mut blockers = Vec::new();
-    let can_start = runnable(repo, config, &options).is_some();
+    let review = Review::for_plan(this, repo, runnable(repo, config, &options).as_ref());
     match &status {
         StartStatus::Checking => {}
         StartStatus::Unreadable(message) => blockers.push((*message).to_owned()),
@@ -526,7 +581,7 @@ pub(in crate::view::panels::popover) fn panel(
     }
     dialog = dialog
         .divider(theme)
-        .section(fetch_slot(repo, config, theme))
+        .section(fetch_slot(repo, config, &review, theme))
         .section(reserved_steps_section(
             "git_flow_start_steps",
             start_steps(&status),
@@ -541,10 +596,10 @@ pub(in crate::view::panels::popover) fn panel(
             theme,
             cx,
         ),
-        components::Button::new("git_flow_start_submit", "Start")
+        components::Button::new("git_flow_start_submit", review.label("Start"))
             .separated_end_slot(hotkey_hint(theme, "git_flow_start_submit_hint", "Enter"))
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_start)
+            .disabled(!review.enabled())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_start(window, cx);
             }),

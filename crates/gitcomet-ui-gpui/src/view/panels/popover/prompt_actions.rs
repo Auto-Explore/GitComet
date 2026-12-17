@@ -1,6 +1,21 @@
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 
+impl PopoverAnchor {
+    fn point_for(&self, corner: Anchor) -> Point<Pixels> {
+        match self {
+            Self::Point(point) => *point,
+            Self::Bounds(bounds) => match corner {
+                Anchor::TopRight => bounds.bottom_right(),
+                Anchor::BottomLeft => bounds.origin,
+                Anchor::BottomRight => bounds.top_right(),
+                _ => bounds.bottom_left(),
+            },
+            Self::Centered => point(px(0.0), px(0.0)),
+        }
+    }
+}
+
 impl PopoverHost {
     pub(in crate::view) fn popover_view(
         &mut self,
@@ -19,7 +34,7 @@ impl PopoverHost {
         let anchor_is_bounds = matches!(&anchor_source, PopoverAnchor::Bounds(_));
         let surface = crate::kit::window_chrome::window_surface_bounds(window);
         let margin_x = scaled_px(16.0);
-        let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
+        let is_centered = matches!(anchor_source, PopoverAnchor::Centered);
         let top_offset = scaled_px(80.0);
 
         let is_context_menu = popover_is_context_menu(&kind);
@@ -33,27 +48,16 @@ impl PopoverHost {
         let center_hook_workflow = matches!(&kind, PopoverKind::HookActivity { .. });
         let mut anchor_corner = popover_anchor_corner(&kind);
 
-        let anchor_for_corner = |corner: Anchor| match &anchor_source {
-            PopoverAnchor::Point(point) => *point,
-            PopoverAnchor::Bounds(bounds) => match corner {
-                Anchor::TopRight => bounds.bottom_right(),
-                Anchor::BottomLeft => bounds.origin,
-                Anchor::BottomRight => bounds.top_right(),
-                _ => bounds.bottom_left(),
-            },
-            PopoverAnchor::Centered => point(px(0.0), px(0.0)),
-        };
-
         // Some popovers have large minimum widths. If the anchor is close to the edge, the popover
         // can end up constrained to a very narrow width (making inputs unusably small). Prefer the
         // side with more horizontal space in those cases.
-        let mut anchor = anchor_for_corner(anchor_corner);
+        let mut anchor = anchor_source.point_for(anchor_corner);
         let preferred_width = popover_preferred_anchor_width(&kind, ui_scale);
         let space_left = (anchor.x - surface.left() - margin_x).max(px(0.0));
         let space_right = (surface.right() - margin_x - anchor.x).max(px(0.0));
         anchor_corner =
             choose_popover_anchor_corner(anchor_corner, space_left, space_right, preferred_width);
-        anchor = anchor_for_corner(anchor_corner);
+        anchor = anchor_source.point_for(anchor_corner);
 
         let panel = match kind {
             // An extension's menu is a context menu; its dialogs are panels.
@@ -201,8 +205,9 @@ impl PopoverHost {
                     self.submodule_popover_view(repo_id, submodule_kind, cx)
                 }
                 RepoPopoverKind::GitFlow(kind) => {
-                    let finish = matches!(kind, GitFlowPopoverKind::Finish { .. });
-                    git_flow::panel(self, repo_id, kind, cx).when(finish, |panel| {
+                    let limit_height = matches!(kind, GitFlowPopoverKind::Finish { .. })
+                        || self.git_flow.reviewing();
+                    git_flow::panel(self, repo_id, kind, cx).when(limit_height, |panel| {
                         let top = if is_centered { top_offset } else { px(0.0) };
                         panel.max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
                     })

@@ -7,11 +7,14 @@ use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
 };
-use super::availability::{COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused};
+use super::availability::{
+    COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused, topic_target,
+};
 use super::dialog_parts::{
     CHECKING, FactsStatus, Steps, blocker_row, facts_status, fetch_running, fetch_slot, field,
     has_remote, note, published_branches, steps_section,
 };
+use super::preflight::Review;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
@@ -279,9 +282,12 @@ impl PopoverHost {
         let Some((form, repo, config)) = self.git_flow_finish_repo() else {
             return;
         };
-        let published = published_branches(repo, config);
-        let fetch = finish_topic(config, &form.branch)
-            .and_then(|topic| finish_fetch(config, topic, &form.branch, published.as_deref()));
+        let fetch = finish_topic(config, &form.branch).and_then(|topic| {
+            let published = published_branches(repo, config);
+            let mut fetch = finish_fetch(config, topic, &form.branch, Some(&published))?;
+            fetch.include_branch(topic_target(repo, topic, &form.branch), &published);
+            Some(fetch)
+        });
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,
             request: dialog_facts_request(config, &form.branch),
@@ -439,12 +445,15 @@ impl PopoverHost {
         let Some((options, plan)) = runnable(form, repo, config, cx) else {
             return;
         };
-        self.store.dispatch(Msg::GitFlow(GitFlowMsg::Finish {
-            repo_id: form.repo_id,
-            options,
-            plan,
-        }));
-        self.close_popover_and_restore_focus(window, cx);
+        self.submit_git_flow_plan(
+            GitFlowMsg::Finish {
+                repo_id: form.repo_id,
+                options,
+                plan,
+            },
+            window,
+            cx,
+        );
     }
 }
 
@@ -481,16 +490,15 @@ fn method_pills(
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
+    let padding = popover_scaled_px_fn(cx)(8.0);
     let pills: Vec<_> = METHODS
         .into_iter()
         .map(|(method, id, label)| {
-            segment_button(id, label, method == selected, theme).on_click(
-                theme,
-                cx,
-                move |this, _e, _w, cx| {
+            segment_button(id, label, method == selected, theme)
+                .on_click(theme, cx, move |this, _e, _w, cx| {
                     this.edit_git_flow_finish(cx, |options| options.method = method);
-                },
-            )
+                })
+                .px(padding)
         })
         .collect();
     div()
@@ -760,8 +768,14 @@ pub(in crate::view::panels::popover) fn panel(
     let options = form.current_options(cx);
     let status = finish_status(repo, config, &form.branch, options.as_ref());
     let mut dialog = ConfirmDialog::new(format!("Finish {}", form.branch), DIALOG_640_WIDTH);
-    let fetch = fetch_slot(repo, config, theme);
-    let can_finish = runnable(form, repo, config, cx).is_some();
+    let review = Review::for_plan(
+        this,
+        repo,
+        runnable(form, repo, config, cx)
+            .as_ref()
+            .map(|(_, plan)| plan),
+    );
+    let fetch = fetch_slot(repo, config, &review, theme);
     let paused = git_flow_paused(repo);
     match (
         &status,
@@ -831,11 +845,11 @@ pub(in crate::view::panels::popover) fn panel(
             theme,
             cx,
         ),
-        components::Button::new("git_flow_finish_submit", "Finish")
+        components::Button::new("git_flow_finish_submit", review.label("Finish"))
             .focus_handle(form.submit_focus.clone())
             .separated_end_slot(hotkey_hint(theme, "git_flow_finish_submit_hint", "Enter"))
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_finish)
+            .disabled(!review.enabled())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_finish(window, cx);
             }),
