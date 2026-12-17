@@ -115,6 +115,11 @@ impl CommitLanes {
         lane: Option<&SelectedLane>,
         colors: &Arc<BranchLaneColors>,
     ) -> CommitSelection {
+        // An empty page has already published no highlight. Building its
+        // graph must not invalidate the tab strip when no commit can use it.
+        if matches!(&**self, Self::Paged { positions, .. } if positions.is_empty()) {
+            return CommitSelection::default();
+        }
         CommitSelection {
             graph: Arc::downgrade(self),
             colors: Arc::downgrade(colors),
