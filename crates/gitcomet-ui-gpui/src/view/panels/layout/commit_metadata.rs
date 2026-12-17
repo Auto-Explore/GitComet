@@ -40,11 +40,7 @@ pub(super) fn commit_details_signature_badge(
         .border_color(badge.palette.border)
         .bg(badge.palette.background)
         .child(
-            gpui::svg()
-                .path(badge.icon)
-                .size(theme.ui_text(12.0))
-                .flex_shrink_0()
-                .text_color(badge.palette.foreground)
+            svg_icon(badge.icon, badge.palette.foreground, theme.ui_text(12.0))
                 .debug_selector(|| "commit_details_signature_icon".to_string()),
         )
         .child(

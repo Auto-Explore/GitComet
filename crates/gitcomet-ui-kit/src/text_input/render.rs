@@ -334,12 +334,11 @@ impl Render for TextInput {
                         // beside the first line as a multiline field grows.
                         .h(self.effective_line_height(window))
                         .when(multiline, |d| d.mt(pad_y))
-                        .child(
-                            gpui::svg()
-                                .path(icon_path)
-                                .size(scaled_px(14.0))
-                                .text_color(style.placeholder),
-                        ),
+                        .child(crate::icons::svg_icon(
+                            icon_path,
+                            style.placeholder,
+                            scaled_px(14.0),
+                        )),
                 )
             })
             .when(internal_scroll.is_some(), |d| {

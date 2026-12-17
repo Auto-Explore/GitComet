@@ -28,8 +28,9 @@ use gitcomet_extension_api::{
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
 use gitcomet_ui_kit::gpui::{
-    AnyView, App, Context, Entity, Global, Window, WindowId, div, rgb_to_hsla, svg,
+    AnyView, App, Context, Entity, Global, Window, WindowId, div, rgb_to_hsla,
 };
+use gitcomet_ui_kit::icons::svg_icon;
 use gitcomet_ui_kit::theme::AppTheme;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -708,12 +709,11 @@ impl Render for TitleBrand {
             .gap_1()
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary)
-            .child(
-                svg()
-                    .path(ICON_PATH)
-                    .size(theme.ui_text(12.0))
-                    .text_color(theme.colors.accent.solid),
-            )
+            .child(svg_icon(
+                ICON_PATH,
+                theme.colors.accent.solid,
+                theme.ui_text(12.0),
+            ))
             .child("Example")
     }
 }

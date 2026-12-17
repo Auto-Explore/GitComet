@@ -443,15 +443,14 @@ impl BarItemOwner for BottomStatusBarView {
                 theme,
             )
             .child(
-                gpui::svg()
-                    .path("icons/discord.svg")
-                    .w(scaled_px(12.0))
-                    .h(scaled_px(12.0))
-                    .flex_shrink_0()
-                    .text_color(theme.colors.foreground.secondary)
-                    .group_hover_style("bottom_status_bar_discord", move |s| {
-                        s.text_color(theme.colors.accent.foreground)
-                    }),
+                svg_icon(
+                    "icons/discord.svg",
+                    theme.colors.foreground.secondary,
+                    scaled_px(12.0),
+                )
+                .group_hover_style("bottom_status_bar_discord", move |s| {
+                    s.text_color(theme.colors.accent.foreground)
+                }),
             )
             .on_activate(
                 false,

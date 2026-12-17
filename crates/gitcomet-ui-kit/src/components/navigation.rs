@@ -84,11 +84,8 @@ impl BarTab {
         let selector = id.to_string();
         let icon = |path: SharedString, part: &str| {
             let selector = format!("{id}_{part}");
-            gpui::svg()
-                .path(path)
-                .size(scale.px(14.0))
+            crate::icons::svg_icon(path, icon_color, scale.px(14.0))
                 .flex_none()
-                .text_color(icon_color)
                 .debug_selector(move || selector)
         };
         let mut tab = div()

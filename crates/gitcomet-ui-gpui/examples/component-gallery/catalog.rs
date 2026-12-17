@@ -225,8 +225,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Callers set the icon path, color and size. Title-bar icons use a fixed \
                   size. File icons have separate language colors for light and dark \
                   themes.",
-        review: "Prefer svg_icon for plain monochrome icons. Keep the image renderer for \
-                multicolor branding and the animated spinner for pending work.",
+        review: "Monochrome icons share svg_icon at pixel or font-relative sizes. Branding \
+                keeps its colors and the spinner follows the animation setting.",
         build: |_, cx| cx.new(crate::icons::Icons::new).into(),
     },
     Page {
