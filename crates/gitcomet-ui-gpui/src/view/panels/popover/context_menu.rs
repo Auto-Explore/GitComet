@@ -86,6 +86,51 @@ pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()
 }
 
+fn comparison_submenu(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    commit_id: &CommitId,
+    label: &str,
+    icon: &'static str,
+) -> ContextMenuItem {
+    let mut items = vec![
+        ContextMenuItem::Entry {
+            label: format!("Mark {label} for comparison").into(),
+            icon: Some(icon.into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::MarkForComparison {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: label.to_owned(),
+            }),
+        },
+        ContextMenuItem::Entry {
+            label: "Compare with working tree".into(),
+            icon: Some("icons/open_external.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::CompareWithWorkingTree {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: label.to_owned(),
+            }),
+        },
+    ];
+    let mark = repo.and_then(|repo| repo.navigation.comparison_mark.as_ref());
+    items.extend(marked_comparison_entries(
+        repo_id,
+        commit_id,
+        label,
+        mark.map(|mark| (&mark.commit_id, mark.label.as_str())),
+    ));
+    ContextMenuItem::submenu(
+        "Compare",
+        "icons/git_compare.svg",
+        ContextMenuModel::new(items),
+    )
+}
+
 /// Comparing `commit_id` (named `label`) against the comparison mark: compare
 /// and merge-base compare when the mark is another commit, and clearing the
 /// mark wherever one is set, the marked commit's own row included.
@@ -294,25 +339,40 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
     )
 }
 
-pub(super) fn selection_key(
-    model: &ContextMenuModel,
-    ix: usize,
-) -> Option<(
-    Option<std::mem::Discriminant<ContextMenuAction>>,
-    SharedString,
-)> {
-    if let Some(ContextMenuItem::Submenu { label, .. }) = model.items.get(ix) {
-        return Some((None, (*label).into()));
+#[derive(PartialEq)]
+pub(super) enum SelectionKey {
+    Entry(std::mem::Discriminant<ContextMenuAction>, SharedString),
+    HistoryRef(HistoryMenuRef),
+    Submenu(&'static str, Option<HistoryMenuRef>),
+}
+
+pub(super) fn selection_key(model: &ContextMenuModel, ix: usize) -> Option<SelectionKey> {
+    let item = model.items.get(ix)?;
+    if let ContextMenuItem::Submenu { label, .. } = item {
+        let group = model.groups.iter().find(|range| range.contains(&ix));
+        let target =
+            group.and_then(
+                |range| match context_menu_entry_action_at(model, range.start) {
+                    Some(ContextMenuAction::ToggleHistoryRefGroup { target }) => Some(target),
+                    _ => None,
+                },
+            );
+        return Some(SelectionKey::Submenu(label, target));
     }
-    let ContextMenuItem::Entry { label, action, .. } = model.items.get(ix)? else {
+    let ContextMenuItem::Entry { label, action, .. } = item else {
         return None;
     };
     let identity = match action.as_ref() {
-        ContextMenuAction::ToggleHistoryRefGroup { target } => format!("{target:?}").into(),
+        ContextMenuAction::ToggleHistoryRefGroup { target } => {
+            return Some(SelectionKey::HistoryRef(target.clone()));
+        }
         ContextMenuAction::PushWithTags { mode, .. } => mode.label().into(),
         _ => label.clone(),
     };
-    Some((Some(std::mem::discriminant(action.as_ref())), identity))
+    Some(SelectionKey::Entry(
+        std::mem::discriminant(action.as_ref()),
+        identity,
+    ))
 }
 
 pub(super) fn context_menu_entry_action_at(
@@ -370,6 +430,19 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
             .next()
             .unwrap_or(shortcut.as_ref());
         shortcut_key.eq_ignore_ascii_case(key).then_some(ix)
+    })
+}
+
+pub(in super::super) fn context_menu_shortcut_target<'a>(
+    model: &'a ContextMenuModel,
+    key: &str,
+) -> Option<(&'a ContextMenuModel, usize)> {
+    if let Some(ix) = context_menu_shortcut_entry_ix(model, key) {
+        return Some((model, ix));
+    }
+    model.items.iter().find_map(|item| match item {
+        ContextMenuItem::Submenu { menu, .. } => context_menu_shortcut_target(menu, key),
+        _ => None,
     })
 }
 

@@ -370,6 +370,9 @@ fn an_open_remote_branch_menu_cannot_fall_back_to_a_different_ref_after_pruning(
         target: BranchMenuTarget::remote("feat", "free"),
     };
     open_popover(&view, cx, menu.clone());
+    let merge = cx.debug_bounds("context_menu_merge").unwrap();
+    cx.simulate_click(merge.center(), gpui::Modifiers::default());
+    redraw(cx);
     assert!(
         cx.debug_bounds("context_menu_squash_into_current")
             .is_some()
@@ -388,6 +391,7 @@ fn an_open_remote_branch_menu_cannot_fall_back_to_a_different_ref_after_pruning(
     );
     // A click can also arrive from the old frame just after the refresh.
     open_popover(&view, cx, menu);
+    assert!(cx.debug_bounds("context_menu_merge").is_none());
     assert!(
         cx.debug_bounds("context_menu_squash_into_current")
             .is_none()

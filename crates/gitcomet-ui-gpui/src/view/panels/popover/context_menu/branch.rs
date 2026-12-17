@@ -143,32 +143,12 @@ fn push_view_entries(
     tip: Option<&CommitId>,
 ) {
     if let Some(commit_id) = tip {
-        items.push(branch_entry(
-            format!("Mark {name} for comparison"),
-            "icons/git_branch.svg",
-            false,
-            ContextMenuAction::MarkForComparison {
-                repo_id,
-                commit_id: commit_id.clone(),
-                label: name.to_owned(),
-            },
-        ));
-        items.push(branch_entry(
-            "Compare with working tree",
-            "icons/open_external.svg",
-            false,
-            ContextMenuAction::CompareWithWorkingTree {
-                repo_id,
-                commit_id: commit_id.clone(),
-                label: name.to_owned(),
-            },
-        ));
-        let mark = repo.and_then(|repo| repo.navigation.comparison_mark.as_ref());
-        items.extend(super::marked_comparison_entries(
+        items.push(super::comparison_submenu(
             repo_id,
+            repo,
             commit_id,
             name,
-            mark.map(|mark| (&mark.commit_id, mark.label.as_str())),
+            "icons/git_branch.svg",
         ));
     }
     let extension_target = match target {
@@ -226,6 +206,7 @@ fn push_integration_entries(
         repo,
         &this.state.large_file_settings,
     );
+    let mut merge = Vec::new();
     for (label, fast_forward) in [
         ("Merge into current", MergeFastForward::Allow),
         (
@@ -233,7 +214,7 @@ fn push_integration_entries(
             MergeFastForward::Never,
         ),
     ] {
-        items.push(branch_entry(
+        merge.push(branch_entry(
             label,
             "icons/swap.svg",
             merge_disabled,
@@ -244,7 +225,7 @@ fn push_integration_entries(
             },
         ));
     }
-    items.push(branch_entry(
+    merge.push(branch_entry(
         "Squash into current",
         "icons/arrow_right.svg",
         merge_disabled,
@@ -252,6 +233,11 @@ fn push_integration_entries(
             repo_id,
             reference: reference.to_owned(),
         },
+    ));
+    items.push(ContextMenuItem::submenu(
+        "Merge",
+        "icons/git_merge.svg",
+        ContextMenuModel::new(merge),
     ));
     let current = repo
         .and_then(|r| r.head_branch.ready())

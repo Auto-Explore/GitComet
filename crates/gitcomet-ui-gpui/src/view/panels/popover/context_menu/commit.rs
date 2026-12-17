@@ -232,8 +232,8 @@ fn model_with_header(
     let sha = commit_id.as_ref().to_string();
     let short: SharedString = sha.get(0..8).unwrap_or(&sha).to_string().into();
 
-    let commit_summary = this
-        .active_repo()
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let commit_summary = repo
         .and_then(|r| {
             if let Some(index) = &r.history_state.indexed.range_index
                 && let Some(row) = index.position(commit_id.as_ref())
@@ -252,8 +252,7 @@ fn model_with_header(
         })
         .unwrap_or_default();
 
-    let branch_names: Vec<String> = this
-        .active_repo()
+    let branch_names: Vec<String> = repo
         .and_then(|r| match &r.branches {
             Loadable::Ready(branches) => Some(
                 branches
@@ -292,33 +291,25 @@ fn model_with_header(
     }
     let multi_cherry_pick_plan = multi_cherry_pick_plan(this, repo_id, commit_id);
     let has_multi_cherry_pick = multi_cherry_pick_plan.is_some();
-    let is_head_commit = this
-        .active_repo()
-        .filter(|repo| repo.id == repo_id)
+    let is_head_commit = repo
         .and_then(|repo| repo.head_commit_id())
         .is_some_and(|head| head == *commit_id);
     // Cherry-pick, revert, squash, and rebase all contend for git's single
     // sequencer slot, so any in-flight operation (or a merge waiting to be
     // concluded) disables starting every one of them, not just its own kind.
-    let history_rewrite_disabled = this
-        .active_repo()
-        .filter(|repo| repo.id == repo_id)
-        .is_some_and(|repo| repo.history_rewrite_busy());
+    let history_rewrite_disabled = repo.is_some_and(|repo| repo.history_rewrite_busy());
 
     // "Squash N commits" appears only when the right-clicked commit is part
     // of the active multi-selection and the whole selection passes the squash
     // criteria (contiguous linear first-parent chain, non-root base). The
     // range may end at HEAD or sit anywhere in the chain.
-    let squash_plan = this
-        .active_repo()
-        .filter(|repo| repo.id == repo_id)
-        .and_then(|repo| {
-            let selection = &repo.history_state.multi_selection;
-            if !(selection.is_multi() && selection.contains(commit_id)) {
-                return None;
-            }
-            repo.history_squash_plan()
-        });
+    let squash_plan = repo.and_then(|repo| {
+        let selection = &repo.history_state.multi_selection;
+        if !(selection.is_multi() && selection.contains(commit_id)) {
+            return None;
+        }
+        repo.history_squash_plan()
+    });
     if let Some(plan) = squash_plan {
         let label = format!("Squash {} commits", plan.commit_count).into();
         items.push(ContextMenuItem::Entry {
@@ -384,18 +375,10 @@ fn model_with_header(
             });
         }
     }
-    if let Some(permalink) = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| match &repo.remotes {
-            Loadable::Ready(remotes) => {
-                permalink::commit_permalink(remotes, &repo.ssh_config, &sha)
-            }
-            _ => None,
-        })
-    {
+    if let Some(permalink) = repo.and_then(|repo| match &repo.remotes {
+        Loadable::Ready(remotes) => permalink::commit_permalink(remotes, &repo.ssh_config, &sha),
+        _ => None,
+    }) {
         items.push(ContextMenuItem::Entry {
             label: "Copy commit permalink".into(),
             icon: Some("icons/copy.svg".into()),
@@ -404,45 +387,12 @@ fn model_with_header(
             action: Box::new(ContextMenuAction::CopyText { text: permalink }),
         });
     }
-    // Comparison: mark this commit as a base, or compare it against a mark.
-    // Look the repo up by id rather than via `active_repo`, so a menu opened for
-    // a non-active repo offers the same comparison entries the branch and tag
-    // menus do — the dispatched `Msg` carries `repo_id` and works either way.
-    let comparison_mark = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.navigation.comparison_mark.clone());
-    items.push(ContextMenuItem::Entry {
-        label: format!("Mark {short} for comparison").into(),
-        icon: Some("icons/git_commit.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::MarkForComparison {
-            repo_id,
-            commit_id: commit_id.clone(),
-            label: short.to_string(),
-        }),
-    });
-    items.push(ContextMenuItem::Entry {
-        label: "Compare with working tree".into(),
-        icon: Some("icons/open_external.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::CompareWithWorkingTree {
-            repo_id,
-            commit_id: commit_id.clone(),
-            label: short.to_string(),
-        }),
-    });
-    items.extend(super::marked_comparison_entries(
+    items.push(super::comparison_submenu(
         repo_id,
+        repo,
         commit_id,
-        short.as_ref(),
-        comparison_mark
-            .as_ref()
-            .map(|mark| (&mark.commit_id, mark.label.as_str())),
+        &short,
+        "icons/git_commit.svg",
     ));
     items.extend(super::ref_menu::entries(
         this,
@@ -527,30 +477,15 @@ fn model_with_header(
             commit_id: commit_id.clone(),
         }),
     });
-    let current_branch: SharedString = this
-        .active_repo()
-        .and_then(|r| match &r.head_branch {
-            Loadable::Ready(head) if !head.is_empty() && head != "HEAD" => {
-                Some(head.as_str().into())
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| short.clone());
-
-    // Rebasing the current branch onto the commit it already points to is a
-    // no-op (plain rebase) or produces an empty `HEAD..HEAD` todo list
-    // (interactive), so skip both entries on the HEAD commit. The topmost
-    // commit is still editable via an interactive rebase from the commit below.
+    let current_branch = super::super::merge_commit_confirm::merge_commit_destination_label(repo);
     if !is_head_commit {
-        // Prefer a branch name at the target commit; fall back to the abbreviated
-        // sha for the label and the full sha for the actual rebase target.
         let target_label: SharedString = branch_names
             .first()
             .map(|s| s.as_str())
             .unwrap_or(&short)
             .into();
         let onto_ref = branch_names.first().cloned().unwrap_or_else(|| sha.clone());
-        items.push(ContextMenuItem::Entry {
+        let rebase = ContextMenuItem::Entry {
             label: format!("Rebase {current_branch} onto {target_label}").into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("B".into()),
@@ -561,25 +496,18 @@ fn model_with_header(
                     onto: onto_ref,
                 },
             }),
+        };
+        let children_count = repo.and_then(|repo| {
+            let head = repo.head_commit_id()?;
+            match &repo.history_state.log {
+                Loadable::Ready(page) => gitcomet_core::squash::linear_first_parent_distance(
+                    &page.commits,
+                    &head,
+                    commit_id,
+                ),
+                _ => None,
+            }
         });
-        // Count the commits the interactive rebase will rewrite (`this..HEAD`).
-        // The count is only exact on a strictly linear chain — merges pull in
-        // side-branch commits — so fall back to the onto-style label, which
-        // claims no count, whenever exactness is not guaranteed.
-        let children_count = this
-            .active_repo()
-            .filter(|repo| repo.id == repo_id)
-            .and_then(|repo| {
-                let head = repo.head_commit_id()?;
-                match &repo.history_state.log {
-                    Loadable::Ready(page) => gitcomet_core::squash::linear_first_parent_distance(
-                        &page.commits,
-                        &head,
-                        commit_id,
-                    ),
-                    _ => None,
-                }
-            });
         let irebase_label: SharedString = match children_count {
             Some(count) => {
                 let noun = if count == 1 { "child" } else { "children" };
@@ -587,7 +515,7 @@ fn model_with_header(
             }
             None => format!("Interactive rebase {current_branch} onto {target_label}").into(),
         };
-        items.push(ContextMenuItem::Entry {
+        let interactive = ContextMenuItem::Entry {
             label: irebase_label,
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some("I".into()),
@@ -596,42 +524,32 @@ fn model_with_header(
                 repo_id,
                 base: sha.clone(),
             }),
-        });
+        };
+        items.push(ContextMenuItem::submenu(
+            "Rebase",
+            "icons/arrow_up.svg",
+            ContextMenuModel::new(vec![rebase, interactive]),
+        ));
     }
 
-    // "Merge into current" merges the right-clicked commit into the checked-out
-    // branch through the shared MergeRef pipeline. It is a no-op when the commit
-    // is already part of HEAD's history (including HEAD itself), so it is
-    // disabled rather than letting git reject it as "Already up to date". It
-    // also contends for the same repository operation slot as history rewrites.
-    //
-    // Resolved through `state.repos` rather than `active_repo()`, and through
-    // the dialog's own two helpers, because this entry opens that dialog: with
-    // several repositories open, a right-click on a commit outside the active
-    // one made the entry read "into HEAD" while the confirmation it opened read
-    // "into main", and left the entry enabled for a repository the dialog was
-    // about to refuse. `commit_is_ancestor_of_head` already looks the repository
-    // up this way.
-    let merge_repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let merge_into_current_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
-        merge_repo,
+        repo,
         &this.state.large_file_settings,
     ) || commit_is_ancestor_of_head(this, repo_id, commit_id);
-    let merge_destination =
-        super::super::merge_commit_confirm::merge_commit_destination_label(merge_repo);
+    let mut merge = Vec::new();
     for (label, shortcut, fast_forward) in [
         (
-            format!("Merge {short} into {merge_destination}"),
+            format!("Merge {short} into {current_branch}"),
             "M",
             MergeFastForward::Allow,
         ),
         (
-            format!("Merge {short} into {merge_destination} (no fast-forward)"),
+            format!("Merge {short} (no fast-forward) into {current_branch}"),
             "N",
             MergeFastForward::Never,
         ),
     ] {
-        items.push(ContextMenuItem::Entry {
+        merge.push(ContextMenuItem::Entry {
             label: label.into(),
             icon: Some("icons/swap.svg".into()),
             shortcut: Some(shortcut.into()),
@@ -646,6 +564,11 @@ fn model_with_header(
         });
     }
 
+    items.push(ContextMenuItem::submenu(
+        "Merge",
+        "icons/git_merge.svg",
+        ContextMenuModel::new(merge),
+    ));
     items.push(ContextMenuItem::Separator);
     items.push(super::reset_submenu(repo_id, &sha));
 

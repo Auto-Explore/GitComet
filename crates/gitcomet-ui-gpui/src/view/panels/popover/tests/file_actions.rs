@@ -432,7 +432,7 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
             .expect("expected commit context menu model");
 
         assert!(context_menu_entry_disabled(
-            &model,
+            model.submenu("Merge"),
             "Merge deadbeef into main"
         ));
     });
@@ -471,10 +471,17 @@ fn detached_head_commit_menu_names_head_as_merge_destination(cx: &mut gpui::Test
             })
             .expect("expected commit context menu model");
 
-        assert!(context_menu_has_entry(&model, "Merge deadbeef into HEAD"));
-        assert!(!context_menu_has_entry(
-            &model,
-            "Merge deadbeef into deadbeef"
+        assert!(context_menu_has_entry(
+            model.submenu("Merge"),
+            "Merge deadbeef into HEAD"
+        ));
+        assert!(context_menu_has_entry(
+            model.submenu("Merge"),
+            "Merge deadbeef (no fast-forward) into HEAD"
+        ));
+        assert!(context_menu_has_entry(
+            model.submenu("Rebase"),
+            "Rebase HEAD onto deadbeef"
         ));
     });
 }
@@ -2280,8 +2287,14 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
                     let model = host
                         .context_menu_model(&PopoverKind::BranchMenu { repo_id, target }, cx)
                         .unwrap();
-                    assert!(context_menu_entry_disabled(&model, "Merge into current"));
-                    assert!(context_menu_entry_disabled(&model, "Squash into current"));
+                    assert!(context_menu_entry_disabled(
+                        model.submenu("Merge"),
+                        "Merge into current"
+                    ));
+                    assert!(context_menu_entry_disabled(
+                        model.submenu("Merge"),
+                        "Squash into current"
+                    ));
                 }
                 let model = host
                     .context_menu_model(
@@ -2294,7 +2307,7 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
                     )
                     .unwrap();
                 assert!(context_menu_entry_disabled(
-                    &model,
+                    model.submenu("Merge"),
                     "Merge deadbeef into adjusted/main(unlocked)"
                 ));
             });

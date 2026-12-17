@@ -1403,7 +1403,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(merge.entry_labels(), ["Merge into current", "Merge into current (no fast-forward)", "Squash into current"]);
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
@@ -1428,7 +1430,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
             ContextMenuItem::Entry { label, action, disabled: false, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
@@ -1442,7 +1444,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
@@ -1695,7 +1697,16 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(
+            merge.entry_labels(),
+            [
+                "Merge into current",
+                "Merge into current (no fast-forward)",
+                "Squash into current"
+            ]
+        );
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
@@ -1720,7 +1731,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
             ContextMenuItem::Entry { label, action, disabled: false, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
@@ -1734,7 +1745,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
@@ -1844,14 +1855,18 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
             })
             .expect("remote branch menu");
         let action = |label: &str| {
-            model.items.iter().find_map(|item| match item {
-                ContextMenuItem::Entry {
-                    label: candidate,
-                    action,
-                    ..
-                } if candidate.as_ref() == label => Some((**action).clone()),
-                _ => None,
-            })
+            model
+                .items
+                .iter()
+                .chain(&model.submenu("Merge").items)
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label: candidate,
+                        action,
+                        ..
+                    } if candidate.as_ref() == label => Some((**action).clone()),
+                    _ => None,
+                })
         };
 
         assert!(matches!(
@@ -1978,6 +1993,9 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
         let _ = window.draw(app);
     });
 
+    let merge = cx.debug_bounds("context_menu_merge").unwrap();
+    cx.simulate_click(merge.center(), gpui::Modifiers::default());
+    crate::view::test_support::redraw(cx);
     cx.debug_bounds("context_menu_squash_into_current")
         .expect("expected remote branch squash entry to render");
 }
@@ -2571,19 +2589,11 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
             })
             .expect("expected branch context menu model");
 
-        let has_merge = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Merge into current",
-            _ => false,
-        });
+        let has_merge = model.entry_labels().contains(&"Merge");
         let has_pull = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, .. } => label.as_ref() == "Pull into current",
             _ => false,
         });
-        let has_squash = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Squash into current",
-            _ => false,
-        });
-
         let delete_disabled = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry {
                 label,
@@ -2603,7 +2613,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
 
         assert!(!has_pull, "expected pull entry to be excluded");
         assert!(!has_merge, "expected merge entry to be excluded");
-        assert!(!has_squash, "expected squash entry to be excluded");
+        assert!(!model.entry_labels().contains(&"Squash into current"));
         assert!(delete_disabled, "expected delete entry to be disabled");
     });
 }

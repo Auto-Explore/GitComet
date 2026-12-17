@@ -3065,7 +3065,34 @@ mod checkout_picker {
             "the row menu must offer exactly what the branch's sidebar row offers"
         );
 
-        // Escape backs out of the menu before it closes the picker.
+        let compare = cx.debug_bounds("context_menu_entry_label_Compare").unwrap();
+        cx.simulate_mouse_move(compare.center(), None, gpui::Modifiers::default());
+        redraw(cx);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(350));
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+
+        cx.simulate_keystrokes("up right");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("context_menu_compare_with_working_tree")
+                .is_some()
+        );
+        cx.simulate_keystrokes("pagedown");
+        redraw(cx);
+        cx.update(|_, app| {
+            let host = host.read(app);
+            let root = host.submenus.root.as_ref().unwrap();
+            let compare = root.submenu("Compare");
+            assert_eq!(host.menu_selection(1, compare), compare.last_selectable());
+        });
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         redraw(cx);

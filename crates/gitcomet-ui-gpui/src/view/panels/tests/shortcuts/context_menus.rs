@@ -1118,10 +1118,21 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(
-        &commit_model,
-        &["C", "T", "D", "P", "R", "B", "I", "M", "N"],
-    );
+    assert_declared_shortcuts(&commit_model, &["C", "T", "D", "P", "R"]);
+    let rebase = commit_model.submenu("Rebase");
+    let merge = commit_model.submenu("Merge");
+    assert_declared_shortcuts(rebase, &["B", "I"]);
+    assert_declared_shortcuts(merge, &["M", "N"]);
+    for (submenu, key) in [(rebase, "b"), (rebase, "i"), (merge, "m"), (merge, "n")] {
+        let (target, ix) =
+            super::super::super::popover::context_menu::context_menu_shortcut_target(
+                &commit_model,
+                key,
+            )
+            .unwrap();
+        assert!(std::ptr::eq(target, submenu));
+        assert_eq!(Some(ix), runtime_entry_ix_for_shortcut(submenu, key));
+    }
     assert_shortcut_action!(
         commit_model,
         "Enter",
@@ -1167,14 +1178,14 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         } if *rid == repo_id && cid == &commit_id
     );
     assert_shortcut_action!(
-        commit_model,
+        rebase,
         "B",
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::RebaseOntoConfirm { repo_id: rid, onto }
         } if *rid == repo_id && onto == commit_id.as_ref()
     );
     assert_shortcut_action!(
-        commit_model,
+        rebase,
         "I",
         ContextMenuAction::LoadInteractiveRebaseSetup { repo_id: rid, base }
             if *rid == repo_id && base == commit_id.as_ref()
@@ -1184,7 +1195,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         ("N", MergeFastForward::Never),
     ] {
         assert_shortcut_action!(
-            commit_model,
+            merge,
             shortcut,
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::MergeCommitConfirm {
@@ -1654,11 +1665,14 @@ fn commit_context_menu_disables_history_rewrites_during_active_operations(
             "Revert enabled during {state_name}"
         );
         assert!(
-            context_menu_entry_disabled_by_label_prefix(&model, "Rebase "),
+            context_menu_entry_disabled_by_label_prefix(model.submenu("Rebase"), "Rebase "),
             "Rebase onto enabled during {state_name}"
         );
         assert!(
-            context_menu_entry_disabled_by_label_prefix(&model, "Interactive rebase"),
+            context_menu_entry_disabled_by_label_prefix(
+                model.submenu("Rebase"),
+                "Interactive rebase"
+            ),
             "Interactive rebase enabled during {state_name}"
         );
 

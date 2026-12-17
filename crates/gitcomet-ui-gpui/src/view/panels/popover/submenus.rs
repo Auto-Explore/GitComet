@@ -23,12 +23,46 @@ struct Panel {
     arrows: menu_layer::MenuArrows,
     rows: RowExtents,
     parent_offset: Pixels,
+    awaiting_layout: bool,
 }
 
 struct PendingHover {
     depth: usize,
     ix: usize,
     _timer: gpui::Task<()>,
+}
+
+fn submenu_width(model: &ContextMenuModel, window: &Window, scale: ui_scale::UiScale) -> Pixels {
+    let style = window.text_style();
+    let measure = |text: SharedString| {
+        let run = style.to_run(text.len());
+        window
+            .text_system()
+            .shape_line(text, scale.ui_text(14.), &[run])
+            .width
+            .ceil()
+    };
+    let padding = scale.px(if model.has_icons() { 48. } else { 24. });
+    model
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ContextMenuItem::Entry {
+                label, shortcut, ..
+            } => {
+                let hint = shortcut
+                    .as_ref()
+                    .map_or(px(0.), |key| scale.px(18.) + measure(key.clone()));
+                Some(padding + measure(label.clone()) + hint)
+            }
+            ContextMenuItem::Submenu { label, .. } => {
+                Some(padding + measure((*label).into()) + scale.px(28.))
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or_default()
+        .clamp(scale.ui_text(160.), scale.ui_text(420.))
 }
 
 impl Submenus {
@@ -39,38 +73,36 @@ impl Submenus {
     }
 
     pub(super) fn sync(&mut self, root: &Rc<ContextMenuModel>) {
-        if self.pending.is_some() && self.root.as_ref() != Some(root) {
-            self.pending = None;
+        let Some(mut previous) = self.root.replace(root.clone()) else {
+            return;
+        };
+        if (self.pending.is_none() && self.panels.is_empty()) || previous == *root {
+            return;
         }
-        self.root = Some(root.clone());
+        self.pending = None;
         let mut current = root.clone();
         let mut valid = 0;
         for panel in &mut self.panels {
-            let Some(ContextMenuItem::Submenu { label, menu, .. }) =
-                current.items.get(panel.parent)
+            let Some(parent) = current.matching_selection(&previous, panel.parent) else {
+                break;
+            };
+            panel.awaiting_layout |= panel.parent != parent;
+            panel.parent = parent;
+            previous = panel.model.clone();
+            let Some(ContextMenuItem::Submenu { menu, .. }) = current.items.get(panel.parent)
             else {
                 break;
             };
-            if *label != panel.label || menu.first_selectable().is_none() {
-                break;
-            }
             if menu != &panel.model {
-                panel.selected = panel.selected.and_then(|ix| {
-                    let key = context_menu::selection_key(&panel.model, ix)?;
-                    (0..menu.items.len()).find(|&ix| {
-                        menu.is_selectable(ix)
-                            && context_menu::selection_key(menu, ix).as_ref() == Some(&key)
-                    })
-                });
+                panel.selected = panel
+                    .selected
+                    .and_then(|ix| menu.matching_selection(&panel.model, ix));
                 panel.model = menu.clone();
             }
             current = menu.clone();
             valid += 1;
         }
-        if valid < self.panels.len() {
-            self.panels.truncate(valid);
-            self.pending = None;
-        }
+        self.panels.truncate(valid);
     }
 
     pub(super) fn expanded(&self, depth: usize, ix: usize) -> bool {
@@ -95,6 +127,12 @@ impl Submenus {
 }
 
 impl ContextMenuModel {
+    pub(super) fn matching_selection(&self, previous: &Self, index: usize) -> Option<usize> {
+        let key = context_menu::selection_key(previous, index)?;
+        self.selectable_indices()
+            .find(|&ix| context_menu::selection_key(self, ix).as_ref() == Some(&key))
+    }
+
     pub(super) fn selectable_indices(&self) -> impl Iterator<Item = usize> + '_ {
         (0..self.items.len()).filter(|&ix| self.is_selectable(ix))
     }
@@ -138,7 +176,7 @@ impl PopoverHost {
         )
     }
 
-    fn set_menu_selection(
+    pub(super) fn set_menu_selection(
         &mut self,
         depth: usize,
         model: &ContextMenuModel,
@@ -207,6 +245,7 @@ impl PopoverHost {
                 arrows: Default::default(),
                 rows: Default::default(),
                 parent_offset,
+                awaiting_layout: false,
             });
         }
         cx.notify();
@@ -347,11 +386,11 @@ impl PopoverHost {
                     cx,
                 );
             }
-            "up" | "down" | "tab" | "home" | "end" => {
+            "up" | "down" | "tab" | "home" | "end" | "pageup" | "pagedown" => {
                 let backwards = key == "up" || (key == "tab" && mods.shift);
                 let next = match key {
-                    "home" => model.first_selectable(),
-                    "end" => model.last_selectable(),
+                    "home" | "pageup" => model.first_selectable(),
+                    "end" | "pagedown" => model.last_selectable(),
                     _ => model.next_selectable(selected, if backwards { -1 } else { 1 }),
                 };
                 self.set_menu_selection(depth, &model, next);
@@ -375,10 +414,11 @@ impl PopoverHost {
                 self.activate_menu_row(generation, depth, &model, ix, window, cx);
             }
             _ => {
-                let Some(ix) = context_menu::context_menu_shortcut_entry_ix(&model, key) else {
+                let Some((target, ix)) = context_menu::context_menu_shortcut_target(&model, key)
+                else {
                     return;
                 };
-                self.activate_menu_row(generation, depth, &model, ix, window, cx);
+                self.activate_menu_row(generation, depth, target, ix, window, cx);
             }
         }
         window.prevent_default();
@@ -398,7 +438,13 @@ impl PopoverHost {
         let ui_scale = popover_ui_scale(cx);
         let limits = menu_layer::menu_limits(window, ui_scale.px(16.0));
         let inset = window.rem_size() * 0.25 + px(1.);
-        for (index, panel) in self.submenus.panels.iter().enumerate() {
+        for index in 0..self.submenus.panels.len() {
+            let panel = &mut self.submenus.panels[index];
+            if std::mem::take(&mut panel.awaiting_layout) {
+                cx.notify();
+                return layers;
+            }
+            let panel = &self.submenus.panels[index];
             let depth = index + 1;
             let (parent, extents) = self.menu_geometry(index);
             let Some((top, height)) = extents.borrow().get(panel.parent).copied().flatten() else {
@@ -428,7 +474,7 @@ impl PopoverHost {
                 gap: px(1.),
             };
             let max_width = (limits.size.width - inset * 2.).max(px(0.));
-            let width = ui_scale.ui_text(276.).min(max_width);
+            let width = submenu_width(&panel.model, window, ui_scale).min(max_width);
             let room = (limits.right() - row.right()).max(row.left() - limits.left());
             let overlaps = room < width + inset * 2. + request.gap;
             let label = panel.label;

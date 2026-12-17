@@ -239,6 +239,16 @@ An arrow at the right edge opens a submenu. Hover briefly or click to open
 it. The submenu stays alongside its parent when there is room. In a narrow
 window, use the back row to return.
 
+Choose **Compare** on a commit, branch or tag to mark it or compare it
+with the working tree. Once you have a mark you can clear it here, compare
+another revision with it or compare from the merge base.
+
+On a commit, **Rebase** offers regular and interactive rebase when the
+commit is not HEAD. **Merge** offers the default and no-fast-forward
+modes. On another branch, **Merge** also includes **Squash into current**.
+The history action **Squash N commits** stays on the main menu because it
+rewrites the selected commits.
+
 In the history, file history and reflog menus, choose **Reset** and then
 **Reset soft**, **Reset mixed** or **Reset hard**. Each opens the reset
 dialog for the commit you clicked. Check the target and mode before confirming.

@@ -114,6 +114,92 @@ fn combined_history_ref_groups_keep_exact_targets_and_toggle_with_keyboard(
 }
 
 #[gpui::test]
+fn refreshing_tags_keeps_compare_on_the_commit_below_an_expanded_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::panels::tests::app_state_with_repo;
+    use crate::view::test_support::{push_test_state, redraw};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(1800.)));
+    let mut repo = ref_repo();
+    let repo_id = repo.id;
+    let commit_id = repo.branches.ready().unwrap()[0].target.clone();
+    let tags = std::mem::replace(&mut repo.tags, Loadable::Loading);
+    let menu = PopoverKind::CommitMenu {
+        repo_id,
+        commit_id,
+        refs: CommitMenuRefs::All,
+    };
+    let compare_rows = |model: &ContextMenuModel| {
+        model
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, item)| match item {
+                ContextMenuItem::Submenu {
+                    label: "Compare",
+                    menu,
+                    ..
+                } => Some((ix, menu.entry_labels()[0].to_owned())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo.clone(), repo_id), cx);
+        });
+    });
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                host.open_popover_at(menu.clone(), point(px(10.), px(10.)), window, cx);
+                host.expanded_history_ref =
+                    Some(HistoryMenuRef::Branch(BranchMenuTarget::local("release")));
+                let rows = compare_rows(&host.context_menu_model(&menu, cx).unwrap());
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].1, "Mark release for comparison");
+                assert_eq!(rows[1].1, "Mark 01234567 for comparison");
+                host.context_menu_selected_ix = Some(rows[1].0);
+            });
+        });
+    });
+    redraw(cx);
+    simulate_key_press(cx, "right");
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("context_menu_mark_01234567_for_comparison")
+            .is_some()
+    );
+    let mut tags = tags.ready().unwrap().as_ref().clone();
+    tags.push(Tag {
+        name: "v2".into(),
+        ..tags[0].clone()
+    });
+    repo.tags = Loadable::Ready(Arc::new(tags));
+    repo.tags_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        let rows = compare_rows(host.submenus.root.as_ref().unwrap());
+        assert_eq!(host.context_menu_selected_ix, Some(rows[1].0));
+        assert!(host.submenus.expanded(0, rows[1].0));
+    });
+    assert!(
+        cx.debug_bounds("context_menu_mark_01234567_for_comparison")
+            .is_some()
+    );
+}
+
+#[gpui::test]
 fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppContext) {
     #[derive(Debug, PartialEq)]
     struct OpenedMenu {

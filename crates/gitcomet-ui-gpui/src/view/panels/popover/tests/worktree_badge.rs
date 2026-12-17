@@ -150,6 +150,58 @@ fn open_worktree_badge_picker(
 }
 
 #[gpui::test]
+fn resolving_folder_availability_keeps_the_open_worktree_submenu_selected(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_worktrees(repo_id);
+    let path = PathBuf::from("/tmp/ws/feature");
+    repo.branches = Loadable::Ready(Arc::new(vec![Branch {
+        name: "feat/badges".to_owned(),
+        target: repo.worktrees.ready().unwrap()[1].head.clone().unwrap(),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    let (view, cx) = open_worktree_badge_picker(cx, repo, repo_id);
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    cx.update(|_, app| {
+        host.update(app, |host, cx| {
+            picker_row_menu::open(
+                host,
+                picker_row_menu::PickerRowMenuTarget::Worktree {
+                    repo_id,
+                    row: WorktreeBadgeRow::Worktree(path.clone()),
+                },
+                2,
+                point(px(120.), px(72.)),
+                cx,
+            );
+            host.worktree_menu_location_task = None;
+        });
+    });
+    redraw(cx);
+    let compare = cx.debug_bounds("context_menu_entry_label_Compare").unwrap();
+    cx.simulate_click(compare.center(), gpui::Modifiers::default());
+    redraw(cx);
+    assert!(cx.debug_bounds("context_submenu_1").is_some());
+    cx.update(|_, app| {
+        host.update(app, |host, cx| {
+            host.worktree_menu_location = Some((path, true));
+            cx.notify();
+        });
+    });
+    redraw(cx);
+    cx.simulate_keystrokes("left enter");
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("context_menu_compare_with_working_tree")
+            .is_some()
+    );
+}
+
+#[gpui::test]
 fn worktree_badge_picker_lists_every_worktree_and_marks_the_current_one(
     cx: &mut gpui::TestAppContext,
 ) {

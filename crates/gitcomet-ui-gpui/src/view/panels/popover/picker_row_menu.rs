@@ -182,9 +182,6 @@ impl PickerRowMenu {
     }
 }
 
-/// Runs the `ix`th entry the arrow keys can reach. Looked up from the same
-/// [`nav_actions`] the selection was made against, in the same frame, so the
-/// entry that runs is the entry that was highlighted.
 pub(super) fn activate_nth(
     this: &mut PopoverHost,
     ix: usize,
@@ -384,6 +381,13 @@ pub(super) fn layer(
 ) -> Option<gpui::AnyElement> {
     let menu = this.picker_row_menu.clone()?;
     let model = Rc::new(menu.target.model(this, cx));
+    if let Some(previous) = this.submenus.root.as_ref()
+        && previous != &model
+        && let Some(ix) = this.menu_selection(0, previous)
+    {
+        let next = model.matching_selection(previous, ix);
+        this.set_menu_selection(0, &model, next);
+    }
     this.submenus.sync(&model);
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);

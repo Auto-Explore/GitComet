@@ -311,6 +311,7 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
             })
         })
         .expect("expected a commit context menu model")
+        .submenu("Merge")
         .items
         .iter()
         .find_map(|item| match item {

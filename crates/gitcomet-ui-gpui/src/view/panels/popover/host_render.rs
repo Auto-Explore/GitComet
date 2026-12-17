@@ -74,6 +74,8 @@ impl Render for PopoverHost {
                     crate::kit::Enter => "enter",
                     crate::kit::Home => "home",
                     crate::kit::End => "end",
+                    crate::kit::PageUp => "pageup",
+                    crate::kit::PageDown => "pagedown",
                     crate::view::PopoverPromptDismiss => "escape"
                 )
             } else {
