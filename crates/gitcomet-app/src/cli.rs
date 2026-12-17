@@ -133,8 +133,10 @@ pub struct MergetoolArgs {
     /// Compatibility alias: `--auto-merge` (Meld-style).
     #[arg(long, visible_alias = "auto-merge")]
     pub auto: bool,
-    /// Open an interactive GPUI merge window for conflict resolution.
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Resolve the worktree conflict at --merged interactively. Omit the headless options --auto, --auto-merge, --marker-size, --conflict-style and --diff-algorithm."
+    )]
     pub gui: bool,
 }
 
@@ -665,6 +667,19 @@ fn resolve_mergetool_with_env(
         auto,
         gui,
     } = args;
+    if gui {
+        let headless = [
+            (auto, "--auto/--auto-merge"),
+            (marker_size.is_some(), "--marker-size"),
+            (conflict_style.is_some(), "--conflict-style"),
+            (diff_algorithm.is_some(), "--diff-algorithm"),
+        ];
+        if let Some((_, option)) = headless.into_iter().find(|(explicit, _)| *explicit) {
+            return Err(format!(
+                "{option} is a headless mergetool option and cannot be used with --gui"
+            ));
+        }
+    }
     let marker_size = parse_marker_size(marker_size)?;
     let ResolvedMergetoolPaths {
         merged,

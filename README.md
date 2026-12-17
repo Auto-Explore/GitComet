@@ -292,6 +292,13 @@ gitcomet mergetool --local <path> --remote <path> --merged <path> [--base <path>
 
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
 
+Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
+Relative paths start in the directory where you run the command. The target must
+stay inside its worktree and cannot pass through a symlink or Git metadata.
+Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
+`--diff-algorithm` only for headless merges. The Git setup commands above work
+with existing Git merge and diff preferences.
+
 #### Compatibility
 
 KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement.

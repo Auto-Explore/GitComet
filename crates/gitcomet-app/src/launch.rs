@@ -756,7 +756,48 @@ fn build_backend(
 fn build_focused_mergetool_gui_config(
     config: &cli::MergetoolConfig,
 ) -> Result<gitcomet_ui_gpui::FocusedMergetoolConfig, String> {
-    let Some(repo_path) = resolve_mergetool_repo_path(&config.merged) else {
+    let cwd = std::env::current_dir()
+        .map_err(|error| format!("Cannot locate working directory: {error}"))?;
+    build_focused_mergetool_gui_config_from(config, &cwd)
+}
+
+#[cfg(feature = "ui-gpui-runtime")]
+fn build_focused_mergetool_gui_config_from(
+    config: &cli::MergetoolConfig,
+    cwd: &std::path::Path,
+) -> Result<gitcomet_ui_gpui::FocusedMergetoolConfig, String> {
+    use gitcomet_core::path_utils::{symlink_free_write_target, validated_repo_relative_path};
+    use std::path::{Component, PathBuf};
+
+    let absolute = cwd.join(&config.merged);
+    let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) else {
+        return Err(format!("Invalid merged file path: {}", absolute.display()));
+    };
+    let mut directory = PathBuf::new();
+    let mut repo_path = None;
+    for component in parent.components() {
+        match component {
+            Component::ParentDir => {
+                if repo_path.as_ref().is_none_or(|root| root == &directory) || !directory.pop() {
+                    return Err(format!(
+                        "Merged path escapes the worktree: {}",
+                        absolute.display()
+                    ));
+                }
+            }
+            Component::Normal(name) if repo_path.is_some() => {
+                let relative = validated_repo_relative_path(std::path::Path::new(name))
+                    .map_err(|error| error.to_string())?;
+                directory = symlink_free_write_target(&directory, &relative)
+                    .map_err(|error| error.to_string())?;
+            }
+            _ => directory.push(component),
+        }
+        if directory.is_absolute() && is_git_root_marker(&directory.join(".git")) {
+            repo_path = Some(directory.clone());
+        }
+    }
+    let Some(repo_path) = repo_path else {
         return Err(format!(
             "Failed to locate repository root for merged path {}",
             config.merged.display()
@@ -764,40 +805,15 @@ fn build_focused_mergetool_gui_config(
     };
 
     let labels = mergetool_mode::mergetool_labels(config);
-    Ok(gitcomet_ui_gpui::FocusedMergetoolConfig {
+    gitcomet_ui_gpui::FocusedMergetoolConfig {
         repo_path,
-        conflicted_file_path: config.merged.clone(),
+        conflicted_file_path: directory.join(name),
         label_local: labels.local,
         label_remote: labels.remote,
         label_base: labels.base,
-    })
-}
-
-#[cfg(feature = "ui-gpui-runtime")]
-fn resolve_mergetool_repo_path(merged_path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let absolute_merged_path = if merged_path.is_absolute() {
-        merged_path.to_path_buf()
-    } else {
-        std::env::current_dir().ok()?.join(merged_path)
-    };
-    let absolute_merged_path = absolute_merged_path
-        .canonicalize()
-        .unwrap_or(absolute_merged_path);
-
-    let mut cursor = if absolute_merged_path.is_dir() {
-        absolute_merged_path.as_path()
-    } else {
-        absolute_merged_path.parent()?
-    };
-
-    loop {
-        let dot_git = cursor.join(".git");
-        if is_git_root_marker(&dot_git) {
-            return Some(cursor.to_path_buf());
-        }
-
-        cursor = cursor.parent()?;
     }
+    .validated()
+    .map_err(|err| format!("Invalid merged path {}: {err}", config.merged.display()))
 }
 
 #[cfg(test)]
@@ -1022,11 +1038,154 @@ mod tests {
         let config = mergetool_config(&repo_root, merged.clone(), Some(base));
         let gui_config = build_focused_mergetool_gui_config(&config).expect("gui config");
 
-        assert_eq!(gui_config.repo_path, repo_root);
-        assert_eq!(gui_config.conflicted_file_path, merged);
+        assert_eq!(
+            gui_config.repo_path,
+            gitcomet_core::path_utils::canonicalize_or_original(repo_root)
+        );
+        assert_eq!(
+            gui_config.conflicted_file_path,
+            std::path::Path::new("src/conflicted.txt")
+        );
         assert_eq!(gui_config.label_local, "local.txt");
         assert_eq!(gui_config.label_remote, "remote.txt");
         assert_eq!(gui_config.label_base, "base.txt");
+    }
+
+    #[test]
+    #[cfg(feature = "ui-gpui-runtime")]
+    fn focused_mergetool_resolves_duplicate_conflicts_from_the_invocation_directory() {
+        use std::path::Path;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let git = |args: &[&str], code| {
+            let result = gitcomet_core::test_support::git_fixture::git_command()
+                .current_dir(repo)
+                .args([
+                    "-c",
+                    "user.name=Tester",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgSign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(code), "{args:?} {result:?}");
+            result.stdout
+        };
+        git(&["init", "-b", "main"], 0);
+        let nested = repo.join("nested");
+        fs::create_dir(&nested).unwrap();
+        for revision in ["base", "ours", "theirs"] {
+            match revision {
+                "ours" => {
+                    git(&["checkout", "-b", "topic"], 0);
+                }
+                "theirs" => {
+                    git(&["checkout", "main"], 0);
+                }
+                _ => {}
+            }
+            fs::write(repo.join("a.txt"), format!("root {revision}\n")).unwrap();
+            fs::write(nested.join("a.txt"), format!("nested {revision}\n")).unwrap();
+            git(&["add", "."], 0);
+            git(&["commit", "-m", revision], 0);
+        }
+        git(&["merge", "topic"], 1);
+        assert_eq!(
+            git(&["diff", "--diff-filter=U", "--name-only"], 0),
+            b"a.txt\nnested/a.txt\n"
+        );
+        for (cwd, merged) in [
+            (nested.as_path(), Path::new("a.txt").to_owned()),
+            (nested.as_path(), nested.join("a.txt")),
+            (repo, Path::new("nested/a.txt").to_owned()),
+        ] {
+            let config = mergetool_config(repo, merged, None);
+            let gui = build_focused_mergetool_gui_config_from(&config, cwd).unwrap();
+            assert_eq!(
+                gui.repo_path,
+                gitcomet_core::path_utils::canonicalize_or_original(repo.to_owned())
+            );
+            assert_eq!(gui.conflicted_file_path, Path::new("nested/a.txt"));
+        }
+        let config = mergetool_config(repo, "../a.txt".into(), None);
+        assert_eq!(
+            build_focused_mergetool_gui_config_from(&config, &nested)
+                .unwrap()
+                .conflicted_file_path,
+            Path::new("a.txt")
+        );
+        git(&["worktree", "add", "--detach", "linked", "HEAD"], 0);
+        let linked = repo.join("linked");
+        let config = mergetool_config(&linked, "a.txt".into(), None);
+        let gui = build_focused_mergetool_gui_config_from(&config, &linked.join("nested")).unwrap();
+        assert_eq!(
+            gui.repo_path,
+            gitcomet_core::path_utils::canonicalize_or_original(linked)
+        );
+        assert_eq!(gui.conflicted_file_path, Path::new("nested/a.txt"));
+    }
+
+    #[test]
+    #[cfg(feature = "ui-gpui-runtime")]
+    fn focused_mergetool_allows_missing_parents_in_a_linked_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join(".git"),
+            "gitdir: ../main/.git/worktrees/topic\n",
+        )
+        .unwrap();
+        let config = mergetool_config(tmp.path(), "new/sub/merged".into(), None);
+        let gui = build_focused_mergetool_gui_config_from(&config, tmp.path()).unwrap();
+        assert_eq!(
+            gui.conflicted_file_path,
+            std::path::Path::new("new/sub/merged")
+        );
+        assert!(!tmp.path().join("new").exists());
+    }
+
+    #[test]
+    #[cfg(feature = "ui-gpui-runtime")]
+    fn focused_mergetool_refuses_metadata_and_escape_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_git_root_marker(tmp.path());
+        create_git_root_marker(&tmp.path().join(".git/inner"));
+        for path in [
+            ".git/inner/a.txt",
+            ".git/config",
+            ".GIT/new",
+            "../escaped",
+            "nested/../../escaped",
+        ] {
+            let config = mergetool_config(tmp.path(), path.into(), None);
+            assert!(
+                build_focused_mergetool_gui_config_from(&config, tmp.path()).is_err(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(all(feature = "ui-gpui-runtime", unix))]
+    fn focused_mergetool_refuses_symlinks_even_when_the_target_is_in_a_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        create_git_root_marker(tmp.path());
+        fs::write(tmp.path().join("real"), "untouched").unwrap();
+        std::os::unix::fs::symlink("real", tmp.path().join("merged")).unwrap();
+        std::os::unix::fs::symlink(".", tmp.path().join("link")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        create_git_root_marker(&outside.path().join("inner"));
+        std::os::unix::fs::symlink(outside.path(), tmp.path().join("other")).unwrap();
+        for path in ["other/inner/a.txt", "merged", "link/real"] {
+            let config = mergetool_config(tmp.path(), path.into(), None);
+            assert!(
+                build_focused_mergetool_gui_config_from(&config, tmp.path()).is_err(),
+                "{path}"
+            );
+        }
+        assert_eq!(fs::read(tmp.path().join("real")).unwrap(), b"untouched");
     }
 
     #[test]

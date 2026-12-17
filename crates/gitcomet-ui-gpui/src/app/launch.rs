@@ -13,6 +13,40 @@ pub struct FocusedMergetoolConfig {
     pub label_base: String,
 }
 
+impl FocusedMergetoolConfig {
+    pub fn validated(mut self) -> std::io::Result<Self> {
+        use gitcomet_core::path_utils::{
+            strip_windows_verbatim_prefix, symlink_free_write_target, validated_repo_relative_path,
+        };
+        use std::io::{Error, ErrorKind};
+        let root = strip_windows_verbatim_prefix(self.repo_path);
+        if root.symlink_metadata()?.file_type().is_symlink() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "worktree root is a symlink",
+            ));
+        }
+        let canonical = strip_windows_verbatim_prefix(root.canonicalize()?);
+        let path = strip_windows_verbatim_prefix(self.conflicted_file_path);
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&root)
+                .or_else(|_| path.strip_prefix(&canonical))
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        "merge target is outside the worktree",
+                    )
+                })?
+        } else {
+            &path
+        };
+        self.conflicted_file_path = validated_repo_relative_path(relative)?;
+        symlink_free_write_target(&canonical, &self.conflicted_file_path)?;
+        self.repo_path = canonical;
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiRunOutcome {
     CleanShutdown,
@@ -386,6 +420,13 @@ fn run_mergetool_with_extensions(
     on_shutdown: Option<ShutdownCallback>,
     on_fatal_panic: Option<FatalPanicObserver>,
 ) -> i32 {
+    let config = match config.validated() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("Invalid mergetool destination: {err}");
+            return FOCUSED_MERGETOOL_EXIT_ERROR;
+        }
+    };
     install_live_kit_policy();
     if let Err(err) = ensure_graphics_device_available("focused mergetool GPUI launch") {
         eprintln!("Failed to launch focused mergetool window: {err}");
