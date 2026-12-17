@@ -185,12 +185,17 @@ pub(crate) fn initialize(has_names: bool, cx: &mut App) {
     }
 }
 
-pub(crate) fn request_missing<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
+pub(crate) fn refresh_names<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
     if let Some(deferred) = &mut cx.default_global::<Pending>().deferred {
         deferred.extend(paths.cloned());
         return;
     }
-    request_unseen(paths, cx);
+    request(paths, cx);
+}
+
+pub(super) fn request_missing<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
+    let names = RepositoryNames::snapshot(cx);
+    refresh_names(paths.filter(|path| !names.entries.contains_key(*path)), cx);
 }
 
 pub(super) fn request_unseen<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {

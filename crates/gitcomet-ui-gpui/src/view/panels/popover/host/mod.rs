@@ -181,10 +181,18 @@ impl PopoverHost {
         self.cached_pinned_repos = ui_session.pinned_repos;
         self.repository_names = crate::view::repository_names::RepositoryNames::snapshot(cx);
         if matches!(scope, RepoPickerScope::All) {
-            crate::view::repository_names::request_missing(
+            let open: rustc_hash::FxHashSet<_> = self
+                .state
+                .repos
+                .iter()
+                .filter(|repo| repo.shared_preferences.is_some())
+                .map(|repo| &repo.spec.workdir)
+                .collect();
+            crate::view::repository_names::refresh_names(
                 self.cached_pinned_repos
                     .iter()
-                    .chain(&self.cached_recent_repos),
+                    .chain(&self.cached_recent_repos)
+                    .filter(|path| !open.contains(*path)),
                 cx,
             );
         }

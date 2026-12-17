@@ -199,7 +199,7 @@ impl HomeView {
     }
 
     fn load_names(&self, cx: &mut App) {
-        repository_names::request_missing(self.pinned_repos.iter().chain(&self.recent_repos), cx);
+        repository_names::refresh_names(self.pinned_repos.iter().chain(&self.recent_repos), cx);
     }
 
     /// Reload pinned and recent repositories from the session file. Called on
@@ -365,7 +365,7 @@ impl HomeView {
         if self.search_query != text {
             if self.search_query.is_empty() && !text.is_empty() {
                 let workspaces = home_workspaces(cx, self.workspace_id);
-                repository_names::request_missing(
+                repository_names::refresh_names(
                     workspaces
                         .iter()
                         .flat_map(|workspace| &workspace.repositories),

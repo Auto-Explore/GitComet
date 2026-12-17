@@ -306,7 +306,7 @@ fn recent_repo_menu_items(cx: &mut App) -> Vec<MenuItem> {
     let session = session::load();
     let paths = recent_repository_menu_paths(session.recent_repos).collect::<Vec<_>>();
     if session.has_custom_repository_names {
-        crate::view::repository_names::request_missing(paths.iter(), cx);
+        crate::view::repository_names::refresh_names(paths.iter(), cx);
     }
     let names = crate::view::repository_names::RepositoryNames::snapshot(cx);
     paths

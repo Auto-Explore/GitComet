@@ -35,6 +35,45 @@ fn fixture() -> (
 }
 
 #[gpui::test]
+fn returning_to_home_refreshes_closed_checkouts_after_a_drive_reconnects(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (dir, settings, target) = fixture();
+    settings
+        .save_name(target.clone(), "Atlas".to_owned())
+        .recv_blocking()
+        .unwrap()
+        .unwrap();
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
+        repository_names::initialize(true, app);
+    });
+    let (store, events) =
+        gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
+    let (main, cx) = cx.add_window_view(|window, cx| {
+        crate::view::GitCometView::new(store, events, None, window, cx)
+    });
+    let home = cx.update(|_, app| main.read(app).home.clone());
+    let refresh = |cx: &mut gpui::VisualTestContext| {
+        home.update(cx, |home, cx| {
+            home.set_active(false, cx);
+            home.pinned_repos = vec![target.workdir.clone()];
+            home.set_active(true, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| repository_names::RepositoryNames::snapshot(app))
+    };
+    let git = dir.path().join(".git");
+    let parked = dir.path().join("parked");
+    std::fs::rename(&git, &parked).unwrap();
+    assert!(refresh(cx).unavailable(dir.path()));
+    std::fs::rename(&parked, &git).unwrap();
+    assert_eq!(refresh(cx).custom_name(dir.path()), Some("Atlas"));
+    std::fs::rename(&git, &parked).unwrap();
+    assert!(refresh(cx).unavailable(dir.path()));
+}
+
+#[gpui::test]
 fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
     cx: &mut gpui::TestAppContext,
 ) {
