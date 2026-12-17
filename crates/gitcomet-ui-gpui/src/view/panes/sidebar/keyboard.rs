@@ -28,16 +28,7 @@ impl Cursor {
 }
 
 fn navigable(row: &BranchSidebarRow) -> bool {
-    header_fold(row).is_some()
-        || matches!(
-            row,
-            BranchSidebarRow::Branch { .. }
-                | BranchSidebarRow::WorktreeItem { .. }
-                | BranchSidebarRow::StashItem { .. }
-                | BranchSidebarRow::TagItem { .. }
-                | BranchSidebarRow::SubmoduleItem { .. }
-                | BranchSidebarRow::ContributionItem { .. }
-        )
+    header_fold(row).is_some() || row.searchable()
 }
 
 impl SidebarPaneView {
@@ -221,6 +212,10 @@ impl SidebarPaneView {
             if key == "enter" {
                 data.line.action.invoke(cx);
             }
+            return;
+        }
+        // An annex repository has a context menu but no primary action.
+        if matches!(row, BranchSidebarRow::AnnexRepositoryItem { .. }) {
             return;
         }
         if key == "enter" {

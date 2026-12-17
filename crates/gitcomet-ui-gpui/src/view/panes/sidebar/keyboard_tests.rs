@@ -119,6 +119,73 @@ fn a_hidden_or_replaced_worktree_has_no_locator_and_preserves_search(
 }
 
 #[gpui::test]
+fn an_extension_replacing_an_annex_row_is_keyboard_accessible(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::large_files::{AnnexRepository, AnnexTrust, LargeFileSupport};
+    use gitcomet_extension_api::*;
+    struct Replacement(Rc<Cell<usize>>);
+    impl Extension for Replacement {
+        fn id(&self) -> ExtensionId {
+            ExtensionId::new("com.example.annex").unwrap()
+        }
+        fn register(&self, registrar: &mut Registrar) {
+            let count = self.0.clone();
+            registrar.sidebar_decorator(
+                "replacement",
+                SidebarDecorator::new(SlotSignal::default(), move |_, _| {
+                    let count = count.clone();
+                    let action = HostedAction::new("Inspect", move |_| count.set(count.get() + 1));
+                    let row = SidebarRow::new("here", "Here", action);
+                    SidebarOverrides::new().with_row(
+                        BuiltinRowKey::Annex("here".into()),
+                        SidebarRowOverride::Replace(Box::new(row)),
+                    )
+                }),
+            );
+        }
+    }
+
+    let count = Rc::new(Cell::new(0));
+    cx.update(|app| {
+        crate::view::extension_host::install(
+            Registry::build(vec![Box::new(Replacement(count.clone()))]).unwrap(),
+            app,
+        )
+    });
+    let mut state = keyboard_fixture();
+    let mut support = LargeFileSupport::default();
+    support.annex.has_annex_dir = true;
+    support.annex.uuid = Some("here".into());
+    support.annex.repositories = vec![AnnexRepository {
+        uuid: "here".into(),
+        description: "Laptop".into(),
+        remote_name: None,
+        special_type: None,
+        special_name: None,
+        trust: AnnexTrust::Semitrusted,
+        here: true,
+    }];
+    Arc::make_mut(&mut state).repos[0].large_file_support = Loadable::Ready(Arc::new(support));
+    let (_, view, pane, cx) = open_with_state(cx, state);
+    cx.update(|_, app| crate::view::extension_host::window_opened(&view, app));
+    focus_sidebar(cx, &pane);
+    let list = rows(&pane, cx);
+    let ix = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::AnnexRepositoryItem { .. }))
+        .unwrap();
+    assert!(bounds(cx, format!("sidebar_replaced_{ix}")).is_some());
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            pane.focus_sidebar_row(ix - 1, list.row_keys[ix - 1].clone(), window, cx)
+        })
+    });
+    press(cx, "down enter");
+    assert_eq!(count.get(), 1);
+    focus_rect(cx, ix);
+}
+
+#[gpui::test]
 fn locate_active_worktree_reveals_a_filtered_detached_checkout_and_moves_keyboard_focus(
     cx: &mut gpui::TestAppContext,
 ) {
