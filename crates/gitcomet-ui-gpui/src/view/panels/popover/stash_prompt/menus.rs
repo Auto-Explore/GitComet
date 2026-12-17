@@ -3,12 +3,11 @@ use super::super::{
     picker_row_menu, popover_ui_scale,
 };
 use super::files::Section;
-use crate::kit::click::PointerClickExt as _;
 use crate::view::file_list_controller::{layout_for, mode_for};
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
 use crate::view::rows::FileListId;
 use crate::view::{DiffMenu, GitCometTooltipExt as _, PopoverKind, StatusSection, svg_icon};
-use gpui::{Div, MouseButton, MouseDownEvent, Pixels, Window, div, prelude::*};
+use gpui::{Div, Pixels, Window, div, prelude::*};
 use std::rc::Rc;
 
 /// The draft owns the window's popover slot. Open its diff menus in the
@@ -145,34 +144,26 @@ impl Section {
         let controller = self.controller.borrow();
         let layout = layout_for(controller.mode);
         let sort = controller.sort;
-        let layout_button = components::list_layout_button(
-            format!("stash_{name}_layout_button"),
-            layout,
-            theme,
-            scale,
-        )
-        .on_click(theme, cx, move |host, event, _, cx| {
-            if event.standard_click()
-                && let Some(section) = host
-                    .editing_stash()
-                    .and_then(|draft| draft.section(section))
-            {
-                section
-                    .controller
-                    .borrow_mut()
-                    .set_mode(mode_for(layout.next()));
-                cx.notify();
-            }
-        })
-        .on_pointer_click(
-            MouseButton::Right,
-            cx.listener(move |host, e: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                FileMenu::Layout(section).open(host, e.position, cx);
-            }),
-        )
-        .debug_selector(move || format!("stash_{name}_layout_button"))
-        .gitcomet_tooltip(theme, layout.tooltip());
+        let layout_button =
+            components::ListLayoutButton::new(format!("stash_{name}_layout_button"), layout)
+                .render(
+                    theme,
+                    scale,
+                    cx,
+                    move |host, cx| {
+                        if let Some(section) = host
+                            .editing_stash()
+                            .and_then(|draft| draft.section(section))
+                        {
+                            section
+                                .controller
+                                .borrow_mut()
+                                .set_mode(mode_for(layout.next()));
+                            cx.notify();
+                        }
+                    },
+                    move |host, position, _, cx| FileMenu::Layout(section).open(host, position, cx),
+                );
         let sort_button = components::Button::new(format!("stash_{name}_sort_button"), "")
             .style(components::ButtonStyle::Transparent)
             .start_slot(svg_icon(

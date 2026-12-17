@@ -143,16 +143,15 @@ pub const PAGES: &[Page] = &[
         title: "Tabs and navigation",
         icon: "icons/panel_top.svg",
         calls: "TabBar::new BarTab::new panel_tab panel_tab_close Tab::new \
-                PanelHeader::new SegmentedControl::new Segment::new list_layout_button \
+                PanelHeader::new SegmentedControl::new Segment::new ListLayoutButton::new list_layout_button \
                 trailing_fade on_nested_control_click TabBarScroll::new",
         aliases: "TabBarScroll ListLayout",
         source: "panels/repo_tabs_bar.rs",
         behavior: "Repository tabs use fixed window-chrome sizes and scroll to reveal the \
                   active tab. Panel tabs scale with density. Their nested close controls \
                   consume clicks before the parent can select.",
-        review: "The workspace, hosted file lists and partial stash picker all cycle \
-                layouts on click and open a menu on right-click. Share the click \
-                handling and keep each host’s menu and state updates.",
+        review: "ListLayoutButton handles cycling, right-click, disabled state and the \
+                tooltip. Each host updates its own list and opens its own menu.",
         build: |_, cx| cx.new(|_| crate::navigation::Navigation::default()).into(),
     },
     Page {

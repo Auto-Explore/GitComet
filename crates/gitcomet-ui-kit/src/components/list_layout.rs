@@ -2,11 +2,15 @@
 //! the arrangement and switches it.
 
 use super::{Button, ButtonStyle};
+use crate::click::PointerClickExt as _;
 use crate::icons::svg_icon;
 use crate::theme::AppTheme;
+use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
-use gpui::SharedString;
 use gpui::prelude::*;
+use gpui::{
+    Context, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Window,
+};
 
 /// How a list of changed files arranges them.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -72,11 +76,62 @@ impl ListLayout {
     }
 }
 
-/// The layout icon of a list: one transparent button drawing `layout`'s
-/// shape. The caller attaches a click that switches to [`ListLayout::next`]
-/// and a right click (`PointerClickExt::on_pointer_click`) that opens a menu
-/// of [`ListLayout::ALL`], and names it with [`ListLayout::tooltip`]. The
-/// icon's debug selector is `{id}_{key}`, so a test can see its shape.
+pub struct ListLayoutButton {
+    id: SharedString,
+    layout: ListLayout,
+    open: bool,
+    disabled: bool,
+}
+
+impl ListLayoutButton {
+    pub fn new(id: impl Into<SharedString>, layout: ListLayout) -> Self {
+        Self {
+            id: id.into(),
+            layout,
+            open: false,
+            disabled: false,
+        }
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn render<V: 'static>(
+        self,
+        theme: AppTheme,
+        scale: UiScale,
+        cx: &mut Context<V>,
+        cycle: impl Fn(&mut V, &mut Context<V>) + 'static,
+        menu: impl Fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>) + 'static,
+    ) -> Stateful<Div> {
+        list_layout_button(self.id, self.layout, theme, scale)
+            .open(self.open)
+            .disabled(self.disabled)
+            .on_click(theme, cx, move |view, event, _, cx| {
+                if event.standard_click() {
+                    cycle(view, cx);
+                }
+            })
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if !self.disabled {
+                        menu(view, event.position, window, cx);
+                    }
+                }),
+            )
+            .gitcomet_tooltip(theme, self.layout.tooltip())
+    }
+}
+
 pub fn list_layout_button(
     id: impl Into<SharedString>,
     layout: ListLayout,
@@ -100,9 +155,6 @@ pub fn list_layout_button(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::click::PointerClickExt as _;
-    use std::cell::RefCell;
-    use std::rc::Rc;
 
     #[test]
     fn a_click_steps_through_every_layout_and_keys_round_trip() {
@@ -126,8 +178,9 @@ mod tests {
 
     struct Picker {
         layout: ListLayout,
-        menus: Rc<RefCell<u32>>,
+        menus: u32,
         theme: AppTheme,
+        disabled: bool,
     }
 
     impl gpui::Render for Picker {
@@ -136,20 +189,18 @@ mod tests {
             _: &mut gpui::Window,
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
-            let menus = self.menus.clone();
-            list_layout_button(
-                "layout",
-                self.layout,
-                self.theme,
-                UiScale::from_percent(100),
-            )
-            .on_click(self.theme, cx, |this, _, _, cx| {
-                this.layout = this.layout.next();
-                cx.notify();
-            })
-            .on_pointer_click(gpui::MouseButton::Right, move |_, _, _| {
-                *menus.borrow_mut() += 1;
-            })
+            ListLayoutButton::new("layout", self.layout)
+                .disabled(self.disabled)
+                .render(
+                    self.theme,
+                    UiScale::from_percent(100),
+                    cx,
+                    |this, cx| {
+                        this.layout = this.layout.next();
+                        cx.notify();
+                    },
+                    |this, _, _, _| this.menus += 1,
+                )
         }
     }
 
@@ -159,11 +210,11 @@ mod tests {
     fn the_icon_follows_the_layout_and_a_right_click_asks_for_the_menu(
         cx: &mut gpui::TestAppContext,
     ) {
-        let menus = Rc::new(RefCell::new(0));
         let (view, cx) = cx.add_window_view(|_, _| Picker {
             layout: ListLayout::Flat,
-            menus: menus.clone(),
+            menus: 0,
             theme: AppTheme::gitcomet_dark(),
+            disabled: false,
         });
         crate::test_support::redraw(cx);
         assert!(cx.debug_bounds("layout_flat").is_some());
@@ -178,11 +229,58 @@ mod tests {
         cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
         crate::test_support::redraw(cx);
-        assert_eq!(*menus.borrow(), 1);
+        assert_eq!(view.read_with(cx, |view, _| view.menus), 1);
         assert_eq!(
             view.read_with(cx, |view, _| view.layout),
             ListLayout::Tree,
             "a right click does not switch"
         );
+    }
+
+    #[gpui::test]
+    fn layout_keyboard_activation_cycles_once_without_opening_a_menu(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, _| Picker {
+            layout: ListLayout::Flat,
+            menus: 0,
+            theme: AppTheme::gitcomet_dark(),
+            disabled: false,
+        });
+        crate::test_support::redraw(cx);
+        cx.update(|window, app| window.focus_next(app));
+        for (key, selector) in [("space", "layout_tree"), ("enter", "layout_groups")] {
+            cx.simulate_keystrokes(key);
+            cx.update(|window, app| {
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                        keystroke: gpui::Keystroke::parse(key).unwrap(),
+                    }),
+                    app,
+                );
+            });
+            crate::test_support::redraw(cx);
+            assert!(cx.debug_bounds(selector).is_some(), "{key}");
+            assert_eq!(view.read_with(cx, |view, _| view.menus), 0);
+        }
+    }
+
+    #[gpui::test]
+    fn disabled_layout_blocks_both_gestures(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Picker {
+            layout: ListLayout::Flat,
+            menus: 0,
+            theme: AppTheme::gitcomet_dark(),
+            disabled: true,
+        });
+        crate::test_support::redraw(cx);
+        let center = cx.debug_bounds("layout").unwrap().center();
+        for button in [gpui::MouseButton::Left, gpui::MouseButton::Right] {
+            cx.simulate_mouse_down(center, button, Default::default());
+            cx.simulate_mouse_up(center, button, Default::default());
+            crate::test_support::redraw(cx);
+            assert!(cx.debug_bounds("layout_flat").is_some());
+            assert_eq!(view.read_with(cx, |view, _| view.menus), 0);
+        }
     }
 }

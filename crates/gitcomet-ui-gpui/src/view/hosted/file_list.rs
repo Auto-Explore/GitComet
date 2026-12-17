@@ -345,21 +345,16 @@ impl FileListView {
             let controller = self.controller.borrow();
             (layout_for(controller.mode), controller.sort)
         };
-        let layout_button = components::list_layout_button(
+        let layout_button = components::ListLayoutButton::new(
             format!("hosted_file_list_{list_id}_layout_button"),
             layout,
+        )
+        .render(
             theme,
             ui_scale,
-        )
-        .on_click(theme, cx, move |list, event, _window, cx| {
-            if event.standard_click() {
-                list.set_layout(layout.next(), cx);
-            }
-        })
-        .on_pointer_click(
-            gpui::MouseButton::Right,
-            cx.listener(move |list, event: &gpui::MouseDownEvent, _window, cx| {
-                cx.stop_propagation();
+            cx,
+            move |list, cx| list.set_layout(layout.next(), cx),
+            move |list, position, _, cx| {
                 let weak = cx.weak_entity();
                 let items = menu(
                     "Layout",
@@ -370,11 +365,9 @@ impl FileListView {
                         })
                     }),
                 );
-                let _ = list.host.open_menu(event.position, items, cx);
-            }),
-        )
-        .debug_selector(move || format!("hosted_file_list_{list_id}_layout_button"))
-        .gitcomet_tooltip(theme, layout.tooltip());
+                let _ = list.host.open_menu(position, items, cx);
+            },
+        );
 
         let sort_button = components::Button::new(format!("hosted_file_list_{list_id}_sort"), "")
             .style(components::ButtonStyle::Transparent)

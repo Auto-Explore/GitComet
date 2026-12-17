@@ -1,12 +1,9 @@
 use crate::preview::{caption, column, popup, row, section};
 use gitcomet_ui_kit::{
-    click::PointerClickExt, components::*, theme::AppTheme, tooltip::GitCometTooltipExt,
-    ui_scale::UiScale,
+    components::*, theme::AppTheme, tooltip::GitCometTooltipExt, ui_scale::UiScale,
 };
 use gpui::prelude::*;
-use gpui::{
-    Bounds, ClickEvent, Context, Div, MouseButton, MouseDownEvent, Pixels, Window, div, px,
-};
+use gpui::{Bounds, ClickEvent, Context, Div, Pixels, Window, div, px};
 
 const REPOS: [&str; 8] = [
     "desktop-workspace",
@@ -136,25 +133,22 @@ impl Navigation {
     }
 
     fn header(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
-        let layout = list_layout_button("layout", self.layout, theme, scale)
+        let layout = ListLayoutButton::new("layout", self.layout)
             .open(matches!(self.menu, Some((LayoutInvoker::Header, _))))
-            .on_click(theme, cx, |this, event, _, cx| {
-                if !event.standard_click() {
-                    return;
-                }
-                this.layout = this.layout.next();
-                cx.notify();
-            })
-            .on_pointer_click(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    let anchor = Bounds::new(event.position, Default::default());
-                    this.menu = Some((LayoutInvoker::Header, anchor));
-                    cx.stop_propagation();
+            .render(
+                theme,
+                scale,
+                cx,
+                |this, cx| {
+                    this.layout = this.layout.next();
                     cx.notify();
-                }),
-            )
-            .gitcomet_tooltip(theme, self.layout.tooltip());
+                },
+                |this, position, _, cx| {
+                    let anchor = Bounds::new(position, Default::default());
+                    this.menu = Some((LayoutInvoker::Header, anchor));
+                    cx.notify();
+                },
+            );
         let mut header = PanelHeader::new("panel", cx)
             .tools(1)
             .fold_inactive_labels();
