@@ -1508,16 +1508,21 @@ mod tests {
         let workdir = dir.path().join("work");
         fs::create_dir_all(&workdir).expect("create worktree");
         let git = gix::init(&workdir).expect("init repository");
+        // All contents are supplied below. No stash object needs to be read.
+        let stash = gix::ObjectId::null(git.object_hash());
         let repo = GixRepo::new(workdir.clone(), git.into_sync()).expect("open repository");
         let outside = dir.path().join("outside.txt");
         fs::write(&outside, "victim\n").expect("write file outside the worktree");
         let git_config = workdir.join(".git").join("config");
         let config_before = fs::read(&git_config).expect("read git config");
+        let inside = workdir.join("inside.txt");
+        fs::write(&inside, "current\n").expect("write file inside the worktree");
 
         let paths = vec![
             PathBuf::from("../outside.txt"),
             outside.clone(),
             PathBuf::from(".git/config"),
+            PathBuf::from("inside.txt"),
         ];
         let conflicts = StashUntrackedRestoreConflicts {
             stashed_contents: paths
@@ -1527,8 +1532,13 @@ mod tests {
             paths,
             untracked_parent_id: None,
         };
-        let _ = repo.merge_untracked_restore_conflicts_from_stash(0, conflicts);
+        repo.merge_untracked_restore_conflicts_from_stash(stash, conflicts)
+            .expect("merge only paths inside the worktree");
 
+        assert_eq!(
+            fs::read_to_string(&inside).expect("read file inside the worktree"),
+            build_untracked_conflict_markers("current\n", "attacker\n"),
+        );
         assert_eq!(
             fs::read_to_string(&outside).expect("read file outside the worktree"),
             "victim\n",
