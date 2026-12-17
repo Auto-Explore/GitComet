@@ -9,7 +9,10 @@ use gitcomet_state::model::RepoState;
 use gitcomet_state::session;
 use gitcomet_state::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Entity, FontWeight, Render, ScrollHandle, Stateful, Window, div, px};
+use gpui::{
+    App, ClickEvent, Entity, FontWeight, Render, ScrollHandle, SharedString, Stateful, Window, div,
+    px,
+};
 use std::path::{Path, PathBuf};
 
 #[cfg(test)]
@@ -59,6 +62,11 @@ pub(super) fn open_windows(
 }
 
 fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
+    let title: SharedString = format!(
+        "{REPOSITORY_SETTINGS} — {}",
+        path_display::path_display_string(&target.workdir)
+    )
+    .into();
     for handle in open_windows(cx) {
         if handle
             .read_with(cx, |view, _| view.target.key == target.key)
@@ -68,6 +76,8 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
                 if !view.dirty(cx) && matches!(view.save_state, SaveState::Idle) {
                     view.target.workdir = target.workdir;
                     view.target.linked = target.linked;
+                    view.title = title;
+                    window.set_window_title(&view.title);
                 }
                 window.activate();
                 cx.notify();
@@ -78,17 +88,17 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
     }
 
     let percent = ui_scale::default_percent(cx);
-    let options = settings_window_options(REPOSITORY_SETTINGS, percent, cx);
+    let options = settings_window_options(title.clone(), percent, cx);
     cx.open_window(options, move |window, cx| {
         ui_scale::apply_to_window(window, percent);
-        window.set_window_title(REPOSITORY_SETTINGS);
+        window.set_window_title(&title);
         window.on_window_should_close(cx, |window, cx| {
             if let Some(Some(view)) = window.root::<RepositoryWindow>() {
                 view.update(cx, |view, cx| view.request_close(false, window, cx));
             }
             false
         });
-        cx.new(|cx| RepositoryWindow::new(settings, target, window, cx))
+        cx.new(|cx| RepositoryWindow::new(settings, target, title, window, cx))
     })
     .expect("failed to open Repository Settings");
     cx.activate(true);
@@ -102,6 +112,7 @@ enum SaveState {
 
 pub(crate) struct RepositoryWindow {
     title_bar: TitleBarState,
+    title: SharedString,
     theme_mode: ThemeMode,
     theme: AppTheme,
     target: RepositorySettingsTarget,
@@ -119,6 +130,7 @@ impl RepositoryWindow {
     fn new(
         settings: RepositorySettings,
         target: RepositorySettingsTarget,
+        title: SharedString,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
@@ -180,6 +192,7 @@ impl RepositoryWindow {
         .detach();
         Self {
             title_bar: TitleBarState::default(),
+            title,
             theme,
             theme_mode,
             settings,
@@ -451,6 +464,6 @@ impl Render for RepositoryWindow {
             &self.settings_window_scroll,
             theme,
         );
-        layout::frame(self, REPOSITORY_SETTINGS, page, theme, percent, window, cx)
+        layout::frame(self, self.title.clone(), page, theme, percent, window, cx)
     }
 }

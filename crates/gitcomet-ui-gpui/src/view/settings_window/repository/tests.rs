@@ -156,11 +156,18 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
     let linked = settings.lookup().resolve(&linked_path).unwrap();
     assert!(linked.linked);
     let (_other_dir, _, other) = fixture();
-    cx.update(|app| {
-        show(settings.clone(), target.clone(), app);
-    });
+    let expected_title = |path: &Path| {
+        format!(
+            "Repository Settings — {}",
+            path_display::path_display_string(path)
+        )
+    };
+    cx.update(|app| show(settings.clone(), linked.clone(), app));
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    assert_eq!(editor.window_title(), Some(expected_title(&linked.workdir)));
+    cx.update(|app| show(settings.clone(), target.clone(), app));
+    assert_eq!(editor.window_title(), Some(expected_title(&target.workdir)));
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     handle
         .update(&mut editor, |view, _, cx| {
@@ -180,6 +187,7 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("Keep editing");
     editor.run_until_parked();
+    assert_eq!(editor.window_title(), Some(expected_title(&target.workdir)));
     handle
         .update(&mut editor, |view, window, cx| {
             assert_eq!(view.input.read(cx).text(), "Draft");
@@ -242,10 +250,6 @@ fn repository_sidebar_search_filters_general_without_changing_the_draft(
     });
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    assert_eq!(
-        editor.window_title().as_deref(),
-        Some("Repository Settings")
-    );
     editor.update(|window, _| window.activate());
     editor.simulate_resize(super::super::settings_window_default_size_for_percent(100));
     redraw(&mut editor);
