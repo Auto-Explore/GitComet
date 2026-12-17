@@ -40,10 +40,9 @@ fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 2
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 182 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 598 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
-fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_worktree_dirty 173 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 540 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 444 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1545 -
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1521 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 312 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -
@@ -84,7 +83,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_card.rs::commit_d
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_details.rs::single_commit_details_view 182 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs::commit_box 247 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/comparison.rs::range_comparison_view 275 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/worktree_uncommitted.rs::worktree_uncommitted_view 260 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/worktree_uncommitted.rs::worktree_uncommitted_view 212 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/binary_conflict.rs::render_binary_conflict_resolver 394 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::conflict_toolbar_full_controls 237 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::render_conflict_markdown_preview_column 152 -
@@ -189,7 +188,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/diff_text/prepared.rs::build_cach
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs::history_table_row 260 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs::render_history_rows 275 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs::working_tree_summary_history_row 223 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs::worktree_uncommitted_history_row 225 -
+fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs::worktree_uncommitted_history_row 195 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history/worktree_preview.rs::render_worktree_preview_rows 195 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::history_commit_row_canvas 1158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/history_canvas.rs::layout_history_ref_chips 280 -

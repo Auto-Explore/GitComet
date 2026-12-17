@@ -197,6 +197,9 @@ pub struct RepoState {
     /// being viewed. Only worktrees with changes are kept.
     pub worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
     pub worktree_dirty_rev: u64,
+    /// Linked checkouts whose last status read failed. Any displayed rows
+    /// for these paths are the previous observation.
+    pub worktree_status_unknown: Arc<FxHashSet<PathBuf>>,
     /// Tip-commit author/date/summary per short refname, loaded on demand by
     /// pickers that display it. Invalidated whenever the branch or
     /// remote-branch lists change, so it never outlives the refs it describes.
@@ -477,6 +480,7 @@ impl RepoState {
             worktrees_read_seq: 0,
             worktree_dirty: Loadable::NotLoaded,
             worktree_dirty_rev: 0,
+            worktree_status_unknown: Default::default(),
             ref_metadata: Loadable::NotLoaded,
             ref_metadata_rev: 0,
             submodules: Loadable::NotLoaded,
@@ -756,15 +760,35 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
+    /// A failed read with a retained row. Missing checkouts with no old
+    /// status remain removable through Git's normal worktree list.
+    pub fn worktree_status_is_stale(&self, path: &std::path::Path) -> bool {
+        self.worktree_status_unknown.contains(path)
+            && self
+                .worktree_dirty
+                .ready()
+                .is_some_and(|rows| rows.iter().any(|row| row.path == path))
+    }
+
     pub(crate) fn set_worktree_dirty(
         &mut self,
         worktree_dirty: Loadable<Vec<WorktreeDirtySummary>>,
     ) {
-        let worktree_dirty = loadable_into_arc(worktree_dirty);
-        if self.worktree_dirty == worktree_dirty {
+        self.set_worktree_observations(loadable_into_arc(worktree_dirty), FxHashSet::default());
+    }
+
+    pub(crate) fn set_worktree_observations(
+        &mut self,
+        worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
+        unknown: FxHashSet<PathBuf>,
+    ) {
+        if self.worktree_dirty == worktree_dirty && *self.worktree_status_unknown == unknown {
             return;
         }
         self.worktree_dirty = worktree_dirty;
+        if *self.worktree_status_unknown != unknown {
+            self.worktree_status_unknown = Arc::new(unknown);
+        }
         self.worktree_dirty_rev = self.worktree_dirty_rev.wrapping_add(1);
     }
 

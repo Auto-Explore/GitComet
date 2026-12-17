@@ -1704,7 +1704,7 @@ pub enum InternalMsg {
     WorktreeDirtyLoaded {
         repo_id: RepoId,
         scope: crate::model::WorktreeDirtyScope,
-        result: Result<Vec<WorktreeDirtySummary>, Error>,
+        result: Result<crate::model::WorktreeDirtyScan, Error>,
     },
     RefMetadataLoaded {
         repo_id: RepoId,

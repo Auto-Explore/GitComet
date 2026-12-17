@@ -380,7 +380,10 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
     match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
         Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
             result: Ok(dirty), ..
-        }) => assert!(dirty.is_empty()),
+        }) => {
+            assert!(dirty.dirty.is_empty());
+            assert_eq!(dirty.unknown, [missing].into_iter().collect());
+        }
         other => panic!("expected clean dirty-summary result, got {other:?}"),
     }
     drop(worker);
@@ -478,7 +481,8 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
     let summaries = scan(
         WorktreeDirtyScope::Paths(vec![selected.clone()]),
         Some(selected.clone()),
-    );
+    )
+    .dirty;
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].path, selected);
     assert_eq!(summaries[0].unstaged[0].path, PathBuf::from("a.txt"));
@@ -487,13 +491,38 @@ fn targeted_worker_opens_only_the_requested_checkout_and_full_worker_scans_all()
         vec![selected.clone()],
         "unrelated checkouts must not be opened or scanned"
     );
-    let summaries = scan(WorktreeDirtyScope::All, None);
+    let summaries = scan(WorktreeDirtyScope::All, None).dirty;
     assert_eq!(summaries.len(), 2);
     assert!(summaries.iter().all(|summary| summary.unstaged.is_empty()));
     assert!(summaries.iter().any(|summary| summary.path == other));
     // A removed target returns a scoped empty result; it cannot erase other rows.
     let missing = dir.path().join("missing");
-    assert!(scan(WorktreeDirtyScope::Paths(vec![missing]), None).is_empty());
+    let removed = scan(WorktreeDirtyScope::Paths(vec![missing]), None);
+    assert!(removed.dirty.is_empty() && removed.unknown.is_empty());
+
+    // A real linked checkout whose index cannot be read is still present.
+    let index = gitcomet_core::test_support::git_fixture::git_command()
+        .arg("-C")
+        .arg(&selected)
+        .args(["rev-parse", "--git-path", "index"])
+        .output()
+        .unwrap();
+    assert!(index.status.success());
+    let index = selected.join(std::str::from_utf8(&index.stdout).unwrap().trim());
+    let original = std::fs::read(&index).unwrap();
+    std::fs::write(&index, b"broken index").unwrap();
+    for scope in [
+        WorktreeDirtyScope::Paths(vec![selected.clone()]),
+        WorktreeDirtyScope::All,
+    ] {
+        let unavailable = scan(scope, Some(selected.clone()));
+        assert!(unavailable.unknown.contains(&selected));
+        assert!(!unavailable.dirty.iter().any(|entry| entry.path == selected));
+    }
+    std::fs::write(index, original).unwrap();
+    let recovered = scan(WorktreeDirtyScope::All, Some(selected.clone()));
+    assert!(recovered.unknown.is_empty());
+    assert!(recovered.dirty.iter().any(|entry| entry.path == selected));
     drop(worker);
 }
 

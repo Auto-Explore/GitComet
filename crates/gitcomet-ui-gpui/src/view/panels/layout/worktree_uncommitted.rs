@@ -3,45 +3,16 @@
 use super::*;
 
 impl DetailsPaneView {
-    /// The changed files of a linked worktree that is *not* this tab, shown when
-    /// its history row is selected.
-    ///
-    /// The worktree chip is the header rather than decoration: everything below
-    /// belongs to another checkout, and nothing else on screen says so.
-    pub(super) fn worktree_uncommitted_view(
-        &mut self,
-        repo_id: RepoId,
+    fn worktree_changes_header(
+        &self,
+        chip_label: SharedString,
+        worktree_path: std::path::PathBuf,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
+    ) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
-
-        // Only the counts and the chip's three fields are needed here. Cloning the
-        // summary would copy both `FileStatus` vectors -- every changed *and*
-        // untracked file of the worktree -- on every repaint of this pane.
-        let Some((file_count, loaded_file_count, chip_label, worktree_path)) =
-            self.selected_worktree_summary().map(|summary| {
-                (
-                    // Counts, not `staged.len() + unstaged.len()`: the file lists
-                    // arrive with the scan the selection asked for, and the header
-                    // has to be right before then. Each changed file lands in
-                    // exactly one bucket, so the two agree once loaded.
-                    summary.added + summary.modified + summary.deleted,
-                    summary.staged.len() + summary.unstaged.len(),
-                    crate::view::rows::sidebar::worktree_origin_label(
-                        summary.branch.as_deref(),
-                        summary.detached,
-                        &summary.path,
-                    ),
-                    summary.path.clone(),
-                )
-            })
-        else {
-            return div().into_any_element();
-        };
-
         // Typography-only, like "Commit details": right-panel headers carry no fill.
-        let header = div()
+        div()
             .flex()
             .items_center()
             .h(components::content_header_height(ui_scale))
@@ -105,7 +76,50 @@ impl DetailsPaneView {
                         this.close_review_details(window, cx);
                     })
                     .gitcomet_tooltip(theme, "Close".into()),
-            );
+            )
+    }
+
+    /// The changed files of a linked worktree that is *not* this tab, shown when
+    /// its history row is selected.
+    ///
+    /// The worktree chip is the header rather than decoration: everything below
+    /// belongs to another checkout, and nothing else on screen says so.
+    pub(super) fn worktree_uncommitted_view(
+        &mut self,
+        repo_id: RepoId,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let ui_scale = self.ui_scale();
+
+        // Only the counts and the chip's three fields are needed here. Cloning the
+        // summary would copy both `FileStatus` vectors -- every changed *and*
+        // untracked file of the worktree -- on every repaint of this pane.
+        let Some((file_count, loaded_file_count, chip_label, worktree_path)) =
+            self.selected_worktree_summary().map(|summary| {
+                (
+                    // Counts, not `staged.len() + unstaged.len()`: the file lists
+                    // arrive with the scan the selection asked for, and the header
+                    // has to be right before then. Each changed file lands in
+                    // exactly one bucket, so the two agree once loaded.
+                    summary.added + summary.modified + summary.deleted,
+                    summary.staged.len() + summary.unstaged.len(),
+                    crate::view::rows::sidebar::worktree_origin_label(
+                        summary.branch.as_deref(),
+                        summary.detached,
+                        &summary.path,
+                    ),
+                    summary.path.clone(),
+                )
+            })
+        else {
+            return div().into_any_element();
+        };
+
+        let stale = self
+            .active_repo()
+            .is_some_and(|repo| repo.worktree_status_unknown.contains(&worktree_path));
+        let header = self.worktree_changes_header(chip_label, worktree_path, cx);
 
         // No "no files" state: the scan only reports a worktree once
         // `WorktreeDirtySummary::is_dirty` holds, so `file_count` -- the sum of
@@ -159,7 +173,11 @@ impl DetailsPaneView {
                 .debug_selector(|| "worktree_files_loading".to_string())
                 .text_size(theme.ui_text(14.0))
                 .text_color(theme.colors.foreground.secondary)
-                .child("Loading files…")
+                .child(if stale {
+                    "Files unavailable"
+                } else {
+                    "Loading files…"
+                })
                 .into_any_element()
         } else {
             Self::vertical_scroll_frame_content(
@@ -190,6 +208,16 @@ impl DetailsPaneView {
             .h_full()
             .min_h(px(0.0))
             .child(header)
+            .when(stale, |pane| {
+                pane.child(
+                    div()
+                        .debug_selector(|| "worktree_status_stale".to_owned())
+                        .px_2()
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.status.warning.foreground)
+                        .child("Status unavailable. Showing the last known changes."),
+                )
+            })
             .child(
                 div()
                     .id("worktree_uncommitted_body")

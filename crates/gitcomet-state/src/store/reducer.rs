@@ -1611,36 +1611,12 @@ fn reduce_inner(
             repo_id,
             path,
             delete_branch,
-        } => {
-            worktree_removal::start(state, repo_id, &path);
-            vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
-                repo_id,
-                path,
-                delete_branch,
-            })]
-        }
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, false),
         Msg::ForceRemoveWorktree {
             repo_id,
             path,
             delete_branch,
-        } => {
-            // Forcing answers the prompt that offered it.
-            if state
-                .force_remove_worktree_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.path == path)
-            {
-                state.force_remove_worktree_prompt = None;
-            }
-            worktree_removal::start(state, repo_id, &path);
-            vec![Effect::RepoCommand(
-                RepoCommandEffect::ForceRemoveWorktree {
-                    repo_id,
-                    path,
-                    delete_branch,
-                },
-            )]
-        }
+        } => worktree_removal::request(inputs, state, repo_id, path, delete_branch, true),
         Msg::DismissForceRemoveWorktreePrompt { prompt } => {
             if state.force_remove_worktree_prompt.as_ref() == Some(&prompt) {
                 state.force_remove_worktree_prompt = None;

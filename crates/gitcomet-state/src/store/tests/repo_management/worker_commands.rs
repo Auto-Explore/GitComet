@@ -578,6 +578,7 @@ fn close_during_linked_worktree_open_does_not_retain_handle() {
 #[test]
 fn shutdown_releases_linked_worktree_handles() {
     let (_dir, main, linked) = repo_with_linked_worktree();
+    let _guard = crate::store::effects::worktree_eviction_test_lock();
     let WorktreeHandleLifecycle {
         store,
         events,

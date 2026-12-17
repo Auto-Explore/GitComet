@@ -24,6 +24,14 @@ pub(super) mod worktree_list;
 /// Releases one runtime's ownership without disturbing other stores or tabs.
 pub(super) use repo_load::{release_all_worktree_scan_handles, release_worktree_scan_handles};
 
+/// Concurrent fetch tests can evict the entire process cache between a
+/// completed scan and a lifecycle test's assertion about that scan.
+#[cfg(test)]
+pub(super) fn worktree_eviction_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 use crate::model::AppState;
 use crate::msg::{Effect, Msg};
 use gitcomet_core::domain::DiffTarget;

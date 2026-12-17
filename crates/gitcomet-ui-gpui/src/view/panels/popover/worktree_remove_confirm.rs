@@ -1,6 +1,16 @@
 use super::*;
 use crate::kit::interaction as controls;
 
+pub(super) const STALE_STATUS: &str = "Worktree status is unavailable. Refresh before removing it.";
+
+pub(super) fn stale(this: &PopoverHost, repo_id: RepoId, path: &std::path::Path) -> bool {
+    this.state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .is_some_and(|repo| repo.worktree_status_is_stale(path))
+}
+
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
@@ -45,6 +55,10 @@ pub(super) fn panel(
         }
     }
 
+    let stale = stale(this, repo_id, &path);
+    if stale {
+        dialog = dialog.note(theme, STALE_STATUS);
+    }
     dialog.render(
         theme,
         dialog_cancel_button(
@@ -55,6 +69,7 @@ pub(super) fn panel(
         ),
         components::Button::new("worktree_remove_go", "Remove")
             .style(components::ButtonStyle::Danger)
+            .disabled(stale)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.store.dispatch(Msg::RemoveWorktree {
                     repo_id,

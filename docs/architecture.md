@@ -136,6 +136,8 @@ GitComet shares one index snapshot when collecting staged, unstaged, conflicted 
 
 The reference scheduler reads a current-branch tracking snapshot for repository-tab indicators and the action bar. For unopened restored tabs it uses a temporary backend handle while leaving normal history and worktree data unloaded. Repository state retains previously known tracking data as stale when revalidation fails or is cancelled. Pending replacement reads and repository load epochs prevent older completions from replacing a newer snapshot.
 
+Linked-worktree scans report dirty rows and paths whose status is unknown. A failed open or status read keeps the last known row, selected files and diff visible. The reducer retries a newly unavailable selection once and guards removal while that row is stale. Cancellation keeps the previous observation. A successful scan can dismiss a selection only when it covers that checkout and confirms a clean status or removal from Git's worktree list.
+
 ## Reusable UI components
 
 Picker navigation uses the same [filtered row layout](../crates/gitcomet-ui-gpui/src/view/panels/popover/rows_cache.rs) as rendering. Arrow and page keys use its length and geometry. Enter resolves one payload through [PickerNavRows](../crates/gitcomet-ui-gpui/src/view/panels/popover/picker_nav.rs), clamping the selection when filtering has shortened the list. A row menu or sort menu supplies its own indexed choices while open.

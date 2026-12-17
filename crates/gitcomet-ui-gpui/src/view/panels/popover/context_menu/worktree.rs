@@ -16,14 +16,16 @@ pub(super) fn row_model(
         .worktree_menu_location
         .as_ref()
         .is_some_and(|(cached_path, available)| cached_path == path && *available);
+    let stale = worktree_remove_confirm::stale(this, repo_id, path);
     let mut menu = model(
         repo_id,
         path,
         branch,
         this.external_editor_available(),
         location_available,
+        stale,
     );
-    if let Some(name) = branch {
+    if let Some(name) = branch.filter(|_| !stale) {
         menu.items.push(ContextMenuItem::Separator);
         menu.items.extend(super::branch::items(
             this,
@@ -40,6 +42,7 @@ fn model(
     branch: Option<&str>,
     editor_available: bool,
     location_available: bool,
+    stale: bool,
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header("Worktree".into())];
     items.push(ContextMenuItem::Label(
@@ -84,7 +87,7 @@ fn model(
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled: stale,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::worktree(
                 repo_id,
@@ -191,7 +194,7 @@ mod tests {
     fn folder_location_uses_cached_availability_without_checking_disk() {
         let path = std::path::Path::new("/unavailable/checkout");
         for available in [false, true] {
-            let menu = model(RepoId(1), path, None, false, available);
+            let menu = model(RepoId(1), path, None, false, available, false);
             let disabled = menu.items.iter().find_map(|item| match item {
                 ContextMenuItem::Entry {
                     action, disabled, ..
@@ -212,7 +215,7 @@ mod tests {
     fn extension_entries_sit_above_remove() {
         use gitcomet_extension_api::{HostedAction, HostedMenuItem};
         let path = std::path::Path::new("/tmp/worktree");
-        let menu = model(RepoId(1), path, None, false, true).with_extension_entries(vec![
+        let menu = model(RepoId(1), path, None, false, true, false).with_extension_entries(vec![
             HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
         ]);
         assert_eq!(
@@ -240,10 +243,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_worktree_keeps_open_available_and_disables_removal() {
+        let menu = model(
+            RepoId(1),
+            std::path::Path::new("/work"),
+            None,
+            false,
+            false,
+            true,
+        );
+        for (entry, blocked) in [("Remove worktree", true), ("Open in new tab", false)] {
+            assert!(menu.items.iter().any(|item| matches!(item,
+                ContextMenuItem::Entry { label, disabled, .. } if label.as_ref() == entry && *disabled == blocked)));
+        }
+    }
+
+    #[test]
     fn model_includes_open_in_new_tab() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, None, false, true);
+        let model = model(repo_id, &path, None, false, true, false);
 
         let open_action = model
             .items
@@ -268,7 +287,14 @@ mod tests {
     fn model_routes_remove_through_branch_aware_confirm_when_branch_is_provided() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, Some("feature/workspace"), false, true);
+        let model = model(
+            repo_id,
+            &path,
+            Some("feature/workspace"),
+            false,
+            true,
+            false,
+        );
 
         let remove_action = model
             .items
@@ -301,7 +327,7 @@ mod tests {
     fn window_editor_override_exposes_the_worktree_action() {
         let path = std::path::Path::new("/tmp/worktree");
         let has_editor = |available| {
-            model(RepoId(1), path, None, available, true)
+            model(RepoId(1), path, None, available, true, false)
                 .items
                 .iter()
                 .any(|item| {

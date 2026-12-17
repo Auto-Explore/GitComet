@@ -158,7 +158,7 @@ impl HistoryView {
                             selected_lane.clone(),
                             show_graph_color_marker,
                             graph_fade_opacity,
-                            repo.id,
+                            repo,
                             list_ix,
                             selected,
                             find_query.is_some() && !selected,
@@ -906,6 +906,62 @@ fn history_worktree_chip(
         .min_w(px(0.0))
 }
 
+fn worktree_counts(
+    theme: AppTheme,
+    ui_scale: ui_scale::UiScale,
+    summary: &gitcomet_core::domain::WorktreeDirtySummary,
+    stale: bool,
+) -> Vec<AnyElement> {
+    let scaled_px = crate::ui_scale::scaler(ui_scale);
+    let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(svg_icon(icon_path, color, scaled_px(12.0)))
+            .child(
+                div()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    };
+    let mut parts: Vec<AnyElement> = Vec::with_capacity(3);
+    if summary.modified > 0 {
+        parts.push(icon_count(
+            "icons/pencil.svg",
+            theme.colors.status.warning.foreground,
+            summary.modified,
+        ));
+    }
+    if summary.added > 0 {
+        parts.push(icon_count(
+            "icons/plus.svg",
+            theme.colors.status.success.foreground,
+            summary.added,
+        ));
+    }
+    if summary.deleted > 0 {
+        parts.push(icon_count(
+            "icons/minus.svg",
+            theme.colors.status.danger.foreground,
+            summary.deleted,
+        ));
+    }
+
+    if stale {
+        parts.push(
+            div()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.status.warning.foreground)
+                .child("Last known")
+                .into_any_element(),
+        );
+    }
+    parts
+}
+
 /// One linked worktree's uncommitted changes, rendered directly above the commit
 /// that worktree has checked out.
 ///
@@ -927,7 +983,7 @@ fn worktree_uncommitted_history_row(
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
-    repo_id: RepoId,
+    repo: &gitcomet_state::model::RepoState,
     list_ix: usize,
     selected: bool,
     find_dimmed: bool,
@@ -936,6 +992,7 @@ fn worktree_uncommitted_history_row(
     active_context_menu_invoker: Option<&SharedString>,
     cx: &mut gpui::Context<HistoryView>,
 ) -> Stateful<Div> {
+    let repo_id = repo.id;
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     let cell_pad_x = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
     let band_node = super::history_graph_paint::worktree_band_node(graph_row, summary, colors);
@@ -990,43 +1047,12 @@ fn worktree_uncommitted_history_row(
     .w_full()
     .h_full();
 
-    let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(svg_icon(icon_path, color, scaled_px(12.0)))
-            .child(
-                div()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child(count.to_string()),
-            )
-            .into_any_element()
-    };
-    let mut parts: Vec<AnyElement> = Vec::with_capacity(3);
-    if summary.modified > 0 {
-        parts.push(icon_count(
-            "icons/pencil.svg",
-            theme.colors.status.warning.foreground,
-            summary.modified,
-        ));
-    }
-    if summary.added > 0 {
-        parts.push(icon_count(
-            "icons/plus.svg",
-            theme.colors.status.success.foreground,
-            summary.added,
-        ));
-    }
-    if summary.deleted > 0 {
-        parts.push(icon_count(
-            "icons/minus.svg",
-            theme.colors.status.danger.foreground,
-            summary.deleted,
-        ));
-    }
-
+    let parts = worktree_counts(
+        theme,
+        ui_scale,
+        summary,
+        repo.worktree_status_unknown.contains(&summary.path),
+    );
     let badge = history_worktree_chip(
         ("history_worktree_badge", list_ix),
         theme,
