@@ -2382,6 +2382,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
     use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
     use repo_picker::{RepoPickerEntry, RepoPickerSort};
     let (store, events, _repo, workdir) = create_tracking_store("picker-rename");
+    let workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     open_repo_picker(&view, cx);
