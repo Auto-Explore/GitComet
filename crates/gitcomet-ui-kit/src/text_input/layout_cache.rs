@@ -40,6 +40,18 @@ impl TextInput {
         self.invalidate_layout_caches_full();
     }
 
+    /// How many rows a soft-wrapped multiline input is tall, from the wrap
+    /// cache or the last rows it measured; `None` for any other input.
+    pub(super) fn wrapped_height_rows(&self) -> Option<usize> {
+        if !(self.multiline && self.soft_wrap) {
+            return None;
+        }
+        self.wrap
+            .cache
+            .map(|cache| cache.rows)
+            .or(self.wrap.last_rows)
+    }
+
     pub(super) fn request_wrap_recompute(&mut self) {
         self.wrap.recompute_requested = true;
     }

@@ -288,6 +288,7 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         repo_uses_lfs: true,
         repo_uses_annex: true,
         annex_initialized: true,
+        uses_git_flow: true,
         ..Default::default()
     };
     let reason = |command: Command, context: &PaletteContext| {
@@ -316,6 +317,15 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::AnnexAdjustUnlocked,
         Command::AnnexLeaveAdjusted,
         Command::AnnexWebapp,
+        Command::SetUpGitFlow,
+        Command::GitFlowSettings,
+        Command::StartGitFlowBranch,
+        Command::FinishGitFlowBranch,
+        Command::UpdateGitFlowBranch,
+        Command::IntegrateGitFlowBranch,
+        Command::ContinueGitFlow,
+        Command::AbortGitFlow,
+        Command::UndoGitFlowFinish,
     ] {
         assert_eq!(
             reason(command, &context),
@@ -340,6 +350,7 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::AnnexSync,
         Command::AnnexFsck,
         Command::AnnexRestage,
+        Command::GitFlowNextAction,
     ] {
         assert_eq!(reason(command, &context), None, "{command:?}");
     }

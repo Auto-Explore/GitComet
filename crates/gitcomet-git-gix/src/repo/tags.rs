@@ -5,7 +5,7 @@ use crate::util::{
 };
 use gitcomet_core::domain::{CommitId, RemoteTag, Tag};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
+use gitcomet_core::services::{CancellationToken, CommandOutput, Result, TagKind, TagSigning};
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
 use std::str;
@@ -227,28 +227,37 @@ impl GixRepo {
         &self,
         name: &str,
         target: &str,
-        message: Option<&str>,
-        annotated: bool,
+        kind: &TagKind,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(name, "tag name")?;
         validate_ref_like_arg(target, "tag target")?;
 
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("-c").arg("alias.tag=");
-        if !annotated {
-            cmd.arg("-c").arg("tag.gpgsign=false");
-        }
-        cmd.arg("tag");
-        if annotated {
-            cmd.arg("-m").arg(message.unwrap_or(""));
-        }
-        cmd.arg("--").arg(name).arg(target);
-        let label = if annotated {
-            format!("git tag -m <message> -- {name} {target}")
-        } else {
-            format!("git tag -c tag.gpgsign=false -- {name} {target}")
+        let label = match kind {
+            TagKind::Lightweight => {
+                cmd.arg("-c").arg("tag.gpgsign=false").arg("tag");
+                "git tag -c tag.gpgsign=false".to_owned()
+            }
+            TagKind::Annotated { message, signing } => {
+                cmd.arg("tag").arg("-m").arg(message);
+                let mut label = "git tag -m <message>".to_owned();
+                let flag = match signing {
+                    TagSigning::FromConfig => None,
+                    TagSigning::Sign { key: None } => Some("--sign".to_owned()),
+                    TagSigning::Sign { key: Some(key) } => Some(format!("--local-user={key}")),
+                    TagSigning::Unsigned => Some("--no-sign".to_owned()),
+                };
+                if let Some(flag) = flag {
+                    label.push(' ');
+                    label.push_str(&flag);
+                    cmd.arg(flag);
+                }
+                label
+            }
         };
-        run_git_with_output(cmd, &label)
+        cmd.arg("--").arg(name).arg(target);
+        run_git_with_output(cmd, &format!("{label} -- {name} {target}"))
     }
 
     pub(super) fn delete_tag_with_output_impl(&self, name: &str) -> Result<CommandOutput> {

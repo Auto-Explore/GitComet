@@ -826,11 +826,16 @@ pub(in crate::store::effects) mod explorer_listing;
 
 pub(super) fn schedule_load_large_file_support(
     executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+    repos: &mut RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    cancellation: CancellationToken,
 ) {
+    let Some((msg_tx, cancellation)) =
+        super::load_tokens::repo_load_context(thread_state, repos, msg_tx, repo_id)
+    else {
+        return;
+    };
     spawn_with_repo_or_else(
         executor,
         repos,

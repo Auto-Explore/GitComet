@@ -31,6 +31,10 @@ pub enum RepositoryRequirement {
 }
 
 impl RepositoryRequirement {
+    pub fn needs_working_tree(self) -> bool {
+        self == Self::WorkingTree
+    }
+
     pub fn is_satisfied_by(self, mode: RepositoryMode) -> bool {
         match (self, mode) {
             (Self::Repository, _) | (Self::WorkingTree, RepositoryMode::WorkingTree) => true,
@@ -105,6 +109,18 @@ impl AsRef<str> for CommitId {
 impl std::fmt::Display for CommitId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl serde::Serialize for CommitId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CommitId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|id| Self(id.into()))
     }
 }
 
@@ -1379,6 +1395,29 @@ impl DiffTarget {
 /// without touching the file system.
 pub fn normalize_worktree_path(path: &std::path::Path) -> PathBuf {
     path.components().collect()
+}
+
+/// The path with `.` dropped and each `..` folded into its parent, without
+/// reading the disk; `..` at the root stays at the root.
+pub fn fold_dot_components(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let mut folded = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(folded.components().next_back(), Some(Component::Normal(_))) {
+                    folded.pop();
+                } else if !folded.has_root() {
+                    folded.push(component);
+                }
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                folded.push(component);
+            }
+        }
+    }
+    folded
 }
 
 /// Where the change "Apply change" applies comes from.

@@ -9,7 +9,6 @@ use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::PathBuf;
 
-#[cfg(unix)]
 #[test]
 fn a_newline_in_an_added_file_name_cannot_add_rows_to_the_commit_diff() {
     let dir = tempfile::tempdir().expect("create tempdir");

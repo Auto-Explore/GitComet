@@ -4,7 +4,7 @@ use gitcomet_core::domain::{
 };
 use gitcomet_core::error::{GitFailure, GitFailureId, WorktreeRemovalBlocker};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CommandOutput, PullMode};
+use gitcomet_core::services::{CommandOutput, MergeOptions, PullMode};
 use gitcomet_state::model::Loadable;
 use gitcomet_state::msg::{Msg, StoreEvent};
 use rustc_hash::FxHashMap;
@@ -34,6 +34,8 @@ pub(super) struct TrackingRepo {
     actions: Arc<Mutex<Vec<String>>>,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
+    /// What `git_flow_inputs` reads as `.gitflow`.
+    shared_file: Arc<Mutex<gitcomet_core::git_flow::inputs::SharedFlowFile>>,
 }
 
 impl TrackingRepo {
@@ -47,7 +49,15 @@ impl TrackingRepo {
             actions: Arc::new(Mutex::new(Vec::new())),
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
+            shared_file: Arc::new(Mutex::new(Default::default())),
         }
+    }
+
+    pub(super) fn set_shared_file(&self, file: gitcomet_core::git_flow::inputs::SharedFlowFile) {
+        *self
+            .shared_file
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = file;
     }
 
     /// `branch -d` refuses it until it is force-deleted.
@@ -228,6 +238,45 @@ impl GitRepository for TrackingRepo {
         Err(Error::new(ErrorKind::Unsupported(
             "diffs are not needed in create-branch popover tests",
         )))
+    }
+
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        Ok(gitcomet_core::git_flow::inputs::GitFlowInputs {
+            shared_file: self
+                .shared_file
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            ..Default::default()
+        })
+    }
+
+    fn write_git_flow_shared_file(
+        &self,
+        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        self.record(format!("gitflow-file:{}", entries.len()));
+        Ok(())
+    }
+
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        use gitcomet_core::git_flow::settings::ConfigEdit;
+        let mut actions = self
+            .actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for edit in edits {
+            if let ConfigEdit::Set { key, value } = edit {
+                actions.push(format!("config:{key}={value}"));
+            }
+        }
+        Ok(())
     }
 
     fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
@@ -535,9 +584,12 @@ impl GitRepository for TrackingRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
-        self.record(format!("merge:{reference}:{}", fast_forward.git_flag()));
+        self.record(format!(
+            "merge:{reference}:{}",
+            options.fast_forward.git_flag()
+        ));
         Ok(CommandOutput::empty_success("git merge"))
     }
 
@@ -572,8 +624,7 @@ impl GitRepository for TrackingRepo {
         &self,
         name: &str,
         target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         self.actions
             .lock()

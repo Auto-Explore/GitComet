@@ -203,7 +203,7 @@ fn create_rename_and_delete_branch_emit_effects() {
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::DeleteBranch { repo_id: RepoId(1), name }] if name == "feature"
+        [Effect::DeleteBranch { repo_id: RepoId(1), name, force: false }] if name == "feature"
     ));
 
     let effects = reduce(
@@ -217,7 +217,7 @@ fn create_rename_and_delete_branch_emit_effects() {
     );
     assert!(matches!(
         effects.as_slice(),
-        [Effect::ForceDeleteBranch { repo_id: RepoId(1), name }] if name == "feature"
+        [Effect::DeleteBranch { repo_id: RepoId(1), name, force: true }] if name == "feature"
     ));
 }
 

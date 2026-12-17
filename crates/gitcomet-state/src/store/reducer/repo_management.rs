@@ -1788,30 +1788,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         effects.extend(refresh_full_effects(repo_state, git_log_settings));
         if resuming {
-            let reloads = selected_history_reloads_for_activation(repo_state, true);
-            append_selected_history_reload_effects(repo_id, repo_state, reloads, &mut effects);
-            if let Some(target) = repo_state.diff_state.diff_target.clone() {
-                let conflict = (!repo_state.diff_state.content_preview)
-                    .then(|| selected_conflict_target(repo_state, &target))
-                    .flatten();
-                match conflict {
-                    Some(SelectedConflictTarget::Current) => {
-                        append_start_current_conflict_target_reload(&mut effects, repo_state);
-                    }
-                    Some(SelectedConflictTarget::Path(path)) => {
-                        let path = path.to_path_buf();
-                        append_start_conflict_target_reload(&mut effects, repo_state, &path);
-                    }
-                    None => {
-                        effects.extend(super::util::diff_reload_effects(
-                            inputs, repo_state, repo_id, target,
-                        ));
-                    }
-                }
-                // A file selected while the backend was reopening may still
-                // be waiting for attributes before its editor can decode it.
-                effects.extend(super::util::reload_selected_text_attributes(repo_state));
-            }
+            append_resumed_selection_reloads(inputs, repo_id, repo_state, &mut effects);
         }
         super::diff_session::resume_queued_loads(repo_state, &mut effects);
         if let Some(effect) = super::effects::request_worktrees_effect(repo_state) {
@@ -1826,6 +1803,7 @@ pub(super) fn repo_opened_ok(
         if let Some(effect) = super::effects::request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::git_flow::request_load(repo_state));
         if should_refresh_worktrees {
             append_ensure_sidebar_data_effects(repo_state, &mut effects);
             super::effects::sync_file_browser_to_selection(
@@ -1848,6 +1826,39 @@ pub(super) fn repo_opened_ok(
     }
 
     effects
+}
+
+/// A parked backend reopened: reload what the selection showed before.
+fn append_resumed_selection_reloads(
+    inputs: &ReducerInputs,
+    repo_id: RepoId,
+    repo_state: &mut RepoState,
+    effects: &mut Vec<Effect>,
+) {
+    let reloads = selected_history_reloads_for_activation(repo_state, true);
+    append_selected_history_reload_effects(repo_id, repo_state, reloads, effects);
+    if let Some(target) = repo_state.diff_state.diff_target.clone() {
+        let conflict = (!repo_state.diff_state.content_preview)
+            .then(|| selected_conflict_target(repo_state, &target))
+            .flatten();
+        match conflict {
+            Some(SelectedConflictTarget::Current) => {
+                append_start_current_conflict_target_reload(effects, repo_state);
+            }
+            Some(SelectedConflictTarget::Path(path)) => {
+                let path = path.to_path_buf();
+                append_start_conflict_target_reload(effects, repo_state, &path);
+            }
+            None => {
+                effects.extend(super::util::diff_reload_effects(
+                    inputs, repo_state, repo_id, target,
+                ));
+            }
+        }
+        // A file selected while the backend was reopening may still
+        // be waiting for attributes before its editor can decode it.
+        effects.extend(super::util::reload_selected_text_attributes(repo_state));
+    }
 }
 
 fn discard_failed_repo_open(

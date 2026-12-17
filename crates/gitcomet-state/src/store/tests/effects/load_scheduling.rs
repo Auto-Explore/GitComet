@@ -2478,13 +2478,15 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::DeleteBranch {
                 repo_id,
                 name: "topic".to_string(),
+                force: false,
             },
             1,
         ),
         (
-            Effect::ForceDeleteBranch {
+            Effect::DeleteBranch {
                 repo_id,
                 name: "topic".to_string(),
+                force: true,
             },
             1,
         ),

@@ -1335,3 +1335,25 @@ impl SettingsWindowView {
             .child(list)
     }
 }
+
+/// A dropdown's option list: fills its container, scrolls only vertically,
+/// and keeps the wheel while the list itself can still scroll that way.
+pub(super) fn dropdown_option_list(
+    list: gpui::UniformList,
+    scroll: &UniformListScrollHandle,
+) -> AnyElement {
+    let wheel_scroll = scroll.clone();
+    restrict_scroll_to_vertical_axis(
+        list.w_full()
+            .min_w(px(0.0))
+            .h_full()
+            .min_h(px(0.0))
+            .track_scroll(scroll)
+            .on_scroll_wheel(move |event, window, cx| {
+                if uniform_list_should_stop_scroll_propagation(&wheel_scroll, event, window) {
+                    cx.stop_propagation();
+                }
+            }),
+    )
+    .into_any_element()
+}

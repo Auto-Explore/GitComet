@@ -252,6 +252,7 @@ pub enum RepoCommandKind {
     LargeFile {
         command: gitcomet_core::large_files::LargeFileCommand,
     },
+    GitFlow(super::GitFlowCommandKind),
 }
 
 impl RepoCommandKind {
@@ -372,7 +373,8 @@ impl RepoCommandKind {
             | Self::RemoveSubmodule { .. }
             | Self::StageHunk
             | Self::UnstageHunk
-            | Self::ApplyWorktreePatch { .. } => WorkingTree,
+            | Self::ApplyWorktreePatch { .. }
+            | Self::GitFlow(_) => WorkingTree,
         }
     }
 
@@ -453,6 +455,7 @@ impl RepoCommandKind {
             | Self::StageHunk
             | Self::UnstageHunk => false,
             Self::LargeFile { command } => command.writes_worktree(),
+            Self::GitFlow(command) => command.changes_head(),
         }
     }
 
@@ -464,6 +467,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree(),
             _ => None,
         }
     }
@@ -475,6 +479,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree_mut(),
             _ => None,
         }
     }
@@ -544,7 +549,8 @@ impl RepoCommandKind {
             | Self::ForceRemoveWorktree { .. }
             | Self::StageHunk
             | Self::UnstageHunk
-            | Self::LargeFile { .. } => true,
+            | Self::LargeFile { .. }
+            | Self::GitFlow(_) => true,
         }
     }
 
@@ -621,6 +627,7 @@ impl RepoCommandKind {
             Self::UnstageHunk => "Unstage hunk",
             Self::ApplyWorktreePatch { .. } => "Apply worktree patch",
             Self::LargeFile { command } => command.label(),
+            Self::GitFlow(command) => command.label(),
         }
     }
 }

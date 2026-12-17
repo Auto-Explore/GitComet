@@ -3,6 +3,7 @@
     reason = "deletes the crash log the user dismissed"
 )]
 
+use super::panels::popover::git_flow::availability as git_flow_availability;
 use super::panes::main::MainPaneContent;
 use super::repository_views::MainSlot;
 use super::*;
@@ -285,6 +286,16 @@ impl GitCometView {
             update_check: !super::manual_update_check_unavailable(
                 super::extension_host::provides_update_check(cx),
             ),
+            has_commits: repo.is_some_and(git_flow_availability::has_commits),
+            uses_git_flow: repo
+                .is_some_and(|repo| git_flow_availability::flow_config(repo).is_some()),
+            git_flow_finish_unavailable: repo.and_then(git_flow_availability::finish_unavailable),
+            git_flow_integrate_unavailable: repo
+                .and_then(git_flow_availability::integrate_unavailable),
+            git_flow_continue_unavailable: repo
+                .and_then(git_flow_availability::continue_unavailable),
+            git_flow_abort_unavailable: repo.and_then(git_flow_availability::abort_unavailable),
+            git_flow_undo_unavailable: repo.and_then(git_flow_availability::undo_unavailable),
         }
     }
 
@@ -2236,6 +2247,19 @@ impl GitCometView {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
         }
+    }
+
+    /// A command's success toast, with the buttons it offers.
+    pub(super) fn push_command_success(
+        &mut self,
+        repo_id: RepoId,
+        entry: &gitcomet_state::model::CommandLogEntry,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let actions = ToastAction::for_success(repo_id, entry);
+        let summary = entry.summary.clone();
+        self.toast_host
+            .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
     }
 
     /// Refreshes the active repository unless this window refreshed it within

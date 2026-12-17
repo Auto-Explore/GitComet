@@ -6,7 +6,7 @@
 
 use crate::git_cli::{git_cmd, git_output, run_checked, stdout_text};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::{CancellationToken, GitBackend, MergeFastForward};
+use gitcomet_core::services::{CancellationToken, GitBackend, MergeOptions};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
@@ -94,7 +94,7 @@ fn merge_of_a_local_branch_merges_the_branch_not_a_same_named_tag() {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .merge_ref_with_output("topic", MergeFastForward::Allow)
+        .merge_ref_with_output("topic", &MergeOptions::default())
         .expect("merge local branch topic");
 
     let head = capture(&repo, &["rev-parse", "HEAD"]);
@@ -121,7 +121,7 @@ fn merge_of_an_unambiguous_branch_keeps_the_short_name_in_the_message() {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .merge_ref_with_output("topic", MergeFastForward::Allow)
+        .merge_ref_with_output("topic", &MergeOptions::default())
         .expect("merge local branch topic");
 
     assert_eq!(

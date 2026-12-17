@@ -279,10 +279,7 @@ pub(crate) fn macos_menu_items(bare: bool, cx: &App) -> Vec<gpui::MenuItem> {
                     id: entry.id.to_string(),
                 },
             )
-            .disabled(
-                bare && entry.repository_requirement
-                    == gitcomet_core::domain::RepositoryRequirement::WorkingTree,
-            )
+            .disabled(bare && entry.repository_requirement.needs_working_tree())
         })
         .collect()
 }
@@ -2084,7 +2081,7 @@ impl GitCometView {
                 if requires_repository && repository.is_none() {
                     return;
                 }
-                if requirement == gitcomet_core::domain::RepositoryRequirement::WorkingTree {
+                if requirement.needs_working_tree() {
                     let has_working_tree = repository.as_ref().is_some_and(|repository| {
                         store
                             .snapshot()

@@ -42,6 +42,24 @@ fn stale_checkout_remote_branch_prompt(
     .then(|| StaleCheckoutPrompt::BranchGone(format!("{remote}/{branch}")))
 }
 
+/// A one-line text field showing `placeholder` while empty.
+pub(super) fn single_line_input(
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Entity<components::TextInput> {
+    cx.new(|cx| {
+        components::TextInput::new(
+            components::TextInputOptions {
+                placeholder: placeholder.into(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+    })
+}
+
 impl PopoverHost {
     pub(in crate::view) fn diff_window_init(
         &self,
@@ -169,6 +187,101 @@ impl PopoverHost {
         })
     }
 
+    /// Takes the window's new state: follows hook output, closes prompts
+    /// the state made stale, and repaints the open popover when its
+    /// fingerprint changed.
+    fn observe_model(&mut self, model: Entity<AppUiModel>, cx: &mut gpui::Context<Self>) {
+        let hook_activity_repo_id = match self.popover.as_ref() {
+            Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
+            _ => None,
+        };
+        let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            self.state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        let follow_hook_output = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Output, cx)
+            && scroll_is_near_bottom(&self.hook_activity_output_scroll, px(24.0));
+        let follow_hook_list = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Hooks, cx)
+            && scroll_is_near_bottom(&self.hook_activity_hooks_scroll, px(24.0));
+
+        let next_state = Arc::clone(&model.read(cx).state);
+        if self.diff_menu_invalidated_by(&next_state) {
+            self.close_popover(cx);
+        }
+        let shown_menu = self.open_menu_model(cx);
+        let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            next_state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        self.state = next_state;
+        self.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
+        self.sync_bare_mode_confirmation(cx);
+        self.close_working_tree_prompt_in_bare_mode(cx);
+        self.follow_open_menu(shown_menu, cx);
+        self.sync_tag_push_previews(cx);
+        if matches!(
+            self.popover,
+            Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
+        ) {
+            cx.notify();
+        }
+        if follow_hook_output
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_output_scroll.scroll_to_bottom();
+        }
+        if follow_hook_list
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_hooks_scroll.scroll_to_bottom();
+        }
+        self.commit_prompt_message_drafts
+            .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.advance_pending_commit_prompts(cx);
+
+        // Closing clears `self.popover`, so the per-event work below still
+        // runs and simply finds no popover to fingerprint.
+        match stale_checkout_remote_branch_prompt(&self.state, self.popover.as_ref()) {
+            Some(StaleCheckoutPrompt::BranchGone(branch)) => {
+                self.close_popover(cx);
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    format!("Remote branch {branch} no longer exists."),
+                    cx,
+                );
+            }
+            Some(StaleCheckoutPrompt::RepoClosed) => self.close_popover(cx),
+            None => {}
+        }
+
+        self.sync_open_prompts(cx);
+
+        let Some(popover) = self.popover.as_ref() else {
+            return;
+        };
+
+        if self
+            .notify_fingerprint
+            .record(&self.state, popover, self.store.binding)
+        {
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -201,137 +314,14 @@ impl PopoverHost {
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
-        let subscription = cx.observe(&ui_model, |this, model, cx| {
-            let hook_activity_repo_id = match this.popover.as_ref() {
-                Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
-                _ => None,
-            };
-            let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                this.state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            let follow_hook_output = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Output, cx)
-                && scroll_is_near_bottom(&this.hook_activity_output_scroll, px(24.0));
-            let follow_hook_list = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Hooks, cx)
-                && scroll_is_near_bottom(&this.hook_activity_hooks_scroll, px(24.0));
+        let subscription = cx.observe(&ui_model, Self::observe_model);
 
-            let next_state = Arc::clone(&model.read(cx).state);
-            if this.diff_menu_invalidated_by(&next_state) {
-                this.close_popover(cx);
-            }
-            let shown_menu = this.open_menu_model(cx);
-            let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                next_state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            this.state = next_state;
-            this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
-            this.sync_bare_mode_confirmation(cx);
-            this.close_working_tree_prompt_in_bare_mode(cx);
-            this.follow_open_menu(shown_menu, cx);
-            this.sync_tag_push_previews(cx);
-            if matches!(
-                this.popover,
-                Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
-            ) {
-                cx.notify();
-            }
-            if follow_hook_output
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_output_scroll.scroll_to_bottom();
-            }
-            if follow_hook_list
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_hooks_scroll.scroll_to_bottom();
-            }
-            this.commit_prompt_message_drafts
-                .retain(|repo_id, _| this.state.repos.iter().any(|repo| repo.id == *repo_id));
-            this.advance_pending_commit_prompts(cx);
+        let clone_repo_url_input =
+            single_line_input("https://example.com/org/repo.git", window, cx);
 
-            // Closing clears `this.popover`, so the per-event work below still
-            // runs and simply finds no popover to fingerprint.
-            match stale_checkout_remote_branch_prompt(&this.state, this.popover.as_ref()) {
-                Some(StaleCheckoutPrompt::BranchGone(branch)) => {
-                    this.close_popover(cx);
-                    this.push_toast(
-                        components::ToastKind::Warning,
-                        format!("Remote branch {branch} no longer exists."),
-                        cx,
-                    );
-                }
-                Some(StaleCheckoutPrompt::RepoClosed) => this.close_popover(cx),
-                None => {}
-            }
+        let clone_repo_parent_dir_input = single_line_input("/path/to/parent/folder", window, cx);
 
-            // Prefill the squash prompt from the message preview when it lands,
-            // rather than in the render path, so the generated message never
-            // clobbers text the user typed while it was loading.
-            this.sync_squash_prompt_prefill(cx);
-
-            // Any repo load can cancel the parent lookup an open confirmation
-            // waits on; re-issue it instead of leaving the dialog disabled.
-            this.request_confirm_dialog_parents();
-
-            let Some(popover) = this.popover.as_ref() else {
-                return;
-            };
-
-            if this
-                .notify_fingerprint
-                .record(&this.state, popover, this.store.binding)
-            {
-                cx.notify();
-            }
-        });
-
-        let clone_repo_url_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "https://example.com/org/repo.git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-
-        let clone_repo_parent_dir_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/parent/folder".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-
-        let create_tag_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "v1.0.0".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let create_tag_input = single_line_input("v1.0.0", window, cx);
 
         let create_tag_message_scroll = ScrollHandle::new();
         let create_tag_message_input = cx.new(|cx| {
@@ -367,16 +357,7 @@ impl PopoverHost {
             input
         });
 
-        let squash_message_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Commit message".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let squash_message_input = single_line_input("Commit message", window, cx);
 
         let squash_description_scroll = ScrollHandle::new();
         let squash_description_input = cx.new(|cx| {
@@ -395,60 +376,16 @@ impl PopoverHost {
             input
         });
 
-        let remote_name_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "origin".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let remote_name_input = single_line_input("origin", window, cx);
 
-        let remote_url_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "https://example.com/org/repo.git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let remote_url_input = single_line_input("https://example.com/org/repo.git", window, cx);
 
-        let remote_url_edit_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "https://example.com/org/repo.git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let remote_url_edit_input =
+            single_line_input("https://example.com/org/repo.git", window, cx);
 
-        let create_branch_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "branch-name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let create_branch_input = single_line_input("branch-name", window, cx);
 
-        let stash_message_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Stash message".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let stash_message_input = single_line_input("Stash message", window, cx);
 
         // The subject input re-renders the host on every keystroke so the
         // Squash button's disabled state (driven by whether the message is
@@ -500,115 +437,26 @@ impl PopoverHost {
             input
         });
 
-        let push_upstream_branch_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "branch-name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let push_upstream_branch_input = single_line_input("branch-name", window, cx);
 
-        let worktree_path_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/worktree".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let worktree_path_input = single_line_input("/path/to/worktree", window, cx);
 
-        let worktree_ref_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "branch-or-commit".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let worktree_ref_input = single_line_input("branch-or-commit", window, cx);
 
-        let worktree_new_branch_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Defaults to the folder name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let worktree_new_branch_input =
+            single_line_input("Defaults to the folder name", window, cx);
 
-        let submodule_url_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "https://example.com/org/repo.git".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let submodule_url_input = single_line_input("https://example.com/org/repo.git", window, cx);
 
-        let submodule_path_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "path/in/repo".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let submodule_path_input = single_line_input("path/in/repo", window, cx);
 
-        let submodule_ref_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "branch-or-commit".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let submodule_ref_input = single_line_input("branch-or-commit", window, cx);
 
-        let submodule_name_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "submodule-logical-name".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let submodule_name_input = single_line_input("submodule-logical-name", window, cx);
 
-        let submodule_branch_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "feature".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let submodule_branch_input = single_line_input("feature", window, cx);
 
-        let rebase_reword_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Commit subject".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let rebase_reword_input = single_line_input("Commit subject", window, cx);
         let rebase_reword_description_scroll = ScrollHandle::new();
         let rebase_reword_description_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
@@ -815,7 +663,6 @@ impl PopoverHost {
         let stash_focus = DialogFocus::new(cx);
         let commit_prompt_focus = DialogFocus::new(cx);
         let clone_repo_browse_focus_handle = focus_order::field(cx);
-        let squash_cancel_focus_handle = focus_order::field(cx);
         let squash_submit_focus_handle = focus_order::field(cx);
         let rebase_onto_submit_focus_handle = focus_order::field(cx);
         let clone_repo_focus = DialogFocus::new(cx);
@@ -1014,7 +861,7 @@ impl PopoverHost {
             commit_prompt_message_scroll,
             commit_prompt_focus,
             clone_repo_browse_focus_handle,
-            squash_cancel_focus_handle,
+            squash_cancel_focus_handle: focus_order::field(cx),
             squash_submit_focus_handle,
             rebase_onto_submit_focus_handle,
             clone_repo_focus,
@@ -1047,6 +894,7 @@ impl PopoverHost {
             rebase_reword_input,
             rebase_reword_description_input,
             rebase_reword_description_scroll,
+            git_flow: git_flow::GitFlowForms::default(),
         }
     }
 
@@ -1174,6 +1022,17 @@ impl PopoverHost {
             }
             _ => false,
         }
+    }
+
+    /// Brings an open prompt up to date with new state. The squash prompt is
+    /// prefilled here, not in the render path, so the generated message never
+    /// clobbers text typed while it loaded. Any repo load can cancel the parent
+    /// lookup an open confirmation waits on, so it is asked again.
+    fn sync_open_prompts(&mut self, cx: &mut gpui::Context<Self>) {
+        self.sync_squash_prompt_prefill(cx);
+        self.request_confirm_dialog_parents();
+        self.sync_git_flow_start(cx);
+        self.sync_git_flow_finish(cx);
     }
 
     /// Asks for the open cherry-pick/revert confirmation's parent list when no
@@ -2384,30 +2243,7 @@ impl PopoverHost {
                 PopoverKind::Repo {
                     kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt),
                     ..
-                } => {
-                    self.submodule_add_advanced_expanded = false;
-                    self.submodule_force_enabled = false;
-                    self.submodule_url_input.update(cx, |input, cx| {
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    self.submodule_path_input.update(cx, |input, cx| {
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    self.submodule_branch_input.update(cx, |input, cx| {
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    self.submodule_name_input.update(cx, |input, cx| {
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .submodule_url_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
-                }
+                } => self.prepare_submodule_add_prompt(window, cx),
                 PopoverKind::Repo {
                     kind:
                         RepoPopoverKind::Submodule(SubmodulePopoverKind::ChangePointerPrompt { .. }),
@@ -2537,6 +2373,11 @@ impl PopoverHost {
                     self.worktree_remove_delete_branch = false;
                     window.focus(self.tab_scope.container(), cx);
                 }
+                // Above the generic confirm-dialog arm, like the next one.
+                PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::GitFlow(kind),
+                } => self.prepare_git_flow_dialog(*repo_id, kind.clone(), window, cx),
                 // Must sit above the generic confirm-dialog arm below, which
                 // would otherwise swallow it and park focus on the tab scope's
                 // container instead of the pattern field.
@@ -2561,6 +2402,27 @@ impl PopoverHost {
         }
         self.sync_titlebar_app_menu_state(cx);
         cx.notify();
+    }
+
+    /// Opens the Add submodule prompt empty, focused on its URL.
+    fn prepare_submodule_add_prompt(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.submodule_add_advanced_expanded = false;
+        self.submodule_force_enabled = false;
+        for input in [
+            &self.submodule_url_input,
+            &self.submodule_path_input,
+            &self.submodule_branch_input,
+            &self.submodule_name_input,
+        ] {
+            input.update(cx, |input, cx| {
+                input.set_text("", cx);
+                cx.notify();
+            });
+        }
+        let focus = self
+            .submodule_url_input
+            .read_with(cx, |i, _| i.focus_handle());
+        window.focus(&focus, cx);
     }
 
     pub(super) fn active_repo_id(&self) -> Option<RepoId> {

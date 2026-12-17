@@ -1225,12 +1225,9 @@ async fn diff_word_wrap_column_count_consistency_with_available_width(
     let ui_scale_percent = 100u32;
     let content_width = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        crate::view::panes::diff::pane_content_width_for_layout(
+        crate::view::panes::diff::pane_content_width_for_layout_from_non_main_width(
             pane.last_window_size.width,
-            pane.layout_sidebar_render_width,
-            pane.layout_details_render_width,
-            pane.layout_sidebar_collapsed,
-            pane.layout_details_collapsed,
+            pane.layout_side_panes_width,
         )
     });
     let scrollbar_gutter = components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);

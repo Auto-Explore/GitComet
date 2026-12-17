@@ -301,6 +301,19 @@ pub(super) fn push_items(state: &AppState, repo: Option<&RepoState>) -> Vec<Cont
     ]
 }
 
+/// The menu an annex popover shows; the prompt is a dialog.
+pub(super) fn menu_model(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    kind: &AnnexPopoverKind,
+) -> Option<ContextMenuModel> {
+    match kind {
+        AnnexPopoverKind::SectionMenu => Some(section_model(this, repo_id)),
+        AnnexPopoverKind::RepositoryMenu { uuid } => Some(repository_model(this, repo_id, uuid)),
+        AnnexPopoverKind::Prompt(_) => None,
+    }
+}
+
 /// The Annex sidebar section's header menu.
 pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let state = &this.state;

@@ -11,7 +11,7 @@ use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast
 use crate::util::GitOutput;
 use crate::util::{bytes_to_text_preserving_utf8, run_git_capture, run_git_raw_output};
 use gitcomet_core::domain::{
-    Branch, BranchPublication, HeadTracking, RefMetadata, Upstream, UpstreamDivergence,
+    Branch, BranchPublication, CommitId, HeadTracking, RefMetadata, Upstream, UpstreamDivergence,
 };
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -673,6 +673,31 @@ fn count_unique_commits(
 }
 
 const DIVERGENCE_COUNT_CAP: usize = 100_000;
+
+impl GixRepo {
+    pub(super) fn ref_divergence_impl(
+        &self,
+        left: &CommitId,
+        right: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        let repo = self.repo();
+        let oid = |id: &CommitId| {
+            super::object_id_from_commit_id(id, repo.object_hash()).ok_or_else(|| {
+                Error::new(ErrorKind::Backend(format!("not a full commit id: {id}")))
+            })
+        };
+        let divergence = divergence_between(
+            &repo,
+            &self.divergence_cache,
+            oid(left)?,
+            oid(right)?,
+            Some(cancellation),
+        )?;
+        cancellation.check_cancelled()?;
+        Ok(divergence)
+    }
+}
 
 fn divergence_between(
     repo: &gix::Repository,

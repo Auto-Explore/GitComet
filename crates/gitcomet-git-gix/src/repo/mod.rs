@@ -13,8 +13,8 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
-    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode, RemoteUrlKind,
+    ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -63,10 +63,12 @@ mod diff;
 mod difftool;
 mod discard;
 mod file_browser;
+mod git_flow;
 mod git_ops;
 mod history;
 mod history_rebase;
 mod history_transaction;
+mod hooks;
 mod large_files;
 mod lfs;
 mod line_stats;
@@ -1086,6 +1088,60 @@ impl GitRepository for GixRepo {
         self.large_file_support_impl(cancellation)
     }
 
+    fn git_flow_inputs(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        let _operation = self.operation_lease()?;
+        self.git_flow_inputs_impl(cancellation)
+    }
+
+    fn store_git_flow_operation(&self, record: Option<&str>) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.store_git_flow_operation_impl(record)
+    }
+
+    fn clear_foreign_git_flow_state(
+        &self,
+        files: &[gitcomet_core::git_flow::inputs::ForeignStateFile],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.clear_foreign_git_flow_state_impl(files)
+    }
+
+    fn write_git_flow_shared_file(
+        &self,
+        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.write_git_flow_shared_file_impl(entries)
+    }
+
+    fn read_git_flow_message_file(&self, path: &Path) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        let path = self.spec.workdir.join(path);
+        std::fs::read_to_string(&path).map_err(|error| {
+            gitcomet_core::error::Error::from(error)
+                .with_context("read a Git Flow message file", Some(&path))
+        })
+    }
+
+    fn run_git_flow_hook(
+        &self,
+        request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+    ) -> Result<Option<CommandOutput>> {
+        let _operation = self.operation_lease()?;
+        self.run_git_flow_hook_impl(request)
+    }
+
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.apply_git_flow_config_impl(edits)
+    }
+
     fn uncommitted_large_files_for_status(
         &self,
         status: &RepoStatus,
@@ -1101,9 +1157,7 @@ impl GitRepository for GixRepo {
         command: &gitcomet_core::large_files::LargeFileCommand,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        if command.repository_requirement()
-            == gitcomet_core::domain::RepositoryRequirement::WorkingTree
-        {
+        if command.repository_requirement().needs_working_tree() {
             self.require_working_tree()?;
         }
         self.run_large_file_command_impl(command)
@@ -1261,17 +1315,23 @@ impl GitRepository for GixRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.merge_ref_with_output_impl(reference, fast_forward)
+        self.merge_ref_with_output_impl(reference, options)
     }
 
     fn squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.squash_ref_with_output_impl(reference)
+    }
+
+    fn prepared_squash_message(&self) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.prepared_squash_message_impl()
     }
 
     fn squash_message_preview(&self, oldest: &CommitId, head: &CommitId) -> Result<String> {
@@ -1868,15 +1928,29 @@ impl GitRepository for GixRepo {
         Ok(message)
     }
 
+    fn commit_is_ancestor(&self, ancestor: &CommitId, descendant: &CommitId) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        self.commit_is_ancestor_impl(ancestor, descendant)
+    }
+
+    fn ref_divergence(
+        &self,
+        left: &CommitId,
+        right: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        let _operation = self.operation_lease()?;
+        self.ref_divergence_impl(left, right, cancellation)
+    }
+
     fn create_tag_with_output(
         &self,
         name: &str,
         target: &str,
-        message: Option<&str>,
-        annotated: bool,
+        kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        self.create_tag_with_output_impl(name, target, message, annotated)
+        self.create_tag_with_output_impl(name, target, kind)
     }
 
     fn delete_tag_with_output(&self, name: &str) -> Result<CommandOutput> {
@@ -2095,6 +2169,21 @@ impl GitRepository for GixRepo {
     fn force_remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.force_remove_worktree_with_output_impl(path)
+    }
+
+    fn worktree_path_available(&self, path: &Path) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        worktrees::worktree_path_available(path)
+    }
+
+    fn detach_worktree_head(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.detach_worktree_head_impl(path)
+    }
+
+    fn open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        let _operation = self.operation_lease()?;
+        self.open_worktree_impl(path)
     }
 
     fn list_submodules(&self, cancellation: &CancellationToken) -> Result<Vec<Submodule>> {

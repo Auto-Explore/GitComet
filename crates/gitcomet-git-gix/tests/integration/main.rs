@@ -17,11 +17,18 @@ mod backend;
 mod background_fetch;
 mod blame;
 mod cherry_pick;
+#[cfg(unix)]
 mod commit_diff_header;
 mod commit_signature;
 mod comparison;
 mod conflict_base_checkout;
 mod git_cli_scoreboard;
+mod git_flow;
+mod git_flow_finish;
+mod git_flow_hooks;
+mod git_flow_shared;
+mod git_flow_undo;
+mod git_flow_update;
 mod git_hooks;
 mod git_ops_trace;
 mod gitignore;

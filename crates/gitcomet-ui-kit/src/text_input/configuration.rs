@@ -1,5 +1,6 @@
 use super::state::*;
 use super::*;
+use palette::IntoColor as _;
 
 impl TextInput {
     pub fn new(options: TextInputOptions, _window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -27,6 +28,7 @@ impl TextInput {
             text_size: options
                 .text_size
                 .filter(|size| size.is_finite() && *size > 0.0),
+            secondary_text: options.secondary_text,
             probe_action: 0,
             content: TextModel::new(),
             placeholder: options.placeholder,
@@ -34,6 +36,7 @@ impl TextInput {
             multiline: options.multiline,
             read_only: options.read_only,
             chromeless: options.chromeless,
+            invalid: false,
             display_text: false,
             soft_wrap: options.soft_wrap,
             min_lines: options.min_lines,
@@ -81,12 +84,28 @@ impl TextInput {
     /// Restyles the input for its window's theme, so shaped lines drawn with
     /// the old colours are not reused.
     pub(super) fn sync_theme(&mut self, cx: &App) {
-        let style = TextInputStyle::from_theme(AppTheme::current(cx));
+        let theme = AppTheme::current(cx);
+        let mut style = TextInputStyle::from_theme(theme);
+        if self.secondary_text {
+            style.text = theme.colors.foreground.secondary.into_color();
+        }
         let fonts = crate::bundled_fonts::FontGeneration::current();
         if self.style != style || self.layout.font_generation != fonts {
             self.style = style;
             self.layout.font_generation = fonts;
             self.bump_shape_style_epoch();
+        }
+    }
+
+    /// The colour the text draws in: the placeholder's when empty, the
+    /// surrounding text's for a display label, the input's own otherwise.
+    pub(super) fn text_color(&self, empty: bool, inherited: gpui::Hsla) -> gpui::Hsla {
+        if empty {
+            self.style.placeholder
+        } else if self.display_text {
+            inherited
+        } else {
+            self.style.text
         }
     }
 
@@ -98,6 +117,20 @@ impl TextInput {
         self.sync_tab_stop();
         self.invalidate_layout_caches();
         cx.notify();
+    }
+
+    /// Marks the value as one the form refuses.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid == invalid {
+            return;
+        }
+        self.invalid = invalid;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
     }
 
     pub fn set_leading_icon(&mut self, leading_icon: Option<&'static str>, cx: &mut Context<Self>) {

@@ -191,6 +191,7 @@ pub(super) fn reduce(
         InternalMsg::LargeFileSupportLoaded { repo_id, result } => {
             effects::large_file_support_loaded(inputs, state, repo_id, result)
         }
+        InternalMsg::GitFlow(message) => super::git_flow::reduce(state, message),
         InternalMsg::StatusLoaded { repo_id, result } => {
             effects::status_loaded(inputs, state, repo_id, result)
         }
@@ -328,25 +329,11 @@ pub(super) fn reduce(
                 effects::file_browser_loaded(inputs, state, repo_id, source, result)
             }
         }
-        InternalMsg::SubmoduleAddTrustChecked {
+        InternalMsg::SubmoduleTrustChecked {
             repo_id,
-            url,
-            path,
-            branch,
-            name,
-            force,
+            operation,
             result,
-        } => submodule_trust::add_trust_checked(
-            inputs, state, repo_id, url, path, branch, name, force, result,
-        ),
-        InternalMsg::SubmoduleUpdateTrustChecked { repo_id, result } => {
-            submodule_trust::update_trust_checked(inputs, state, repo_id, result)
-        }
-        InternalMsg::SubmoduleLoadTrustChecked {
-            repo_id,
-            path,
-            result,
-        } => submodule_trust::load_trust_checked(inputs, state, repo_id, path, result),
+        } => submodule_trust::trust_checked(inputs, state, repo_id, operation, result),
         InternalMsg::CommitDetailsLoaded {
             repo_id,
             commit_id,

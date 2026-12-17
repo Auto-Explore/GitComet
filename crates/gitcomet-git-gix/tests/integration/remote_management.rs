@@ -2,7 +2,7 @@ use crate::git_cli::{git_cmd, run_checked, stdout_text};
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};
 use gitcomet_core::services::{
-    GitBackend, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind,
+    GitBackend, GitHooks, MergeFastForward, MergeOptions, PullFetchScope, PullMode, RemoteUrlKind,
 };
 use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
 use gitcomet_git_gix::GixBackend;
@@ -1873,7 +1873,7 @@ fn integrating_commands_print_no_colour_under_color_diff_always() {
 
     let opened = GixBackend.open(repo).expect("open repository");
     let merged = opened
-        .merge_ref_with_output("dev", MergeFastForward::Allow)
+        .merge_ref_with_output("dev", &MergeOptions::default())
         .expect("merge");
     run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
     let squashed = opened.squash_ref_with_output("dev").expect("squash");
@@ -1910,7 +1910,13 @@ fn merge_ref_without_fast_forward_creates_a_merge_commit_where_fast_forward_woul
 
         let opened = GixBackend.open(repo).expect("open repository");
         let output = opened
-            .merge_ref_with_output("dev", fast_forward)
+            .merge_ref_with_output(
+                "dev",
+                &MergeOptions {
+                    fast_forward,
+                    ..MergeOptions::default()
+                },
+            )
             .expect("merge");
 
         assert_eq!(output.command, expected_command);
@@ -1937,13 +1943,115 @@ fn merge_ref_stopped_at_conflicts_says_so() {
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
     let error = opened
-        .merge_ref_with_output("dev", MergeFastForward::Allow)
+        .merge_ref_with_output("dev", &MergeOptions::default())
         .expect_err("conflicting merge");
 
     let detail = stopped_at_conflicts_detail(&error);
     assert!(
         detail.starts_with("Merge conflict in base.txt."),
         "{detail}"
+    );
+}
+
+#[test]
+fn merge_ref_takes_a_message_and_a_hook_choice() {
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+    run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    gitcomet_core::test_support::script::install_hook(repo, "commit-msg", "#!/bin/sh\nexit 1\n");
+    let opened = GixBackend.open(repo).expect("open repository");
+    let options = |hooks| MergeOptions {
+        fast_forward: MergeFastForward::Never,
+        message: Some("Merge branch 'dev' into main".to_owned()),
+        hooks,
+    };
+
+    opened
+        .merge_ref_with_output("dev", &options(GitHooks::Run))
+        .expect_err("the commit-msg hook refuses the merge commit");
+    run_git(repo, &["merge", "--abort"]);
+    let output = opened
+        .merge_ref_with_output("dev", &options(GitHooks::Skip))
+        .expect("merge without hooks");
+
+    assert_eq!(
+        output.command,
+        "git merge --no-ff --no-edit --no-verify -m <message> dev"
+    );
+    assert_eq!(
+        run_git_capture(repo, &["log", "-1", "--format=%P"])
+            .split_whitespace()
+            .count(),
+        2
+    );
+    assert_eq!(
+        run_git_capture(repo, &["log", "-1", "--format=%s"]).trim(),
+        "Merge branch 'dev' into main"
+    );
+}
+
+#[test]
+fn merge_ref_fast_forward_only_refuses_a_diverged_branch_and_changes_nothing() {
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+    let before = run_git_capture(repo, &["rev-parse", "HEAD"]);
+    let opened = GixBackend.open(repo).expect("open repository");
+    let only = MergeOptions {
+        fast_forward: MergeFastForward::Only,
+        ..MergeOptions::default()
+    };
+
+    let error = opened
+        .merge_ref_with_output("dev", &only)
+        .expect_err("not a fast-forward");
+
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::CommandFailed),
+        "{error}"
+    );
+    assert_eq!(run_git_capture(repo, &["rev-parse", "HEAD"]), before);
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let output = opened
+        .merge_ref_with_output("dev", &only)
+        .expect("fast-forward");
+    assert_eq!(output.command, "git merge --ff-only --no-edit dev");
+    assert_eq!(
+        run_git_capture(repo, &["rev-parse", "HEAD"]),
+        run_git_capture(repo, &["rev-parse", "dev"])
+    );
+}
+
+#[test]
+fn squash_ref_stopped_at_conflicts_says_so_without_a_merge_in_progress() {
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path();
+    init_conflicting_local_branches(repo);
+
+    let opened = GixBackend.open(repo).expect("open repository");
+    let error = opened
+        .squash_ref_with_output("dev")
+        .expect_err("conflicting squash");
+
+    let detail = stopped_at_conflicts_detail(&error);
+    assert!(
+        detail.starts_with("Squash conflict in base.txt."),
+        "{detail}"
+    );
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    let again = opened
+        .squash_ref_with_output("dev")
+        .expect_err("unmerged files refuse a second squash");
+    assert!(
+        matches!(again.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::CommandFailed),
+        "{again}"
     );
 }
 

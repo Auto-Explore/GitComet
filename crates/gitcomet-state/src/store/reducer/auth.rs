@@ -7,7 +7,7 @@ use super::{
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
-use crate::msg::{Effect, Msg, RepoCommandKind};
+use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 #[cfg(test)]
@@ -287,17 +287,13 @@ pub(crate) fn repo_command_replay_msg_for_test(
 
 fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
-        RepoCommandKind::FetchAll => Msg::Fetch(crate::msg::FetchMsg::All { repo_id }),
-        RepoCommandKind::FetchRemote { remote } => {
-            Msg::Fetch(crate::msg::FetchMsg::Remote { repo_id, remote })
-        }
-        RepoCommandKind::FetchRefspecs { remote, refspecs } => {
-            Msg::Fetch(crate::msg::FetchMsg::Refspecs {
-                repo_id,
-                remote,
-                refspecs,
-            })
-        }
+        RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
+        RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
+        RepoCommandKind::FetchRefspecs { remote, refspecs } => Msg::Fetch(FetchMsg::Refspecs {
+            repo_id,
+            remote,
+            refspecs,
+        }),
         RepoCommandKind::PruneMergedBranches => Msg::PruneMergedBranches { repo_id },
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },
@@ -576,6 +572,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         // possible; there is just nothing here that an auth prompt could fix.
         RepoCommandKind::AppendGitignorePatterns { .. }
         | RepoCommandKind::AppendGitattributesRule { .. } => return None,
+        RepoCommandKind::GitFlow(command) => return command.retry_msg(repo_id),
         // Network LFS/annex commands fail for want of credentials like fetch.
         RepoCommandKind::LargeFile { command } => Msg::RunLargeFileCommand { repo_id, command },
         // Not replayable because command metadata does not retain original content.
@@ -1014,7 +1011,7 @@ pub(super) fn repo_command_finished(
         && state.repos.iter().any(|repo| repo.id == repo_id)
     {
         begin_local_action(state, repo_id);
-        effects.extend(actions_emit_effects::delete_branch(repo_id, branch));
+        effects.extend(actions_emit_effects::delete_branch(repo_id, branch, false));
     }
 
     effects

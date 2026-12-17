@@ -1,0 +1,365 @@
+use crate::model::{
+    AppState, CommandSource, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
+    RepositoryPreferenceUpdate,
+};
+use crate::msg::{
+    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
+    ReferenceEffect, RepoCommandEffect, RepoCommandKind, RepoExternalChange,
+};
+use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::config::FlowConfig;
+use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
+use gitcomet_core::git_flow::finish::FinishOptions;
+use gitcomet_core::git_flow::inputs::SHARED_FILE_NAME;
+use gitcomet_core::git_flow::plan::FlowFetch;
+use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Ask for the Git Flow snapshot, coalescing with a running load.
+pub(super) fn request_load(repo_state: &mut RepoState) -> Option<Effect> {
+    repo_state
+        .loads_in_flight
+        .request(LoadKind::GitFlow)
+        .then_some(Effect::GitFlow(GitFlowEffect::Load {
+            repo_id: repo_state.id,
+        }))
+}
+
+/// Config and the paused-operation records live in the git directory; the
+/// shared file is an ordinary worktree file.
+pub(super) fn reload_after_external_change(
+    repo_state: &mut RepoState,
+    change: &RepoExternalChange,
+) -> Option<Effect> {
+    let shared_file_changed =
+        change.worktree && change.paths.may_have_changed(Path::new(SHARED_FILE_NAME));
+    (change.verification_context || change.git_state || shared_file_changed)
+        .then(|| request_load(repo_state))
+        .flatten()
+}
+
+pub(super) fn reduce_msg(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    message: GitFlowMsg,
+) -> Vec<Effect> {
+    let (repo_id, command) = match message {
+        GitFlowMsg::SaveSettings { repo_id, config } => {
+            (repo_id, GitFlowCommandKind::SaveSettings { config })
+        }
+        GitFlowMsg::UseSharedSettings { repo_id, trust } => {
+            (repo_id, GitFlowCommandKind::UseSharedSettings { trust })
+        }
+        GitFlowMsg::SaveSharedFile { repo_id } => (repo_id, GitFlowCommandKind::SaveSharedFile),
+        GitFlowMsg::LoadFacts {
+            repo_id,
+            request,
+            fetch,
+        } => return load_facts(repos, state, repo_id, request, fetch),
+        GitFlowMsg::Start {
+            repo_id,
+            options,
+            plan,
+        } => (repo_id, GitFlowCommandKind::Start { options, plan }),
+        GitFlowMsg::Finish {
+            repo_id,
+            options,
+            plan,
+        } => return finish(state, repo_id, options, plan),
+        GitFlowMsg::Update {
+            repo_id,
+            options,
+            plan,
+        } => (repo_id, GitFlowCommandKind::Update { options, plan }),
+        GitFlowMsg::Integrate {
+            repo_id,
+            options,
+            plan,
+        } => (
+            repo_id,
+            GitFlowCommandKind::Integrate {
+                options,
+                plan,
+                finished_locally: None,
+            },
+        ),
+        GitFlowMsg::Continue { repo_id } => (
+            repo_id,
+            GitFlowCommandKind::Continue {
+                finished_locally: None,
+            },
+        ),
+        GitFlowMsg::Abort { repo_id } => (repo_id, GitFlowCommandKind::Abort),
+        GitFlowMsg::RetryPush { repo_id } => (
+            repo_id,
+            GitFlowCommandKind::RetryPush {
+                finished_locally: None,
+            },
+        ),
+        GitFlowMsg::DiscardRecord { repo_id } => (repo_id, GitFlowCommandKind::DiscardRecord),
+        GitFlowMsg::Undo { repo_id } => (repo_id, GitFlowCommandKind::Undo),
+    };
+    command_effects(state, repo_id, command)
+}
+
+/// Counts the command in flight and runs it.
+pub(super) fn command_effects(
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: GitFlowCommandKind,
+) -> Vec<Effect> {
+    if command.changes_head() {
+        super::begin_head_changing_local_action(state, repo_id);
+    } else {
+        super::begin_local_action(state, repo_id);
+    }
+    vec![Effect::RepoCommand(RepoCommandEffect::GitFlow(
+        GitFlowRun {
+            repo_id,
+            command,
+            auth: None,
+        },
+    ))]
+}
+
+/// Runs the finish, and remembers the remote-delete choice when the dialog
+/// showed that box.
+fn finish(
+    state: &mut AppState,
+    repo_id: RepoId,
+    options: FinishOptions,
+    plan: gitcomet_core::git_flow::plan::FlowPlan,
+) -> Vec<Effect> {
+    let remembered = state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .and_then(|repo| remote_delete_choice(repo, &options));
+    let mut effects = command_effects(
+        state,
+        repo_id,
+        GitFlowCommandKind::Finish {
+            options: Box::new(options),
+            plan,
+            finished_locally: None,
+        },
+    );
+    effects.extend(remembered);
+    effects
+}
+
+/// The dialog offers "Also delete <remote>/<branch>" only when the facts it
+/// planned from list that remote branch.
+fn remote_delete_choice(repo: &RepoState, options: &FinishOptions) -> Option<Effect> {
+    let asked = repo.git_flow_facts.as_ref()?;
+    let Loadable::Ready(facts) = &asked.facts else {
+        return None;
+    };
+    let dialog_request = FinishOptions::dialog_facts_request(&options.type_id, &options.branch);
+    if asked.request != dialog_request || facts.remote_branch(&options.branch).is_none() {
+        return None;
+    }
+    super::repository_preferences::update_effect(
+        repo,
+        RepositoryPreferenceUpdate::FlowDeleteRemote {
+            type_id: options.type_id.clone(),
+            delete: options.delete_remote,
+        },
+    )
+}
+
+/// A Git Flow command paused in this worktree that holds Git's operation in
+/// progress, which Git's Continue and Abort then act on.
+pub(super) fn holds_git_operation(state: &AppState, repo_id: RepoId) -> bool {
+    state.repos.iter().any(|repo| {
+        repo.id == repo_id
+            && matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.holds_git_operation())
+    })
+}
+
+fn flow_config(repo_state: &RepoState) -> Option<&FlowConfig> {
+    match &repo_state.git_flow {
+        Loadable::Ready(snapshot) => snapshot.config.as_ref(),
+        _ => None,
+    }
+}
+
+/// Reads the dialog's facts; a read while its fetch runs is preliminary.
+fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
+    let config = Box::new(flow_config(repo_state)?.clone());
+    let asked = repo_state.git_flow_facts.as_ref()?;
+    Some(Effect::GitFlow(GitFlowEffect::LoadFacts {
+        repo_id: repo_state.id,
+        config,
+        request: asked.request.clone(),
+        preliminary: matches!(asked.fetch, FlowFetchState::Running(_)),
+    }))
+}
+
+/// Reads the facts at once and starts the dialog's fetch, after which they
+/// are read again. Facts already shown stay until the new ones arrive.
+fn load_facts(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    request: FactsRequest,
+    fetch: Option<FlowFetch>,
+) -> Vec<Effect> {
+    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    if flow_config(repo_state).is_none() {
+        return Vec::new();
+    }
+    let facts = match repo_state.git_flow_facts.take() {
+        Some(GitFlowFacts {
+            facts: shown @ Loadable::Ready(_),
+            ..
+        }) => shown,
+        _ => Loadable::Loading,
+    };
+    let fetch_state = fetch
+        .clone()
+        .map_or(FlowFetchState::Skipped, FlowFetchState::Running);
+    repo_state.set_git_flow_facts(Some(GitFlowFacts {
+        request,
+        fetch: fetch_state,
+        facts,
+    }));
+    let mut effects: Vec<Effect> = facts_effect(repo_state).into_iter().collect();
+    if let Some(FlowFetch { remote, refspecs }) = fetch {
+        effects.extend(super::actions_emit_effects::fetch_refspecs(
+            repos, state, repo_id, remote, refspecs,
+        ));
+    }
+    effects
+}
+
+/// After any repo command: a Git Flow command reloads the snapshot, and the
+/// dialog's fetch, failed or not, is followed by the facts. Its log entry
+/// raises no toast: the dialog shows a failure itself. A failure the sign-in
+/// prompt took keeps the fetch running, so its retry loads them again.
+pub(super) fn after_command(
+    repo_state: &mut RepoState,
+    command: &RepoCommandKind,
+    succeeded: bool,
+    handled_by_prompt: bool,
+) -> Vec<Effect> {
+    if let RepoCommandKind::GitFlow(command) = command {
+        let mut effects: Vec<Effect> = request_load(repo_state).into_iter().collect();
+        if command.changes_head() && repo_state.loads_in_flight.request(LoadKind::Tags) {
+            effects.push(Effect::References(ReferenceEffect::LoadTags {
+                repo_id: repo_state.id,
+            }));
+        }
+        return effects;
+    }
+    let RepoCommandKind::FetchRefspecs { remote, refspecs } = command else {
+        return Vec::new();
+    };
+    let Some(pending) = repo_state.git_flow_facts.clone() else {
+        return Vec::new();
+    };
+    match &pending.fetch {
+        FlowFetchState::Running(fetch)
+            if fetch.remote == *remote && fetch.refspecs == *refspecs => {}
+        _ => return Vec::new(),
+    }
+    if let Some(entry) = repo_state.feedback_mut().command_log.last_mut() {
+        entry.source = CommandSource::Background;
+        entry.announce_success = false;
+    }
+    let fetch = match (succeeded, handled_by_prompt) {
+        (true, _) => FlowFetchState::Succeeded,
+        (false, true) => pending.fetch.clone(),
+        (false, false) => FlowFetchState::Failed,
+    };
+    repo_state.set_git_flow_facts(Some(GitFlowFacts { fetch, ..pending }));
+    facts_effect(repo_state).into_iter().collect()
+}
+
+pub(super) fn reduce(state: &mut AppState, message: GitFlowInternalMsg) -> Vec<Effect> {
+    match message {
+        GitFlowInternalMsg::Loaded { repo_id, result } => loaded(state, repo_id, result),
+        GitFlowInternalMsg::FactsLoaded {
+            repo_id,
+            request,
+            result,
+            preliminary,
+        } => {
+            facts_loaded(state, repo_id, request, result, preliminary);
+            Vec::new()
+        }
+    }
+}
+
+fn loaded(
+    state: &mut AppState,
+    repo_id: RepoId,
+    result: Result<Box<GitFlowSnapshot>, Error>,
+) -> Vec<Effect> {
+    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    let mut auto_init = None;
+    match result {
+        Ok(snapshot) => {
+            // Only the load that follows the repository's opening copies.
+            if !matches!(repo_state.git_flow, Loadable::Ready(_)) {
+                auto_init = snapshot.auto_init;
+            }
+            repo_state.set_git_flow(Loadable::Ready(*snapshot));
+        }
+        // Recognition is advisory: keep what was known, never raise a banner.
+        Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => {}
+        Err(error) => {
+            if !matches!(repo_state.git_flow, Loadable::Ready(_)) {
+                repo_state.set_git_flow(Loadable::Error(error.to_string()));
+            }
+        }
+    }
+    // A refresh requested meanwhile is already marked in flight.
+    let replay = repo_state.loads_in_flight.finish(LoadKind::GitFlow);
+    let mut effects: Vec<Effect> = replay
+        .then_some(Effect::GitFlow(GitFlowEffect::Load { repo_id }))
+        .into_iter()
+        .collect();
+    if let Some(trust) = auto_init {
+        effects.extend(command_effects(
+            state,
+            repo_id,
+            GitFlowCommandKind::UseSharedSettings { trust },
+        ));
+    }
+    effects
+}
+
+/// Keeps the facts only for the request the dialog still shows, and a
+/// preliminary read only while the fetch it stands in for still runs.
+fn facts_loaded(
+    state: &mut AppState,
+    repo_id: RepoId,
+    request: FactsRequest,
+    result: Result<Arc<FlowFacts>, Error>,
+    preliminary: bool,
+) {
+    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return;
+    };
+    let Some(current) = repo_state.git_flow_facts.clone() else {
+        return;
+    };
+    if current.request != request
+        || (preliminary && !matches!(current.fetch, FlowFetchState::Running(_)))
+    {
+        return;
+    }
+    let facts = match result {
+        Ok(facts) => Loadable::Ready(facts),
+        Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => return,
+        Err(error) => Loadable::Error(error.to_string()),
+    };
+    repo_state.set_git_flow_facts(Some(GitFlowFacts { facts, ..current }));
+}
