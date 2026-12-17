@@ -179,6 +179,24 @@ impl Source<'_> {
         Ok(())
     }
 
+    fn concrete_owner(&self, name: Node<'_>) -> Option<&str> {
+        let path = name.child_by_field_name("path")?;
+        let owner = if self.text(path) == "Self" && !self.names.contains(self.text(name)) {
+            std::iter::successors(name.parent(), |node| node.parent())
+                .find(|node| node.kind() == "impl_item")?
+                .child_by_field_name("type")?
+        } else if path.kind() == "generic_type" {
+            path
+        } else {
+            return None;
+        };
+        match owner.kind() {
+            "generic_type" => Some(self.text(owner.child_by_field_name("type")?)),
+            "type_identifier" | "scoped_type_identifier" => Some(self.text(owner)),
+            _ => None,
+        }
+    }
+
     fn component(&self, node: Node<'_>) -> Option<(&str, usize)> {
         let mut name = node
             .child_by_field_name("function")
@@ -198,10 +216,7 @@ impl Source<'_> {
             }
             "identifier" | "type_identifier" => self.text(name),
             "scoped_identifier" | "scoped_type_identifier" => {
-                if let Some(prefix) = name.child_by_field_name("path")
-                    && prefix.kind() == "generic_type"
-                {
-                    let owner = self.text(prefix.child_by_field_name("type")?);
+                if let Some(owner) = self.concrete_owner(name) {
                     let method = self.text(name.child_by_field_name("name")?);
                     normalized = format!("{owner}::{method}");
                     &normalized

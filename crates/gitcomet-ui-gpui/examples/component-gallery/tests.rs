@@ -409,6 +409,47 @@ fn usage_separates_nested_controls_and_ignores_test_code() {
 }
 
 #[test]
+fn usage_attributes_delegating_constructors_to_their_own_type() {
+    let source = r#"
+        impl ui::SplitButton {
+            fn action_menu() { Self::from_buttons(left, right); }
+            fn from_buttons() { Self::new(left, right).style(style); }
+        }
+        impl<V> From<V> for controls::Field<V> {
+            fn from(value: V) -> Self { Self::new(value) }
+        }
+        impl Unrelated {
+            fn fallback() { Self::new("other"); }
+        }
+    "#;
+    let mut buffer = Vec::new();
+    usage::scan(
+        &mut usage::parser().unwrap(),
+        "view.rs",
+        source,
+        &[
+            "SplitButton::new",
+            "SplitButton::from_buttons",
+            "Field::new",
+        ]
+        .into(),
+        &mut buffer,
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(buffer)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "view.rs:3\taction_menu\tSplitButton::from_buttons\t(left, right)\t",
+            "view.rs:4\tfrom_buttons\tSplitButton::new\t(left, right)\t.style(style)",
+            "view.rs:7\tfrom\tField::new\t(value)\t",
+        ]
+    );
+}
+
+#[test]
 fn usage_preserves_labels_and_gestures_next_to_callbacks() {
     let src = r#"
         fn render() {

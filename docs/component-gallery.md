@@ -65,7 +65,10 @@ cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --ex
 parses tracked `crates/*/src/*.rs` files from the working tree with the
 workspace's Rust grammar. It skips common test and benchmark paths and
 test-only modules, implementations and functions. Qualified paths match on
-complete trailing names, including `QuickSearchBar::<Self>::new`.
+complete trailing names, including `QuickSearchBar::<Self>::new`. Inside
+an `impl` for a named type, the scanner also matches `Self::` calls against
+that type. For example, `SplitButton::action_menu` calls `Self::from_buttons`,
+which calls `Self::new`. All three appear in the report.
 The report replaces long arguments and closures that take parameters
 with `…` and keeps their neighbors. For example,
 `.on_pointer_click(MouseButton::Right, …)` still tells you which gesture
@@ -73,19 +76,24 @@ the caller handles. Short closures like `|| "save".to_string()` stay visible
 so you can compare a test selector with the control ID.
 
 These are source occurrences. One call can render many rows. A wrapped
-control can produce several matches. The scanner does not resolve types,
-expand macros, evaluate every `cfg`, follow aliases such as `Self::new` or
+control can produce several matches. The scanner does not infer types,
+expand macros, evaluate every `cfg`, follow import aliases or
 join later mutations to a constructor. Inspect the surrounding
 code before deleting a setting. In particular, a builder can return a new
 wrapper with its own interaction area.
 
 ## What callers change
 
-At the end of the component cleanup the catalog matched 1,099 calls and
-struct literals in 1,133 source files. The scan includes kit internals and
-the example extension. It excludes the gallery itself. The original scan
-at `12283bbd6` matched 1,123 sites. The catalog has changed with the APIs,
-so compare individual controls when checking what moved.
+The cleanup scan covered 1,133 source files and found callers for all 125
+catalog names. Its 1,121 matches include 1,099 direct calls and struct
+literals plus 22 calls through `Self`. The breakdown below uses direct
+sites to distinguish a wrapper from its implementation. For example, a
+horizontal scrollbar uses `Self::new` to inherit the defaults. Counting that
+as a separate vertical control would inflate the totals.
+
+The scan includes kit internals and the example extension. It excludes the
+gallery itself. The catalog and scanner have both changed since the audit at
+`12283bbd6`, so compare individual controls when checking what moved.
 
 ### Buttons
 
