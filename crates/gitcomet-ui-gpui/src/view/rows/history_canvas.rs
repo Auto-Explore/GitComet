@@ -1810,7 +1810,7 @@ pub(super) fn history_commit_row_canvas(
     graph_fade_opacity: f32,
     is_stash_node: bool,
     selected: bool,
-    connect_from_top_col: Option<usize>,
+    connector: Option<super::history_graph_paint::WorktreeConnector>,
     draw_reserved: bool,
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
@@ -1966,7 +1966,7 @@ pub(super) fn history_commit_row_canvas(
             let initials_reveal = if author_run_interior
                 && branch_chips.is_empty()
                 && tag_names.is_empty()
-                && connect_from_top_col.is_none()
+                && connector.is_none()
             {
                 selection
             } else {
@@ -2410,7 +2410,7 @@ pub(super) fn history_commit_row_canvas(
                                 theme,
                                 graph_row,
                                 &graph_layout,
-                                connect_from_top_col,
+                                connector,
                                 draw_reserved,
                                 is_stash_node,
                                 selected_lane.as_ref(),

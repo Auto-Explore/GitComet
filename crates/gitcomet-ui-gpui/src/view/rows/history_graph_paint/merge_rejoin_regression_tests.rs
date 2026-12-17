@@ -739,7 +739,19 @@ fn paint_row_with(
     cx: &mut gpui::VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
+    selection: (usize, history_graph::RowLayout, Option<SelectedLane>),
+    width: impl FnOnce(GraphGrid) -> Pixels,
+) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
+    paint_connected_row(view, cx, theme, row, selection, None, width)
+}
+
+fn paint_connected_row(
+    view: &gpui::Entity<GraphPaintView>,
+    cx: &mut gpui::VisualTestContext,
+    theme: AppTheme,
+    row: &history_graph::GraphRow,
     (row_ix, layout, selected): (usize, history_graph::RowLayout, Option<SelectedLane>),
+    connection: Option<WorktreeConnector>,
     width: impl FnOnce(GraphGrid) -> Pixels,
 ) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
     let _capture = history_perf::capture();
@@ -767,7 +779,7 @@ fn paint_row_with(
                     theme,
                     row,
                     &layout,
-                    None,
+                    connection,
                     true,
                     false,
                     selected.as_ref(),

@@ -212,6 +212,38 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
     }
 }
 
+#[gpui::test]
+fn the_top_connector_keeps_the_worktrees_colour_at_a_shared_tip(cx: &mut gpui::TestAppContext) {
+    let commits = [commit("shared", &["root"]), commit("root", &[])];
+    let mut tips = crate::view::lane_colors::TipColors::for_test(&[("shared", 1)]);
+    tips.worktree = Some(7);
+    let (rows, routes) =
+        history_graph::compute_graph_lanes_styled(&commits, ["shared"], Some("shared"), &[], &tips);
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    assert_eq!(rows[0].node_color_ix, 1);
+    for (worktree, bright) in [(Some(7), true), (None, false)] {
+        let selection = selected_lane_at(&rows, &routes, 0, worktree);
+        let (quads, xs, _) = paint_connected_row(
+            &view,
+            cx,
+            theme,
+            &rows[0],
+            (0, routes.row(0), selection),
+            Some(WorktreeConnector::summary(7)),
+            |_| px(240.0),
+        );
+        assert_eq!(
+            vertical_at(&quads, xs[0], 1.),
+            lane_wash_color(theme, 7, Some(bright)).into()
+        );
+        assert_eq!(
+            vertical_at(&quads, xs[0], 27.),
+            lane_wash_color(theme, 1, Some(!bright)).into()
+        );
+    }
+}
+
 fn worktree_on_an_earlier_branch_tip() -> TestGraph {
     let commits = [
         commit("head", &["root"]),
@@ -261,7 +293,12 @@ fn a_selected_worktrees_connector_to_its_fork_stays_bright() {
         .iter()
         .find(|edge| edge.from_col == fork.col)
         .unwrap();
-    let connector = join_segment(&routes.row(2), row, edge);
+    let connector = incoming_segment(
+        &routes.row(2),
+        Some(WorktreeConnector::from_band(row, fork)),
+        usize::from(edge.from_col),
+        edge.color_ix,
+    );
     for (anchor, bright) in [(0, false), (1, false), (2, true)] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         assert_eq!(

@@ -3,6 +3,15 @@ use crate::view::caches::{HistoryListPlan, HistoryWorktreeRowAnchor};
 use crate::view::history_graph::{GraphRow, LanePaint};
 use gitcomet_core::domain::WorktreeDirtySummary;
 
+fn worktree_band_connect_from_top_col(
+    plan: &HistoryListPlan,
+    rows: &[GraphRow],
+    dirty: &[WorktreeDirtySummary],
+    list_ix: usize,
+) -> Option<usize> {
+    worktree_connector(plan, rows, dirty, list_ix, 0, 0, &Default::default()).map(|c| c.col)
+}
+
 fn row_anchor(visible_ix: usize, worktree_ix: usize) -> HistoryWorktreeRowAnchor {
     HistoryWorktreeRowAnchor {
         visible_ix,

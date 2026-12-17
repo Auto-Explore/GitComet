@@ -126,6 +126,9 @@ impl HistoryView {
                 });
                 (|| {
                     let row = plan.row_at(list_ix)?;
+                    let connector = cache.and_then(|cache| super::history_graph_paint::worktree_connector(
+                        &plan, &cache.base.graph_rows, worktree_dirty, list_ix, graph_start, worktree_node_color_ix, &colors,
+                    ));
                     if let HistoryListRow::WorktreeUncommitted {
                         visible_ix,
                         worktree_ix,
@@ -142,16 +145,6 @@ impl HistoryView {
                         // so it needs that row's paint data.
                         let graph_ix = visible_ix.checked_sub(graph_start)?;
                         let graph_row = cache.base.graph_rows.get(graph_ix)?;
-                        // Whatever sits directly above draws a connector down into
-                        // this row; carry it through so the lane is not broken.
-                        let connect_from_top_col =
-                        super::history_graph_paint::worktree_band_connect_from_top_col_in_window(
-                            &plan,
-                            cache.base.graph_rows.as_ref(),
-                            worktree_dirty,
-                            list_ix,
-                            graph_start,
-                        );
                         let row = worktree_uncommitted_history_row(
                             theme,
                             ui_scale,
@@ -160,7 +153,7 @@ impl HistoryView {
                             graph_row,
                             graph_ix,
                             cache.base.graph_routes.row(visible_ix),
-                            connect_from_top_col,
+                            connector,
                             plan.show_working_tree_summary_row(),
                             selected_lane.clone(),
                             show_graph_color_marker,
@@ -212,18 +205,6 @@ impl HistoryView {
                     let commit = page.commits.get(commit_ix)?;
                     let base_row_vm = cache.base.row_vms.get(graph_ix)?;
                     let decoration_row_vm = cache.decorations.row_vms.get(graph_ix)?;
-                    // A synthetic row above connects down into this commit, so this
-                    // row draws the matching stub upwards even when its lane is born
-                    // here. Same resolution the bands use, so the two never disagree
-                    // about where the stub lands.
-                    let connect_from_top_col =
-                        super::history_graph_paint::worktree_band_connect_from_top_col_in_window(
-                            &plan,
-                            cache.base.graph_rows.as_ref(),
-                            worktree_dirty,
-                            list_ix,
-                            graph_start,
-                        );
                     let primary = matches!(
                         &primary_selection,
                         Some(super::HistoryPrimarySelection::Commit(commit_id)) if commit_id == &commit.id
@@ -295,7 +276,7 @@ impl HistoryView {
                         Arc::clone(&cache.base.graph_rows),
                         graph_ix,
                         cache.base.graph_routes.row(visible_ix),
-                        connect_from_top_col,
+                        connector,
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
                         Arc::clone(&decoration_row_vm.branch_chips),
@@ -591,7 +572,7 @@ fn history_table_row(
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
     graph_layout: history_graph::RowLayout,
-    connect_from_top_col: Option<usize>,
+    connector: Option<super::history_graph_paint::WorktreeConnector>,
     draw_reserved: bool,
     tag_names: Arc<[HistoryTextVm]>,
     branch_chips: Arc<[HistoryBranchChipVm]>,
@@ -661,7 +642,7 @@ fn history_table_row(
         graph_fade_opacity,
         is_stash_node,
         selected,
-        connect_from_top_col,
+        connector,
         draw_reserved,
         graph_rows,
         graph_row_ix,
@@ -941,7 +922,7 @@ fn worktree_uncommitted_history_row(
     // Index of the commit row the band sits on top of, whose lanes it draws.
     visible_ix: usize,
     graph_layout: history_graph::RowLayout,
-    connect_from_top_col: Option<usize>,
+    connector: Option<super::history_graph_paint::WorktreeConnector>,
     draw_reserved: bool,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     show_graph_color_marker: bool,
@@ -988,7 +969,7 @@ fn worktree_uncommitted_history_row(
                 theme,
                 &band_lanes,
                 &graph_layout,
-                connect_from_top_col,
+                connector,
                 draw_reserved,
                 selected_lane.as_ref(),
                 super::history_graph_paint::BandNodePaint {
