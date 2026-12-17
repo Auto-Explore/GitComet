@@ -11,144 +11,8 @@ use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::indexed_history::{HistoryViewport, IndexedHistoryMsg as Event};
 use std::rc::Rc;
 
-type DecorationsByRow = Arc<FxHashMap<usize, HistoryDecorationRowVm>>;
-type PreparedDecorations = ((bool, u64), DecorationsByRow);
-
-pub(in crate::view) struct Presentation {
-    pub key: HistoryBaseCacheRequest,
-    branch_colors: Arc<lane_colors::BranchLaneColors>,
-    pub graph: Arc<IndexedGraph>,
-    pub head: Option<String>,
-    pub branches: Arc<Vec<Branch>>,
-    pub remotes: Arc<Vec<RemoteBranch>>,
-    pub stashes: Arc<Vec<StashEntry>>,
-    pub head_branch: Option<String>,
-    decorations: std::sync::Mutex<Option<PreparedDecorations>>,
-    stash_rows: FxHashMap<usize, usize>,
-}
-
-fn empty_decoration() -> HistoryDecorationRowVm {
-    static EMPTY: std::sync::OnceLock<HistoryDecorationRowVm> = std::sync::OnceLock::new();
-    EMPTY
-        .get_or_init(|| HistoryDecorationRowVm {
-            branches_text: Default::default(),
-            tag_names: Arc::from([]),
-            branch_chips: Arc::from([]),
-            ref_items: Arc::from([]),
-            lane_branch: None,
-        })
-        .clone()
-}
-
-impl Presentation {
-    fn reserved_head(&self) -> Option<&str> {
-        self.head_branch
-            .as_deref()
-            .filter(|_| self.graph.has_reserved_head())
-    }
-
-    fn window_selection(
-        &self,
-        key: &WindowKey,
-        decorations: &FxHashMap<usize, HistoryDecorationRowVm>,
-        cancellation: &CancellationToken,
-    ) -> gitcomet_core::services::Result<Option<HistoryLaneSelection>> {
-        let Some((row, worktree_color)) = key.selection else {
-            return Ok(None);
-        };
-        let lane = self
-            .graph
-            .selected_lane(row, worktree_color, key.start, cancellation)?;
-        Ok(history_lane_selection(lane, self.reserved_head(), |row| {
-            decorations.get(&row)
-        }))
-    }
-
-    fn window_base(
-        &self,
-        request: HistoryBaseCacheRequest,
-        page: &LogPage,
-        rows: &[history_graph::GraphRow],
-        row_vms: Vec<HistoryBaseRowVm>,
-    ) -> HistoryBaseCache {
-        HistoryBaseCache {
-            request,
-            visible_indices: HistoryVisibleIndices::all(page.commits.len()),
-            visible_ix_by_commit: Arc::new(
-                page.commits
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, commit)| (commit.id.clone(), ix))
-                    .collect(),
-            ),
-            graph_rows: rows.into(),
-            commit_lanes: self.graph.commit_lanes.clone(),
-            graph_routes: self.graph.routes.clone(),
-            row_vms,
-        }
-    }
-
-    fn decorations(&self, revision: (bool, u64), tags: &[Tag]) -> DecorationsByRow {
-        let mut cache = self.decorations.lock().unwrap();
-        if let Some((key, rows)) = &*cache
-            && *key == revision
-        {
-            return rows.clone();
-        }
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::DecorationBuild);
-        let head = self.head.as_deref();
-        let branch = self.head_branch.as_deref();
-        let (mut texts, head_text) =
-            build_history_branch_text_by_target(&self.branches, &self.remotes, branch, head);
-        let (mut chips, head_chips) =
-            build_history_branch_chips_by_target(&self.branches, &self.remotes, branch, head);
-        let (mut refs, head_refs) =
-            build_history_branch_ref_items_by_target(&self.branches, &self.remotes, branch, head);
-        if let Some(head) = head {
-            if let Some(text) = head_text {
-                texts.insert(head, text);
-            }
-            if let Some(value) = head_chips {
-                chips.insert(head, value);
-            }
-            if let Some(refs_value) = head_refs {
-                refs.insert(head, refs_value);
-            }
-        }
-        let tags = build_history_tag_names_by_target(tags);
-        let mut rows = FxHashMap::default();
-        for (id, text) in texts {
-            if let Some(row) = self.graph.projection.position(id) {
-                rows.entry(row)
-                    .or_insert_with(empty_decoration)
-                    .branches_text = text;
-            }
-        }
-        for (id, value) in chips {
-            if let Some(row) = self.graph.projection.position(id) {
-                rows.entry(row)
-                    .or_insert_with(empty_decoration)
-                    .branch_chips = value;
-            }
-        }
-        for (id, value) in refs {
-            if let Some(row) = self.graph.projection.position(id) {
-                rows.entry(row).or_insert_with(empty_decoration).ref_items = value;
-            }
-        }
-        for (id, names) in tags {
-            if let Some(row) = self.graph.projection.position(id) {
-                let row = rows.entry(row).or_insert_with(empty_decoration);
-                row.ref_items =
-                    history_ref_items_from_displayed_refs(&names, row.ref_items.clone());
-                row.tag_names = names;
-            }
-        }
-        let rows = Arc::new(rows);
-        *cache = Some((revision, rows.clone()));
-        rows
-    }
-}
+mod presentation;
+use presentation::{DecorationsByRow, Presentation, PresentationRefs};
 
 #[derive(Clone)]
 pub(in crate::view) struct WindowCache {
@@ -578,26 +442,7 @@ impl HistoryView {
         {
             return;
         }
-        let branches = match &repo.branches {
-            Loadable::Ready(rows) => rows.clone(),
-            _ => Arc::new(Vec::new()),
-        };
-        let remotes = repo.history_remote_branches();
-        let stashes = match &repo.stashes {
-            Loadable::Ready(rows) => rows.clone(),
-            _ => Arc::new(Vec::new()),
-        };
-        let head_branch = match &repo.head_branch {
-            Loadable::Ready(head) => Some(head.clone()),
-            _ => None,
-        };
-        let branch_colors = self.graph_refs.get(repo).colors.clone();
-        let head = resolve_history_head_target(
-            key.detached_head_commit.as_ref(),
-            head_branch.as_deref(),
-            &branches,
-        )
-        .map(str::to_owned);
+        let refs = PresentationRefs::capture(repo, self.graph_refs.get(repo).colors.clone());
         if let Some((_, cancellation)) = self.indexed.building.take() {
             cancellation.cancel();
         }
@@ -610,50 +455,13 @@ impl HistoryView {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let reusable = previous.as_ref().filter(|old| {
-                        Arc::ptr_eq(&old.graph.projection.index, &index)
-                            && old.head == head
-                            && old.head_branch == head_branch
-                            && old.branches == branches
-                            && old.remotes == remotes
-                            && old.stashes == stashes
-                            && old.key.graph_style == task_key.graph_style
-                    });
-                    let graph = match reusable {
-                        Some(old) => old.graph.clone(),
-                        None => Arc::new(IndexedGraph::build_styled_reusing(
-                            index,
-                            &branches,
-                            &remotes,
-                            &stashes,
-                            head_branch.as_deref(),
-                            head.as_deref(),
-                            &cancellation,
-                            previous.as_ref().map(|old| old.graph.as_ref()),
-                            &task_key.graph_style,
-                        )?),
-                    };
-                    let presentation = Arc::new(Presentation {
-                        branch_colors,
-                        key: task_key,
-                        stash_rows: stashes
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(ix, stash)| {
-                                graph
-                                    .projection
-                                    .position(stash.id.as_ref())
-                                    .map(|row| (row, ix))
-                            })
-                            .collect(),
-                        graph,
-                        head,
-                        branches,
-                        remotes,
-                        stashes,
-                        head_branch,
-                        decorations: Default::default(),
-                    });
+                    let presentation = Arc::new(Presentation::build(
+                        task_key,
+                        index,
+                        refs,
+                        previous.as_deref(),
+                        &cancellation,
+                    )?);
                     Ok::<_, gitcomet_core::error::Error>(PendingPresentation {
                         presentation,
                         old_presentation: previous.as_ref().map(|old| Arc::as_ptr(old) as usize),
@@ -1052,7 +860,7 @@ impl HistoryView {
                         .graph
                         .projection
                         .position(summary.head.as_ref()?.as_ref())?,
-                    shown.branch_colors.linked_worktree(summary),
+                    shown.refs.colors.linked_worktree(summary),
                 )
             }
         };
@@ -1203,12 +1011,11 @@ impl HistoryView {
                                 shown.window_selection(&task_key, &sparse, &cancellation)?;
                         }
                         if (cached.key.tags_visible, cached.key.tags_rev) != revision {
-                            cached.cache.decorations.row_vms = (start..end)
-                                .map(|row| {
-                                    sparse.get(&row).cloned().unwrap_or_else(empty_decoration)
-                                })
-                                .collect();
-                            cached.cache.decorations.request.tags_rev = task_key.tags_rev;
+                            cached.cache.decorations = shown.window_decorations(
+                                cached.cache.base.request.clone(),
+                                &task_key,
+                                &sparse,
+                            );
                             cached.decorations = sparse;
                         }
                         cached.key = task_key;
@@ -1297,7 +1104,7 @@ impl HistoryView {
                             let stash = shown
                                 .stash_rows
                                 .get(&(start + ix))
-                                .map(|&ix| &shown.stashes[ix]);
+                                .map(|&ix| &shown.refs.stashes[ix]);
                             let is_stash = stash.is_some() || is_stash_row(start + ix);
                             let summary = if is_stash {
                                 gitcomet_core::history_find::stash_row_summary(
@@ -1356,25 +1163,7 @@ impl HistoryView {
                     );
                     let sparse =
                         shown.decorations((task_key.tags_visible, task_key.tags_rev), &tags);
-                    let decorations = HistoryDecorationCache {
-                        request: HistoryDecorationCacheRequest {
-                            branch_colors: shown.branch_colors.clone(),
-                            base_request: request,
-                            head_branch_rev: shown.key.head_branch_rev,
-                            detached_head_commit: shown
-                                .head
-                                .as_ref()
-                                .map(|head| CommitId(head.clone().into())),
-                            branches_rev: shown.key.branches_rev,
-                            remote_branches: shown.key.remote_branches.clone(),
-                            tags_rev: task_key.tags_rev,
-                        },
-                        row_vms: (start..end)
-                            .map(|row| sparse.get(&row).cloned().unwrap_or_else(empty_decoration))
-                            .collect(),
-                        // Indexed attribution is already carried in graph.labels.
-                        branch_names: Arc::from([]),
-                    };
+                    let decorations = shown.window_decorations(request, &task_key, &sparse);
                     Ok::<_, gitcomet_core::error::Error>(WindowCache {
                         start,
                         cache: HistoryCache {
@@ -1964,18 +1753,18 @@ mod cache_regressions {
             stashes_rev: 1,
             graph_style: Default::default(),
         };
-        let presentation = Presentation {
-            branch_colors: Default::default(),
+        let presentation = Presentation::new(
             key,
             graph,
-            head: Some(head.as_ref().into()),
-            branches,
-            remotes: Arc::new(Vec::new()),
-            stashes: Arc::new(Vec::new()),
-            head_branch: Some("main".into()),
-            decorations: Default::default(),
-            stash_rows: Default::default(),
-        };
+            Some(head.as_ref().into()),
+            PresentationRefs {
+                colors: Default::default(),
+                branches,
+                remotes: Arc::new(Vec::new()),
+                stashes: Arc::new(Vec::new()),
+                head_branch: Some("main".into()),
+            },
+        );
         let tags: Vec<_> = (0..40_000)
             .map(|row| Tag {
                 name: format!("v{row}"),
