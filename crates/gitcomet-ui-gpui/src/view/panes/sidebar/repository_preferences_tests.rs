@@ -328,6 +328,50 @@ fn final_sort_selection_survives_an_unchanged_pane_snapshot(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn opening_waits_for_shared_folds_before_requesting_lazy_sidebar_sections(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut state = long_list_tests::branch_fixture(1);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.open = Loadable::Loading;
+    repo.shared_preferences = None;
+    repo.sidebar_data_request = Default::default();
+    store.replace_snapshot_for_test(state.clone());
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(false, cx)));
+    test_support::drain_store_worker(&view, cx);
+    let initial = store.snapshot().repos[0].sidebar_data_request;
+    assert!(
+        !initial.stashes && !initial.tags && !initial.submodules,
+        "{initial:?}"
+    );
+
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.open = Loadable::Ready(());
+    let mut prefs = SharedRepositoryPreferences::default();
+    prefs
+        .collapsed_items
+        .insert(branch_sidebar::section_fold_storage_key(
+            branch_sidebar::stash_section_storage_key(),
+        ));
+    repo.shared_preferences = Some(RepositoryPreferencesSnapshot {
+        key: RepositoryKey::CommonDir(repo.spec.workdir.join(".git")),
+        revision: 1,
+        preferences: Arc::new(prefs),
+    });
+    store.replace_snapshot_for_test(state);
+    test_support::redraw_from_store(&view, cx);
+    test_support::drain_store_worker(&view, cx);
+    let ready = store.snapshot().repos[0].sidebar_data_request;
+    assert!(
+        !ready.stashes && ready.tags && ready.submodules,
+        "{ready:?}"
+    );
+}
+
+#[gpui::test]
 fn shared_snapshots_update_sidebar_menus_and_every_file_list(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =

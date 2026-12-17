@@ -202,7 +202,7 @@ fn a_hidden_section_has_no_rows_no_rail_icon_and_asks_for_nothing(cx: &mut gpui:
 
 #[gpui::test]
 fn hiding_the_section_a_rail_flyout_shows_closes_the_flyout(cx: &mut gpui::TestAppContext) {
-    let (_store, view, pane, cx) = open_sidebar(cx);
+    let (store, view, pane, cx) = open_sidebar(cx);
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
@@ -214,6 +214,8 @@ fn hiding_the_section_a_rail_flyout_shows_closes_the_flyout(cx: &mut gpui::TestA
         cx.debug_bounds("collapsed_popover_section_menu").is_some(),
         "the flyout has the section's menu, which holds Hide Stashes"
     );
+    test_support::drain_store_worker(&view, cx);
+    assert!(store.snapshot().repos[0].sidebar_data_request.stashes);
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.hide_section(branch_sidebar::stash_section_storage_key(), cx)
@@ -223,6 +225,8 @@ fn hiding_the_section_a_rail_flyout_shows_closes_the_flyout(cx: &mut gpui::TestA
     cx.update(|_, app| {
         assert_eq!(view.read(app).sidebar_collapsed_popover, None);
     });
+    test_support::drain_store_worker(&view, cx);
+    assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
 }
 
 #[gpui::test]

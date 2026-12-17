@@ -1847,14 +1847,8 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
             .count(),
         8
     );
-    let (_, request) = sidebar_presentation::active_sidebar_data_request(
-        &state,
-        &BTreeMap::new(),
-        &BTreeSet::new(),
-        true,
-        "",
-    )
-    .unwrap();
+    let request =
+        sidebar_presentation::sidebar_data_request(&BTreeSet::new(), true, "", None, |_, _| true);
     assert!(request.worktrees && request.submodules && request.stashes);
 }
 

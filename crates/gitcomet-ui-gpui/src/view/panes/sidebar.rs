@@ -10,16 +10,14 @@ impl gpui::EventEmitter<SidebarHeaderChanged> for SidebarPaneView {}
 use super::super::branch_sidebar::{BranchSection, BranchSidebarRow};
 use super::super::caches::BranchSidebarFingerprint;
 use super::super::file_icons;
-use super::super::sidebar_presentation::{
-    SidebarPresentation, SidebarPresentationCache, SidebarRequestFingerprint,
-};
+use super::super::sidebar_presentation::{SidebarPresentation, SidebarPresentationCache};
 use super::super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_core::domain::{FileEntry, FileEntryKind, LogScope};
 use gitcomet_state::history_filter::HistoryFilterMsg;
-use gitcomet_state::model::{Loadable, SidebarDataRequest, SidebarMode};
+use gitcomet_state::model::{Loadable, RepoLoadEpoch, SidebarDataRequest, SidebarMode};
 use gitcomet_state::msg::Msg;
 use rustc_hash::{FxHashSet, FxHasher};
 use std::cell::Cell;
@@ -505,7 +503,7 @@ pub(in super::super) struct SidebarPaneView {
     root_view: WeakEntity<GitCometView>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
     notify_fingerprint: SidebarNotifyFingerprint,
-    sidebar_request_fingerprint: SidebarRequestFingerprint,
+    last_sidebar_request: Option<(RepoId, RepoLoadEpoch, SidebarDataRequest)>,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
     clicked_worktree: Option<ClickedWorktree>,
@@ -891,7 +889,7 @@ impl SidebarPaneView {
             root_view,
             tooltip_host,
             notify_fingerprint: initial_fingerprint,
-            sidebar_request_fingerprint: SidebarRequestFingerprint::default(),
+            last_sidebar_request: None,
             active_context_menu_invoker: None,
             selected_branch: None,
             clicked_worktree: None,
@@ -944,6 +942,7 @@ impl SidebarPaneView {
         }
         self.sidebar_scroll_animation = None;
         self.collapsed_popover_section = section;
+        self.dispatch_sidebar_data_request_if_needed(cx);
         self.branch_search_cursor = None;
         self.sticky_context = None;
         if self.collapsed_popover_section.is_some() {
@@ -1612,30 +1611,44 @@ impl SidebarPaneView {
     }
 
     fn dispatch_sidebar_data_request_if_needed(&mut self, cx: &mut gpui::Context<Self>) {
-        let expanded_visible =
-            self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches;
-        let next = sidebar_presentation::sidebar_request_fingerprint(
-            self.state.as_ref(),
-            &self.sidebar_collapsed_items_by_repo,
-            &self.hidden_sections,
-            expanded_visible,
-            &self.branch_filter_query,
-        );
-        if next == self.sidebar_request_fingerprint {
-            return;
-        }
-        self.sidebar_request_fingerprint = next;
-
-        let Some((repo_id, request)) = sidebar_presentation::active_sidebar_data_request(
-            self.state.as_ref(),
-            &self.sidebar_collapsed_items_by_repo,
-            &self.hidden_sections,
-            expanded_visible,
-            &self.branch_filter_query,
-        ) else {
+        let Some(repo) = self.active_repo() else {
+            self.last_sidebar_request = None;
             return;
         };
-
+        let request = if matches!(repo.open, Loadable::Ready(()))
+            && !self.awaiting_section_overrides(repo)
+        {
+            let empty = BTreeSet::new();
+            let collapsed = self
+                .sidebar_collapsed_items_by_repo
+                .get(&repo.spec.workdir)
+                .unwrap_or(&empty);
+            sidebar_presentation::sidebar_data_request(
+                collapsed,
+                self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches,
+                &self.branch_filter_query,
+                self.collapsed_popover_section
+                    .as_ref()
+                    .and_then(CollapsedSidebarSection::storage_key),
+                |section, key| {
+                    !self.hidden_sections.contains(key) && !self.section_overridden(section)
+                },
+            )
+        } else {
+            // Wait for this repository's saved folds and section overrides.
+            // Worktree badges are independent of section visibility.
+            SidebarDataRequest {
+                worktrees: true,
+                ..Default::default()
+            }
+        };
+        let repo_id = repo.id;
+        // A tab switch can cancel reads even between two snapshots of the same tab.
+        let next = Some((repo_id, repo.load_epoch, request));
+        if self.last_sidebar_request == next {
+            return;
+        }
+        self.last_sidebar_request = next;
         let store = Arc::clone(&self.store);
         cx.defer(move |_cx| store.dispatch(Msg::EnsureSidebarData { repo_id, request }));
     }
@@ -1965,69 +1978,30 @@ impl SidebarPaneView {
         )
     }
 
-    /// Kick off any lazy data load a section needs before it can render in the
-    /// collapsed-rail popover. Worktrees load eagerly, but stashes, submodules,
-    /// and the file browser are only fetched when their section is opened.
+    /// The branch sections share one visibility request. Only the file
+    /// browser and a failed submodule read need an explicit load on open.
     pub(in super::super) fn ensure_collapsed_section_data(
         &mut self,
         section: &CollapsedSidebarSection,
-        _cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) {
+        self.set_collapsed_popover_section(Some(section.clone()), cx);
         let Some(repo) = self.active_repo() else {
             return;
         };
         let repo_id = repo.id;
         match section {
-            CollapsedSidebarSection::Submodules => {
-                if matches!(repo.submodules, Loadable::NotLoaded | Loadable::Error(_)) {
-                    self.store.dispatch(Msg::LoadSubmodules { repo_id });
-                }
+            CollapsedSidebarSection::Submodules
+                if matches!(repo.submodules, Loadable::Error(_)) =>
+            {
+                self.store.dispatch(Msg::LoadSubmodules { repo_id });
             }
-            CollapsedSidebarSection::Stashes => {
-                self.store.dispatch(Msg::EnsureSidebarData {
-                    repo_id,
-                    request: SidebarDataRequest {
-                        worktrees: true,
-                        submodules: false,
-                        stashes: true,
-                        tags: false,
-                    },
-                });
+            CollapsedSidebarSection::Files if repo.file_browser.needs_load() => {
+                let source = repo.file_browser.source.clone();
+                self.store
+                    .dispatch(Msg::LoadFileBrowser { repo_id, source });
             }
-            CollapsedSidebarSection::Tags => {
-                self.store.dispatch(Msg::EnsureSidebarData {
-                    repo_id,
-                    request: SidebarDataRequest {
-                        worktrees: true,
-                        tags: true,
-                        ..Default::default()
-                    },
-                });
-            }
-            CollapsedSidebarSection::Worktrees => {
-                self.store.dispatch(Msg::EnsureSidebarData {
-                    repo_id,
-                    request: SidebarDataRequest {
-                        worktrees: true,
-                        submodules: false,
-                        stashes: false,
-                        tags: false,
-                    },
-                });
-            }
-            CollapsedSidebarSection::Files => {
-                if repo.file_browser.needs_load() {
-                    let source = repo.file_browser.source.clone();
-                    self.store
-                        .dispatch(Msg::LoadFileBrowser { repo_id, source });
-                }
-            }
-            // Large-file support loads with the repository, and an extension
-            // brings its section's rows itself.
-            CollapsedSidebarSection::Local
-            | CollapsedSidebarSection::Remote
-            | CollapsedSidebarSection::Annex
-            | CollapsedSidebarSection::Contributed(_) => {}
+            _ => {}
         }
     }
 
@@ -2324,6 +2298,7 @@ impl SidebarPaneView {
         self.branch_search_cursor = None;
         self.branch_filter_query.clear();
         self.sync_popover_branch_filter(cx);
+        self.dispatch_sidebar_data_request_if_needed(cx);
         cx.notify();
     }
 

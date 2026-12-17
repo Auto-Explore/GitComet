@@ -178,12 +178,11 @@ fn section_gaps_precede_every_section_except_the_first_row() {
 #[test]
 fn review_sidebar_requests_follow_the_visible_top_level_sections() {
     let (state, _) = review_cache_fixture();
-    let empty = BTreeMap::new();
-    let (_, hidden) =
-        active_sidebar_data_request(&state, &empty, &BTreeSet::new(), false, "").unwrap();
+    let request =
+        |expanded| sidebar_data_request(&BTreeSet::new(), expanded, "", None, |_, _| true);
+    let hidden = request(false);
     assert!(!hidden.submodules && !hidden.stashes);
-    let (_, visible) =
-        active_sidebar_data_request(&state, &empty, &BTreeSet::new(), true, "").unwrap();
+    let visible = request(true);
     let rows = branch_sidebar::expanded_sidebar_rows(
         &state.repos[0],
         &BTreeSet::new(),
@@ -324,20 +323,15 @@ fn a_folded_section_shows_only_its_header_until_search_or_the_flyout_asks() {
 
 #[test]
 fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
-    let state = foldable_fixture();
     let stash = branch_sidebar::stash_section_storage_key();
     let tags = branch_sidebar::tags_section_storage_key();
     let submodules = branch_sidebar::submodules_section_storage_key();
     let searched = |folds: &[&str], expanded_visible, query: &str| {
-        active_sidebar_data_request(
-            &state,
-            &folded(&state, folds),
-            &BTreeSet::new(),
-            expanded_visible,
-            query,
-        )
-        .unwrap()
-        .1
+        let collapsed = folds
+            .iter()
+            .map(|key| branch_sidebar::section_fold_storage_key(key))
+            .collect();
+        sidebar_data_request(&collapsed, expanded_visible, query, None, |_, _| true)
     };
     let request = |folds: &[&str], expanded_visible| searched(folds, expanded_visible, "");
     let all = request(&[], true);
@@ -347,31 +341,10 @@ fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
     assert!(one.submodules && one.tags, "the open ones still load");
     let none = request(&[stash, tags, submodules], true);
     assert!(!none.stashes && !none.tags && !none.submodules);
-    // Unfolding changes the request, which is what sends the load.
-    assert_ne!(
-        sidebar_request_fingerprint(
-            &state,
-            &folded(&state, &[stash]),
-            &BTreeSet::new(),
-            true,
-            ""
-        ),
-        sidebar_request_fingerprint(&state, &folded(&state, &[]), &BTreeSet::new(), true, ""),
-    );
     // A live search looks inside folded sections, so it asks for their data.
     let live = searched(&[stash, tags, submodules], true, " v1 ");
     assert!(live.stashes && live.tags && live.submodules);
     assert!(!searched(&[tags], true, "  ").tags, "blank is no search");
-    assert_ne!(
-        sidebar_request_fingerprint(
-            &state,
-            &folded(&state, &[tags]),
-            &BTreeSet::new(),
-            true,
-            "v1"
-        ),
-        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), &BTreeSet::new(), true, ""),
-    );
     // The rail goes by its own keys, whatever the sidebar folded.
     let rail = request(&[stash], false);
     assert!(!rail.stashes && !rail.tags && !rail.submodules);
@@ -468,23 +441,18 @@ fn a_hidden_section_has_no_rows_and_a_search_does_not_look_in_it() {
 
 #[test]
 fn a_hidden_section_is_not_requested_but_worktrees_always_are() {
-    let state = foldable_fixture();
     let stash = branch_sidebar::stash_section_storage_key();
     let tags = branch_sidebar::tags_section_storage_key();
     let submodules = branch_sidebar::submodules_section_storage_key();
     let worktrees = branch_sidebar::worktrees_section_storage_key();
-    // On the rail a section opened there is asked for, unless it is hidden.
-    let rail_open = BTreeMap::from([(
-        state.repos[0].spec.workdir.clone(),
-        [stash, tags, submodules]
-            .into_iter()
-            .filter_map(branch_sidebar::expanded_default_section_storage_key)
-            .collect::<BTreeSet<_>>(),
-    )]);
+    let rail_open = [stash, tags, submodules]
+        .into_iter()
+        .filter_map(branch_sidebar::expanded_default_section_storage_key)
+        .collect();
     let request = |hidden: &[&str], expanded_visible, query: &str| {
-        active_sidebar_data_request(&state, &rail_open, &hiding(hidden), expanded_visible, query)
-            .unwrap()
-            .1
+        sidebar_data_request(&rail_open, expanded_visible, query, None, |_, key| {
+            !hidden.contains(&key)
+        })
     };
     for expanded_visible in [true, false] {
         let all = request(&[], expanded_visible, "");
@@ -502,11 +470,6 @@ fn a_hidden_section_is_not_requested_but_worktrees_always_are() {
             "a search does not load what is hidden: {none:?}"
         );
     }
-    assert_ne!(
-        sidebar_request_fingerprint(&state, &rail_open, &hiding(&[tags]), true, ""),
-        sidebar_request_fingerprint(&state, &rail_open, &hiding(&[]), true, ""),
-        "showing a section again sends a new request"
-    );
 }
 
 #[test]
@@ -895,66 +858,35 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
 }
 
 #[test]
-fn active_sidebar_data_request_always_requests_worktrees() {
-    let state = AppState {
-        active_repo: Some(RepoId(1)),
-        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
-        ..AppState::test_default()
-    };
-
-    let (_, request) =
-        active_sidebar_data_request(&state, &BTreeMap::new(), &BTreeSet::new(), false, "")
-            .expect("request exists");
-
+fn sidebar_data_request_always_requests_worktrees() {
+    let request = sidebar_data_request(&BTreeSet::new(), false, "", None, |_, _| true);
     assert!(request.worktrees);
     assert!(!request.submodules);
     assert!(!request.stashes);
 }
 
 #[test]
-fn active_sidebar_data_request_respects_repo_collapse_state() {
-    let state = AppState {
-        active_repo: Some(RepoId(1)),
-        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
-        ..AppState::test_default()
-    };
-    let collapsed_items = BTreeMap::from([(
-        PathBuf::from("/tmp/repo"),
-        BTreeSet::from([
-            branch_sidebar::expanded_default_section_storage_key(
-                branch_sidebar::submodules_section_storage_key(),
-            )
-            .expect("submodules should support explicit expansion"),
-            branch_sidebar::expanded_default_section_storage_key(
-                branch_sidebar::stash_section_storage_key(),
-            )
-            .expect("stash should support explicit expansion"),
-        ]),
-    )]);
-
-    let (_, request) =
-        active_sidebar_data_request(&state, &collapsed_items, &BTreeSet::new(), false, "")
-            .expect("request exists");
-
+fn sidebar_data_request_respects_repo_collapse_state() {
+    let collapsed_items = BTreeSet::from([
+        branch_sidebar::expanded_default_section_storage_key(
+            branch_sidebar::submodules_section_storage_key(),
+        )
+        .expect("submodules should support explicit expansion"),
+        branch_sidebar::expanded_default_section_storage_key(
+            branch_sidebar::stash_section_storage_key(),
+        )
+        .expect("stash should support explicit expansion"),
+    ]);
+    let request = sidebar_data_request(&collapsed_items, false, "", None, |_, _| true);
     assert!(request.worktrees);
     assert!(request.submodules);
     assert!(request.stashes);
 }
 
 #[test]
-fn active_sidebar_data_request_requests_tags_when_visible_or_expanded() {
-    let state = AppState {
-        active_repo: Some(RepoId(1)),
-        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
-        ..AppState::test_default()
-    };
-    let tags = |collapsed: BTreeSet<String>, visible| {
-        let items = BTreeMap::from([(PathBuf::from("/tmp/repo"), collapsed)]);
-        active_sidebar_data_request(&state, &items, &BTreeSet::new(), visible, "")
-            .expect("request exists")
-            .1
-            .tags
-    };
+fn sidebar_data_request_requests_tags_when_visible_or_expanded() {
+    let tags =
+        |collapsed, visible| sidebar_data_request(&collapsed, visible, "", None, |_, _| true).tags;
     assert!(tags(BTreeSet::new(), true));
     assert!(!tags(BTreeSet::new(), false));
     assert!(tags(

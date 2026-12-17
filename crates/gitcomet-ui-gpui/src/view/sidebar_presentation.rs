@@ -361,72 +361,39 @@ pub(in crate::view) fn effective_folds<'a>(
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::view) struct SidebarRequestFingerprint {
-    active_repo_id: Option<RepoId>,
-    request: Option<SidebarDataRequest>,
-}
-
-pub(in crate::view) fn active_sidebar_data_request(
-    state: &AppState,
-    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    hidden_sections: &BTreeSet<String>,
-    expanded_visible: bool,
-    branch_filter: &str,
-) -> Option<(RepoId, SidebarDataRequest)> {
-    let repo_id = state.active_repo?;
-    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
-    let empty = BTreeSet::new();
-    let collapsed_items = collapsed_items_by_repo
-        .get(&repo.spec.workdir)
-        .unwrap_or(&empty);
-    // The expanded sidebar shows a section unless it is folded, and a search
-    // shows them all; the rail goes by its own keys. A hidden section is in
-    // neither, so nothing loads for it.
-    let shown = |section_key: &str| {
-        if hidden_sections.contains(section_key) {
-            false
-        } else if expanded_visible {
-            !branch_sidebar::is_section_folded(
-                effective_folds(collapsed_items, branch_filter),
-                section_key,
-            )
-        } else {
-            !branch_sidebar::is_collapsed(collapsed_items, section_key)
-        }
+/// Data needed by the expanded tree and any open rail section. Hidden and
+/// replaced sections have no built-in rows, even during a live search.
+pub(in crate::view) fn sidebar_data_request(
+    collapsed: &BTreeSet<String>,
+    expanded: bool,
+    query: &str,
+    flyout: Option<&str>,
+    visible: impl Fn(BuiltinSection, &str) -> bool,
+) -> SidebarDataRequest {
+    let shown = |section, key: &str| {
+        visible(section, key)
+            && (flyout == Some(key)
+                || if expanded {
+                    !branch_sidebar::is_section_folded(effective_folds(collapsed, query), key)
+                } else {
+                    !branch_sidebar::is_collapsed(collapsed, key)
+                })
     };
-    Some((
-        repo_id,
-        SidebarDataRequest {
-            // Branch rows badge their worktrees whether or not the section shows.
-            worktrees: true,
-            submodules: shown(branch_sidebar::submodules_section_storage_key()),
-            stashes: shown(branch_sidebar::stash_section_storage_key()),
-            tags: shown(branch_sidebar::tags_section_storage_key()),
-        },
-    ))
-}
-
-pub(in crate::view) fn sidebar_request_fingerprint(
-    state: &AppState,
-    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    hidden_sections: &BTreeSet<String>,
-    expanded_visible: bool,
-    branch_filter: &str,
-) -> SidebarRequestFingerprint {
-    let (active_repo_id, request) = active_sidebar_data_request(
-        state,
-        collapsed_items_by_repo,
-        hidden_sections,
-        expanded_visible,
-        branch_filter,
-    )
-    .map_or((state.active_repo, None), |(repo_id, request)| {
-        (Some(repo_id), Some(request))
-    });
-    SidebarRequestFingerprint {
-        active_repo_id,
-        request,
+    SidebarDataRequest {
+        // Branch rows badge their worktrees whether or not the section shows.
+        worktrees: true,
+        submodules: shown(
+            BuiltinSection::Submodules,
+            branch_sidebar::submodules_section_storage_key(),
+        ),
+        stashes: shown(
+            BuiltinSection::Stashes,
+            branch_sidebar::stash_section_storage_key(),
+        ),
+        tags: shown(
+            BuiltinSection::Tags,
+            branch_sidebar::tags_section_storage_key(),
+        ),
     }
 }
 

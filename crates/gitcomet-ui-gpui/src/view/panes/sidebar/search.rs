@@ -555,9 +555,10 @@ impl SidebarPaneView {
             ready(section)
                 || !section.is_available(Some(repo))
                 || (!pinned_source
-                    && section
-                        .storage_key()
-                        .is_some_and(|key| self.hidden_sections.contains(key)))
+                    && (self.section_is_hidden(section)
+                        || section
+                            .builtin_section()
+                            .is_some_and(|builtin| self.section_overridden(builtin))))
         })
     }
 
@@ -1028,6 +1029,67 @@ impl SidebarPaneView {
 mod tests {
     use super::*;
     use crate::view::test_support::{self, TestBackend};
+
+    #[gpui::test]
+    fn search_excludes_a_section_superseded_by_a_decorator(cx: &mut gpui::TestAppContext) {
+        use gitcomet_extension_api::{
+            BuiltinSection, Extension, ExtensionId, Registrar, Registry, SectionOverride,
+            SidebarDecorator, SidebarOverrides, SlotSignal,
+        };
+        struct HideStashes(SlotSignal);
+        impl Extension for HideStashes {
+            fn id(&self) -> ExtensionId {
+                ExtensionId::new("com.example.hide-stashes").unwrap()
+            }
+            fn register(&self, registrar: &mut Registrar) {
+                let signal = self.0.clone();
+                registrar.sidebar_decorator(
+                    "stashes",
+                    SidebarDecorator::new(signal.clone(), move |_, _| {
+                        let overrides = SidebarOverrides::new();
+                        if signal.revision() == 1 {
+                            overrides.with_section(BuiltinSection::Stashes, SectionOverride::Hide)
+                        } else {
+                            overrides
+                        }
+                    }),
+                );
+            }
+        }
+        let signal = SlotSignal::default();
+        cx.update(|app| {
+            crate::view::extension_host::install(
+                Registry::build(vec![Box::new(HideStashes(signal.clone()))]).unwrap(),
+                app,
+            )
+        });
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        Arc::make_mut(&mut state).repos[0].stashes = Loadable::NotLoaded;
+        let (pane, view, cx) = mount_sidebar(cx, state);
+        cx.update(|_, app| crate::view::extension_host::window_opened(&view, app));
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
+                signal.bump();
+                assert!(pane.sync_contributed_rows(cx));
+                assert_eq!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::NoMatches, 0)
+                );
+            })
+        });
+        let store = cx.update(|_, app| view.read(app).store.clone());
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
+        signal.bump();
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                assert!(pane.sync_contributed_rows(cx));
+            })
+        });
+        test_support::drain_store_worker(&view, cx);
+        assert!(store.snapshot().repos[0].sidebar_data_request.stashes);
+    }
 
     #[gpui::test]
     fn search_waits_only_for_visible_lazy_sections(cx: &mut gpui::TestAppContext) {
@@ -1984,7 +2046,22 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let state = super::super::long_list_tests::branch_fixture(100);
-        let (pane, _view, cx) = mount_sidebar(cx, state);
+        let (pane, view, cx) = mount_sidebar(cx, state);
+        let store = cx.update(|_, app| view.read(app).store.clone());
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                let path = pane.active_repo().unwrap().spec.workdir.clone();
+                pane.sidebar_collapsed_items_by_repo
+                    .entry(path)
+                    .or_default()
+                    .insert(branch_sidebar::section_fold_storage_key(
+                        branch_sidebar::stash_section_storage_key(),
+                    ));
+                pane.dispatch_sidebar_data_request_if_needed(cx);
+            })
+        });
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
         let input = cx.update(|_, app| pane.read(app).branch_filter_input.clone());
         assert!(cx.debug_bounds("sidebar_branches_search").is_none());
 
@@ -1995,10 +2072,14 @@ mod tests {
         cx.simulate_keystrokes("t o p i c");
         test_support::redraw(cx);
         assert_eq!(input_state(cx, &input), (true, "topic".to_owned()));
+        test_support::drain_store_worker(&view, cx);
+        assert!(store.snapshot().repos[0].sidebar_data_request.stashes);
 
         click(cx, "sidebar_search_toggle");
         assert!(cx.debug_bounds("sidebar_branches_search").is_none());
         assert_eq!(input_state(cx, &input), (false, String::new()));
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
         cx.update(|window, app| {
             let pane = pane.read(app);
             assert!(pane.branch_filter_query.is_empty());

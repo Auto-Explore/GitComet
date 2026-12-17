@@ -959,6 +959,47 @@ fn ensure_sidebar_data_retries_requested_sections_after_repo_opened() {
 }
 
 #[test]
+fn returning_to_a_tab_waits_for_current_sidebar_visibility_before_loading_lazy_rows() {
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo1");
+    open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo2");
+    let repo_id = RepoId(2);
+    let request = SidebarDataRequest {
+        worktrees: true,
+        stashes: true,
+        ..Default::default()
+    };
+    let loads = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::EnsureSidebarData { repo_id, request },
+    );
+    assert!(has_stash_load_effect(&loads, repo_id));
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::SetActiveRepo { repo_id: RepoId(1) },
+    );
+    let tab = state.repos.iter().find(|r| r.id == repo_id).unwrap();
+    assert!(matches!(tab.stashes, Loadable::NotLoaded));
+
+    // The global visibility or a shared fold can change in the other tab.
+    let effects = reduce(&mut repos, &ids, &mut state, Msg::SetActiveRepo { repo_id });
+    assert!(!has_stash_load_effect(&effects, repo_id));
+    let loads = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::EnsureSidebarData { repo_id, request },
+    );
+    assert!(has_stash_load_effect(&loads, repo_id));
+}
+
+#[test]
 fn set_active_repo_replays_stored_sidebar_data_request() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);

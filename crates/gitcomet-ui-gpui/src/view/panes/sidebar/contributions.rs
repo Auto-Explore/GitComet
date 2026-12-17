@@ -72,7 +72,27 @@ impl SidebarPaneView {
     ///
     /// Reads the window's root view for its host, so never call it from
     /// inside the root's own update or render.
-    pub(in crate::view) fn sync_contributed_rows(&mut self, cx: &App) -> bool {
+    pub(in crate::view) fn sync_contributed_rows(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        if !self.update_contributed_rows(cx) {
+            return false;
+        }
+        self.dispatch_sidebar_data_request_if_needed(cx);
+        true
+    }
+
+    pub(super) fn awaiting_section_overrides(&self, repo: &RepoState) -> bool {
+        self.contributions.as_ref().is_some_and(|c| {
+            !c.decorators.is_empty() && c.repository != Some((repo.id, repo.lifetime()))
+        })
+    }
+
+    pub(super) fn section_overridden(&self, section: BuiltinSection) -> bool {
+        self.contributions
+            .as_ref()
+            .is_some_and(|c| c.overrides.sections.contains_key(&section))
+    }
+
+    fn update_contributed_rows(&mut self, cx: &App) -> bool {
         let Some(providers) = &mut self.contributions else {
             return false;
         };
