@@ -24,13 +24,19 @@ const PANELS: [(&str, &str); 3] = [
     ("Branches", "icons/git_branch.svg"),
 ];
 
+#[derive(Clone, Copy)]
+enum LayoutInvoker {
+    Header,
+    Tab,
+}
+
 pub struct Navigation {
     selected: usize,
     repos: Vec<&'static str>,
     scroll: TabBarScroll,
     header: usize,
     layout: ListLayout,
-    menu: Option<Bounds<Pixels>>,
+    menu: Option<(LayoutInvoker, Bounds<Pixels>)>,
     terminal: bool,
     closed: bool,
     bar: usize,
@@ -131,7 +137,7 @@ impl Navigation {
 
     fn header(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
         let layout = list_layout_button("layout", self.layout, theme, scale)
-            .open(self.menu.is_some())
+            .open(matches!(self.menu, Some((LayoutInvoker::Header, _))))
             .on_click(theme, cx, |this, event, _, cx| {
                 if !event.standard_click() {
                     return;
@@ -142,7 +148,8 @@ impl Navigation {
             .on_pointer_click(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.menu = Some(Bounds::new(event.position, Default::default()));
+                    let anchor = Bounds::new(event.position, Default::default());
+                    this.menu = Some((LayoutInvoker::Header, anchor));
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -276,12 +283,27 @@ impl Navigation {
                     .gitcomet_tooltip(theme, name.into()),
             );
         }
+        let open = matches!(self.menu, Some((LayoutInvoker::Tab, _)));
+        let layout = BarTab::new("layout-tab")
+            .label(self.layout.label())
+            .end_icon("icons/chevron_down.svg")
+            .open(open)
+            .render(theme, scale)
+            .on_activate(
+                false,
+                ControlActivation::Action,
+                cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    let anchor = Bounds::new(event.position(), Default::default());
+                    this.menu = (!open).then_some((LayoutInvoker::Tab, anchor));
+                    cx.notify();
+                }),
+            );
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(row().child(terminal).child(log))
-            .child(bars)
+            .child(bars.child(layout))
     }
 }
 
@@ -292,8 +314,8 @@ impl Render for Navigation {
         let mut content = column()
             .child(section(theme, "Repository tabs", "Close the active tab or add one with +. The close button fades the label beneath it. The strip scrolls at the minimum tab width.", self.tabs(theme, cx)))
             .child(section(theme, "Panel header and segmented control", "The header folds inactive labels. The segments below adapt to the available width. Click the layout icon to cycle or right-click to choose.", self.header(theme, scale, cx)))
-            .child(section(theme, "Panel and bar tabs", "Close and reopen the terminal. The bottom row compares label and icon-only bar tabs.", self.panel_tabs(theme, scale, cx)));
-        if let Some(anchor) = self.menu {
+            .child(section(theme, "Panel and bar tabs", "Close and reopen the terminal. The last bar tab opens the same layout choices as the header.", self.panel_tabs(theme, scale, cx)));
+        if let Some((_, anchor)) = self.menu {
             let options = ListLayout::ALL.map(|layout| {
                 ContextMenuEntry::new(layout.key(), layout.label())
                     .selected(self.layout == layout)
@@ -303,6 +325,7 @@ impl Render for Navigation {
                         this.menu = None;
                         cx.notify();
                     })
+                    .debug_selector(move || format!("choose-{}", layout.key()))
             });
             content = content.child(popup(
                 anchor,

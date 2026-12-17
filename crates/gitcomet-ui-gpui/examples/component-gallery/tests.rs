@@ -169,6 +169,16 @@ fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
 }
 
 #[gpui::test]
+fn bar_tab_menu_updates_the_layout_in_the_panel_header(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Tabs and navigation");
+    click(cx, "layout-tab");
+    click(cx, "choose-groups");
+    assert!(cx.debug_bounds("example-popup").is_none());
+    assert!(cx.debug_bounds("layout_groups").is_some());
+}
+
+#[gpui::test]
 fn escape_dismisses_the_right_click_menu_without_changing_layout(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Tabs and navigation");
@@ -209,6 +219,18 @@ fn split_actions_only_open_menus_from_the_arrow(cx: &mut TestAppContext) {
         refresh_and_draw(cx);
         assert!(cx.debug_bounds("example-popup").is_none());
     }
+}
+
+#[gpui::test]
+fn fixed_text_keeps_its_natural_width_when_the_parent_clips_it(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Text and layout");
+    let growing = cx.debug_bounds("end-End").unwrap();
+    click(cx, "Fixed");
+    let fixed = cx.debug_bounds("end-End").unwrap();
+    assert!(fixed.left() > growing.left(), "{growing:?} -> {fixed:?}");
+    click(cx, "Grow");
+    assert_eq!(cx.debug_bounds("end-End").unwrap(), growing);
 }
 
 #[gpui::test]

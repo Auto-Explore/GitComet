@@ -14,6 +14,7 @@ const PATH: &str = "crates/desktop-ui-kit/src/components/truncated_text.rs";
 
 pub struct Text {
     width: f32,
+    sizing: TruncatedTextFlex,
     visible_width: Rc<Cell<f32>>,
     height: f32,
     drag: Option<(ResizeGripAxis, Pixels, f32)>,
@@ -24,6 +25,7 @@ impl Text {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             width: 398.,
+            sizing: TruncatedTextFlex::Grow,
             visible_width: Default::default(),
             height: 100.,
             drag: None,
@@ -72,6 +74,26 @@ impl Text {
             )
     }
 
+    fn sizing(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
+        use TruncatedTextFlex::*;
+        let modes = [
+            ("Grow", Grow),
+            ("Shrink", Shrink),
+            ("Fixed", Fixed),
+            ("Inherit", Inherit),
+        ];
+        let mut control = SegmentedControl::new("sizing");
+        for (label, mode) in modes {
+            control = control.segment(Segment::new(label, label).selected(mode == self.sizing));
+        }
+        div()
+            .flex()
+            .child(control.render(theme, scale, cx, move |this, index, _, cx| {
+                this.sizing = modes[index].1;
+                cx.notify();
+            }))
+    }
+
     fn samples(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
         use TextTruncationProfile::*;
         let modes = [
@@ -91,7 +113,7 @@ impl Text {
             let text = TruncatedText::new(PATH, theme.ui_text(14.))
                 .id(name)
                 .profile(profile)
-                .flex(TruncatedTextFlex::Grow)
+                .flex(self.sizing)
                 .text_color(theme.colors.foreground.primary)
                 .full_text_tooltip(self.tooltip.downgrade());
             lines = lines.child(
@@ -99,8 +121,17 @@ impl Text {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .overflow_hidden()
                     .child(caption(theme, name).flex_none().w(scale.px(96.)))
-                    .child(text.render(cx)),
+                    .child(text.render(cx))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("end-{name}"))
+                            .flex_none()
+                            .size(scale.px(4.))
+                            .rounded_full()
+                            .bg(theme.colors.accent.foreground),
+                    ),
             );
         }
         let bg = theme.colors.surface.panel;
@@ -227,8 +258,10 @@ impl Render for Text {
             .child(section(
                 theme,
                 "Truncation and fading",
-                "Drag the right divider to compare profiles. Hover over clipped text for the full path.",
-                self.samples(theme, scale, cx),
+                "Drag the divider. Each dot marks the end of a label. Fixed width can push it outside the column.",
+                div().flex().flex_col().gap_3()
+                    .child(self.sizing(theme, scale, cx))
+                    .child(self.samples(theme, scale, cx)),
             ))
             .child(section(
                 theme,
