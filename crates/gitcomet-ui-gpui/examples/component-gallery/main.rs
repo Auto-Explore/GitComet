@@ -14,6 +14,8 @@ mod preview;
 mod search;
 mod settings;
 mod terminal;
+#[cfg(test)]
+mod tests;
 mod text;
 
 use catalog::PAGES;

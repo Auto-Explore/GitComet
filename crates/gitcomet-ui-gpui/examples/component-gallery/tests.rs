@@ -1,0 +1,164 @@
+use super::*;
+use gitcomet_ui_kit::test_support::{refresh_and_draw, use_real_text_backend};
+use gpui::{TestAppContext, VisualTestContext, size};
+
+fn setup(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    use_real_text_backend(cx);
+    cx.update(gallery::bind_keys);
+    let (_, cx) = cx.add_window_view(Gallery::new);
+    cx.simulate_resize(size(px(1280.), px(900.)));
+    cx.update(|window, _| window.activate());
+    cx.run_until_parked();
+    refresh_and_draw(cx);
+    cx
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    cx.simulate_click(bounds.center(), Default::default());
+    refresh_and_draw(cx);
+}
+
+#[gpui::test]
+fn sidebar_opens_each_preview_across_themes_and_densities(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    let examples = [
+        ("Buttons", "sample-Danger-Disabled"),
+        ("Actions and bars", "Pull-menu"),
+        ("Text inputs", "reveal"),
+        ("Quick search", "demo_input_slot"),
+        ("Pickers", "picker_prompt_item_0"),
+        ("Menus and dialogs", "open-dialog"),
+        ("Settings", "layout"),
+        ("Tabs and navigation", "layout_flat"),
+        ("Lists and scrolling", "Scrollbars and minimap"),
+        ("Text and layout", "column-grip"),
+        ("Badges and links", "message-links"),
+        ("Feedback and states", "Toasts"),
+        ("Icons", "Interface icons"),
+        ("Terminal", "colors"),
+        ("Media previews", "image_format_strip"),
+    ];
+    assert_eq!(PAGES.len(), examples.len());
+    for (theme, density) in [
+        ("gitcomet_dark", "compact"),
+        ("gitcomet_light", "spacious"),
+        ("amber_dark", "comfortable"),
+    ] {
+        click(cx, "choose-theme");
+        click(cx, theme);
+        click(cx, density);
+        for (page, selector) in examples {
+            click(cx, page);
+            assert!(
+                cx.debug_bounds(selector).is_some(),
+                "{page} should show {selector} in {theme}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn type_name_opens_its_preview_and_the_filter_can_recover_from_no_results(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "component-filter");
+    cx.simulate_input("splitbutton");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("Buttons").is_none());
+    cx.simulate_keystrokes("enter");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("SplitButton").is_some());
+    cx.simulate_input("xyz");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("Actions and bars").is_none());
+    click(cx, "clear-filter");
+    assert!(cx.debug_bounds("Buttons").is_some());
+    assert!(cx.debug_bounds("SplitButton").is_some());
+}
+
+#[gpui::test]
+fn zoom_at_minimum_size_keeps_navigation_and_appearance_reachable(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    cx.simulate_resize(size(px(820.), px(560.)));
+    refresh_and_draw(cx);
+    click(cx, "zoom-in");
+    click(cx, "browse");
+    click(cx, "Text inputs");
+    assert!(cx.debug_bounds("reveal").is_some());
+    click(cx, "choose-theme");
+    click(cx, "spacious");
+    click(cx, "gitcomet_light");
+    cx.update(|_, cx| {
+        let theme = AppTheme::current(cx);
+        assert!(!theme.is_dark);
+        assert_eq!(theme.metrics.density, UiDensity::Spacious);
+    });
+    click(cx, "browse");
+    click(cx, "zoom-reset");
+    cx.simulate_keystrokes("escape");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("browse").is_none());
+    assert!(cx.debug_bounds("component-filter").is_some());
+}
+
+#[gpui::test]
+fn selecting_a_layout_collapses_the_options_and_reset_restores_them(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Settings");
+    click(cx, "tree");
+    assert!(cx.debug_bounds("groups").is_none());
+    click(cx, "reset");
+    assert!(cx.debug_bounds("groups").is_some());
+}
+
+#[gpui::test]
+fn removing_an_earlier_picker_row_preserves_the_marked_repository(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Pickers");
+    click(cx, "picker_prompt_item_1");
+    assert!(
+        cx.debug_bounds("picker_prompt_item_trailing_check_1")
+            .is_some()
+    );
+    let first = cx.debug_bounds("picker_prompt_item_0").unwrap();
+    cx.simulate_mouse_move(first.center(), None, Default::default());
+    refresh_and_draw(cx);
+    click(cx, "picker_prompt_item_remove_0");
+    assert!(
+        cx.debug_bounds("picker_prompt_item_trailing_check_0")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("picker_prompt_item_remove_1").is_none());
+}
+
+#[gpui::test]
+fn right_click_opens_layout_choices_without_cycling_the_layout(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Tabs and navigation");
+    click(cx, "layout_flat");
+    let center = cx.debug_bounds("layout_tree").unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, Default::default());
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("example-popup").is_some());
+    assert!(cx.debug_bounds("layout_tree").is_some());
+    click(cx, "usage");
+    assert!(cx.debug_bounds("example-popup").is_none());
+    assert!(cx.debug_bounds("usage-notes").is_some());
+}
+
+#[gpui::test]
+fn floating_search_reopens_with_newline_and_navigation_controls(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Quick search");
+    click(cx, "demo_close");
+    assert!(cx.debug_bounds("demo_input_slot").is_none());
+    click(cx, "Floating");
+    assert!(cx.debug_bounds("demo_newline").is_some());
+    click(cx, "demo_input_slot");
+    cx.simulate_keystrokes("enter");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("demo_next").is_some());
+}
