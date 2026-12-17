@@ -1946,12 +1946,12 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
     let mut state = long_list_tests::branch_fixture(1);
     let mut cache = SidebarPresentationCache::default();
     let empty = BTreeMap::new();
-    let mut set_tag = |state: &mut Arc<AppState>, name: &str, target: &str| {
+    let mut set_tag = |state: &mut Arc<AppState>, name: &str, target: &str, created| {
         let repo = &mut Arc::make_mut(state).repos[0];
         repo.tags = Loadable::Ready(Arc::new(vec![Tag {
             name: name.into(),
             target: CommitId(target.into()),
-            created: None,
+            created,
         }]));
         repo.tags_rev += 1;
         repo.branch_sidebar_rev += 1;
@@ -1967,8 +1967,8 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
         (presentation.rows, row)
     };
 
-    let (first_rows, first) = set_tag(&mut state, "v1.0", "before");
-    let (moved_rows, moved) = set_tag(&mut state, "v1.0", "after");
+    let (first_rows, first) = set_tag(&mut state, "v1.0", "before", None);
+    let (moved_rows, moved) = set_tag(&mut state, "v1.0", "after", None);
     assert!(!Rc::ptr_eq(&first_rows, &moved_rows));
     assert!(matches!(
         &moved,
@@ -1976,7 +1976,11 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
     ));
     assert!(crate::view::sidebar_sticky::same_row(&first, &moved));
 
-    let (_, renamed) = set_tag(&mut state, "v2.0", "after");
+    let date = Some(std::time::UNIX_EPOCH);
+    let (_, annotated) = set_tag(&mut state, "v1.0", "after", date);
+    assert!(matches!(annotated, BranchSidebarRow::TagItem { created, .. } if created == date));
+
+    let (_, renamed) = set_tag(&mut state, "v2.0", "after", date);
     assert!(matches!(
         &renamed,
         BranchSidebarRow::TagItem { name, .. } if name.as_ref() == "v2.0"

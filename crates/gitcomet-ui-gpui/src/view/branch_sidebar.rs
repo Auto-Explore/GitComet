@@ -1419,6 +1419,7 @@ fn hash_branch_sidebar_tags_source<H: Hasher>(repo: &RepoState, hasher: &mut H) 
         for tag in tags.iter() {
             tag.name.hash(hasher);
             tag.target.hash(hasher);
+            tag.created.hash(hasher);
         }
     }
 }
