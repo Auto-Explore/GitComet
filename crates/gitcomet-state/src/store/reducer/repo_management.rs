@@ -1666,6 +1666,7 @@ pub(super) fn repo_opened_ok(
     };
 
     let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
+    let is_linked_worktree = repo.is_linked_worktree();
     repos.opened(repo_id, lifetime, repo);
     let resuming = state
         .repos
@@ -1683,6 +1684,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
         repo_state.common_dir = common_dir;
+        repo_state.is_linked_worktree = is_linked_worktree;
         let first_open = repo_state.repository_mode.is_none();
         repo_state.repository_mode = Some(repository_mode);
         repo_state.head_commit = head_commit;

@@ -117,6 +117,28 @@ impl GixBackend {
 }
 
 impl GitBackend for GixBackend {
+    fn repository_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<gitcomet_core::services::RepositoryLocation> {
+        let repo = crate::open::open_worktree_repo(workdir)
+            .map_err(|error| crate::open::map_open_error(error, "repository settings", workdir))?;
+        Ok(gitcomet_core::services::RepositoryLocation {
+            common_dir: Some(strip_windows_verbatim_prefix(
+                repo.common_dir().canonicalize()?,
+            )),
+            linked: repo.git_dir() != repo.common_dir(),
+        })
+    }
+
+    fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        let workdir = strip_windows_verbatim_prefix(workdir.canonicalize()?);
+        let repo = crate::open::open_worktree_repo(&workdir)
+            .map_err(|error| crate::open::map_open_error(error, "repository settings", &workdir))?;
+        let _discovery = crate::repo::bare::discovery_lock(repo.common_dir())?;
+        Ok(Arc::new(GixRepo::new(workdir, repo.into_sync())?))
+    }
+
     fn repository_watch_info(
         &self,
         workdir: &Path,

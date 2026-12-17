@@ -870,6 +870,15 @@ impl GitRepository for GixRepo {
         Some(self.common_dir_impl())
     }
 
+    fn is_linked_worktree(&self) -> bool {
+        let store = self.store.read().expect("repo store");
+        store
+            .repo
+            .common_dir
+            .as_deref()
+            .is_some_and(|common| common != store.repo.git_dir())
+    }
+
     fn maintenance_needed(&self) -> Result<bool> {
         let _operation = self.operation_lease()?;
         self.maintenance_needed_impl()

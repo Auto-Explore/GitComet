@@ -890,6 +890,16 @@ pub(crate) use repos::load_repo_session_preferences_from_path;
 mod tests;
 
 mod repository_preferences;
+pub(crate) fn repository_names(path: &Path) -> BTreeMap<String, String> {
+    load_file(path)
+        .map(|file| {
+            file.repository_preferences
+                .into_iter()
+                .filter_map(|(key, prefs)| prefs.custom_name.map(|name| (key, name)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 pub(crate) use repository_preferences::{
     initialize_repository_preferences, persist_repository_preference_updates,
     rekey_repository_preferences,

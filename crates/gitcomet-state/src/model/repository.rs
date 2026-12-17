@@ -105,6 +105,7 @@ pub struct RepoState {
     /// The shared git directory (the main `.git` of a linked worktree), set
     /// once the repository opens; tabs of one repository share maintenance.
     pub common_dir: Option<Arc<std::path::Path>>,
+    pub is_linked_worktree: bool,
     pub shared_preferences: Option<super::RepositoryPreferencesSnapshot>,
     pub maintenance: RepoMaintenanceState,
     pub auto_fetch: super::RepoAutoFetchState,
@@ -408,6 +409,7 @@ impl RepoState {
             commit_in_flight: 0,
             push_preflights_in_flight: 0,
             common_dir: None,
+            is_linked_worktree: false,
             shared_preferences: None,
             maintenance: RepoMaintenanceState::default(),
             auto_fetch: super::RepoAutoFetchState::default(),
