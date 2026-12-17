@@ -849,7 +849,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_git_flow_preflight(&mut self, preflight: super::FlowPreflight) {
-        if let super::FlowPreflight::Checking { cancellation, .. } = &self.git_flow_preflight {
+        if let super::FlowPreflight::Checking { cancellation, .. }
+        | super::FlowPreflight::Refreshing { cancellation } = &self.git_flow_preflight
+        {
             cancellation.cancel();
         }
         self.git_flow_preflight = preflight;

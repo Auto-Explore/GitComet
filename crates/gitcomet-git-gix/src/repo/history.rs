@@ -360,13 +360,24 @@ impl GixRepo {
         run_git_with_output(cmd, &format!("git update-ref HEAD {new_sha}"))
     }
 
-    pub(super) fn rebase_with_output_impl(&self, onto: &str) -> Result<CommandOutput> {
+    pub(super) fn rebase_with_output_impl(
+        &self,
+        onto: &str,
+        allow_update_refs: bool,
+    ) -> Result<CommandOutput> {
         validate_ref_like_arg(onto, "rebase target")?;
         let onto_arg = crate::refs::local_branch_rev_arg(&self.repo(), onto)?;
 
         let mut cmd = self.git_workdir_cmd();
-        cmd.arg("rebase").arg("--").arg(onto_arg);
-        run_git_with_output(cmd, &format!("git rebase {onto}"))
+        cmd.arg("rebase");
+        let flags = if allow_update_refs {
+            ""
+        } else {
+            cmd.arg("--no-update-refs");
+            " --no-update-refs"
+        };
+        cmd.arg("--").arg(onto_arg);
+        run_git_with_output(cmd, &format!("git rebase{flags} {onto}"))
     }
 
     pub(super) fn cherry_pick_with_output_impl(

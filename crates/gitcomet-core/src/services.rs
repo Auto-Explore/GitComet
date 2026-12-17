@@ -646,8 +646,8 @@ pub enum RemoteRefUpdate {
         expected: Option<CommitId>,
         new: CommitId,
     },
-    /// Pushes the local tag, which must be absent on the remote.
-    Tag { tag: String },
+    /// Pushes the captured tag object, which must be absent on the remote.
+    Tag { tag: String, new: CommitId },
     /// Deletes the remote branch, which must hold `expected`.
     DeleteBranch { branch: String, expected: CommitId },
 }
@@ -1092,6 +1092,55 @@ pub trait GitRepository: Send + Sync {
         Ok(Default::default())
     }
 
+    fn acquire_git_flow_lease(&self) -> Result<RepositoryOperationLease> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow locking is unavailable.",
+        )))
+    }
+
+    fn git_flow_merge(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput> {
+        self.merge_ref_with_output(reference, options)
+    }
+
+    fn git_flow_pending(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::git_flow::record::PendingGit> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading Git Flow operation state is unavailable.",
+        )))
+    }
+
+    fn git_flow_squash_tree(&self, _commit: Option<&CommitId>) -> Result<CommitId> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading the squash tree is unavailable.",
+        )))
+    }
+
+    fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Aborting a squash is unavailable.",
+        )))
+    }
+
+    fn git_flow_tag_object(&self, _tag: &str) -> Result<Option<CommitId>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Reading the tag object is unavailable.",
+        )))
+    }
+
+    fn delete_git_flow_tag(&self, _tag: &str, _expected: &CommitId) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Guarded tag deletion is unavailable.",
+        )))
+    }
+
+    fn git_flow_rebase(&self, _onto: &str) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow rebase is unavailable.",
+        )))
+    }
+
     fn git_flow_preflight(
         &self,
         _checks: &[crate::git_flow::preflight::FlowCheck],
@@ -1157,6 +1206,7 @@ pub trait GitRepository: Send + Sync {
     fn run_git_flow_hook(
         &self,
         _request: &crate::git_flow::hooks::FlowHookRequest,
+        _cancellation: &CancellationToken,
     ) -> Result<Option<CommandOutput>> {
         Err(Error::new(ErrorKind::Unsupported(
             "Git Flow hooks are not implemented for this backend",

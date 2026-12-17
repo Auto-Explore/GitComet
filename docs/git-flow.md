@@ -12,6 +12,7 @@ A **Git Flow** badge then appears in the action bar after the branch badge. On a
 | --- | --- |
 | A paused command | Continue, then Abort |
 | A topic branch Git Flow finishes | Finish, then Update from its parent |
+| A topic branch that stays open, such as `support/1.x` | Update from its parent |
 | A type's start point, such as `develop` | Start each type that starts there |
 | Another base branch, such as `main` | Start each type that starts there, such as hotfix |
 | Anything else | Start feature |
@@ -39,7 +40,8 @@ Saving writes git-flow-next's keys. When the setup has the classic shape, it als
 Start is in the badge's menu, the palette (**Start Branch**), a type's folder menu such as `feature/`, and a row of type pills in the Create branch dialog that carries the typed name over. The dialog takes the type, the start point, the name and **Start in a new worktree**, the fields in the order Create branch uses.
 
 - The full name is the prefix and the name; typed spaces become hyphens.
-- The start point is a branch, tag or commit, by default the type's start point.
+- The start point is a branch, tag or commit. When a local branch and tag share a name, the branch wins. Use `refs/tags/<name>` to select the tag or `refs/heads/<name>` to select the branch.
+- Finish or abort an active Git operation before starting a branch in the same worktree.
 - Releases and hotfixes suggest the next version from the highest version tag, where `1.0` counts as `1.0.0`. A hotfix gets the next patch version (`1.0.1`), a release the next minor version written like that tag (`1.1`, or `1.1.0` after `1.0.0`).
 - A second open release or hotfix asks first, unless `gitflow.multi-hotfix` allows hotfixes.
 - A branch only the remote has is offered for checkout instead.
@@ -141,29 +143,30 @@ The remote copies, as the dialog's fetch read them, decide the rest:
 - A target or update branch strictly behind gets a ticked **Fast-forward `<branch>`, then finish**.
 - A diverged target or update branch is refused.
 
-A branch already merged into its target still gets its tag, its update branches merged and its deletion.
+An already-merged topic can still finish under **Fast-forward only**. GitComet runs the selected tag, update and cleanup steps. Before deleting the topic or removing its worktree, GitComet checks that the destination still contains the topic or the recorded squash commit. If the destination was reset, GitComet keeps the topic and tells you which branches to check.
 
 ### The summary and Undo
 
 After a finish, a toast lists the steps it ran. A finish that pushed nothing and removed no worktree offers **Undo** on the toast, and the palette offers **Undo Finish** while it applies.
 
-Undo restores the branches the finish moved and recreates a deleted topic in one transaction, which also updates a checked-out branch's files. It restores the recreated branch's base key and deletes the tag the finish created. The topic stays in its own worktree if it is still checked out there. Otherwise GitComet checks it out here. Undo leaves hook effects in place.
+Undo restores the branches the finish moved and recreates a deleted topic in one transaction, which also updates a checked-out branch's files. It restores the recreated branch's recorded base and managed-worktree setting. It deletes a tag only if the tag object still matches the one Git Flow created. Replacing the annotation or signature keeps the new tag safe. The topic stays in its own worktree if it is still checked out there. Otherwise GitComet checks it out here. Undo leaves hook effects in place.
 
-Undo is withheld once a branch the finish moved has moved again, or once another Git Flow command ran in this worktree.
+Undo is withheld once a branch the finish moved has moved again, or once another Git Flow command ran in this worktree. If Undo stops partway through, fix the reported problem and choose **Undo Finish** again to finish restoring the repository. GitComet keeps the recovery record until that completes.
 
 ## Conflicts
 
 A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command. A merge, rebase or cherry-pick that is not the command's own, such as one started after the command paused at its push or failed a step, keeps Git's own controls beside the Git Flow ones.
 
-- **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped.
-- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, and deletes the tag it created. If the topic is checked out in another worktree, it stays there and the worktree handling the merge stays on the branch where it paused. Otherwise GitComet checks out the topic here. A conflict pauses the command before the push. If an abort stops part-way, choose **Abort** again to finish restoring the local changes.
-- **Retry push** replaces Continue when every local step is done and only the push failed. If the connection dropped, check the remote before retrying or aborting. Abort only restores local changes.
+- **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped. When a hook or signing failure leaves a staged merge, fix the reported problem and choose **Continue** to commit it.
+- For a squash conflict, resolve and stage the files, then use **Continue** to commit. A manual squash commit lacks a merge parent. If GitComet cannot verify the result, it keeps the topic branch. Review the destination, then use **Abort** on the clean destination to keep the manual commit and stop the flow.
+- **Abort** checks that the active operation belongs to this flow, stops that operation, puts back every branch the command moved that is still where it left it, and deletes the tag it created. If the topic is checked out in another worktree, it stays there and the worktree handling the merge stays on the branch where it paused. Otherwise GitComet checks out the topic here. A conflict pauses the command before the push. If an abort stops part-way, choose **Abort** again to finish restoring the local changes.
+- **Retry push** replaces Continue when every local step is done and only the push failed. It checks the local branch tips and tag object against the recorded results. A change to any of them stops the retry. Only the refs in the plan are published, even with `push.followTags` enabled. Replacing remote commits requires a plan that warned you about that branch before you chose to proceed. If the connection dropped, check the remote before retrying or aborting. Abort only restores local changes.
 
-A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back; only the files that can't be read go, so another tool's readable paused finish stays for Continue or Abort.
+Each worktree runs one Git Flow command at a time. GitComet saves progress in that worktree's Git directory. Discarding an unreadable record leaves the branches as they are and preserves other tools' state files.
 
 ## Update and integrate
 
-**Update from `<parent>`**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push may require a force push.
+**Update from `<parent>`**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. This also works for long-lived topics such as `support/1.x`. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push may require a force push.
 
 **Integrate into `<parent>`**, on a base branch with a parent such as GitLab flow's `main` → `staging` → `production`, and **Integrate Into Parent** in the palette, merges the base branch into its parent with a merge commit. It tags the parent when given a name, updates every base branch under the parent that auto-updates, the integrated one included, lands back on the base branch and pushes when asked. It never deletes a branch.
 
@@ -188,7 +191,7 @@ Filters run when the dialog reads its facts, and each may replace one value:
 - `filter-flow-release-finish-version`: the version a release's tag is named after.
 - `filter-flow-<type>-finish-tag-message`: the tag message.
 
-Empty output keeps the original; a failing filter stops the command.
+Empty output keeps the original. A failing filter stops the command. Closing a dialog cancels its filters. Stopping a running command cancels its hooks. Scripts use the Git command timeout for periods without progress.
 
 Push, Checkout and Delete are plain Git actions in GitComet, so `publish`, `track` and `delete` hooks don't run.
 
@@ -196,7 +199,7 @@ Push, Checkout and Delete are plain Git actions in GitComet, so `publish`, `trac
 
 `.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. Git Flow settings shows whether this clone matches it and lists the keys that differ.
 
-- **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has.
+- **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has. The dialog closes. Reopen **Git Flow settings** to edit the imported settings.
 - **Save to .gitflow** writes the clone's shared keys to the file, for you to commit.
 
 Only an allowlist of keys is copied: the branch structure, the per-command boolean options, `merge`, `mergemessage` and `updatemessage`.
@@ -209,12 +212,9 @@ With `gitflow.shared.autoInit = true` in your Git configuration, a clone without
 
 A repository set up by GitComet in the classic shape keeps both key sets, so `git flow` from git-flow AVH, git-flow-next and Sourcetree work on the same clone. Start records the same base key AVH reads.
 
-GitComet continues a finish git-flow-next or git-flow AVH paused. Continue on such a finish:
+GitComet can continue a finish paused by git-flow-next or git-flow AVH. **Continue** reads git-flow-next's `gitflow/state/merge.json` or AVH's `.gitflow/MERGE_BASE` in the worktree's Git directory. It checks the recorded parent and the active Git operation, uses the saved progress, and removes only the state file it takes over.
 
-- reads git-flow-next's `gitflow/state/merge.json` or AVH's `.gitflow/MERGE_BASE` in the worktree's Git directory;
-- takes the finish's options from that state;
-- never deletes the remote branch;
-- skips the steps the other tool did, then removes its state file.
+This recovery stays local even if `finish.push` is enabled. Review the result and push separately if you want to publish it. The remote topic branch stays in place.
 
 Abort gives up such a finish without moving branches. GitComet keeps its own record and never writes `merge.json`, so the command-line tools don't apply their defaults to a GitComet finish.
 

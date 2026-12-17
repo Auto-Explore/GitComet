@@ -1432,6 +1432,7 @@ impl GixRepo {
         &self,
         reference: &str,
         options: &MergeOptions,
+        require_commit: bool,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(reference, "reference")?;
         let reference_arg = crate::refs::local_branch_rev_arg(&self.repo(), reference)?;
@@ -1444,6 +1445,10 @@ impl GixRepo {
             .arg("merge")
             .arg(ff_flag)
             .arg("--no-edit");
+        if require_commit {
+            cmd.args(["--no-squash", "--commit"]);
+            command_str.push_str(" --no-squash --commit");
+        }
         if options.hooks.skipped() {
             cmd.arg("--no-verify");
             command_str.push_str(" --no-verify");

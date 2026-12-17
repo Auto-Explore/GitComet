@@ -59,7 +59,7 @@ pub(super) fn fetch_slot(
             theme.colors.foreground.secondary,
             format!("Checking for remote {}…", config.remote),
         ),
-        _ if matches!(repo.git_flow_preflight, FlowPreflight::Refreshing) => (
+        _ if matches!(repo.git_flow_preflight, FlowPreflight::Refreshing { .. }) => (
             theme.colors.foreground.secondary,
             "Refreshing branch information…".to_owned(),
         ),
@@ -84,7 +84,7 @@ pub(super) fn fetch_slot(
 /// The dialog's fetch still runs: the facts shown are the local ones, so
 /// nothing runs until they are read again after it.
 pub(super) fn fetch_running(repo: &RepoState) -> bool {
-    matches!(repo.git_flow_preflight, FlowPreflight::Refreshing)
+    matches!(repo.git_flow_preflight, FlowPreflight::Refreshing { .. })
         || repo
             .git_flow_facts
             .as_ref()

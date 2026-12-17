@@ -16,21 +16,21 @@ fn branch_keys(branch: &str) -> [FlowKey; 2] {
 
 /// Sets each of `old`'s keys on `new` and unsets it on `old`.
 pub fn rename_edits(inputs: &GitFlowInputs, old: &str, new: &str) -> Vec<ConfigEdit> {
-    branch_keys(old)
-        .into_iter()
-        .zip(branch_keys(new))
-        .filter_map(|(old_key, new_key)| {
-            let value = inputs.local_value(&old_key)?;
-            Some([
-                ConfigEdit::Set {
+    let mut edits = Vec::new();
+    if old != new {
+        for (old_key, new_key) in branch_keys(old).into_iter().zip(branch_keys(new)) {
+            if let Some(value) = inputs.local_value(&old_key) {
+                edits.push(ConfigEdit::Set {
                     key: new_key,
                     value: value.unwrap_or(GIT_TRUE).to_owned(),
-                },
-                ConfigEdit::Unset { key: old_key },
-            ])
-        })
-        .flatten()
-        .collect()
+                });
+                edits.push(ConfigEdit::Unset { key: old_key });
+            } else if inputs.local_value(&new_key).is_some() {
+                edits.push(ConfigEdit::Unset { key: new_key });
+            }
+        }
+    }
+    edits
 }
 
 /// Unsets each key the branches have.

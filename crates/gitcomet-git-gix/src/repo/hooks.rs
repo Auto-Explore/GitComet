@@ -2,12 +2,12 @@
 //! Flow's.
 
 use super::GixRepo;
-use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for};
+use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for, run_git_background_output};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::hooks::FlowHookRequest;
 use gitcomet_core::git_flow::run::FlowRefusal;
 use gitcomet_core::process::background_command;
-use gitcomet_core::services::{CommandOutput, Result};
+use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
@@ -56,7 +56,9 @@ impl GixRepo {
     pub(super) fn run_git_flow_hook_impl(
         &self,
         request: &FlowHookRequest,
+        cancellation: &CancellationToken,
     ) -> Result<Option<CommandOutput>> {
+        cancellation.check_cancelled()?;
         if !is_one_file_name(&request.name) {
             return Err(Error::new(ErrorKind::GitFlow(
                 FlowRefusal::InvalidHookName {
@@ -80,9 +82,7 @@ impl GixRepo {
             .args(&request.args)
             .envs(request.env.iter().map(|(key, value)| (key, value)))
             .current_dir(&self.spec.workdir);
-        let output = command.output().map_err(|error| {
-            Error::from(error).with_context("run a Git Flow hook", Some(&script))
-        })?;
+        let output = run_git_background_output(command, &request.name, cancellation)?;
         Ok(Some(CommandOutput {
             command: request.name.clone(),
             stdout: bytes_to_text_preserving_utf8(&output.stdout),

@@ -651,6 +651,7 @@ mod tests {
         repo.git_flow_facts = asked.map(|(start_point, facts)| GitFlowFacts {
             request: FactsRequest {
                 revisions: vec![start_point.to_owned()],
+                working_tree: true,
                 defaults: Some(DefaultsRequest::StartVersion {
                     type_id: "feature".to_owned(),
                 }),

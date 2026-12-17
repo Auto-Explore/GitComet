@@ -582,6 +582,7 @@ fn after_an_abort_cut_off_past_its_journal_only_abort_goes_on() {
     let cut = CutOff {
         inner: open(repo),
         saves: AtomicUsize::new(1),
+        during_pre_hook: None,
         cancel_after_post_hook: None,
     };
     abort_operation(&cut, &CancellationToken::new()).unwrap_err();
@@ -871,6 +872,7 @@ fn a_rejected_push_leaves_the_local_finish_complete_and_a_retry_succeeds() {
 /// the repository and before its record was saved.
 pub(crate) struct CutOff {
     pub(crate) inner: Arc<dyn GitRepository>,
+    pub(crate) during_pre_hook: Option<Box<dyn Fn() + Send + Sync>>,
     pub(crate) saves: AtomicUsize,
     /// Cancelled once a post-hook has run.
     pub(crate) cancel_after_post_hook: Option<CancellationToken>,
@@ -902,8 +904,14 @@ impl GitRepository for CutOff {
     fn run_git_flow_hook(
         &self,
         request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+        cancellation: &CancellationToken,
     ) -> Result<Option<CommandOutput>> {
-        let output = self.inner.run_git_flow_hook(request);
+        if request.name.starts_with("pre-")
+            && let Some(run) = &self.during_pre_hook
+        {
+            run();
+        }
+        let output = self.inner.run_git_flow_hook(request, cancellation);
         if let Some(token) = &self.cancel_after_post_hook
             && request.name.starts_with("post-")
         {
@@ -914,6 +922,9 @@ impl GitRepository for CutOff {
 
     delegate! {
         acquire_operation_lease(&self) -> Result<RepositoryOperationLease>;
+        acquire_git_flow_lease(&self) -> Result<RepositoryOperationLease>;
+        git_flow_merge(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput>;
+        git_flow_rebase(&self, onto: &str) -> Result<CommandOutput>;
         log_head_page(&self, limit: usize, cursor: Option<&LogCursor>, cancellation: &CancellationToken) -> Result<Arc<LogPage>>;
         commit_details(&self, id: &CommitId) -> Result<CommitDetails>;
         reflog_head(&self, limit: usize) -> Result<Vec<ReflogEntry>>;
@@ -959,6 +970,11 @@ impl GitRepository for CutOff {
         merge_abort_with_output(&self) -> Result<CommandOutput>;
         reset_with_output(&self, target: &str, mode: ResetMode) -> Result<CommandOutput>;
         create_tag_with_output(&self, name: &str, target: &str, kind: &TagKind) -> Result<CommandOutput>;
+        git_flow_pending(&self, cancellation: &CancellationToken) -> Result<gitcomet_core::git_flow::record::PendingGit>;
+        git_flow_squash_tree(&self, commit: Option<&CommitId>) -> Result<CommitId>;
+        git_flow_abort_squash(&self) -> Result<CommandOutput>;
+        git_flow_tag_object(&self, tag: &str) -> Result<Option<CommitId>>;
+        delete_git_flow_tag(&self, tag: &str, expected: &CommitId) -> Result<bool>;
         delete_tag_with_output(&self, name: &str) -> Result<CommandOutput>;
         fetch_all(&self, prune: bool) -> Result<CommandOutput>;
         pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput>;
@@ -1020,6 +1036,7 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
             let cut = CutOff {
                 inner: open(repo),
                 saves: AtomicUsize::new(saves),
+                during_pre_hook: None,
                 cancel_after_post_hook: None,
             };
             let outcome = finish_with(&cut, "release/1.4", options);

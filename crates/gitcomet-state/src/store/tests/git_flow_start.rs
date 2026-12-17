@@ -120,6 +120,36 @@ fn dialog_facts(state: &AppState) -> &GitFlowFacts {
 }
 
 #[test]
+fn closing_the_dialog_cancels_the_facts_refresh_and_ignores_its_result() {
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    let effects = reduce(&mut repos, &ids, &mut state, load_facts("develop", None));
+    let [Effect::GitFlow(GitFlowEffect::LoadFacts { cancellation, .. })] = &effects[..] else {
+        panic!("expected a facts refresh");
+    };
+    let revision = state.repos[0].git_flow_facts_rev;
+    assert!(!cancellation.is_cancelled());
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::GitFlow(GitFlowMsg::CancelCheck { repo_id: REPO }),
+    );
+    assert!(cancellation.is_cancelled());
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_read(revision, "develop", facts(), false),
+    );
+    assert_ne!(
+        dialog_facts(&state).facts,
+        Loadable::Ready(Arc::new(facts()))
+    );
+}
+
+#[test]
 fn a_new_dialog_rejects_a_late_read_even_for_the_same_branch() {
     let mut state = configured_state();
     let mut repos = RepositoryRuntimes::default();
@@ -258,7 +288,7 @@ fn only_the_latest_merge_preview_can_complete_and_a_refresh_invalidates_it() {
     );
     assert!(matches!(
         state.repos[0].git_flow_preflight,
-        FlowPreflight::Refreshing
+        FlowPreflight::Refreshing { .. }
     ));
 }
 
@@ -315,7 +345,7 @@ fn when_remotes_are_still_loading_the_dialog_fetches_only_after_finding_its_remo
             assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Running(fetch()));
             assert!(matches!(
                 state.repos[0].git_flow_preflight,
-                FlowPreflight::Refreshing
+                FlowPreflight::Refreshing { .. }
             ));
         } else {
             assert!(effects.is_empty());
@@ -410,7 +440,7 @@ fn local_facts_show_during_the_fetch_but_never_replace_the_read_after_it() {
     reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
     assert!(matches!(
         state.repos[0].git_flow_preflight,
-        FlowPreflight::Refreshing
+        FlowPreflight::Refreshing { .. }
     ));
     let revision = state.repos[0].git_flow_facts_rev;
     reduce(

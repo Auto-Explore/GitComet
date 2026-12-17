@@ -227,6 +227,7 @@ fn a_command_cancelled_after_its_post_hook_does_not_run_it_again() {
     let cut = CutOff {
         inner: open(repo),
         saves: AtomicUsize::new(usize::MAX),
+        during_pre_hook: None,
         cancel_after_post_hook: Some(token.clone()),
     };
     let (options, plan) = preview(&cut, "feature/x", |options| options.push = true);
@@ -295,7 +296,9 @@ fn a_hook_name_that_is_not_one_file_name_runs_nothing() {
     };
 
     for name in ["pre-flow-x/../../evil-start", "../evil-start", "", "."] {
-        let error = opened.run_git_flow_hook(&request(name)).unwrap_err();
+        let error = opened
+            .run_git_flow_hook(&request(name), &CancellationToken::new())
+            .unwrap_err();
         assert_eq!(
             refusal(error),
             FlowRefusal::InvalidHookName {
@@ -307,7 +310,7 @@ fn a_hook_name_that_is_not_one_file_name_runs_nothing() {
             "{name:?} ran a script"
         );
     }
-    let ran = opened.run_git_flow_hook(&request("pre-flow-y-start"));
+    let ran = opened.run_git_flow_hook(&request("pre-flow-y-start"), &CancellationToken::new());
     assert_eq!(ran.unwrap().unwrap().stdout, "plain\n");
 }
 
@@ -355,6 +358,85 @@ fn finish_defaults(repo: &Path, branch: &str) -> (FinishOptions, FlowFacts) {
 fn tag(options: &FinishOptions) -> (&str, &str) {
     let tag = options.tag.as_ref().unwrap();
     (tag.name.as_str(), tag.message.as_str())
+}
+
+#[test]
+fn silent_flow_hooks_observe_the_git_timeout() {
+    if !gitcomet_core::test_support::child_test::in_child(
+        "GITCOMET_FLOW_TIMEOUT_CHILD",
+        module_path!(),
+        "silent_flow_hooks_observe_the_git_timeout",
+        |command| {
+            command.env("GITCOMET_GIT_COMMAND_TIMEOUT_SECS", "1");
+        },
+    ) {
+        return;
+    }
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    install_hook(repo, "pre-flow-feature-start", "#!/bin/sh\nsleep 4\n");
+    let error = start(repo, "feature", "login").unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == gitcomet_core::error::GitFailureId::Timeout),
+        "{error}"
+    );
+    assert!(!exists(repo, "feature/login"));
+    assert!(snapshot(repo).paused.is_none());
+}
+
+#[test]
+fn cancelling_a_dialog_or_pre_hook_stops_the_script_and_its_child() {
+    for filter in [true, false] {
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        let hook = if filter {
+            "filter-flow-release-start-version"
+        } else {
+            "pre-flow-release-start"
+        };
+        install_hook(
+            repo,
+            hook,
+            "#!/bin/sh\nsh -c 'echo running > .git/hook-started; sleep 1; echo done > .git/hook-finished'\n",
+        );
+        let opened = open(repo);
+        let config = read_config(opened.as_ref());
+        let topic = config.topics.iter().find(|t| t.id == "release").unwrap();
+        let options = StartOptions::new(topic, "1.1.0");
+        let token = CancellationToken::new();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let started = repo.join(".git/hook-started");
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while !started.exists() {
+                    assert!(std::time::Instant::now() < until, "{hook} never started");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                token.cancel();
+            });
+            if filter {
+                gather(
+                    opened.as_ref(),
+                    &config,
+                    &options.dialog_facts_request(),
+                    &token,
+                )
+                .map(|_| ())
+            } else {
+                let facts =
+                    gather(opened.as_ref(), &config, &options.facts_request(), &token).unwrap();
+                let plan = start_plan(&config, &facts, &options).unwrap();
+                execute(opened.as_ref(), &FlowOptions::Start(options), &plan, &token).map(|_| ())
+            }
+        });
+        assert!(
+            matches!(result, Err(ref e) if matches!(e.kind(), ErrorKind::Cancelled)),
+            "{hook}: {result:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert!(!repo.join(".git/hook-finished").exists(), "{hook}");
+        assert!(!exists(repo, "release/1.1.0"));
+    }
 }
 
 #[test]

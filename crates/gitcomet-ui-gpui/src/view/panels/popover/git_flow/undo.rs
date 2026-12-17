@@ -88,6 +88,10 @@ pub(in crate::view::panels::popover) fn panel(
     };
     let undo = finish_undo(repo);
     let (title, body) = match &undo {
+        Ok(undo) if undo.restoring => (
+            format!("Resume Undo for {}?", undo.branch),
+            "The previous Undo stopped before it finished. Git Flow will check the saved branch positions and finish restoring the repository.".to_owned(),
+        ),
         Ok(undo) => {
             let moved: Vec<&str> = undo.moved.iter().map(|p| p.branch.as_str()).collect();
             (

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 /// The finish Undo would reverse, as its record keeps it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinishUndo {
+    pub restoring: bool,
     /// The finished branch, which Undo recreates and checks out.
     pub branch: String,
     /// Each branch the finish moved, deleted or created.
@@ -64,6 +65,7 @@ impl FinishUndo {
             return Err(UndoWithheld::RemovedWorktree(path.clone()));
         }
         Ok(Self {
+            restoring: record.restoring.is_some(),
             branch: branch.clone(),
             moved: record.moved_positions().cloned().collect(),
             tag: record.created_tag.as_ref().map(|tag| tag.name.clone()),

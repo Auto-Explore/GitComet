@@ -28,7 +28,9 @@ pub struct GitFlowFacts {
 
 #[derive(Clone, Debug, Default)]
 pub enum FlowPreflight {
-    Refreshing,
+    Refreshing {
+        cancellation: CancellationToken,
+    },
     #[default]
     Idle,
     Checking {

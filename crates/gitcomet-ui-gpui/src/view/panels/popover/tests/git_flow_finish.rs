@@ -138,10 +138,76 @@ fn open_finish(
 ) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let repo = feature_repo(temp.path().into(), facts, remembered);
-    let (view, cx) = window_with(cx, repo, tracking);
+    let mut repo = feature_repo(temp.path().into(), facts, remembered);
+    let (view, cx) = window_with(cx, repo.clone(), tracking);
     open(&view, finish_kind(), cx);
+    repo.git_flow_facts_rev += 1;
+    super::git_flow::apply_repo(&view, repo, cx);
     (temp, view, cx)
+}
+
+#[gpui::test]
+fn a_new_finish_uses_fresh_candidates_for_the_same_hotfix(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let branch = "hotfix/fix";
+    let hotfix = |revision, releases: &[&str]| {
+        let mut current = facts(false, true);
+        current.head = Some(branch.into());
+        current.branches[2] = local(branch, 'c');
+        current
+            .branches
+            .extend(releases.iter().map(|name| local(name, 'd')));
+        let topic = current.topic.as_mut().unwrap();
+        topic.branch = branch.into();
+        topic.base = Some("main".into());
+        topic.against[0].0 = "main".into();
+        let mut repo = feature_repo(temp.path().into(), current, None);
+        repo.git_flow_facts.as_mut().unwrap().request =
+            FinishOptions::dialog_facts_request("hotfix", branch);
+        repo.git_flow_facts_rev = revision;
+        repo
+    };
+    let (view, cx) = window_with(cx, hotfix(1, &[]), tracking);
+    open(
+        &view,
+        GitFlowPopoverKind::Finish {
+            branch: branch.into(),
+        },
+        cx,
+    );
+    assert!(cx.update(|_, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .git_flow
+            .finish
+            .as_ref()
+            .unwrap()
+            .current_options(app)
+            .is_none()
+    }));
+    super::git_flow::apply_repo(&view, hotfix(2, &["release/1"]), cx);
+    assert!(options(&view, cx).update.contains(&"release/1".to_owned()));
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, _| {
+            let options = host
+                .git_flow
+                .finish
+                .as_mut()
+                .unwrap()
+                .options
+                .as_mut()
+                .unwrap();
+            options.update.clear();
+            options.push = true;
+        });
+    });
+    super::git_flow::apply_repo(&view, hotfix(3, &["release/1", "release/2"]), cx);
+    let revised = options(&view, cx);
+    assert_eq!(revised.update, ["release/2"]);
+    assert!(revised.push);
 }
 
 #[gpui::test]
@@ -245,8 +311,10 @@ fn finish_layout(
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
     let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
     repo.git_flow_facts.as_mut().expect("facts").fetch = fetch;
-    let (view, cx) = window_with(cx, repo, tracking);
+    let (view, cx) = window_with(cx, repo.clone(), tracking);
     open(&view, finish_kind(), cx);
+    repo.git_flow_facts_rev += 1;
+    super::git_flow::apply_repo(&view, repo, cx);
     complete_preflight(
         &view,
         FlowOptions::Finish(options(&view, cx)),

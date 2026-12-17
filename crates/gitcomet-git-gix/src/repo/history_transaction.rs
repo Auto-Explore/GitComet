@@ -469,10 +469,10 @@ impl GixRepo {
                         new.to_string(),
                     )
                 }
-                RemoteRefUpdate::Tag { tag } => {
+                RemoteRefUpdate::Tag { tag, new } => {
                     validate_ref_like_arg(tag, "tag")?;
-                    let reference = format!("refs/tags/{tag}");
-                    (reference.clone(), None, reference)
+                    validate_hex_commit_id(new)?;
+                    (format!("refs/tags/{tag}"), None, new.to_string())
                 }
                 RemoteRefUpdate::DeleteBranch { branch, expected } => {
                     validate_ref_like_arg(branch, "branch")?;
@@ -497,7 +497,7 @@ impl GixRepo {
             }
         }
         let mut cmd = self.git_workdir_cmd();
-        cmd.args(["push", "--porcelain"]);
+        cmd.args(["push", "--porcelain", "--no-follow-tags"]);
         if atomic {
             cmd.arg("--atomic");
         }
@@ -846,7 +846,10 @@ mod tests {
                 expected: None,
                 new: old.clone(),
             },
-            RemoteRefUpdate::Tag { tag: "v1".into() },
+            RemoteRefUpdate::Tag {
+                tag: "v1".into(),
+                new: id(git(d.path(), &["rev-parse", "refs/tags/v1"])),
+            },
             RemoteRefUpdate::DeleteBranch {
                 branch: "gone".into(),
                 expected: old.clone(),
@@ -870,8 +873,14 @@ mod tests {
         repo.push_refs_with_lease_with_output("origin", &updates[..2], true)
             .expect("the same branch and tag again are up to date");
         git(d.path(), &["tag", "-f", "-a", "-m", "moved", "v1"]);
+        repo.push_refs_with_lease_with_output("origin", &updates[1..2], true)
+            .expect("retry still sends the captured tag object");
+        let moved = RemoteRefUpdate::Tag {
+            tag: "v1".into(),
+            new: id(git(d.path(), &["rev-parse", "refs/tags/v1"])),
+        };
         assert!(
-            repo.push_refs_with_lease_with_output("origin", &updates[1..2], true)
+            repo.push_refs_with_lease_with_output("origin", &[moved], true)
                 .is_err(),
             "a different tag already on the remote fails its lease"
         );

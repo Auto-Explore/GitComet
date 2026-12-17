@@ -33,6 +33,7 @@ fn finished_repo(workdir: std::path::PathBuf, develop_tip: char) -> RepoState {
     };
     repo.git_flow = Loadable::Ready(Arc::new(GitFlowSnapshot {
         undo: Some(FinishUndo {
+            restoring: false,
             branch: FEATURE.to_owned(),
             moved: vec![
                 BranchPosition {
@@ -153,6 +154,33 @@ fn a_withheld_undo_only_explains_and_closes(cx: &mut gpui::TestAppContext) {
     let running =
         cx.update(|_window, app| view.read(app).store.snapshot().repos[0].local_actions_in_flight);
     assert_eq!(running, 0);
+}
+
+#[test]
+fn an_interrupted_undo_can_resume_after_it_restored_the_branch_tips() {
+    use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan};
+    use gitcomet_core::git_flow::record::FlowOperationRecord;
+    let mut repo = finished_repo("/r".into(), 'b');
+    let mut record = FlowOperationRecord::new(
+        FlowPlan {
+            command: FlowCommand::Finish {
+                type_id: "feature".into(),
+                branch: FEATURE.into(),
+                worktree: None,
+            },
+            steps: Vec::new(),
+            reads: Vec::new(),
+        },
+        Vec::new(),
+    );
+    let Loadable::Ready(snapshot) = &mut repo.git_flow else {
+        unreachable!()
+    };
+    let snapshot = Arc::make_mut(snapshot);
+    record.branches = snapshot.undo.as_ref().unwrap().moved.clone();
+    record.restoring = Some(record.branches.clone());
+    snapshot.undo = Some(FinishUndo::of(&record).unwrap());
+    assert_eq!(undo_unavailable(&repo), None);
 }
 
 #[test]

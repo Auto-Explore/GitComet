@@ -179,10 +179,12 @@ fn test_integrate_plan_updates_the_integrated_branch_when_it_auto_updates() {
                 remote: "origin".to_owned(),
                 branches: vec![
                     PushBranch {
+                        allow_non_fast_forward: false,
                         branch: "main".to_owned(),
                         expected: Some(id('a')),
                     },
                     PushBranch {
+                        allow_non_fast_forward: false,
                         branch: "develop".to_owned(),
                         expected: Some(id('b')),
                     },
@@ -261,10 +263,12 @@ fn test_integrate_plan_merges_tags_updates_lands_and_pushes() {
                 remote: "origin".to_owned(),
                 branches: vec![
                     PushBranch {
+                        allow_non_fast_forward: false,
                         branch: "staging".to_owned(),
                         expected: Some(id('b')),
                     },
                     PushBranch {
+                        allow_non_fast_forward: false,
                         branch: "review".to_owned(),
                         expected: Some(id('d')),
                     },
@@ -273,6 +277,20 @@ fn test_integrate_plan_merges_tags_updates_lands_and_pushes() {
                 delete: None,
             },
         ]
+    );
+}
+
+#[test]
+fn test_integrate_rejects_an_invalid_tag_before_merging() {
+    let options = IntegrateOptions {
+        tag: Some("bad tag".to_owned()),
+        ..IntegrateOptions::new("main")
+    };
+    assert_eq!(
+        integrate_plan(&config(), &facts(1), &options),
+        Err(vec![FlowBlocker::InvalidTag {
+            tag: "bad tag".to_owned()
+        }])
     );
 }
 

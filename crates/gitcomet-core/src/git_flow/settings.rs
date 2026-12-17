@@ -5,9 +5,9 @@ use crate::branch_name::{is_valid_branch_name, is_valid_branch_name_component};
 use crate::git_flow::config::{
     AUTO_UPDATE, AVH_DEVELOP_KEY, AVH_PREFIX_KEY_PREFIX, AVH_PRODUCTION_KEY, AVH_VERSION_TAG_KEY,
     BRANCH_KEY_PREFIX, BaseBranch, CLASSIC_TOPICS, ClassicBase, DEFAULT_DEVELOP, DEFAULT_REMOTE,
-    DOWNSTREAM_STRATEGY, FlowConfig, FlowSource, MergeStrategy, PARENT, PREFIX, START_POINT, TAG,
-    TAG_PREFIX, TYPE, TopicType, UPSTREAM_STRATEGY, VERSION_KEY, WORKTREE, classic_branches,
-    default_prefix,
+    DOWNSTREAM_STRATEGY, FlowConfig, FlowSource, MergeStrategy, PARENT, PREFIX, REMOTE_KEY,
+    START_POINT, TAG, TAG_PREFIX, TYPE, TopicType, UPSTREAM_STRATEGY, VERSION_KEY, WORKTREE,
+    classic_branches, default_prefix,
 };
 use crate::git_flow::inputs::ConfigEntry;
 use rustc_hash::FxHashSet;
@@ -397,6 +397,7 @@ impl FlowConfig {
         };
         edits.set_key(VERSION_KEY, VERSION_VALUE);
         edits.set_key(INITIALIZED_KEY, "true");
+        edits.set_key(REMOTE_KEY, &self.remote);
         for base in &self.bases {
             edits.base(base);
         }

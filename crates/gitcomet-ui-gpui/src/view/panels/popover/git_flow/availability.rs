@@ -257,8 +257,33 @@ pub(in crate::view) fn finishable_branch(repo: &RepoState) -> Option<&str> {
     finishable_topic(flow_config(repo)?, head).map(|_| head)
 }
 
-/// Why Finish Current Branch and Update From Parent are off; `None` when
-/// they can run.
+pub(in crate::view) fn updatable_topic<'a>(
+    config: &'a FlowConfig,
+    branch: &'a str,
+) -> Option<&'a TopicType> {
+    match classify(branch, config) {
+        FlowRole::Topic { topic, .. } if !topic.parent.is_empty() => Some(topic),
+        _ => None,
+    }
+}
+
+pub(in crate::view) fn updatable_branch(repo: &RepoState) -> Option<&str> {
+    let head = checked_out_branch(repo)?;
+    updatable_topic(flow_config(repo)?, head).map(|_| head)
+}
+
+pub(in crate::view) fn update_unavailable(repo: &RepoState) -> Option<&'static str> {
+    if flow_config(repo).is_none() {
+        Some(NOT_SET_UP)
+    } else if git_flow_paused(repo) {
+        Some(COMMAND_PAUSED)
+    } else if updatable_branch(repo).is_none() {
+        Some("Check out a topic branch that has a parent first.")
+    } else {
+        None
+    }
+}
+
 pub(in crate::view) fn finish_unavailable(repo: &RepoState) -> Option<&'static str> {
     if flow_config(repo).is_none() {
         Some(NOT_SET_UP)
@@ -322,9 +347,11 @@ pub(in crate::view) fn finish_undo(repo: &RepoState) -> Result<&FinishUndo, Undo
         Loadable::Ready(snapshot) => snapshot.undo.as_ref(),
         _ => None,
     };
-    let (Some(undo), Some(branches)) = (undo, repo.branches.ready()) else {
-        return Err(UndoWithheld::NoFinish);
-    };
+    let undo = undo.ok_or(UndoWithheld::NoFinish)?;
+    if undo.restoring {
+        return Ok(undo);
+    }
+    let branches = repo.branches.ready().ok_or(UndoWithheld::NoFinish)?;
     undo.moved_since(|name| {
         branches
             .iter()

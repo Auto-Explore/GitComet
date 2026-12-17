@@ -394,6 +394,25 @@ fn settings_list_problems_and_offer_to_make_the_keys_match(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn an_existing_base_relationship_keeps_both_never_strategies(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let Loadable::Ready(snapshot) = &mut repo.git_flow else {
+        unreachable!()
+    };
+    let bases = &mut Arc::make_mut(snapshot).config.as_mut().unwrap().bases;
+    let base = bases.iter_mut().find(|base| base.parent.is_some()).unwrap();
+    base.upstream_strategy = MergeStrategy::None;
+    base.downstream_strategy = MergeStrategy::None;
+    let expected = bases.clone();
+    let (view, cx) = window_with(cx, repo, tracking);
+    open(&view, GitFlowPopoverKind::Settings, cx);
+    assert_eq!(form_config(&view, cx).bases, expected);
+}
+
+#[gpui::test]
 fn escape_closes_the_setup_dialog(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));

@@ -542,10 +542,12 @@ fn test_release_finish_merges_tags_updates_develop_and_lands_there() {
         remote: "origin".to_owned(),
         branches: vec![
             PushBranch {
+                allow_non_fast_forward: false,
                 branch: "main".to_owned(),
                 expected: Some(id('a')),
             },
             PushBranch {
+                allow_non_fast_forward: false,
                 branch: "develop".to_owned(),
                 expected: Some(id('b')),
             },
@@ -978,7 +980,7 @@ fn test_finish_plan_blocks_what_admission_refuses() {
             "{name}"
         );
         assert!(
-            resume_finish_plan(&config, &facts, &options).is_ok(),
+            resume_finish_plan(&config, &facts, &options, "develop").is_ok(),
             "{name}"
         );
     }
@@ -1158,7 +1160,7 @@ fn test_finish_plan_blocks_what_cannot_finish_at_all() {
             "{expected:?}"
         );
         assert_eq!(
-            resume_finish_plan(&config, facts, &options),
+            resume_finish_plan(&config, facts, &options, "develop"),
             Err(vec![expected])
         );
     }
@@ -1182,7 +1184,9 @@ fn test_resume_plan_skips_fast_forwards_and_the_remote_delete() {
     assert!(matches!(fresh.steps[0], FlowStep::FastForward { .. }));
     assert!(matches!(fresh.steps.last(), Some(FlowStep::Push { .. })));
     assert_eq!(
-        resume_finish_plan(&config, &facts, &options).unwrap().steps,
+        resume_finish_plan(&config, &facts, &options, "develop")
+            .unwrap()
+            .steps,
         [
             merge("feature/x", "develop", MergeFastForward::Never),
             checkout("develop"),

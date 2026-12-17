@@ -142,6 +142,8 @@ impl fmt::Display for UpdateSource {
 pub struct PushBranch {
     pub branch: String,
     pub expected: Option<CommitId>,
+    #[serde(default)]
+    pub allow_non_fast_forward: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -392,6 +394,7 @@ impl StartOptions {
     pub fn facts_request(&self) -> FactsRequest {
         FactsRequest {
             revisions: vec![self.start_point.trim().to_owned()],
+            working_tree: true,
             ..FactsRequest::default()
         }
     }
@@ -558,6 +561,9 @@ pub enum FlowBlocker {
     TagExists {
         tag: String,
     },
+    InvalidTag {
+        tag: String,
+    },
     UnknownStartPoint {
         start_point: String,
     },
@@ -659,6 +665,8 @@ impl fmt::Display for FlowBlocker {
                 write!(f, "{branch} already exists on {remote}.")
             }
             Self::TagExists { tag } => write!(f, "The tag {tag} already exists."),
+            Self::InvalidTag { tag } if tag.is_empty() => write!(f, "Enter a tag name."),
+            Self::InvalidTag { tag } => write!(f, "\"{tag}\" is not a valid tag name."),
             Self::UnknownStartPoint { start_point } => {
                 write!(f, "\"{start_point}\" is not a branch, tag or commit.")
             }
@@ -754,12 +762,11 @@ pub fn normalize_name(name: &str) -> String {
     name.trim().replace(' ', "-")
 }
 
-/// The branch `gitflow.branch.<branch>.base` names: the start point when it
-/// is a local branch, else the type's start point.
-fn base_branch(topic: &TopicType, start_point: &str, facts: &FlowFacts) -> String {
-    match facts.branch(start_point) {
-        Some(branch) => branch.name.clone(),
-        None => topic.start_point.clone(),
+fn start_branch<'a>(facts: &'a FlowFacts, input: &str) -> Option<&'a LocalBranch> {
+    let name = input.trim();
+    match name.strip_prefix("refs/") {
+        Some(reference) => facts.branch(reference.strip_prefix("heads/")?),
+        None => facts.branch(name),
     }
 }
 
@@ -813,8 +820,26 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
             blockers.push(FlowBlocker::NoHomeFolder);
         }
     }
+    if !options.worktree
+        && let Some(operation) = facts.worktree.as_ref().and_then(|tree| tree.operation)
+    {
+        blockers.push(FlowBlocker::OperationInProgress { operation });
+    }
     let start_point = options.start_point.trim();
-    let Some(start) = facts.revision(start_point).cloned() else {
+    let local = start_branch(facts, start_point);
+    let Some(start) = local
+        .map(|branch| &branch.tip)
+        .or_else(|| {
+            if start_point.starts_with("refs/heads/")
+                && crate::branch_name::is_valid_ref_name(start_point)
+            {
+                None
+            } else {
+                facts.revision(start_point)
+            }
+        })
+        .cloned()
+    else {
         blockers.push(FlowBlocker::UnknownStartPoint {
             start_point: start_point.to_owned(),
         });
@@ -852,7 +877,9 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
     }
     steps.push(FlowStep::RecordBase {
         branch: branch.clone(),
-        base: base_branch(topic, start_point, facts),
+        base: local
+            .map_or(&topic.start_point, |branch| &branch.name)
+            .clone(),
     });
     if !in_a_new_worktree {
         steps.push(FlowStep::Checkout {
@@ -865,7 +892,7 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
             branch,
         },
         steps,
-        reads: read_tips(facts.branch(start_point)),
+        reads: read_tips(local),
     })
 }
 
@@ -888,7 +915,7 @@ pub fn open_branches(config: &FlowConfig, topic: &TopicType, facts: &FlowFacts) 
 /// The start branch the dialog offers to fast-forward first: the start
 /// point when it is a local branch strictly behind its remote copy.
 pub fn stale_start_branch<'a>(facts: &'a FlowFacts, start_point: &str) -> Option<&'a LocalBranch> {
-    facts.branch(start_point.trim()).filter(|branch| {
+    start_branch(facts, start_point).filter(|branch| {
         branch
             .remote
             .as_ref()

@@ -85,6 +85,35 @@ fn undo_recreates_a_rebased_branch_at_its_tip_before_the_rebase() {
 }
 
 #[test]
+fn a_locked_tag_leaves_a_retryable_undo_and_blocks_new_runs_until_recovery() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "release/1.4", "develop", &[("r", "release\n")]);
+    completed(finish(repo, "release/1.4", |_| {}));
+    let lock = repo.join(".git/refs/tags/v1.4.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(undo(repo).is_err());
+    assert!(exists(repo, "release/1.4"));
+    assert!(exists(repo, "v1.4"));
+    std::fs::remove_file(lock).unwrap();
+    let handle = open(repo);
+    let config = read_config(handle.as_ref());
+    let feature = config
+        .topics
+        .iter()
+        .find(|topic| topic.id == "feature")
+        .unwrap();
+    let options = StartOptions::new(feature, "new");
+    let token = CancellationToken::new();
+    let facts = gather(handle.as_ref(), &config, &options.facts_request(), &token).unwrap();
+    let plan = start_plan(&config, &facts, &options).unwrap();
+    assert!(execute(handle.as_ref(), &FlowOptions::Start(options), &plan, &token).is_err());
+    undo(repo).unwrap();
+    assert!(!exists(repo, "v1.4"));
+    assert_eq!(head_branch(repo), "release/1.4");
+}
+
+#[test]
 fn undo_completes_a_restore_cut_off_after_its_journal() {
     let fixture = fixture();
     let repo = &fixture.repo;

@@ -50,14 +50,20 @@ fn recommended_starts(config: &FlowConfig, branch: Option<&str>) -> Vec<FlowActi
 pub fn next_actions(config: &FlowConfig, head: Option<&str>, paused: bool) -> NextActions {
     let recommended = match head.map(|branch| (branch, classify(branch, config))) {
         _ if paused => vec![FlowAction::Continue, FlowAction::Abort],
-        Some((branch, FlowRole::Topic { topic, .. })) if finishable(topic) => vec![
-            FlowAction::Finish {
-                branch: branch.to_owned(),
-            },
-            FlowAction::UpdateFromParent {
-                branch: branch.to_owned(),
-            },
-        ],
+        Some((branch, FlowRole::Topic { topic, .. })) => {
+            let mut actions = Vec::new();
+            if finishable(topic) {
+                actions.push(FlowAction::Finish {
+                    branch: branch.to_owned(),
+                });
+            }
+            if !topic.parent.is_empty() {
+                actions.push(FlowAction::UpdateFromParent {
+                    branch: branch.to_owned(),
+                });
+            }
+            actions
+        }
         Some((branch, FlowRole::Base(_))) => recommended_starts(config, Some(branch)),
         _ => recommended_starts(config, None),
     };
@@ -167,8 +173,10 @@ mod tests {
                 Some("support/1.x"),
                 false,
                 NextActions {
-                    recommended: starts(&["feature"]),
-                    others: others(&["feature"]),
+                    recommended: vec![FlowAction::UpdateFromParent {
+                        branch: "support/1.x".to_owned(),
+                    }],
+                    others: others(&[]),
                 },
             ),
             (

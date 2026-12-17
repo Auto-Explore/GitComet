@@ -5,8 +5,8 @@ use crate::git_flow::admission::branch_worktree_blockers;
 use crate::git_flow::facts::read_branch_worktree;
 use crate::git_flow::inputs::{BASE, GIT_TRUE, MANAGED};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch, RemoteDelete, UpdateSource};
-use crate::git_flow::record::CreatedTag;
-use crate::git_flow::run::{FlowRefusal, Run, blocked, refused, squash_message};
+use crate::git_flow::record::{CreatedTag, FlowPause, PendingGit};
+use crate::git_flow::run::{FlowRefusal, Run, blocked, refused};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
@@ -53,25 +53,56 @@ impl Run<'_> {
             .collect())
     }
 
-    fn check_cleanup_tip(&self, branch: &str, actual: &CommitId) -> Result<()> {
-        let expected = self
+    pub(super) fn expected_tip(&self, branch: &str) -> Option<&CommitId> {
+        if let Some(position) = self
             .record
             .branches
             .iter()
             .find(|position| position.branch == branch)
-            .and_then(|position| position.current.as_ref())
-            .or_else(|| {
-                self.record
-                    .plan
-                    .reads
-                    .iter()
-                    .find(|tip| tip.branch == branch)
-                    .map(|tip| &tip.tip)
-            });
-        if expected != Some(actual) {
+        {
+            return position.current.as_ref();
+        }
+        self.record
+            .plan
+            .reads
+            .iter()
+            .find(|tip| tip.branch == branch)
+            .map(|tip| &tip.tip)
+    }
+
+    fn check_cleanup_tip(&self, branch: &str, actual: &CommitId) -> Result<()> {
+        self.require_idle()?;
+        if self.expected_tip(branch) != Some(actual) {
             return Err(refused(FlowRefusal::PlanChanged));
         }
-        Ok(())
+        for step in &self.record.plan.steps[..self.record.next_step] {
+            let (into, result) = match step {
+                FlowStep::Merge {
+                    branch: source,
+                    into,
+                    ..
+                } if source == branch => (into, actual),
+                FlowStep::Squash {
+                    branch: source,
+                    into,
+                    ..
+                } if source == branch => {
+                    let result = self
+                        .expected_tip(into)
+                        .ok_or_else(|| refused(FlowRefusal::SquashChanged))?;
+                    (into, result)
+                }
+                _ => continue,
+            };
+            if self.contains(&self.required_tip(into)?, result)? {
+                return Ok(());
+            }
+            return Err(refused(FlowRefusal::IntegrationMissing {
+                branch: branch.to_owned(),
+                into: into.clone(),
+            }));
+        }
+        Err(refused(FlowRefusal::PlanChanged))
     }
 
     fn worktree_cleanup_done(&self, branch: &str, path: &Path, remove: bool) -> Result<bool> {
@@ -125,11 +156,34 @@ impl Run<'_> {
     pub(super) fn is_done(&self, step: &FlowStep) -> Result<bool> {
         match step {
             FlowStep::FastForward { branch, to, .. } => Ok(self.tip(branch)?.as_ref() == Some(to)),
-            FlowStep::CreateBranch { branch, .. } => Ok(self.tip(branch)?.is_some()),
-            FlowStep::AddWorktree { branch, .. } => Ok(!self.worktrees_of(branch)?.is_empty()),
-            FlowStep::RecordBase { .. } | FlowStep::Checkout { .. } | FlowStep::Push { .. } => {
+            FlowStep::CreateBranch { branch, at, .. } => self.created_at(branch, at, None),
+            FlowStep::AddWorktree {
+                branch, at, path, ..
+            } => self.created_at(branch, at, Some(path)),
+            FlowStep::RecordBase { .. } | FlowStep::Checkout { .. } => {
+                if matches!(
+                    self.record.plan.command,
+                    crate::git_flow::plan::FlowCommand::Start { .. }
+                ) {
+                    let created = self
+                        .record
+                        .plan
+                        .steps
+                        .iter()
+                        .find(|step| {
+                            matches!(
+                                step,
+                                FlowStep::CreateBranch { .. } | FlowStep::AddWorktree { .. }
+                            )
+                        })
+                        .ok_or_else(|| refused(FlowRefusal::PlanChanged))?;
+                    if !self.is_done(created)? {
+                        return Err(refused(FlowRefusal::PlanChanged));
+                    }
+                }
                 Ok(false)
             }
+            FlowStep::Push { .. } => Ok(false),
             FlowStep::Rebase { branch, onto, .. } => {
                 self.contains(&self.required_tip(branch)?, &self.required_tip(onto)?)
             }
@@ -151,7 +205,13 @@ impl Run<'_> {
                     return Ok(false);
                 }
                 let parents = self.repo.resolve_commit(&into_tip)?.parent_ids;
-                Ok(parents.first() == Some(base))
+                if parents.as_slice() == std::slice::from_ref(base)
+                    && let Some(expected) = &self.record.squash_tree
+                    && self.repo.git_flow_squash_tree(Some(&into_tip))? == *expected
+                {
+                    return Ok(true);
+                }
+                Err(refused(FlowRefusal::SquashChanged))
             }
             FlowStep::Tag { tag, on, .. } => match self.tag_commit(tag)? {
                 None => Ok(false),
@@ -174,6 +234,38 @@ impl Run<'_> {
         }
     }
 
+    fn created_at(&self, branch: &str, at: &CommitId, worktree: Option<&Path>) -> Result<bool> {
+        let Some(tip) = self.tip(branch)? else {
+            return Ok(false);
+        };
+        if tip != *at {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        if worktree.is_none()
+            && self
+                .worktrees_of(branch)?
+                .iter()
+                .any(|path| *path != self.repo.spec().workdir)
+        {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        if let Some(path) = worktree
+            && !self
+                .repo
+                .list_worktrees(self.cancellation)?
+                .iter()
+                .any(|tree| {
+                    tree.path == path
+                        && !tree.missing
+                        && tree.branch.as_deref() == Some(branch)
+                        && tree.head.as_ref() == Some(at)
+                })
+        {
+            return Err(refused(FlowRefusal::PlanChanged));
+        }
+        Ok(true)
+    }
+
     pub(super) fn run_step(&mut self, step: &FlowStep) -> Result<()> {
         let output = match step {
             FlowStep::FastForward { branch, from, to } => {
@@ -192,20 +284,13 @@ impl Run<'_> {
             }
             FlowStep::AddWorktree {
                 branch, at, path, ..
-            } => {
-                let output = self.repo.add_worktree_with_output(
-                    path,
-                    &WorktreeCheckout::NewBranch {
-                        name: branch.clone(),
-                        start: Some(at.as_ref().to_owned()),
-                    },
-                )?;
-                self.repo.apply_git_flow_config(&[ConfigEdit::Set {
-                    key: FlowKey::worktree(branch, MANAGED),
-                    value: GIT_TRUE.to_owned(),
-                }])?;
-                output
-            }
+            } => self.repo.add_worktree_with_output(
+                path,
+                &WorktreeCheckout::NewBranch {
+                    name: branch.clone(),
+                    start: Some(at.as_ref().to_owned()),
+                },
+            )?,
             FlowStep::RecordBase { branch, base } => {
                 self.repo.apply_git_flow_config(&[ConfigEdit::Set {
                     key: FlowKey::branch(branch, BASE),
@@ -219,7 +304,7 @@ impl Run<'_> {
             }
             FlowStep::Rebase { branch, onto, .. } => {
                 self.repo.checkout_branch(branch)?;
-                self.repo.rebase_with_output(onto)?
+                self.repo.git_flow_rebase(onto)?
             }
             FlowStep::Merge {
                 branch,
@@ -234,7 +319,7 @@ impl Run<'_> {
                     message: Some(message.clone()),
                     hooks: *hooks,
                 };
-                self.repo.merge_ref_with_output(branch, &options)?
+                self.repo.git_flow_merge(branch, &options)?
             }
             FlowStep::Squash {
                 branch,
@@ -244,10 +329,11 @@ impl Run<'_> {
             } => {
                 self.repo.checkout_branch(into)?;
                 self.record.squash_base = Some(self.required_tip(into)?);
+                self.record.pause = Some(FlowPause::Squash);
                 self.save()?;
                 let output = self.repo.squash_ref_with_output(branch)?;
-                let message = squash_message(self.repo, message.as_ref())?;
-                self.repo.commit_with_hooks(&message, None, *hooks)?;
+                self.commit_squash(message.as_ref(), *hooks)?;
+                self.record.pause = None;
                 output
             }
             FlowStep::Tag {
@@ -286,7 +372,7 @@ impl Run<'_> {
                     message: Some(message.clone()),
                     hooks: *hooks,
                 };
-                self.repo.merge_ref_with_output(&reference, &options)?
+                self.repo.git_flow_merge(&reference, &options)?
             }
             FlowStep::RemoveWorktree { path, .. } => {
                 self.record.removed_worktree = Some(path.clone());
@@ -306,6 +392,12 @@ impl Run<'_> {
             } => self.push(remote, branches, tag.as_deref(), delete.as_ref())?,
         };
         self.outputs.push(output);
+        if matches!(step, FlowStep::Merge { .. } | FlowStep::Update { .. })
+            && (self.repo.git_flow_pending(self.cancellation)? != PendingGit::Idle
+                || !self.is_done(step)?)
+        {
+            return Err(refused(FlowRefusal::MergeIncomplete));
+        }
         Ok(())
     }
 
@@ -319,15 +411,46 @@ impl Run<'_> {
     ) -> Result<CommandOutput> {
         let mut updates = Vec::with_capacity(branches.len() + 2);
         for pushed in branches {
+            let new = self.expected_tip(&pushed.branch);
+            let actual = self.tip(&pushed.branch)?;
+            let Some(new) = new.filter(|id| Some(*id) == actual.as_ref()) else {
+                return Err(refused(FlowRefusal::PublicationChanged(format!(
+                    "refs/heads/{}",
+                    pushed.branch
+                ))));
+            };
+            if !pushed.allow_non_fast_forward
+                && let Some(remote_tip) = &pushed.expected
+                && !self.contains(new, remote_tip)?
+            {
+                return Err(refused(FlowRefusal::UnconfirmedForcePush(format!(
+                    "{remote}/{}",
+                    pushed.branch
+                ))));
+            }
             updates.push(RemoteRefUpdate::Branch {
                 branch: pushed.branch.clone(),
                 expected: pushed.expected.clone(),
-                new: self.required_tip(&pushed.branch)?,
+                new: new.clone(),
             });
         }
-        updates.extend(tag.map(|tag| RemoteRefUpdate::Tag {
-            tag: tag.to_owned(),
-        }));
+        if let Some(tag) = tag {
+            let actual = self.repo.git_flow_tag_object(tag)?;
+            let Some(new) = self
+                .record
+                .tag_object
+                .as_ref()
+                .filter(|id| Some(*id) == actual.as_ref())
+            else {
+                return Err(refused(FlowRefusal::PublicationChanged(format!(
+                    "refs/tags/{tag}"
+                ))));
+            };
+            updates.push(RemoteRefUpdate::Tag {
+                tag: tag.to_owned(),
+                new: new.clone(),
+            });
+        }
         updates.extend(delete.map(|delete| RemoteRefUpdate::DeleteBranch {
             branch: delete.branch.clone(),
             expected: delete.expected.clone(),
@@ -339,25 +462,16 @@ impl Run<'_> {
         Ok(output)
     }
 
-    /// Clears the branch's `base` and `managed` keys, keeping the base in the
-    /// record first, then deletes the branch: its done check is that the
-    /// branch is gone, so the keys go before it.
     fn delete_branch(&mut self, branch: &str) -> Result<()> {
-        if self.record.deleted_base.is_none() {
-            self.record.deleted_base = self
-                .repo
-                .git_flow_inputs(self.cancellation)?
-                .branch_base(branch);
-            self.save()?;
-        }
-        self.repo.apply_git_flow_config(&[
-            ConfigEdit::Unset {
-                key: FlowKey::branch(branch, BASE),
-            },
-            ConfigEdit::Unset {
-                key: FlowKey::worktree(branch, MANAGED),
-            },
-        ])?;
+        let inputs = self.repo.git_flow_inputs(self.cancellation)?;
+        let value = |key| {
+            inputs
+                .local_value(&key)
+                .map(|value| value.unwrap_or(GIT_TRUE).to_owned())
+        };
+        self.record.deleted_base = value(FlowKey::branch(branch, BASE));
+        self.record.deleted_managed = value(FlowKey::worktree(branch, MANAGED));
+        self.save()?;
         self.repo.delete_branch_force(branch)?;
         self.outputs.push(CommandOutput::empty_success(format!(
             "git branch -D {branch}"

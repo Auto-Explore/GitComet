@@ -47,6 +47,7 @@ pub(in crate::view::panels::popover) struct BaseRow {
     pub(in crate::view::panels::popover) parent: Entity<TextInput>,
     pub(in crate::view::panels::popover) auto_update: bool,
     pub(in crate::view::panels::popover) auto_update_focus: FocusHandle,
+    original_parent: Option<String>,
     upstream: MergeStrategy,
     downstream: MergeStrategy,
     _subscriptions: [Subscription; 2],
@@ -80,11 +81,15 @@ pub(super) fn merge_method_label(strategy: MergeStrategy) -> &'static str {
 
 /// A base branch keeps its strategy towards a parent; the trunk has none, and
 /// a branch given a parent merges until set otherwise.
-fn base_strategy(stored: MergeStrategy, has_parent: bool) -> MergeStrategy {
-    match (has_parent, stored) {
-        (false, _) => MergeStrategy::None,
-        (true, MergeStrategy::None) => MergeStrategy::Merge,
-        (true, stored) => stored,
+fn base_strategy(
+    stored: MergeStrategy,
+    original: Option<&str>,
+    parent: Option<&str>,
+) -> MergeStrategy {
+    match parent {
+        None => MergeStrategy::None,
+        Some(_) if parent != original && stored == MergeStrategy::None => MergeStrategy::Merge,
+        Some(_) => stored,
     }
 }
 
@@ -254,6 +259,7 @@ impl SettingsForm {
             parent,
             auto_update: base.auto_update,
             auto_update_focus: focus_order::field(cx),
+            original_parent: base.parent.clone(),
             upstream: base.upstream_strategy,
             downstream: base.downstream_strategy,
             _subscriptions: [name_subscription, parent_subscription],
@@ -391,12 +397,14 @@ impl SettingsForm {
             .iter()
             .map(|row| {
                 let parent = Some(text(&row.parent, cx)).filter(|parent| !parent.is_empty());
-                let has_parent = parent.is_some();
+                let strategy = |stored| {
+                    base_strategy(stored, row.original_parent.as_deref(), parent.as_deref())
+                };
                 BaseBranch {
                     name: text(&row.name, cx),
+                    upstream_strategy: strategy(row.upstream),
+                    downstream_strategy: strategy(row.downstream),
                     parent,
-                    upstream_strategy: base_strategy(row.upstream, has_parent),
-                    downstream_strategy: base_strategy(row.downstream, has_parent),
                     auto_update: row.auto_update,
                 }
             })

@@ -130,8 +130,13 @@ pub(crate) fn fast_forward_steps(stale: &[&LocalBranch]) -> Vec<FlowStep> {
 }
 
 /// The local branch as the push sends it, under a lease on its remote value.
-pub(crate) fn push_branch(facts: &FlowFacts, local: &LocalBranch) -> PushBranch {
+pub(crate) fn push_branch(
+    facts: &FlowFacts,
+    local: &LocalBranch,
+    fast_forward_stale: bool,
+) -> PushBranch {
     PushBranch {
+        allow_non_fast_forward: !fast_forward_stale && is_strictly_behind(local),
         branch: local.name.clone(),
         expected: facts
             .remote_branch(&local.name)
@@ -139,14 +144,22 @@ pub(crate) fn push_branch(facts: &FlowFacts, local: &LocalBranch) -> PushBranch 
     }
 }
 
-/// The tag exists, unless it already names `on`'s tip and the run merges
-/// nothing new into `on`, so the tag step would find it done.
-pub(crate) fn tag_exists(
+pub(crate) fn tag_name_blocker(tag: &str) -> Option<FlowBlocker> {
+    (tag.starts_with('-') || !crate::branch_name::is_valid_ref_name(&format!("refs/tags/{tag}")))
+        .then(|| FlowBlocker::InvalidTag {
+            tag: tag.to_owned(),
+        })
+}
+
+pub(crate) fn tag_blocker(
     facts: &FlowFacts,
     tag: &str,
     on: &LocalBranch,
     nothing_to_merge: bool,
 ) -> Option<FlowBlocker> {
+    if let Some(invalid) = tag_name_blocker(tag) {
+        return Some(invalid);
+    }
     let existing = facts.tag(tag)?;
     (existing.tip != on.tip || !nothing_to_merge).then(|| FlowBlocker::TagExists {
         tag: tag.to_owned(),

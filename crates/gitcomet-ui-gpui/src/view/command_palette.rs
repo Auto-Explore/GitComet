@@ -81,9 +81,8 @@ pub(crate) enum Needs {
     FirstCommit,
     /// The repository is set up for Git Flow.
     GitFlow,
-    /// The checked-out branch is one Git Flow finishes, and updates from its
-    /// parent.
     GitFlowFinish,
+    GitFlowUpdate,
     /// The checked-out branch is a base branch with a parent.
     GitFlowIntegrate,
     /// A readable Git Flow command is paused.
@@ -131,6 +130,7 @@ pub(crate) struct PaletteContext {
     /// Parent, Continue and Abort are off, from the availability the menus
     /// use.
     pub(crate) git_flow_finish_unavailable: Option<&'static str>,
+    pub(crate) git_flow_update_unavailable: Option<&'static str>,
     pub(crate) git_flow_integrate_unavailable: Option<&'static str>,
     pub(crate) git_flow_continue_unavailable: Option<&'static str>,
     pub(crate) git_flow_abort_unavailable: Option<&'static str>,
@@ -201,6 +201,7 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::FirstCommit => (!ctx.has_commits).then_some(git_flow_availability::NO_COMMITS),
         Needs::GitFlow => (!ctx.uses_git_flow).then_some(git_flow_availability::NOT_SET_UP),
         Needs::GitFlowFinish => ctx.git_flow_finish_unavailable,
+        Needs::GitFlowUpdate => ctx.git_flow_update_unavailable,
         Needs::GitFlowIntegrate => ctx.git_flow_integrate_unavailable,
         Needs::GitFlowContinue => ctx.git_flow_continue_unavailable,
         Needs::GitFlowAbort => ctx.git_flow_abort_unavailable,
@@ -374,7 +375,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         category: "Branch",
         keywords: "git flow gitflow update merge rebase feature develop parent",
         requires_repo: true,
-        needs: Needs::GitFlowFinish,
+        needs: Needs::GitFlowUpdate,
     },
     CommandEntry {
         id: Command::IntegrateGitFlowBranch.id(),

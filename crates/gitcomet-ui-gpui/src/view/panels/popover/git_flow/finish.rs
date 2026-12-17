@@ -99,6 +99,7 @@ pub(in crate::view) struct FinishForm {
     submit_focus: FocusHandle,
     focus: Vec<(FinishBox, FocusHandle)>,
     update_focus: Vec<(String, FocusHandle)>,
+    adopted_revision: Option<u64>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -265,6 +266,7 @@ impl PopoverHost {
                 .map(|which| (which, focus_order::field(cx)))
                 .collect(),
             update_focus: Vec::new(),
+            adopted_revision: None,
             _subscriptions: [
                 tag_name_sub,
                 tag_message_sub,
@@ -274,7 +276,6 @@ impl PopoverHost {
             ],
         });
         self.request_git_flow_finish_facts();
-        self.adopt_git_flow_finish_defaults(cx);
     }
 
     /// The one fetch and the facts the dialog plans from.
@@ -315,7 +316,8 @@ impl PopoverHost {
         let Some((form, repo, config)) = self.git_flow_finish_repo() else {
             return;
         };
-        if form.options.is_some() {
+        let revision = repo.git_flow_facts_rev;
+        if revision == self.git_flow.opened_revision || form.adopted_revision == Some(revision) {
             return;
         }
         let FactsStatus::Ready(facts) =
@@ -333,12 +335,24 @@ impl PopoverHost {
         let Some(form) = self.git_flow.finish.as_mut() else {
             return;
         };
-        form.update_focus = candidates
-            .bases
-            .into_iter()
-            .chain(candidates.open)
-            .map(|branch| (branch, focus_order::field(cx)))
-            .collect();
+        form.adopted_revision = Some(revision);
+        let mut previous = std::mem::take(&mut form.update_focus);
+        let mut selected = Vec::new();
+        for branch in candidates.bases.into_iter().chain(candidates.open) {
+            let existing = previous.iter().position(|(name, _)| *name == branch);
+            let choices = existing.and(form.options.as_ref()).unwrap_or(&options);
+            if choices.update.contains(&branch) {
+                selected.push(branch.clone());
+            }
+            let focus = existing
+                .map(|index| previous.swap_remove(index).1)
+                .unwrap_or_else(|| focus_order::field(cx));
+            form.update_focus.push((branch, focus));
+        }
+        if let Some(current) = &mut form.options {
+            current.update = selected;
+            return;
+        }
         form.signing_key = match options.tag.as_ref().map(|tag| &tag.signing) {
             Some(TagSigning::Sign { key }) => key.clone(),
             _ => None,

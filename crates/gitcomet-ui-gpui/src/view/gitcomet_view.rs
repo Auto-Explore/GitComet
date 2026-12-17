@@ -290,6 +290,7 @@ impl GitCometView {
             uses_git_flow: repo
                 .is_some_and(|repo| git_flow_availability::flow_config(repo).is_some()),
             git_flow_finish_unavailable: repo.and_then(git_flow_availability::finish_unavailable),
+            git_flow_update_unavailable: repo.and_then(git_flow_availability::update_unavailable),
             git_flow_integrate_unavailable: repo
                 .and_then(git_flow_availability::integrate_unavailable),
             git_flow_continue_unavailable: repo

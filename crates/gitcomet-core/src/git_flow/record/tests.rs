@@ -128,6 +128,8 @@ fn test_next_merge_state_reads_the_finish_fields_loosely() {
             full_branch_name: "release/1.4".to_owned(),
             child_branches: vec!["develop".to_owned()],
             updated_branches: Vec::new(),
+            current_child_branch: "develop".to_owned(),
+            child_strategies: Default::default(),
             squash_message: None,
             merge_message: None,
             update_message: None,

@@ -4,7 +4,7 @@
 
 use crate::git_flow::admission::{
     behind_its_copy, checked_out_elsewhere, diverged_from_its_copy, fast_forward_steps,
-    is_strictly_behind, push_branch, tag_exists, worktree_blockers,
+    is_strictly_behind, push_branch, tag_blocker, worktree_blockers,
 };
 use crate::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy};
 use crate::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
@@ -198,7 +198,7 @@ pub fn integrate_plan(
             .topic_divergence(&parent.name)
             .is_some_and(|divergence| divergence.ahead == 0);
     if let Some(tag) = tag {
-        blockers.extend(tag_exists(facts, tag, parent, nothing_to_merge));
+        blockers.extend(tag_blocker(facts, tag, parent, nothing_to_merge));
     }
     if !blockers.is_empty() {
         return Err(blockers);
@@ -240,7 +240,7 @@ pub fn integrate_plan(
             remote: config.remote.clone(),
             branches: merged_into
                 .clone()
-                .map(|local| push_branch(facts, local))
+                .map(|local| push_branch(facts, local, options.fast_forward_stale))
                 .collect(),
             tag: tag.map(str::to_owned),
             delete: None,

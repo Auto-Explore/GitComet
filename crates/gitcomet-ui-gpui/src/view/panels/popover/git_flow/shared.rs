@@ -69,9 +69,9 @@ pub(super) fn section(
         actions = actions.child(
             components::Button::new("git_flow_use_shared", "Use the team's settings")
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, |this, _e, _window, cx| {
+                .on_click(theme, cx, |this, _e, window, cx| {
                     this.use_team_git_flow_settings();
-                    cx.notify();
+                    this.close_popover_and_restore_focus(window, cx);
                 }),
         );
     }
@@ -190,7 +190,7 @@ fn trust_box(
 
 impl PopoverHost {
     /// Copies the team's settings, with the paths only when the box is
-    /// ticked. The dialog stays open and shows the result on reload.
+    /// ticked.
     pub(in crate::view::panels::popover) fn use_team_git_flow_settings(&mut self) {
         let Some(form) = self.git_flow.settings.as_mut() else {
             return;

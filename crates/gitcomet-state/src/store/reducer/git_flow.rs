@@ -105,7 +105,10 @@ pub(super) fn reduce_msg(
         }
         GitFlowMsg::CancelCheck { repo_id } => {
             if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
-                && matches!(repo.git_flow_preflight, FlowPreflight::Checking { .. })
+                && matches!(
+                    repo.git_flow_preflight,
+                    FlowPreflight::Checking { .. } | FlowPreflight::Refreshing { .. }
+                )
             {
                 repo.set_git_flow_preflight(FlowPreflight::Idle);
             }
@@ -125,7 +128,14 @@ pub(super) fn reduce_msg(
             repo_id,
             options,
             plan,
-        } => (repo_id, GitFlowCommandKind::Update { options, plan }),
+        } => (
+            repo_id,
+            GitFlowCommandKind::Update {
+                options,
+                plan,
+                recorded: false,
+            },
+        ),
         GitFlowMsg::Integrate {
             repo_id,
             options,
@@ -133,6 +143,7 @@ pub(super) fn reduce_msg(
         } => (
             repo_id,
             GitFlowCommandKind::Integrate {
+                recorded: false,
                 options,
                 plan,
                 finished_locally: None,
@@ -209,6 +220,7 @@ fn finish(
         _ => repo_id,
     };
     let command = GitFlowCommandKind::Finish {
+        recorded: false,
         options: Box::new(options),
         plan,
         finished_locally: None,
@@ -271,7 +283,11 @@ fn flow_config(repo_state: &RepoState) -> Option<&FlowConfig> {
 fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
     let config = Box::new(flow_config(repo_state)?.clone());
     let asked = repo_state.git_flow_facts.as_ref()?;
+    let FlowPreflight::Refreshing { cancellation } = &repo_state.git_flow_preflight else {
+        return None;
+    };
     Some(Effect::GitFlow(GitFlowEffect::LoadFacts {
+        cancellation: cancellation.clone(),
         repo_id: repo_state.id,
         revision: repo_state.git_flow_facts_rev,
         config,
@@ -304,10 +320,12 @@ fn load_facts(
             request: previous,
             facts: shown @ Loadable::Ready(_),
             ..
-        }) if previous == request || (!request.finish && !previous.finish) => shown,
+        }) if !request.finish && !previous.finish => shown,
         _ => Loadable::Loading,
     };
-    repo_state.set_git_flow_preflight(FlowPreflight::Refreshing);
+    repo_state.set_git_flow_preflight(FlowPreflight::Refreshing {
+        cancellation: CancellationToken::new(),
+    });
     repo_state.set_git_flow_facts(Some(GitFlowFacts {
         request,
         fetch: fetch.clone(),
@@ -523,7 +541,7 @@ fn check_plan(
     };
     if repo.git_flow_facts_rev != revision
         || checks.is_empty()
-        || matches!(repo.git_flow_preflight, FlowPreflight::Refreshing)
+        || matches!(repo.git_flow_preflight, FlowPreflight::Refreshing { .. })
         || !repo.git_flow_facts.as_ref().is_some_and(|asked| {
             asked.facts.ready().is_some() && !matches!(asked.fetch, FlowFetchState::Running(_))
         })

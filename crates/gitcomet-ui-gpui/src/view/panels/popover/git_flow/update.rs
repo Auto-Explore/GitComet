@@ -6,7 +6,7 @@ use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail, segment_button, segmented_row,
 };
-use super::availability::{finishable_topic, flow_config, topic_target};
+use super::availability::{flow_config, topic_target, updatable_topic};
 use super::dialog_parts::{note, planned_sections, published_branches, runnable_plan};
 use super::preflight::Review;
 use crate::kit::interaction::ControlActivation;
@@ -72,7 +72,7 @@ impl PopoverHost {
             .iter()
             .find(|repo| repo.id == repo_id)
             .and_then(flow_config)
-            .and_then(|config| Some((finishable_topic(config, &branch)?.0, config)))
+            .and_then(|config| Some((updatable_topic(config, &branch)?, config)))
         else {
             self.git_flow.update = None;
             return;
@@ -95,7 +95,7 @@ impl PopoverHost {
             return;
         };
         let branch = &form.options.branch;
-        let fetch = finishable_topic(config, branch).and_then(|(topic, _)| {
+        let fetch = updatable_topic(config, branch).and_then(|topic| {
             update_fetch(
                 config,
                 topic,
@@ -180,7 +180,7 @@ fn option_sections(
     let theme = AppTheme::current(cx);
     let options = &form.options;
     let mut sections = Vec::new();
-    if let Some((topic, _)) = finishable_topic(config, &options.branch) {
+    if let Some(topic) = updatable_topic(config, &options.branch) {
         let parent = finish_target(topic, &options.branch, facts);
         sections.push(popover_detail(theme, format!("From {parent}")).into_any_element());
     }

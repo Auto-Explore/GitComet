@@ -1088,6 +1088,79 @@ impl GitRepository for GixRepo {
         self.git_flow_inputs_impl(cancellation)
     }
 
+    fn acquire_git_flow_lease(&self) -> Result<gitcomet_core::services::RepositoryOperationLease> {
+        let operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        Ok(gitcomet_core::services::RepositoryOperationLease::new((
+            operation,
+            self.lock_git_flow()?,
+        )))
+    }
+
+    fn git_flow_merge(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.merge_ref_with_output_impl(reference, options, true)
+    }
+
+    fn git_flow_pending(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::record::PendingGit> {
+        let _operation = self.operation_lease()?;
+        cancellation.check_cancelled()?;
+        self.git_flow_pending_impl()
+    }
+
+    fn git_flow_squash_tree(&self, commit: Option<&CommitId>) -> Result<CommitId> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.git_flow_squash_tree_impl(commit)
+    }
+
+    fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        let mut command = self.git_workdir_cmd();
+        command.args(["reset", "--merge", "HEAD"]);
+        crate::util::run_git_with_output(command, "git reset --merge HEAD")
+    }
+
+    fn git_flow_tag_object(&self, tag: &str) -> Result<Option<CommitId>> {
+        let _operation = self.operation_lease()?;
+        let repo = self.repo();
+        Ok(
+            crate::refs::find_exact(&repo, format!("refs/tags/{tag}"))?.and_then(|reference| {
+                reference
+                    .target()
+                    .try_id()
+                    .map(|id| CommitId(oid_to_arc_str(id)))
+            }),
+        )
+    }
+
+    fn delete_git_flow_tag(&self, tag: &str, expected: &CommitId) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        let repo = self.repo();
+        let Some(reference) = crate::refs::find_exact(&repo, format!("refs/tags/{tag}"))? else {
+            return Ok(false);
+        };
+        let Some(expected) = object_id_from_commit_id(expected, repo.object_hash()) else {
+            return Ok(false);
+        };
+        if reference.target().try_id() != Some(&expected) {
+            return Ok(false);
+        }
+        crate::refs::delete(reference)?;
+        Ok(true)
+    }
+
+    fn git_flow_rebase(&self, onto: &str) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.rebase_with_output_impl(onto, false)
+    }
+
     fn git_flow_preflight(
         &self,
         checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
@@ -1130,9 +1203,10 @@ impl GitRepository for GixRepo {
     fn run_git_flow_hook(
         &self,
         request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+        cancellation: &CancellationToken,
     ) -> Result<Option<CommandOutput>> {
         let _operation = self.operation_lease()?;
-        self.run_git_flow_hook_impl(request)
+        self.run_git_flow_hook_impl(request, cancellation)
     }
 
     fn apply_git_flow_config(
@@ -1320,7 +1394,7 @@ impl GitRepository for GixRepo {
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.merge_ref_with_output_impl(reference, options)
+        self.merge_ref_with_output_impl(reference, options, false)
     }
 
     fn squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
@@ -1831,7 +1905,7 @@ impl GitRepository for GixRepo {
     fn rebase_with_output(&self, onto: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.rebase_with_output_impl(onto)
+        self.rebase_with_output_impl(onto, true)
     }
 
     fn rebase_continue_with_output(&self) -> Result<CommandOutput> {

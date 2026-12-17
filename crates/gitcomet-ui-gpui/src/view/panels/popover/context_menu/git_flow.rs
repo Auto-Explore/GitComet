@@ -3,7 +3,7 @@
 use super::super::PopoverHost;
 use super::super::git_flow::availability::{
     GitFlowPause, NO_COMMITS, checked_out_branch, continue_unavailable, finishable_topic,
-    flow_config, git_flow_pause, git_flow_paused, has_commits, topic_target,
+    flow_config, git_flow_pause, git_flow_paused, has_commits, topic_target, updatable_topic,
 };
 use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, GitFlowResume};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
@@ -112,7 +112,7 @@ fn update_entry(
     branch: &str,
 ) -> Option<ContextMenuItem> {
     let repo = repo.filter(|repo| !git_flow_paused(repo))?;
-    let (topic, _) = finishable_topic(flow_config(repo)?, branch)?;
+    let topic = updatable_topic(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
         label: format!("Update from {}", topic_target(repo, topic, branch)).into(),
         icon: Some("icons/arrow_down.svg".into()),

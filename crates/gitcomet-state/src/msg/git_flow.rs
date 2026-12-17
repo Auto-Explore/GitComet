@@ -141,15 +141,18 @@ pub enum GitFlowCommandKind {
         plan: FlowPlan,
     },
     Finish {
+        recorded: bool,
         options: Box<FinishOptions>,
         plan: FlowPlan,
         finished_locally: Option<Box<CommandOutput>>,
     },
     Update {
+        recorded: bool,
         options: UpdateOptions,
         plan: FlowPlan,
     },
     Integrate {
+        recorded: bool,
         options: IntegrateOptions,
         plan: FlowPlan,
         finished_locally: Option<Box<CommandOutput>>,
@@ -269,9 +272,16 @@ impl GitFlowCommandKind {
         matches!(self, Self::Finish { plan, .. } if FinishUndo::offered_after(plan))
     }
 
-    /// What runs again after a sign-in prompt: Continue once the engine has
-    /// recorded progress, else the command itself. The push is the only step
-    /// that signs in, and a failed push is recorded progress.
+    pub(crate) fn mark_recorded(&mut self) {
+        match self {
+            Self::Finish { recorded, .. }
+            | Self::Update { recorded, .. }
+            | Self::Integrate { recorded, .. } => *recorded = true,
+            _ => {}
+        }
+    }
+
+    /// Continue after the engine has recorded progress, else retry the original command.
     pub(crate) fn retry_msg(self, repo_id: RepoId) -> Option<super::Msg> {
         let message = match self {
             Self::Finish {
@@ -282,6 +292,9 @@ impl GitFlowCommandKind {
                 finished_locally: Some(_),
                 ..
             }
+            | Self::Finish { recorded: true, .. }
+            | Self::Integrate { recorded: true, .. }
+            | Self::Update { recorded: true, .. }
             | Self::Continue { .. } => GitFlowMsg::Continue { repo_id },
             Self::Finish { options, plan, .. } => GitFlowMsg::Finish {
                 repo_id,
@@ -410,6 +423,7 @@ pub enum GitFlowEffect {
     /// Local reads only.
     LoadFacts {
         repo_id: RepoId,
+        cancellation: CancellationToken,
         revision: u64,
         config: Box<FlowConfig>,
         request: FactsRequest,

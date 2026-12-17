@@ -11,14 +11,13 @@ use crate::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use crate::git_flow::finish::{FinishOptions, FinishTag, MergeMethod, resume_finish_plan};
 use crate::git_flow::hooks::HookContext;
 use crate::git_flow::inputs::{ForeignStateFile, GitFlowInputs};
-use crate::git_flow::plan::FlowBlocker;
-use crate::git_flow::record::{FlowOperationRecord, NextMergeState};
+use crate::git_flow::plan::{FlowPlan, FlowStep, UpdateSource};
+use crate::git_flow::record::{FlowOperationRecord, NextMergeState, PendingGit};
 use crate::git_flow::run::{
     COMMAND, FlowOutcome, FlowRefusal, Run, current_config, original_positions, refused,
-    squash_message,
 };
 use crate::services::{
-    CancellationToken, CommandOutput, GitHooks, GitRepository, Result, SequencerState, TagSigning,
+    CancellationToken, CommandOutput, GitHooks, GitRepository, Result, TagSigning,
 };
 
 /// The merge in progress, as Git names it.
@@ -32,46 +31,81 @@ pub(super) enum Foreign {
     },
 }
 
+impl Foreign {
+    fn file(&self) -> ForeignStateFile {
+        match self {
+            Self::GitFlowNext(_) => ForeignStateFile::NextMerge,
+            Self::Avh { .. } => ForeignStateFile::AvhMergeBase,
+        }
+    }
+
+    fn parent(&self) -> &str {
+        match self {
+            Self::GitFlowNext(state) => &state.parent_branch,
+            Self::Avh { target } => target,
+        }
+    }
+}
+
 pub(super) fn resume(
     repo: &dyn GitRepository,
     inputs: &GitFlowInputs,
     foreign: Foreign,
     cancellation: &CancellationToken,
 ) -> Result<FlowOutcome> {
+    let mut run = prepare(repo, inputs, &foreign, cancellation)?;
+    for step in &run.record.plan.steps[run.record.next_step..] {
+        if let FlowStep::Tag { tag, .. } = step
+            && let Some(invalid) = crate::git_flow::admission::tag_name_blocker(tag)
+        {
+            return Err(super::blocked(invalid));
+        }
+    }
+    run.save()?;
+    repo.clear_foreign_git_flow_state(&[foreign.file()])?;
+    run.resolve_pause()?;
+    run.run_remaining()
+}
+
+fn prepare<'a>(
+    repo: &'a dyn GitRepository,
+    inputs: &GitFlowInputs,
+    foreign: &Foreign,
+    cancellation: &'a CancellationToken,
+) -> Result<Run<'a>> {
     let config = current_config(inputs)?;
-    let branch = match &foreign {
+    let parent = foreign.parent();
+    let branch = match foreign {
         Foreign::GitFlowNext(state) => state.full_branch_name.clone(),
         Foreign::Avh { target } => avh_branch(repo, &config, target, cancellation)?,
     };
-    let type_id = match &foreign {
-        Foreign::GitFlowNext(state) => state.branch_type.clone(),
-        Foreign::Avh { target } => match classify(&branch, &config) {
-            FlowRole::Topic { topic, .. } => topic.id.clone(),
-            _ => {
-                return Err(refused(FlowRefusal::PausedBranchUnknown {
-                    target: target.clone(),
-                }));
-            }
-        },
+    let FlowRole::Topic { topic, .. } = classify(&branch, &config) else {
+        return Err(refused(FlowRefusal::PausedBranchUnknown {
+            target: parent.to_owned(),
+        }));
     };
-    let Some(topic) = config.topics.iter().find(|topic| topic.id == type_id) else {
-        return Err(refused(FlowRefusal::Blocked(vec![
-            FlowBlocker::UnknownType { type_id },
-        ])));
-    };
-
-    let finished = finish_in_progress(repo, &foreign, cancellation)?;
+    if branch == parent || parent.is_empty() {
+        return Err(refused(FlowRefusal::OperationChanged));
+    }
     let request = FactsRequest {
         topic: Some(branch.clone()),
         ..FactsRequest::default()
     };
     let facts = gather(repo, &config, &request, cancellation)?;
     let mut options = FinishOptions::defaults(&config, topic, &branch, &facts, None);
-    if let Foreign::GitFlowNext(state) = &foreign {
+    options.rebase_first = false;
+    options.method = MergeMethod::MergeCommit;
+    options.update.clear();
+    options.update_from_branch = false;
+    if let Foreign::GitFlowNext(state) = foreign {
+        validate_progress(state, &topic.id)?;
         take_next_options(&mut options, state);
     }
-    let plan = resume_finish_plan(&config, &facts, &options)
+    let mut plan = resume_finish_plan(&config, &facts, &options, parent)
         .map_err(|blockers| refused(FlowRefusal::Blocked(blockers)))?;
+    if let Foreign::GitFlowNext(state) = foreign {
+        apply_progress(&mut plan, state, &facts)?;
+    }
     let positions = original_positions(&plan, &facts);
     let hook = HookContext::of(&config, &plan);
     let mut run = Run::new(
@@ -80,41 +114,121 @@ pub(super) fn resume(
         cancellation,
         hook,
     );
-    run.outputs = finished;
-    run.save()?;
-    repo.clear_foreign_git_flow_state(&ForeignStateFile::ALL)?;
-    run.run_remaining()
+    position_run(&mut run, foreign)?;
+    Ok(run)
 }
 
-/// Commits the merge the other tool left in progress, continues its rebase,
-/// or commits git-flow-next's staged squash.
-fn finish_in_progress(
-    repo: &dyn GitRepository,
-    foreign: &Foreign,
-    cancellation: &CancellationToken,
-) -> Result<Vec<CommandOutput>> {
-    let hooks = match foreign {
-        Foreign::GitFlowNext(state) => GitHooks::from_skip(state.no_verify),
-        Foreign::Avh { .. } => GitHooks::Run,
-    };
-    if repo.sequencer_state(cancellation)? == SequencerState::RebaseOrApply {
-        return Ok(vec![repo.rebase_continue_with_output()?]);
+fn validate_progress(state: &NextMergeState, type_id: &str) -> Result<()> {
+    let children = &state.child_branches;
+    if state.branch_type != type_id
+        || !matches!(
+            state.current_step.as_str(),
+            "merge" | "create_tag" | "update_children" | "delete_branch"
+        )
+        || !matches!(state.merge_strategy.as_str(), "merge" | "squash" | "rebase")
+        || children.contains(&state.full_branch_name)
+        || children.contains(&state.parent_branch)
+        || state
+            .updated_branches
+            .iter()
+            .any(|name| !children.contains(name))
+        || (!state.current_child_branch.is_empty()
+            && (state.current_step != "update_children"
+                || !children.contains(&state.current_child_branch)
+                || state.updated_branches.contains(&state.current_child_branch)))
+    {
+        return Err(refused(FlowRefusal::OperationChanged));
     }
-    let message = match (repo.merge_commit_message(cancellation)?, foreign) {
-        (Some(message), _) => message,
-        (None, Foreign::GitFlowNext(state))
-            if state.merge_strategy == MergeStrategy::Squash.as_str()
-                && !repo.status(cancellation)?.staged.is_empty() =>
-        {
-            squash_message(repo, state.squash_message.as_ref())?
+    Ok(())
+}
+
+fn apply_progress(plan: &mut FlowPlan, state: &NextMergeState, facts: &FlowFacts) -> Result<()> {
+    plan.steps.retain(|step| {
+        !matches!(step, FlowStep::Update { branch, .. }
+        if state.current_step == "delete_branch" || state.updated_branches.contains(branch))
+    });
+    for step in &mut plan.steps {
+        let FlowStep::Update {
+            branch,
+            source,
+            message,
+            hooks,
+        } = step
+        else {
+            continue;
+        };
+        let parent = &state.parent_branch;
+        *source = UpdateSource::Branch(parent.clone());
+        match state.child_strategies.get(branch).map(String::as_str) {
+            None | Some("" | "merge") => {}
+            Some("rebase") => {
+                let from = facts
+                    .branch(branch)
+                    .ok_or_else(|| refused(FlowRefusal::OperationChanged))?;
+                *step = FlowStep::Rebase {
+                    branch: branch.clone(),
+                    onto: parent.clone(),
+                    from: from.tip.clone(),
+                };
+            }
+            Some("squash") => {
+                *step = FlowStep::Squash {
+                    branch: parent.clone(),
+                    into: branch.clone(),
+                    message: Some(message.clone()),
+                    hooks: *hooks,
+                };
+            }
+            _ => return Err(refused(FlowRefusal::OperationChanged)),
         }
-        _ => return Ok(Vec::new()),
+    }
+    Ok(())
+}
+
+fn position_run(run: &mut Run<'_>, foreign: &Foreign) -> Result<()> {
+    let mut current_child = "";
+    if let Foreign::GitFlowNext(state) = foreign
+        && state.current_step != "merge"
+    {
+        while let Some(step) = run.record.plan.steps.get(run.record.next_step) {
+            match step {
+                FlowStep::Rebase { branch, .. } if branch == &state.full_branch_name => {}
+                FlowStep::Squash { into, .. } if into == &state.parent_branch => {}
+                FlowStep::Merge { .. } if run.is_done(step)? => {}
+                FlowStep::Merge { .. } => return Err(refused(FlowRefusal::OperationChanged)),
+                FlowStep::Tag { tag, .. } if state.current_step != "create_tag" => {
+                    if !run.is_done(step)? {
+                        return Err(refused(FlowRefusal::OperationChanged));
+                    }
+                    run.record.tag_object = run.repo.git_flow_tag_object(tag)?;
+                }
+                _ => break,
+            }
+            run.record.next_step += 1;
+        }
+        current_child = &state.current_child_branch;
+    }
+    let Some(step) = run.record.plan.steps.get(run.record.next_step).cloned() else {
+        return Err(refused(FlowRefusal::OperationChanged));
     };
-    repo.commit_with_hooks(&message, None, hooks)?;
-    Ok(vec![CommandOutput {
-        stdout: format!("Commit: {message}"),
-        ..CommandOutput::empty_success(COMMAND)
-    }])
+    if !current_child.is_empty() && step.moved_branch() != Some(current_child) {
+        return Err(refused(FlowRefusal::OperationChanged));
+    }
+    let pending = run.repo.git_flow_pending(run.cancellation)?;
+    if pending == PendingGit::Idle {
+        return Ok(());
+    }
+    if let FlowStep::Squash { branch, into, .. } = &step {
+        if !run.squash_source_matches(branch)? {
+            return Err(refused(FlowRefusal::OperationChanged));
+        }
+        run.record.squash_base = run.expected_tip(into).cloned();
+    }
+    run.record.pause = run.pause_for(&step)?;
+    if run.record.pause.is_none() {
+        return Err(refused(FlowRefusal::OperationChanged));
+    }
+    Ok(())
 }
 
 /// git-flow-next's recorded choices over the settings' defaults.
@@ -198,15 +312,17 @@ fn topic_branches_at(config: &FlowConfig, facts: &FlowFacts, commits: &[CommitId
 /// state file, so Git Flow commands run again.
 pub(super) fn abandon(
     repo: &dyn GitRepository,
+    inputs: &GitFlowInputs,
+    foreign: Foreign,
     cancellation: &CancellationToken,
 ) -> Result<CommandOutput> {
     let mut outputs = Vec::new();
-    if repo.sequencer_state(cancellation)? == SequencerState::RebaseOrApply {
-        outputs.push(repo.rebase_abort_with_output()?);
-    } else if repo.merge_commit_message(cancellation)?.is_some() {
-        outputs.push(repo.merge_abort_with_output()?);
+    if repo.git_flow_pending(cancellation)? != PendingGit::Idle {
+        let mut run = prepare(repo, inputs, &foreign, cancellation)?;
+        run.abort_git_operation()?;
+        outputs = run.outputs;
     }
-    repo.clear_foreign_git_flow_state(&ForeignStateFile::ALL)?;
+    repo.clear_foreign_git_flow_state(&[foreign.file()])?;
     Ok(CommandOutput::combine(COMMAND, &outputs))
 }
 

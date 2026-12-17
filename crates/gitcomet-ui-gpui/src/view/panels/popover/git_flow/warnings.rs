@@ -200,6 +200,7 @@ mod tests {
             steps: vec![FlowStep::Push {
                 remote: "origin".into(),
                 branches: vec![PushBranch {
+                    allow_non_fast_forward: false,
                     branch: "main".into(),
                     expected: None,
                 }],

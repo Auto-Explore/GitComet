@@ -100,6 +100,7 @@ pub enum GitOperation {
     Rebase,
     CherryPick,
     Revert,
+    Other,
 }
 
 impl fmt::Display for GitOperation {
@@ -109,6 +110,7 @@ impl fmt::Display for GitOperation {
             Self::Rebase => "rebase",
             Self::CherryPick => "cherry-pick",
             Self::Revert => "revert",
+            Self::Other => "Git operation",
         })
     }
 }
@@ -352,7 +354,13 @@ pub fn gather(
         facts.worktree = Some(worktree_facts(working, cancellation)?);
     }
     if let Some(asked) = &request.defaults {
-        facts.defaults = Some(read_defaults(working, config, asked, &facts.tags)?);
+        facts.defaults = Some(read_defaults(
+            working,
+            config,
+            asked,
+            &facts.tags,
+            cancellation,
+        )?);
     }
     cancellation.check_cancelled()?;
     Ok(facts)
@@ -475,9 +483,13 @@ fn worktree_state(
         SequencerState::RebaseOrApply => Some(GitOperation::Rebase),
         SequencerState::CherryPick => Some(GitOperation::CherryPick),
         SequencerState::Revert => Some(GitOperation::Revert),
-        SequencerState::None => repo
-            .merge_commit_message(cancellation)?
-            .map(|_| GitOperation::Merge),
+        SequencerState::None => match repo.git_flow_pending(cancellation)? {
+            crate::git_flow::record::PendingGit::Idle => None,
+            crate::git_flow::record::PendingGit::Rebase { .. } => Some(GitOperation::Rebase),
+            crate::git_flow::record::PendingGit::Merge(_)
+            | crate::git_flow::record::PendingGit::Squash => Some(GitOperation::Merge),
+            crate::git_flow::record::PendingGit::Other => Some(GitOperation::Other),
+        },
     };
     Ok(WorktreeFacts { clean, operation })
 }

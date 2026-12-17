@@ -175,6 +175,7 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
                 plan: update_plan.clone(),
             }),
             GitFlowCommandKind::Update {
+                recorded: false,
                 options: update,
                 plan: update_plan,
             },
@@ -186,6 +187,7 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
                 plan: integrate_plan.clone(),
             }),
             GitFlowCommandKind::Integrate {
+                recorded: false,
                 options: integrate,
                 plan: integrate_plan,
                 finished_locally: None,
@@ -194,6 +196,7 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
         (
             finish_msg(),
             GitFlowCommandKind::Finish {
+                recorded: false,
                 options: Box::new(options),
                 plan,
                 finished_locally: None,
@@ -486,6 +489,7 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
         &mut state,
         Msg::Internal(
             kind(GitFlowCommandKind::Finish {
+                recorded: false,
                 options: Box::new(options.clone()),
                 plan: plan.clone(),
                 finished_locally: None,
@@ -505,6 +509,7 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
         &mut state,
         Msg::Internal(
             kind(GitFlowCommandKind::Finish {
+                recorded: false,
                 options: Box::new(options),
                 plan,
                 finished_locally: Some(Box::new(CommandOutput {
@@ -543,6 +548,7 @@ fn only_a_finish_that_neither_pushed_nor_failed_is_marked_undoable() {
         let mut state = state_with(None);
         run(&mut state, finish_msg());
         let command = GitFlowCommandKind::Finish {
+            recorded: false,
             options: Box::new(options.clone()),
             plan,
             finished_locally: None,
@@ -587,6 +593,7 @@ fn an_update_and_an_integrate_list_their_steps_and_a_failed_integrate_push_is_ma
     let entry = finished(
         &mut state,
         GitFlowCommandKind::Update {
+            recorded: false,
             options: update,
             plan: update_plan,
         },
@@ -599,6 +606,7 @@ fn an_update_and_an_integrate_list_their_steps_and_a_failed_integrate_push_is_ma
     let entry = finished(
         &mut state,
         GitFlowCommandKind::Integrate {
+            recorded: false,
             options: integrate.clone(),
             plan: integrate_plan.clone(),
             finished_locally: None,
@@ -612,6 +620,7 @@ fn an_update_and_an_integrate_list_their_steps_and_a_failed_integrate_push_is_ma
     let entry = finished(
         &mut state,
         GitFlowCommandKind::Integrate {
+            recorded: false,
             options: integrate,
             plan: integrate_plan,
             finished_locally: finished_locally(),
@@ -799,6 +808,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     let replay = |command| repo_command_replay_msg_for_test(REPO, kind(command));
     assert!(matches!(
         replay(GitFlowCommandKind::Finish {
+            recorded: false,
             options: Box::new(options.clone()),
             plan: plan.clone(),
             finished_locally: finished_locally(),
@@ -807,6 +817,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     ));
     assert!(matches!(
         replay(GitFlowCommandKind::Finish {
+            recorded: false,
             options: Box::new(options.clone()),
             plan: plan.clone(),
             finished_locally: None,
@@ -830,6 +841,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     let (integrate, integrate_plan) = integrate_command();
     assert!(matches!(
         replay(GitFlowCommandKind::Integrate {
+            recorded: false,
             options: integrate.clone(),
             plan: integrate_plan.clone(),
             finished_locally: finished_locally(),
@@ -838,6 +850,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     ));
     assert!(matches!(
         replay(GitFlowCommandKind::Integrate {
+            recorded: false,
             options: integrate.clone(),
             plan: integrate_plan.clone(),
             finished_locally: None,
@@ -848,6 +861,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     let (update, update_plan) = update_command();
     for local in [
         GitFlowCommandKind::Update {
+            recorded: false,
             options: update,
             plan: update_plan,
         },
@@ -855,6 +869,32 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
         GitFlowCommandKind::DiscardRecord,
     ] {
         assert!(replay(local.clone()).is_none(), "{local:?}");
+    }
+}
+
+#[test]
+fn recorded_updates_and_integrations_retry_signing_through_continue() {
+    let (update, plan) = update_command();
+    let (integrate, integration) = integrate_command();
+    for mut command in [
+        GitFlowCommandKind::Update {
+            options: update,
+            plan,
+            recorded: false,
+        },
+        GitFlowCommandKind::Integrate {
+            options: integrate,
+            plan: integration,
+            recorded: false,
+            finished_locally: None,
+        },
+    ] {
+        command.mark_recorded();
+        assert!(!command.push_failed());
+        assert!(matches!(
+            repo_command_replay_msg_for_test(REPO, kind(command)),
+            Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
+        ));
     }
 }
 
@@ -892,8 +932,7 @@ fn git(repo: &std::path::Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
-#[test]
-fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
+fn failed_finish(sign_tag: bool) -> GitFlowCommandKind {
     use crate::store::executor::TaskExecutor;
     use crate::store::tests::effects::schedule_effect_with_state_for_test;
     use gitcomet_core::git_flow::facts::gather;
@@ -919,21 +958,34 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
     let config = FlowPreset::Classic.config("main");
     let token = CancellationToken::new();
     save_settings(handle.as_ref(), &config, &token).unwrap();
-    git(workdir, &["checkout", "-q", "-b", "feature/x", "develop"]);
+    let (type_id, branch) = if sign_tag {
+        ("release", "release/1.4")
+    } else {
+        ("feature", "feature/x")
+    };
+    git(workdir, &["checkout", "-q", "-b", branch, "develop"]);
     git(workdir, &["commit", "-q", "--allow-empty", "-m", "work"]);
     let missing = workdir.join("missing-remote.git");
     git(
         workdir,
         &["remote", "add", "origin", missing.to_str().unwrap()],
     );
-    let topic = config.topics.iter().find(|topic| topic.id == "feature");
-    let request = gitcomet_core::git_flow::facts::FactsRequest::for_branch("feature/x");
+    let topic = config.topics.iter().find(|topic| topic.id == type_id);
+    let request = gitcomet_core::git_flow::facts::FactsRequest::for_branch(branch);
     let facts = gather(handle.as_ref(), &config, &request, &token).unwrap();
-    let options = FinishOptions {
+    let mut options = FinishOptions {
         method: MergeMethod::MergeCommit,
-        push: true,
-        ..FinishOptions::defaults(&config, topic.unwrap(), "feature/x", &facts, None)
+        push: !sign_tag,
+        ..FinishOptions::defaults(&config, topic.unwrap(), branch, &facts, None)
     };
+    if sign_tag {
+        git(
+            workdir,
+            &["config", "gpg.program", "missing-signing-program"],
+        );
+        options.tag.as_mut().unwrap().signing =
+            gitcomet_core::services::TagSigning::Sign { key: None };
+    }
     let plan = finish_plan(&config, &facts, &options).unwrap();
     let mut state = state_with(None);
     state.repos[0].set_spec(handle.spec().clone());
@@ -952,6 +1004,7 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
         Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
             repo_id: REPO,
             command: GitFlowCommandKind::Finish {
+                recorded: false,
                 options: Box::new(options),
                 plan,
                 finished_locally: None,
@@ -979,6 +1032,22 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
     let RepoCommandKind::GitFlow(command) = command else {
         panic!("{command:?}");
     };
+    command
+}
+
+#[test]
+fn sign_in_after_tag_signing_fails_resumes_the_recorded_finish() {
+    let command = failed_finish(true);
+    assert!(!command.push_failed());
+    assert!(matches!(
+        repo_command_replay_msg_for_test(REPO, kind(command)),
+        Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
+    ));
+}
+
+#[test]
+fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
+    let command = failed_finish(false);
     let local = command.finished_locally().expect("only the push failed");
     assert!(
         local.stdout.contains("Merge feature/x into develop"),

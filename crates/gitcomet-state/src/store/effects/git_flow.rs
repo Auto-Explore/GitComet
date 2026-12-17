@@ -10,7 +10,7 @@ use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::plan::FlowOptions;
 use gitcomet_core::git_flow::run::{
     FlowOutcome, abort_operation, continue_operation, discard_unreadable_record, execute,
-    undo_finish,
+    execute_recording, undo_finish,
 };
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::shared::{save_shared_file, use_shared_settings};
@@ -74,6 +74,7 @@ fn run(
         }),
         GitFlowEffect::LoadFacts {
             repo_id,
+            cancellation: refresh,
             revision,
             config,
             request,
@@ -81,7 +82,13 @@ fn run(
         } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
             repo_id,
             revision,
-            result: gather(repo, &config, &request, cancellation).map(Arc::new),
+            result: gather(
+                repo,
+                &config,
+                &request,
+                &refresh.with_parent(cancellation.clone()),
+            )
+            .map(Arc::new),
             request,
             preliminary,
         }),
@@ -115,7 +122,14 @@ pub(super) fn schedule_command(
     let kind = RepoCommandKind::GitFlow(command.clone());
     schedule_recording_repo_command(executor, repos, msg_tx, repo_id, kind, move |repo, kind| {
         let repo = repo.as_ref();
-        let token = CancellationToken::new();
+        let token = gitcomet_core::git_operation::current()
+            .map(|operation| operation.cancellation().clone())
+            .unwrap_or_default();
+        let recorded = || {
+            if let RepoCommandKind::GitFlow(command) = kind {
+                command.mark_recorded();
+            }
+        };
         let outcome = run_with_git_auth(auth, || match command {
             GitFlowCommandKind::SaveSettings { config } => {
                 save_settings(repo, &config, &token).map(FlowOutcome::completed)
@@ -129,15 +143,23 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::Start { options, plan } => {
                 execute(repo, &FlowOptions::Start(options), &plan, &token)
             }
-            GitFlowCommandKind::Finish { options, plan, .. } => {
-                execute(repo, &FlowOptions::Finish(*options), &plan, &token)
+            GitFlowCommandKind::Finish { options, plan, .. } => execute_recording(
+                repo,
+                &FlowOptions::Finish(*options),
+                &plan,
+                &token,
+                recorded,
+            ),
+            GitFlowCommandKind::Update { options, plan, .. } => {
+                execute_recording(repo, &FlowOptions::Update(options), &plan, &token, recorded)
             }
-            GitFlowCommandKind::Update { options, plan } => {
-                execute(repo, &FlowOptions::Update(options), &plan, &token)
-            }
-            GitFlowCommandKind::Integrate { options, plan, .. } => {
-                execute(repo, &FlowOptions::Integrate(options), &plan, &token)
-            }
+            GitFlowCommandKind::Integrate { options, plan, .. } => execute_recording(
+                repo,
+                &FlowOptions::Integrate(options),
+                &plan,
+                &token,
+                recorded,
+            ),
             GitFlowCommandKind::Continue { .. } | GitFlowCommandKind::RetryPush { .. } => {
                 continue_operation(repo, &token)
             }

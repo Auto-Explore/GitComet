@@ -568,6 +568,12 @@ fn unused<T>() -> gitcomet_core::services::Result<T> {
 }
 
 impl GitRepository for StoppedOperationRepo {
+    fn acquire_git_flow_lease(
+        &self,
+    ) -> gitcomet_core::services::Result<gitcomet_core::services::RepositoryOperationLease> {
+        self.stop_operation()?;
+        Ok(gitcomet_core::services::RepositoryOperationLease::new(()))
+    }
     fn spec(&self) -> &RepoSpec {
         &self.spec
     }
@@ -727,7 +733,7 @@ impl GitRepository for StoppedOperationRepo {
 /// the check of the other worktree a forced rename runs in, and the stage
 /// guard's status read.
 #[test]
-fn branch_and_stage_actions_read_under_the_operation_token() {
+fn branch_stage_and_flow_actions_read_under_the_operation_token() {
     let reads_saw_stop = Arc::new(std::sync::Mutex::new(Vec::new()));
     let repo: Arc<dyn GitRepository> = Arc::new(StoppedOperationRepo {
         other_worktree: Some("/tmp/other".into()),
@@ -770,6 +776,11 @@ fn branch_and_stage_actions_read_under_the_operation_token() {
         delete(true),
         batch,
         stage,
+        Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
+            repo_id: REPO,
+            command: GitFlowCommandKind::Abort,
+            auth: None,
+        })),
     ] {
         let executor = TaskExecutor::new(1);
         schedule_effect_with_state_for_test(
@@ -784,5 +795,5 @@ fn branch_and_stage_actions_read_under_the_operation_token() {
         executor.join();
     }
 
-    assert_eq!(*reads_saw_stop.lock().unwrap(), [true; 7]);
+    assert_eq!(*reads_saw_stop.lock().unwrap(), [true; 8]);
 }

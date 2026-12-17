@@ -544,6 +544,206 @@ fn rev(repo: &Path, revision: &str) -> String {
 }
 
 #[test]
+fn start_preserves_an_uncommitted_merge_in_the_current_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let options = start_options("feature", "x", None);
+    let plan = preview(&repo, &options);
+    run_git(&repo, &["checkout", "-q", "main"]);
+    run_git(&repo, &["merge", "--no-ff", "--no-commit", "develop"]);
+    let merge = rev(&repo, "MERGE_HEAD");
+    let result = run_start(&repo, options, &plan);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(rev(&repo, "MERGE_HEAD"), merge);
+    assert_eq!(head_branch(&repo), "main");
+    assert!(
+        !git_output(&repo, &["show-ref", "--verify", "refs/heads/feature/x"])
+            .status
+            .success()
+    );
+    assert_eq!(config_value(&repo, "gitflow.branch.feature/x.base"), None);
+}
+
+#[test]
+fn start_checks_for_a_merge_even_when_its_message_is_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let options = start_options("feature", "x", None);
+    let plan = preview(&repo, &options);
+    run_git(&repo, &["checkout", "-q", "main"]);
+    run_git(&repo, &["merge", "--no-ff", "--no-commit", "develop"]);
+    fs::remove_file(repo.join(".git/MERGE_MSG")).unwrap();
+    assert!(run_start(&repo, options, &plan).is_err());
+    assert_eq!(rev(&repo, "MERGE_HEAD"), rev(&repo, "develop"));
+}
+
+#[test]
+fn resuming_start_at_record_base_still_checks_the_new_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let options = start_options("feature", "x", None);
+    let plan = preview(&repo, &options);
+    let mut record = gitcomet_core::git_flow::record::FlowOperationRecord::new(plan, vec![]);
+    record.next_step = record
+        .plan
+        .steps
+        .iter()
+        .position(|step| {
+            matches!(
+                step,
+                gitcomet_core::git_flow::plan::FlowStep::RecordBase { .. }
+            )
+        })
+        .unwrap();
+    run_git(&repo, &["branch", "feature/x", "main"]);
+    let opened = GixBackend.open(&repo).unwrap();
+    opened
+        .store_git_flow_operation(Some(&record.to_json().unwrap()))
+        .unwrap();
+    assert!(
+        gitcomet_core::git_flow::run::continue_operation(
+            opened.as_ref(),
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
+    assert_eq!(config_value(&repo, "gitflow.branch.feature/x.base"), None);
+}
+
+#[test]
+fn start_prefers_a_local_branch_to_a_tag_with_the_same_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    run_git(&repo, &["tag", "develop", "main"]);
+    start(&repo, start_options("feature", "x", Some("develop")));
+    assert_eq!(rev(&repo, "HEAD"), rev(&repo, "refs/heads/develop"));
+    assert_ne!(rev(&repo, "HEAD"), rev(&repo, "refs/tags/develop"));
+}
+
+#[test]
+fn start_resolves_an_explicit_tag_even_with_a_branch_named_after_its_ref() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    run_git(&repo, &["tag", "source", "main"]);
+    run_git(&repo, &["branch", "refs/tags/source", "develop"]);
+    start(
+        &repo,
+        start_options("feature", "x", Some("refs/tags/source")),
+    );
+    assert_eq!(rev(&repo, "HEAD"), rev(&repo, "main"));
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/x.base").as_deref(),
+        Some("develop")
+    );
+}
+
+#[test]
+fn start_records_an_explicit_heads_ref_as_a_short_branch_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    run_git(&repo, &["branch", "feature/base", "main"]);
+    start(
+        &repo,
+        start_options("feature", "x", Some("refs/heads/feature/base")),
+    );
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/x.base").as_deref(),
+        Some("feature/base")
+    );
+    assert_eq!(rev(&repo, "HEAD"), rev(&repo, "feature/base"));
+}
+
+#[test]
+fn a_failed_start_does_not_adopt_an_unrelated_branch_on_continue() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let options = start_options("feature", "x", None);
+    let plan = preview(&repo, &options);
+    let refs = repo.join(".git/refs/heads/feature");
+    fs::create_dir_all(&refs).unwrap();
+    let lock = refs.join("x.lock");
+    fs::write(&lock, "").unwrap();
+    assert!(run_start(&repo, options, &plan).is_err());
+    fs::remove_file(lock).unwrap();
+    run_git(&repo, &["branch", "feature/x", "main"]);
+    let opened = GixBackend.open(&repo).unwrap();
+    let result = gitcomet_core::git_flow::run::continue_operation(
+        opened.as_ref(),
+        &CancellationToken::new(),
+    );
+    assert!(matches!(
+        result.unwrap_err().kind(),
+        ErrorKind::GitFlow(FlowRefusal::PlanChanged)
+    ));
+    assert_eq!(head_branch(&repo), "develop");
+    assert_eq!(config_value(&repo, "gitflow.branch.feature/x.base"), None);
+}
+
+#[test]
+fn save_settings_keeps_the_selected_remote() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let mut config = FlowPreset::Classic.config("main");
+    config.remote = "upstream".into();
+    save(&repo, &config).unwrap();
+    assert_eq!(read_back(&repo).remote, "upstream");
+}
+
+#[test]
+fn an_unreadable_team_file_does_not_block_local_key_maintenance() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    fs::create_dir(repo.join(".gitflow")).unwrap();
+    run_git(&repo, &["config", "gitflow.branch.old.base", "develop"]);
+    let opened = GixBackend.open(&repo).unwrap();
+    gitcomet_core::git_flow::branch_keys::move_branch_keys(
+        opened.as_ref(),
+        "old",
+        "new",
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.new.base").as_deref(),
+        Some("develop")
+    );
+    assert!(matches!(
+        inputs(&repo).shared_file,
+        SharedFlowFile::Unreadable(_)
+    ));
+}
+
+#[test]
+fn a_force_rename_clears_the_overwritten_branches_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    run_git(&repo, &["branch", "ordinary", "main"]);
+    run_git(&repo, &["branch", "feature/x", "develop"]);
+    run_git(
+        &repo,
+        &["config", "gitflow.branch.feature/x.base", "custom"],
+    );
+    run_git(
+        &repo,
+        &["config", "gitflow.worktree.feature/x.managed", "true"],
+    );
+    let opened = GixBackend.open(&repo).unwrap();
+    opened.rename_branch_force("ordinary", "feature/x").unwrap();
+    gitcomet_core::git_flow::branch_keys::move_branch_keys(
+        opened.as_ref(),
+        "ordinary",
+        "feature/x",
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    assert_eq!(config_value(&repo, "gitflow.branch.feature/x.base"), None);
+    assert_eq!(
+        config_value(&repo, "gitflow.worktree.feature/x.managed"),
+        None
+    );
+}
+
+#[test]
 fn start_from_a_branch_creates_checks_out_and_records_the_base() {
     let dir = tempfile::tempdir().unwrap();
     let repo = start_repo(dir.path());

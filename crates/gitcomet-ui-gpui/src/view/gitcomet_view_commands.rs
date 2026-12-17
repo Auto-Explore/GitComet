@@ -161,7 +161,7 @@ impl GitCometView {
                 }),
             GitFlowCommand::Update => self
                 .active_repo()
-                .and_then(git_flow_availability::finishable_branch)
+                .and_then(git_flow_availability::updatable_branch)
                 .map(|branch| GitFlowPopoverKind::Update {
                     branch: branch.to_owned(),
                 }),

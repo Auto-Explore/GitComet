@@ -331,6 +331,10 @@ fn the_branch_menus_offer_update_on_topics_and_integrate_on_bases_with_a_parent(
         ["Integrate into main"]
     );
     assert!(git_flow_entries(menu_labels(&view, branch_menu("main"), cx)).is_empty());
+    assert_eq!(
+        git_flow_entries(menu_labels(&view, branch_menu("support/1.x"), cx)),
+        ["Update from main"]
+    );
 }
 
 fn paused_update() -> Loadable<Arc<GitFlowSnapshot>> {
@@ -397,7 +401,7 @@ fn the_palette_rows_open_update_on_topics_and_integrate_on_bases() {
     };
     assert_eq!(
         entry(Command::UpdateGitFlowBranch).needs,
-        Needs::GitFlowFinish
+        Needs::GitFlowUpdate
     );
     assert_eq!(
         entry(Command::IntegrateGitFlowBranch).needs,
@@ -406,6 +410,7 @@ fn the_palette_rows_open_update_on_topics_and_integrate_on_bases() {
     let context = |repo: &RepoState| PaletteContext {
         has_active_repo: true,
         git_flow_finish_unavailable: availability::finish_unavailable(repo),
+        git_flow_update_unavailable: availability::update_unavailable(repo),
         git_flow_integrate_unavailable: availability::integrate_unavailable(repo),
         ..PaletteContext::default()
     };
@@ -417,7 +422,16 @@ fn the_palette_rows_open_update_on_topics_and_integrate_on_bases() {
         Some("Check out a base branch that has a parent first.")
     );
 
+    let mut support = repo_with(workdir.clone(), &["main", "support/1.x"]);
+    support.git_flow = classic_snapshot();
+    support.head_branch = Loadable::Ready("support/1.x".into());
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowUpdate, &context(&support)),
+        None
+    );
+    assert!(unavailable_reason(Needs::GitFlowFinish, &context(&support)).is_some());
     let develop = context(&develop_repo(workdir.clone()));
+    assert!(unavailable_reason(Needs::GitFlowUpdate, &develop).is_some());
     assert_eq!(unavailable_reason(Needs::GitFlowIntegrate, &develop), None);
     assert!(unavailable_reason(Needs::GitFlowFinish, &develop).is_some());
 

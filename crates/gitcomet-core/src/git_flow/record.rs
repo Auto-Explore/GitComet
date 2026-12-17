@@ -30,9 +30,14 @@ pub struct FlowOperationRecord {
     pub branches: Vec<BranchPosition>,
     /// The target's tip just before a squash, for its done check and Abort.
     pub squash_base: Option<CommitId>,
+    pub squash_tree: Option<CommitId>,
+    pub squash_message_hash: Option<[u8; 32]>,
+    pub squash_paths: Option<Vec<PathBuf>>,
     pub created_tag: Option<CreatedTag>,
+    pub tag_object: Option<CommitId>,
     /// The deleted branch's `gitflow.branch.<branch>.base`.
     pub deleted_base: Option<String>,
+    pub deleted_managed: Option<String>,
     /// The push reached the remote.
     pub pushed: bool,
     /// The branch's worktree the run removed, which Undo can't bring back.
@@ -41,14 +46,27 @@ pub struct FlowOperationRecord {
     pub restoring: Option<Vec<BranchPosition>>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PendingGit {
+    Idle,
+    Merge(CommitId),
+    Rebase {
+        branch: String,
+        original: CommitId,
+        onto: CommitId,
+    },
+    Squash,
+    Other,
+}
+
 /// Why a run stopped before its last step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlowPause {
-    /// A merge stopped at conflicts; Git's merge stays in progress.
+    /// Git still has a merge in progress, possibly with all conflicts resolved.
     Merge,
     Rebase,
-    /// A squash stopped at conflicts. Git records nothing for it.
+    /// A pending squash has a prepared message but no merge head.
     Squash,
     /// Every local step is done and the push failed; nothing reached the
     /// remote.
@@ -90,8 +108,13 @@ impl FlowOperationRecord {
                 })
                 .collect(),
             squash_base: None,
+            squash_tree: None,
+            squash_message_hash: None,
+            squash_paths: None,
             created_tag: None,
+            tag_object: None,
             deleted_base: None,
+            deleted_managed: None,
             pushed: false,
             removed_worktree: None,
             restoring: None,
@@ -148,8 +171,12 @@ pub struct NextMergeState {
     pub parent_branch: String,
     pub merge_strategy: String,
     pub full_branch_name: String,
+    #[serde(deserialize_with = "branch_list")]
     pub child_branches: Vec<String>,
+    #[serde(deserialize_with = "branch_list")]
     pub updated_branches: Vec<String>,
+    pub current_child_branch: String,
+    pub child_strategies: std::collections::BTreeMap<String, String>,
     #[serde(deserialize_with = "non_empty")]
     pub squash_message: Option<String>,
     #[serde(deserialize_with = "non_empty")]
@@ -165,6 +192,10 @@ pub struct NextMergeState {
     #[serde(deserialize_with = "non_empty")]
     pub signing_key: Option<String>,
     pub no_verify: bool,
+}
+
+fn branch_list<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    Ok(Option::<Vec<String>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 fn non_empty<'de, D: serde::Deserializer<'de>>(

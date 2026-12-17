@@ -3,7 +3,7 @@
 
 use crate::git_flow::admission::{
     behind_its_copy, branch_worktree_blockers, checked_out_elsewhere, diverged_from_its_copy,
-    fast_forward_steps, is_strictly_behind, push_branch, tag_exists, topic_branch,
+    fast_forward_steps, is_strictly_behind, push_branch, tag_blocker, topic_branch,
     worktree_blockers,
 };
 use crate::git_flow::classify::{FlowRole, classify};
@@ -331,17 +331,9 @@ pub fn finish_fetch(
     FlowFetch::of(config, refspecs)
 }
 
-/// Whether a plan checks admission. Resume mode skips it, as Continue and
-/// continuing another tool's finish do.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Admission {
-    Check,
-    Skip,
-}
-
 /// §5.4's plan for a fresh finish, with the admission checks as blockers.
 pub fn finish_plan(config: &FlowConfig, facts: &FlowFacts, options: &FinishOptions) -> PlanResult {
-    plan(config, facts, options, Admission::Check)
+    plan(config, facts, options, None)
 }
 
 /// The plan for continuing another tool's paused finish: no admission checks,
@@ -350,13 +342,16 @@ pub fn resume_finish_plan(
     config: &FlowConfig,
     facts: &FlowFacts,
     options: &FinishOptions,
+    parent: &str,
 ) -> PlanResult {
     let options = FinishOptions {
         fast_forward_stale: false,
         delete_remote: false,
+        push: false,
+        remove_worktree: false,
         ..options.clone()
     };
-    plan(config, facts, &options, Admission::Skip)
+    plan(config, facts, &options, Some(parent))
 }
 
 /// What the plan reads about the branches it touches.
@@ -374,6 +369,7 @@ fn subject<'a>(
     config: &'a FlowConfig,
     facts: &'a FlowFacts,
     options: &FinishOptions,
+    parent: Option<&str>,
 ) -> Result<Subject<'a>, Vec<FlowBlocker>> {
     let never_finished = |topic: &&TopicType| topic.upstream_strategy == MergeStrategy::None;
     if let Some(topic) = config
@@ -387,8 +383,20 @@ fn subject<'a>(
         }]);
     }
     let (topic, branch) = topic_branch(config, facts, &options.type_id, &options.branch)?;
-    let target_name = finish_target(topic, &branch.name, facts);
-    let candidates = update_candidates(config, topic, &target_name, facts);
+    let (target_name, candidates) = match parent {
+        Some(parent) => (
+            parent.to_owned(),
+            UpdateCandidates {
+                bases: options.update.clone(),
+                open: Vec::new(),
+            },
+        ),
+        None => {
+            let target = finish_target(topic, &branch.name, facts);
+            let candidates = update_candidates(config, topic, &target, facts);
+            (target, candidates)
+        }
+    };
     let mut missing: Vec<FlowBlocker> = Vec::new();
     let mut find = |name: &str| {
         let found = facts.branch(name);
@@ -432,9 +440,9 @@ fn plan(
     config: &FlowConfig,
     facts: &FlowFacts,
     options: &FinishOptions,
-    admission: Admission,
+    parent: Option<&str>,
 ) -> PlanResult {
-    let subject = subject(config, facts, options)?;
+    let subject = subject(config, facts, options, parent)?;
     let Subject {
         topic,
         branch,
@@ -449,7 +457,7 @@ fn plan(
     let target_moves = stale.iter().any(|local| local.name == target.name);
     let behind_target = against_target.map(|divergence| divergence.behind);
     let rebases = options.rebase_first && (target_moves || behind_target != Some(0));
-    if admission == Admission::Check {
+    if parent.is_none() {
         let blockers = admission_blockers(facts, options, &subject, target_moves, rebases);
         if !blockers.is_empty() {
             return Err(blockers);
@@ -542,7 +550,7 @@ pub fn stale_finish_branches(
     facts: &FlowFacts,
     options: &FinishOptions,
 ) -> Vec<String> {
-    let Ok(subject) = subject(config, facts, options) else {
+    let Ok(subject) = subject(config, facts, options, None) else {
         return Vec::new();
     };
     std::iter::once(subject.target)
@@ -620,7 +628,7 @@ fn push_step(
     let branches = if options.push {
         std::iter::once(subject.target)
             .chain(subject.updates.iter().copied())
-            .map(|local| push_branch(facts, local))
+            .map(|local| push_branch(facts, local, options.fast_forward_stale))
             .collect()
     } else {
         Vec::new()
@@ -688,7 +696,7 @@ fn admission_blockers(
     if let Some(tag) = options.tag.as_ref().filter(|_| subject.topic.tag) {
         let nothing_to_merge =
             against_target.is_some_and(|divergence| divergence.ahead == 0) && !target_moves;
-        blockers.extend(tag_exists(
+        blockers.extend(tag_blocker(
             facts,
             &tag.name,
             subject.target,
@@ -698,7 +706,7 @@ fn admission_blockers(
     if options.method == MergeMethod::FastForwardOnly
         && !options.rebase_first
         && !target_moves
-        && against_target.is_some_and(|divergence| divergence.behind > 0)
+        && against_target.is_some_and(|divergence| divergence.ahead > 0 && divergence.behind > 0)
     {
         blockers.push(FlowBlocker::CannotFastForward {
             branch: subject.branch.name.clone(),

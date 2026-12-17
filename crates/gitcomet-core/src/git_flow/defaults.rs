@@ -13,7 +13,7 @@ use crate::git_flow::hooks::{
 };
 use crate::git_flow::plan::FlowBlocker;
 use crate::git_flow::version::suggest_version;
-use crate::services::{GitRepository, Result};
+use crate::services::{CancellationToken, GitRepository, Result};
 use std::path::Path;
 
 const FINISH: &str = "finish";
@@ -47,6 +47,7 @@ pub(crate) fn read_defaults(
     config: &FlowConfig,
     request: &DefaultsRequest,
     tags: &[NamedTip],
+    cancellation: &CancellationToken,
 ) -> Result<FlowDefaults> {
     let type_id = match request {
         DefaultsRequest::StartVersion { type_id } | DefaultsRequest::FinishTag { type_id, .. } => {
@@ -60,10 +61,12 @@ pub(crate) fn read_defaults(
         });
     };
     let read = match request {
-        DefaultsRequest::StartVersion { .. } => start_version(repo, config, topic, tags)?
-            .map(|version| FlowDefaults::StartVersion((!version.is_empty()).then_some(version))),
+        DefaultsRequest::StartVersion { .. } => {
+            start_version(repo, config, topic, tags, cancellation)?
+                .map(|version| FlowDefaults::StartVersion((!version.is_empty()).then_some(version)))
+        }
         DefaultsRequest::FinishTag { branch, .. } => {
-            finish_tag(repo, config, topic, branch)?.map(FlowDefaults::FinishTag)
+            finish_tag(repo, config, topic, branch, cancellation)?.map(FlowDefaults::FinishTag)
         }
     };
     Ok(read.unwrap_or_else(FlowDefaults::Failed))
@@ -76,6 +79,7 @@ fn start_version(
     config: &FlowConfig,
     topic: &TopicType,
     tags: &[NamedTip],
+    cancellation: &CancellationToken,
 ) -> Result<Filtered<String>> {
     let suggested =
         suggest_version(topic, tags.iter().map(|tag| tag.name.as_str())).unwrap_or_default();
@@ -83,6 +87,7 @@ fn start_version(
         repo,
         &start_version_filter(config, topic, &suggested),
         &suggested,
+        cancellation,
     )
 }
 
@@ -94,13 +99,14 @@ fn finish_tag(
     config: &FlowConfig,
     topic: &TopicType,
     branch: &str,
+    cancellation: &CancellationToken,
 ) -> Result<Filtered<Option<TagDefaults>>> {
     if !topic.tag || config.bool_option(&topic.id, FINISH, "notag") == Some(true) {
         return Ok(Ok(None));
     }
     let mut version = short_name(config, topic, branch).to_owned();
     if let Some(filter) = finish_version_filter(config, topic, &version) {
-        version = match run_filter(repo, &filter, &version)? {
+        version = match run_filter(repo, &filter, &version, cancellation)? {
             Ok(version) => version,
             Err(blocker) => return Ok(Err(blocker)),
         };
@@ -124,14 +130,16 @@ fn finish_tag(
         },
     };
     let filter = tag_message_filter(config, topic, &message, &name);
-    Ok(run_filter(repo, &filter, &message)?.map(|message| Some(TagDefaults { name, message })))
+    Ok(run_filter(repo, &filter, &message, cancellation)?
+        .map(|message| Some(TagDefaults { name, message })))
 }
 
 fn run_filter(
     repo: &dyn GitRepository,
     filter: &FlowHookRequest,
     original: &str,
+    cancellation: &CancellationToken,
 ) -> Result<Filtered<String>> {
-    let output = repo.run_git_flow_hook(filter)?;
+    let output = repo.run_git_flow_hook(filter, cancellation)?;
     Ok(filtered(filter, original, output.as_ref()))
 }

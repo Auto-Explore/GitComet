@@ -118,7 +118,10 @@ fn settings_list_the_differences_and_copy_no_path_unless_trusted(cx: &mut gpui::
 
     click(cx, "git_flow_use_shared");
 
-    assert!(is_open(&view, cx), "the dialog stays to show the result");
+    assert!(
+        !is_open(&view, cx),
+        "the old form must not overwrite the imported settings"
+    );
     super::branch::wait_until("the team's settings to be copied", || {
         tracking
             .actions()

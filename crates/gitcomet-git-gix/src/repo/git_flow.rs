@@ -1,9 +1,11 @@
 use super::GixRepo;
+use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::{
     ConfigEntry, ConfigScope, FlowStateFiles, ForeignStateFile, GitFlowInputs, SHARED_FILE_NAME,
     SharedFlowFile,
 };
+use gitcomet_core::git_flow::record::PendingGit;
 use gitcomet_core::git_flow::settings::{ConfigEdit, FlowKey};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::{BStr, ByteSlice as _};
@@ -15,6 +17,82 @@ const NEXT_MERGE_STATE: &str = "gitflow/state/merge.json";
 const AVH_MERGE_BASE: &str = ".gitflow/MERGE_BASE";
 
 impl GixRepo {
+    pub(super) fn git_flow_pending_impl(&self) -> Result<PendingGit> {
+        use gix::state::InProgress;
+        let repo = self.repo();
+        let dir = repo.git_dir();
+        let read = |file: &Path| -> Result<String> {
+            std::fs::read_to_string(file)
+                .map(|value| value.trim_end().to_owned())
+                .map_err(|error| {
+                    Error::from(error).with_context("read Git operation state", Some(file))
+                })
+        };
+        Ok(match crate::refs::operation_state(&repo)? {
+            Some(InProgress::Merge) => match crate::refs::single_merge_head(&repo)? {
+                Some(id) => PendingGit::Merge(CommitId(super::oid_to_arc_str(&id))),
+                None => PendingGit::Other,
+            },
+            Some(
+                InProgress::Rebase | InProgress::RebaseInteractive | InProgress::ApplyMailboxRebase,
+            ) => {
+                let mut state = dir.join("rebase-merge");
+                if !state.is_dir() {
+                    state = dir.join("rebase-apply");
+                }
+                let name = read(&state.join("head-name"))?;
+                let Some(branch) = name.strip_prefix("refs/heads/") else {
+                    return Ok(PendingGit::Other);
+                };
+                PendingGit::Rebase {
+                    branch: branch.to_owned(),
+                    original: CommitId(read(&state.join("orig-head"))?.into()),
+                    onto: CommitId(read(&state.join("onto"))?.into()),
+                }
+            }
+            Some(_) => PendingGit::Other,
+            None if dir.join("SQUASH_MSG").try_exists().map_err(Error::from)? => PendingGit::Squash,
+            None => PendingGit::Idle,
+        })
+    }
+
+    pub(super) fn git_flow_squash_tree_impl(&self, commit: Option<&CommitId>) -> Result<CommitId> {
+        if let Some(commit) = commit {
+            let id = gix::ObjectId::from_hex(commit.as_ref().as_bytes())
+                .map_err(crate::refs::failure)?;
+            let tree = super::status::tree_id_for_commit(&self.repo(), &id)?;
+            return Ok(CommitId(super::oid_to_arc_str(&tree)));
+        }
+        let mut command = self.git_workdir_cmd();
+        command.arg("write-tree");
+        let tree = crate::util::run_git_capture(command, "git write-tree")?;
+        Ok(CommitId(tree.trim().into()))
+    }
+
+    pub(super) fn lock_git_flow(&self) -> Result<std::fs::File> {
+        use gitcomet_core::git_flow::run::FlowRefusal;
+        let dir = self
+            .repo()
+            .git_dir()
+            .join(gitcomet_core::identity::current().directory_name());
+        std::fs::create_dir_all(&dir).map_err(|error| io_error(error, &dir))?;
+        let path = dir.join("flow-operation.lock");
+        let guard = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| io_error(error, &path))?;
+        guard.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => {
+                Error::new(ErrorKind::GitFlow(FlowRefusal::OperationBusy))
+            }
+            std::fs::TryLockError::Error(error) => io_error(error, &path),
+        })?;
+        Ok(guard)
+    }
+
     pub(super) fn git_flow_inputs_impl(
         &self,
         cancellation: &CancellationToken,
@@ -27,7 +105,7 @@ impl GixRepo {
             .map(|value| value.to_str_lossy().into_owned());
         let config = gitflow_entries(config.plumbing());
         let shared_file = match repo.workdir() {
-            Some(workdir) => read_shared_file(&workdir.join(SHARED_FILE_NAME))?,
+            Some(workdir) => read_shared_file(&workdir.join(SHARED_FILE_NAME)),
             None => SharedFlowFile::Absent,
         };
         cancellation.check_cancelled()?;
@@ -182,17 +260,17 @@ fn config_scope(source: gix::config::Source) -> ConfigScope {
     }
 }
 
-fn read_shared_file(path: &Path) -> Result<SharedFlowFile> {
-    let Some(bytes) = read_optional(path)? else {
-        return Ok(SharedFlowFile::Absent);
+fn read_shared_file(path: &Path) -> SharedFlowFile {
+    let bytes = match read_optional(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return SharedFlowFile::Absent,
+        Err(error) => return SharedFlowFile::Unreadable(error.to_string()),
     };
     let metadata = gix::config::file::Metadata::from(gix::config::Source::Local);
-    Ok(
-        match gix::config::File::from_bytes_no_includes(&bytes, metadata, Default::default()) {
-            Ok(file) => SharedFlowFile::Present(gitflow_entries(&file)),
-            Err(error) => SharedFlowFile::Unreadable(error.to_string()),
-        },
-    )
+    match gix::config::File::from_bytes_no_includes(&bytes, metadata, Default::default()) {
+        Ok(file) => SharedFlowFile::Present(gitflow_entries(&file)),
+        Err(error) => SharedFlowFile::Unreadable(error.to_string()),
+    }
 }
 
 /// GitComet's record, beside `MERGE_HEAD` in the worktree's own git directory.
