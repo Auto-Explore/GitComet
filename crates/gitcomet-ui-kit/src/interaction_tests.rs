@@ -35,6 +35,7 @@ struct Fixture {
     clicks: usize,
     menu_clicks: usize,
     menu_open: bool,
+    menu_disabled: bool,
     parent_keys: usize,
     source_clicks: usize,
 }
@@ -59,6 +60,7 @@ impl Fixture {
             clicks: 0,
             menu_clicks: 0,
             menu_open: false,
+            menu_disabled: false,
             parent_keys: 0,
             source_clicks: 0,
         }
@@ -66,14 +68,13 @@ impl Fixture {
 
     fn button(&self) -> Button {
         let mut button = Button::new("subject", "Action")
-            .style(match self.kind {
-                FixtureKind::Button(style) => style,
-                _ => ButtonStyle::Subtle,
-            })
             .disabled(self.state.disabled)
             .selected(self.state.selected.is_some())
             .open(self.state.open)
             .busy(self.state.busy);
+        if let FixtureKind::Button(style) = self.kind {
+            button = button.style(style);
+        }
         if self.explicit_focus {
             button = button.focus_handle(self.focus.clone());
         }
@@ -222,7 +223,9 @@ impl Render for Fixture {
             }
             FixtureKind::Split => SplitButton::action_menu(
                 self.button(),
-                Button::new("menu", "v").open(self.menu_open),
+                Button::new("menu", "v")
+                    .open(self.menu_open)
+                    .disabled(self.menu_disabled),
                 theme,
                 cx,
                 |this, _, _, _| this.clicks += 1,
@@ -658,6 +661,27 @@ fn disabled_buttons_share_activation_and_tab_policy(cx: &mut TestAppContext) {
                 );
             });
         }
+    }
+}
+
+#[gpui::test]
+fn disabling_either_split_segment_leaves_the_other_active(cx: &mut TestAppContext) {
+    for (action_disabled, menu_disabled) in [(true, false), (false, true), (true, true)] {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = Fixture::new(themes()[0], FixtureKind::Split, false, cx);
+            view.state = view.state.disabled(action_disabled);
+            view.menu_disabled = menu_disabled;
+            view
+        });
+        redraw(cx);
+        for id in ["subject", "menu"] {
+            let position = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(position, Modifiers::default());
+        }
+        cx.update(|_, app| {
+            assert_eq!(view.read(app).clicks, usize::from(!action_disabled));
+            assert_eq!(view.read(app).menu_clicks, usize::from(!menu_disabled));
+        });
     }
 }
 
