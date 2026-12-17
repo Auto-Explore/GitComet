@@ -23,7 +23,8 @@ pub(super) fn conflict_file_loaded(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
     {
-        let result = if repo_state.conflict_state.confirmed_reload.is_some()
+        let discarding = repo_state.conflict_state.confirmed_reload.is_some();
+        let result = if discarding
             && let Ok(Some(file)) = &result
             && let Err(error) = &file.disk_version
         {
@@ -33,7 +34,10 @@ pub(super) fn conflict_file_loaded(
         } else {
             result
         };
-        let conflict_session = conflict_session.filter(|_| result.is_ok());
+        // Ordinary loads can still use the independently provided stages
+        // after a read error. A failed discard must keep the original picks.
+        let conflict_session =
+            conflict_session.filter(|_| !discarding || matches!(result, Ok(Some(_))));
         // A same-path reload stashes the previous session (see
         // `RepoState::begin_conflict_load`); it counts as the existing
         // session for resolution restore. Ordinary reloads suppress on-open
@@ -44,7 +48,7 @@ pub(super) fn conflict_file_loaded(
             .conflict_session
             .as_ref()
             .or(stashed_session.as_ref())
-            .filter(|_| repo_state.conflict_state.confirmed_reload.is_none());
+            .filter(|_| !discarding);
         // CurrentOnly sessions are provisional: they preserve marker-backed
         // picks during the fast first paint, but the subsequent Full load is
         // still the first stage-backed open and must run on-open autosolve.
