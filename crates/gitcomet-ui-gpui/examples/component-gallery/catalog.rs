@@ -104,4 +104,25 @@ pub const PAGES: &[Page] = &[
         review: "Share the scrollbar and gutter setup where the axes match. Preserve separate scrolling models and marker coordinates.",
         build: |_, cx| cx.new(|_| crate::lists::Lists::default()).into(),
     },
+    Page {
+        title: "Text and layout",
+        icon: "icons/line_break.svg",
+        components: "TruncatedText TruncatedTextFlex PathTruncationAlignmentGroup TextTruncationProfile TooltipHost FadingText trailing_fade resize_grip ResizeGripAxis FoldPlace Folded painted_when_at_least painted_when_in_view painted_when_bounds",
+        source: "rows/file_list/changed_rows.rs",
+        behavior: "Changed files align the ellipses across visible rows. Branch labels may keep only the leaf. The host handles dragging and sets the width, while the grip paints feedback.",
+        review: "Keep distinct truncation policies. Centralize repeated path colors, alignment and tooltip setup in the changed-file renderer.",
+        build: |_, cx| cx.new(crate::text::Text::new).into(),
+    },
+    Page {
+        title: "Badges and links",
+        icon: "icons/git_commit.svg",
+        components: "author_avatar_sized author_initials repository_initials_box_with_color repository_behind_box diff_stat_optional large_file_chip LFS annex CommitLinkMenu MessageLink",
+        source: "panels/layout/commit_metadata.rs",
+        behavior: "The details pane overlays search matches on styled links and opens repository menus. The hover card shares the styling without the actions. File rows reserve columns for missing counts.",
+        review: "Share link styling and diff-count layout. Preserve the distinction between an unknown count and zero, and keep the link target with each clickable span.",
+        build: |window, cx| {
+            cx.new(|cx| crate::identity::Identity::new(window, cx))
+                .into()
+        },
+    },
 ];

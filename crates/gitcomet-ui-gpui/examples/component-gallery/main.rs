@@ -1,6 +1,7 @@
 mod actions;
 mod buttons;
 mod catalog;
+mod identity;
 mod inputs;
 mod lists;
 mod menus;
@@ -9,6 +10,7 @@ mod picker;
 mod preview;
 mod search;
 mod settings;
+mod text;
 
 use catalog::PAGES;
 use gitcomet_ui_gpui::{GitCometAssets, gallery};
