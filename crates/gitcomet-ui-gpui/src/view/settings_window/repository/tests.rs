@@ -28,6 +28,98 @@ fn fixture() -> (
 }
 
 #[gpui::test]
+fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (dir, _, target) = fixture();
+    let missing = dir.path().join("missing");
+    let (other, _, _) = fixture();
+    let mut workspace = session::Workspace::new(vec![missing.clone(), target.workdir.clone()]);
+    workspace.restore_on_launch = false;
+    let id = workspace.id;
+    cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, Arc::new(gitcomet_git_gix::GixBackend));
+        repository_names::initialize(false, app);
+        repository_names::request_missing(std::iter::once(&other.path().to_owned()), app);
+        crate::workspaces::initialize_for_test(app, vec![workspace]);
+        open_settings_window_to_workspace(app, id);
+    });
+    cx.run_until_parked();
+    let handle = cx.update(|app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    settings.simulate_resize(size(px(SETTINGS_WINDOW_MIN_WIDTH_PX), px(1400.)));
+    settings.update(|window, app| {
+        let _ = window.draw(app);
+        let names = repository_names::RepositoryNames::snapshot(app);
+        assert!(names.unavailable(&missing));
+        assert!(names.target(other.path()).is_none());
+        assert_eq!(names.target(dir.path()), Some(&target));
+    });
+    for (selector, expected) in [
+        ("workspace_repository_settings_0", 0),
+        ("workspace_repository_settings_1", 1),
+    ] {
+        let bounds = settings.debug_bounds(selector).unwrap();
+        settings.simulate_click(bounds.center(), gpui::Modifiers::default());
+        settings.run_until_parked();
+        cx.update(|app| assert_eq!(windows(app).len(), expected));
+    }
+    let editor = cx.update(|app| windows(app)[0]);
+    editor
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.target, target);
+            view.input
+                .update(cx, |input, cx| input.set_text("New name", cx));
+            view.save(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|app| {
+        assert_eq!(
+            repository_names::RepositoryNames::snapshot(app)
+                .alias(dir.path())
+                .as_deref(),
+            Some("New name")
+        );
+        assert!(
+            repository_names::RepositoryNames::snapshot(app)
+                .target(other.path())
+                .is_some()
+        );
+        assert_eq!(app.windows().len(), 2);
+        assert!(!crate::workspaces::is_open_in_a_window(app, id));
+        assert_eq!(
+            handle
+                .read_with(app, |view, _| view.selected_workspace)
+                .unwrap(),
+            Some(id)
+        );
+    });
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&missing)
+            .status()
+            .unwrap()
+            .success()
+    );
+    handle
+        .update(cx, |view, _, cx| view.load_workspace_repositories(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|app| {
+        let names = repository_names::RepositoryNames::snapshot(app);
+        assert!(names.target(&missing).is_some());
+        assert_eq!(names.alias(dir.path()).as_deref(), Some("New name"));
+    });
+}
+
+#[gpui::test]
 fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     let linked_path = dir.path().join("linked");

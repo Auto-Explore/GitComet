@@ -506,7 +506,7 @@ impl SettingsCategory {
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
-                 override delete open repositories"
+                 override delete open repositories repository settings custom display name repository name custom name"
             }
             Self::SecurityPrivacy => {
                 "security privacy allowed remote protocols https http ssh git file ftp ftps \
@@ -1198,8 +1198,11 @@ impl SettingsWindowView {
             _ => String::new(),
         };
 
-        let activation_subscription = cx.observe_window_activation(window, |_this, window, cx| {
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             crate::window_focus::reset_on_deactivation(window, cx);
+            if window.is_window_active() {
+                this.load_workspace_repositories(cx);
+            }
         });
         let appearance_subscription = {
             let view = cx.weak_entity();
@@ -1299,9 +1302,22 @@ impl SettingsWindowView {
                     this.commit_workspace_name(cx);
                 }
             });
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this.selected_category == SettingsCategory::Workspaces {
+                cx.notify();
+            }
+        })
+        .detach();
         let workspaces_observer =
             cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
                 this.reconcile_selected_workspace(cx);
+                if this.selected_category == SettingsCategory::Workspaces
+                    && let Some(workspace) = this
+                        .selected_workspace
+                        .and_then(|id| crate::workspaces::workspace(cx, id))
+                {
+                    repository_names::request_unseen(workspace.repositories.iter(), cx);
+                }
                 cx.notify();
             });
 
@@ -1365,6 +1381,7 @@ impl SettingsWindowView {
                     .find(|category| category.matches_query(&this.search_query))
             {
                 this.selected_category = first;
+                this.load_workspace_repositories(cx);
                 this.expanded_section = None;
                 if first == SettingsCategory::Environment {
                     crate::environment::request_refresh(cx);
@@ -1635,6 +1652,7 @@ impl SettingsWindowView {
         }
         self.extension_page = None;
         self.selected_category = category;
+        self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
         }

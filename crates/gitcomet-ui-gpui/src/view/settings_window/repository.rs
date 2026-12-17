@@ -204,6 +204,7 @@ impl RepositoryWindow {
                 match result {
                     Ok(()) => {
                         this.target.custom_name = (!name.is_empty()).then(|| name.clone());
+                        crate::view::repository_names::saved(&this.target, cx);
                         this.input.update(cx, |input, cx| input.set_text(name, cx));
                         this.save_state = SaveState::Idle;
                     }

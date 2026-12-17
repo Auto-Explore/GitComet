@@ -23,6 +23,7 @@ pub struct UiSession {
     /// were pinned. Independent of `recent_repos`, so a pin outlives the
     /// recents cap.
     pub pinned_repos: Vec<PathBuf>,
+    pub has_custom_repository_names: bool,
     pub repo_picker_sort: Option<String>,
     /// Storage keys of the repository picker sections the user folded away.
     /// Every section defaults to expanded, so this only ever holds deviations.
@@ -533,6 +534,10 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .take(50)
             .collect(),
         pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
+        has_custom_repository_names: file
+            .repository_preferences
+            .values()
+            .any(|prefs| prefs.custom_name.is_some()),
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         repo_sidebar_collapsed_items,

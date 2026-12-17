@@ -4,7 +4,14 @@ use super::*;
 fn workspaces_category_is_listed_after_appearance_and_matches_its_search_terms() {
     assert_eq!(SettingsCategory::ALL[1], SettingsCategory::Appearance);
     assert_eq!(SettingsCategory::ALL[2], SettingsCategory::Workspaces);
-    for query in ["workspace", "title bar color", "rename"] {
+    for query in [
+        "workspace",
+        "title bar color",
+        "rename",
+        "repository settings",
+        "custom name",
+        "display name",
+    ] {
         assert!(
             SettingsCategory::Workspaces.matches_query(query),
             "{query} should find the Workspaces page"

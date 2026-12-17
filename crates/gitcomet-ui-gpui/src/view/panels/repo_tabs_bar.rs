@@ -317,6 +317,19 @@ struct RepoTabSpinnerDelayState {
 }
 
 impl RepoTabsBarView {
+    fn lookup_restored_tabs(state: &AppState, cx: &mut App) {
+        repository_names::request_missing(
+            state
+                .repos
+                .iter()
+                .filter(|repo| {
+                    repo.shared_preferences.is_none() && !repo.is_provisional_external_drop_open()
+                })
+                .map(|repo| &repo.spec.workdir),
+            cx,
+        );
+    }
+
     fn notify_fingerprint(state: &AppState) -> u64 {
         let mut hasher = FxHasher::default();
         state.active_repo.hash(&mut hasher);
@@ -519,6 +532,18 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
+        Self::lookup_restored_tabs(&state, cx);
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this
+                .state
+                .repos
+                .iter()
+                .any(|repo| repo.shared_preferences.is_none())
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint = Self::notify_fingerprint(&next);
@@ -543,6 +568,7 @@ impl RepoTabsBarView {
             if next_fingerprint != this.notify_fingerprint
                 || showed_spinner != this.active_tab_shows_spinner()
             {
+                Self::lookup_restored_tabs(&this.state, cx);
                 this.notify_fingerprint = next_fingerprint;
                 cx.notify();
             }
@@ -922,11 +948,12 @@ impl Render for RepoTabsBarView {
         self.drive_repo_tab_drag_scroll(window);
 
         let tab_horizontal_padding = px(REPO_TAB_SIDE_PADDING_PX);
+        let names = repository_names::RepositoryNames::snapshot(cx);
         let repo_tab_labels = self
             .state
             .repos
             .iter()
-            .map(repository_names::tab_parts)
+            .map(|repo| repository_names::tab_parts(repo, &names))
             .collect::<Vec<_>>();
         let incoming_labels = self
             .state
@@ -958,7 +985,7 @@ impl Render for RepoTabsBarView {
                 let mut text_width =
                     repo_tab_text_width(label.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
                 if let Some(checkout) = checkout {
-                    text_width += px(REPO_TAB_LABEL_GAP_PX)
+                    text_width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
                         + repo_tab_text_width(
                             format!("· {checkout}").into(),
                             px(REPO_TAB_FONT_SIZE_PX),
@@ -1171,8 +1198,9 @@ impl Render for RepoTabsBarView {
                     d.child(
                         div()
                             .flex_none()
-                            .max_w(relative(0.55))
+                            .max_w(relative(0.65))
                             .truncate()
+                            .text_ellipsis_start()
                             .debug_selector(move || format!("repo_tab_checkout_{}", repo_id.0))
                             .text_size(px(REPO_TAB_FONT_SIZE_PX))
                             .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
@@ -1797,14 +1825,14 @@ mod tests {
         state.repos.push(repo);
         let before = RepoTabsBarView::notify_fingerprint(&state);
         assert_eq!(
-            repository_names::tab_parts(&state.repos[0]),
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
             ("feature".into(), None)
         );
         let snapshot = state.repos[0].shared_preferences.as_mut().unwrap();
         std::sync::Arc::make_mut(&mut snapshot.preferences).custom_name = Some("Comet".into());
         assert_ne!(before, RepoTabsBarView::notify_fingerprint(&state));
         assert_eq!(
-            repository_names::tab_parts(&state.repos[0]),
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
             ("Comet".into(), Some("feature".into()))
         );
         assert_eq!(
@@ -1813,9 +1841,29 @@ mod tests {
         );
         state.repos[0].is_linked_worktree = false;
         assert_eq!(
-            repository_names::tab_parts(&state.repos[0]),
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
             ("Comet".into(), None)
         );
+    }
+
+    #[gpui::test]
+    fn restored_tabs_show_the_shared_name_before_activation(cx: &mut gpui::TestAppContext) {
+        let repo = repo_state("/tmp/feature");
+        assert!(repo.shared_preferences.is_none());
+        let target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
+            key: repo.repository_key(),
+            workdir: repo.spec.workdir.clone(),
+            custom_name: Some("Comet".into()),
+            linked: true,
+        };
+        cx.update(|app| {
+            repository_names::saved(&target, app);
+            let names = repository_names::RepositoryNames::snapshot(app);
+            assert_eq!(
+                repository_names::tab_parts(&repo, &names),
+                ("Comet".into(), Some("feature".into()))
+            );
+        });
     }
 
     #[test]

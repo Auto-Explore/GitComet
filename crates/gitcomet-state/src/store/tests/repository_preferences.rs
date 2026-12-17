@@ -97,6 +97,7 @@ fn repository_settings_follow_the_clone_without_opening_tabs() {
     assert!(!read(&main).linked);
     assert_eq!(read(&main).key, target.key);
     assert!(!session.exists());
+    assert!(!crate::session::load_from_path(&session).has_custom_repository_names);
     let save = |target: &RepositorySettingsTarget, name: &str| {
         settings
             .save_name(target.clone(), name.to_owned())
@@ -105,6 +106,7 @@ fn repository_settings_follow_the_clone_without_opening_tabs() {
     };
     save(&target, "  Comet  ").unwrap();
     assert!(first.snapshot().repos.is_empty());
+    assert!(crate::session::load_from_path(&session).has_custom_repository_names);
     assert_eq!(read(&main).custom_name.as_deref(), Some("Comet"));
     let (second, _events) = AppStore::new_test_sharing_preferences(backend.clone(), &first);
     let main_id = open_repo_and_wait(&first, &main);
@@ -119,7 +121,7 @@ fn repository_settings_follow_the_clone_without_opening_tabs() {
     );
     let fresh = RepositorySettings::new(
         backend,
-        crate::store::repository_preferences::PreferenceHub::new(Some(session)),
+        crate::store::repository_preferences::PreferenceHub::new(Some(session.clone())),
     );
     assert_eq!(
         fresh
@@ -139,6 +141,7 @@ fn repository_settings_follow_the_clone_without_opening_tabs() {
         },
     );
     save(&target, "  ").unwrap();
+    assert!(!crate::session::load_from_path(&session).has_custom_repository_names);
     wait_until("both windows see reset and pin", || {
         [
             preferences(&first, main_id),

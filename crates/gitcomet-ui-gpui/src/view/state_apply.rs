@@ -658,6 +658,7 @@ impl GitCometView {
         let previous = Arc::clone(&self.state);
         let previous_repos: FxHashMap<_, _> =
             previous.repos.iter().map(|repo| (repo.id, repo)).collect();
+        repository_names::sync_open(&next, &previous_repos, cx);
         let open_ids: FxHashSet<_> = next.repos.iter().map(|repo| repo.id).collect();
         note_opened_repos_for_activation(
             &previous_repos,

@@ -706,6 +706,7 @@ pub(super) fn open_initial_gitcomet_windows(
     }
 
     let ui_session = session::load();
+    crate::view::repository_names::initialize(ui_session.has_custom_repository_names, cx);
     let all_workspaces = ui_session.workspaces.clone();
     crate::workspaces::initialize(cx, all_workspaces.clone());
     open_initial_gitcomet_windows_after_workspace_initialization(

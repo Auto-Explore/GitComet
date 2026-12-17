@@ -12,12 +12,23 @@ fn sorted_workspaces(cx: &App) -> Vec<Workspace> {
 }
 
 impl SettingsWindowView {
+    pub(super) fn load_workspace_repositories(&self, cx: &mut App) {
+        if self.selected_category == SettingsCategory::Workspaces
+            && let Some(workspace) = self
+                .selected_workspace
+                .and_then(|id| crate::workspaces::workspace(cx, id))
+        {
+            repository_names::request(workspace.repositories.iter(), cx);
+        }
+    }
+
     pub(super) fn select_workspace(&mut self, id: WorkspaceId, cx: &mut gpui::Context<Self>) {
         if self.selected_workspace == Some(id) {
             return;
         }
         self.commit_workspace_name(cx);
         self.selected_workspace = Some(id);
+        self.load_workspace_repositories(cx);
         self.load_workspace_name_draft(cx);
         self.workspace_delete_confirm = None;
         if self.expanded_section == Some(SettingsSection::WorkspaceTheme) {
@@ -362,7 +373,131 @@ impl SettingsWindowView {
             );
         }
 
-        card.child(self.workspace_delete_zone(&selected, theme, cx))
+        card.child(self.repository_list(&selected, theme, cx))
+            .child(self.workspace_delete_zone(&selected, theme, cx))
+    }
+
+    fn repository_list(
+        &self,
+        workspace: &Workspace,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let paths = &workspace.repositories;
+        let scale = self.row_scale(theme);
+        let section = div()
+            .w_full()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(components::settings_subsection_heading(
+                "workspace_repositories",
+                format!("Repositories ({})", paths.len()),
+                theme,
+                scale,
+            ));
+        let detail = || {
+            div()
+                .text_size(theme.ui_text(13.))
+                .text_color(theme.colors.foreground.secondary)
+        };
+        if paths.is_empty() {
+            return section.child(detail().px_2().child("No repositories in this workspace."));
+        }
+        let names = repository_names::RepositoryNames::snapshot(cx);
+        let mut list = self.detail_container("workspace_repository_list", theme);
+        for (index, path) in paths.iter().enumerate() {
+            let unavailable = names.unavailable(path);
+            let name = names
+                .alias(path)
+                .unwrap_or_else(|| path_display::repo_path_name(path));
+            let full = path_display::home_relative_display(path);
+            let key = session::path_storage_key(path);
+            let id: SharedString = format!("workspace_repository_settings_{key}").into();
+            let workdir = path.clone();
+            let cog = components::inline_icon_button(
+                id,
+                theme,
+                scale.px(28.),
+                "icons/cog.svg",
+                scale.px(16.),
+                theme.colors.foreground.secondary,
+                !unavailable,
+            )
+            .debug_selector(move || format!("workspace_repository_settings_{index}"))
+            .gitcomet_tooltip(
+                theme,
+                if unavailable {
+                    "Repository unavailable"
+                } else {
+                    "Repository Settings"
+                }
+                .into(),
+            )
+            .on_activate(
+                unavailable,
+                controls::ControlActivation::Action,
+                move |_, window, cx| {
+                    let origin = window.window_handle();
+                    let path = workdir.clone();
+                    cx.defer(move |cx| repository::open(path, origin, cx));
+                },
+            );
+            let info = div()
+                .min_w(px(0.))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(theme.ui_text(14.))
+                        .child(name.clone()),
+                )
+                .child(
+                    detail()
+                        .id(SharedString::from(format!(
+                            "workspace_repository_path_{key}"
+                        )))
+                        .truncate()
+                        .text_ellipsis_start()
+                        .child(full.clone())
+                        .gitcomet_tooltip(theme, full),
+                )
+                .when(unavailable, |info| {
+                    info.child(
+                        detail()
+                            .text_color(theme.colors.status.warning.foreground)
+                            .child("Repository unavailable"),
+                    )
+                });
+            list = list.child(
+                div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .px_2()
+                    .py_2()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(components::repository_initials_box(
+                        theme,
+                        scale,
+                        components::repository_initials(names.custom_name(path).unwrap_or(&name))
+                            .into(),
+                        false,
+                    ))
+                    .child(info)
+                    .child(cog),
+            );
+        }
+        section.child(list).child(
+            detail()
+                .px_2()
+                .child("Repository settings are shared across workspaces."),
+        )
     }
 
     /// Delete sits apart at the bottom, well away from Open, and asks once.
