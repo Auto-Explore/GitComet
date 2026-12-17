@@ -806,9 +806,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::CloseGuardConfirm(_)
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::GitFlow(
-                    GitFlowPopoverKind::Setup
-                        | GitFlowPopoverKind::Settings
-                        | GitFlowPopoverKind::Start { .. }
+                    GitFlowPopoverKind::Start { .. }
                         | GitFlowPopoverKind::Finish { .. }
                         | GitFlowPopoverKind::Update { .. }
                         | GitFlowPopoverKind::Integrate { .. }
@@ -1266,9 +1264,6 @@ fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
             | GitFlowPopoverKind::Update { .. }
             | GitFlowPopoverKind::Integrate { .. },
         ) => DIALOG_540_WIDTH,
-        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
-            DIALOG_900_WIDTH
-        }
         RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => REMOTE_WEB_PICKER_WIDTH,
         RepoPopoverKind::Remote(
             RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },

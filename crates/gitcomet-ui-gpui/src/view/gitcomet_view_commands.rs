@@ -146,8 +146,16 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = match command {
-            GitFlowCommand::SetUp => Some(GitFlowPopoverKind::Setup),
-            GitFlowCommand::Settings => Some(GitFlowPopoverKind::Settings),
+            GitFlowCommand::SetUp | GitFlowCommand::Settings => {
+                if let (Some(window), Some(repo)) = (window, self.active_repo()) {
+                    let destination = crate::view::settings_window::SettingsDestination::GitFlow(
+                        repo.spec.workdir.clone(),
+                    );
+                    let origin = window.window_handle();
+                    cx.defer(move |cx| destination.open(origin, cx));
+                }
+                return;
+            }
             // Start on the type the badge recommends here.
             GitFlowCommand::Start => self
                 .active_repo()

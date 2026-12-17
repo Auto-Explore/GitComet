@@ -7,8 +7,9 @@ pub(super) fn model(
 ) -> ContextMenuModel {
     let pins = this.pinned_branch_count(repo_id, section);
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let git_flow =
-        (section == BranchSection::Local).then(|| super::git_flow::section_entry(repo_id, repo));
+    let git_flow = repo
+        .filter(|_| section == BranchSection::Local)
+        .map(super::git_flow::section_entry);
     model_for_section(repo_id, section, pins, git_flow)
 }
 

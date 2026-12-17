@@ -17,35 +17,30 @@ use rustc_hash::FxHashMap;
 
 /// "Set up Git Flow", or "Git Flow settings" once it is set up, with the
 /// reason when it is off.
-pub(super) fn section_entry(
-    repo_id: RepoId,
-    repo: Option<&RepoState>,
-) -> (ContextMenuItem, Option<SharedString>) {
-    let configured = repo.and_then(flow_config).is_some();
-    let (label, icon, kind) = if configured {
-        (
-            "Git Flow settings",
-            "icons/cog.svg",
-            GitFlowPopoverKind::Settings,
-        )
+pub(super) fn section_entry(repo: &RepoState) -> (ContextMenuItem, Option<SharedString>) {
+    let configured = flow_config(repo).is_some();
+    let (label, icon) = if configured {
+        ("Git Flow settings", "icons/cog.svg")
     } else {
-        (
-            "Set up Git Flow",
-            "icons/git_merge.svg",
-            GitFlowPopoverKind::Setup,
-        )
+        ("Set up Git Flow", "icons/git_merge.svg")
     };
-    let disabled = !configured && repo.is_some_and(|repo| !has_commits(repo));
+    let reason = if repo.is_bare() {
+        Some(WORKING_TREE_REQUIRED_MESSAGE)
+    } else if !configured && !has_commits(repo) {
+        Some(NO_COMMITS)
+    } else {
+        None
+    };
     let entry = ContextMenuItem::Entry {
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled,
-        action: Box::new(ContextMenuAction::OpenPopover {
-            kind: PopoverKind::git_flow(repo_id, kind),
-        }),
+        disabled: reason.is_some(),
+        action: Box::new(ContextMenuAction::OpenSettings(
+            crate::view::settings_window::SettingsDestination::GitFlow(repo.spec.workdir.clone()),
+        )),
     };
-    (entry, disabled.then(|| NO_COMMITS.into()))
+    (entry, reason.map(Into::into))
 }
 
 /// Heads what the badge suggests doing next.
@@ -267,7 +262,7 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
         others.into_iter().for_each(&mut push);
         push((ContextMenuItem::Separator, None));
     }
-    push(section_entry(repo_id, Some(repo)));
+    push(section_entry(repo));
     ContextMenuModel::new(items).with_entry_tooltips(tooltips)
 }
 

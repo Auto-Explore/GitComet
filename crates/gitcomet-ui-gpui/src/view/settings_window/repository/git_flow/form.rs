@@ -1,15 +1,13 @@
-//! What the Setup and Settings dialogs edit: one row per base branch and per
-//! branch type, read back into a `FlowConfig` on every render.
-
-use super::super::PopoverHost;
-use super::super::host::single_line_input;
+use super::super::RepositoryWindow;
+use super::SaveStatus;
 use super::setup::SetupPreset;
-use crate::view::components::TextInput;
+use crate::view::components::{TextInput, TextInputOptions};
 use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, TopicType};
 use gitcomet_core::git_flow::settings::SettingsError;
-use gitcomet_state::model::RepoId;
+use gitcomet_state::store::repository_settings::GitFlowSettings;
 use gitcomet_ui_kit::focus_order;
-use gpui::{App, Entity, FocusHandle, Subscription, Window};
+use gpui::{App, AppContext, Entity, FocusHandle, Subscription, Window};
+use std::sync::Arc;
 
 /// The order of the "Finish by" list.
 pub(super) const MERGE_METHODS: [MergeStrategy; 4] = [
@@ -19,52 +17,49 @@ pub(super) const MERGE_METHODS: [MergeStrategy; 4] = [
     MergeStrategy::None,
 ];
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) enum FormMode {
-    Setup { preset: SetupPreset },
-    Settings,
-}
-
-pub(in crate::view) struct SettingsForm {
-    pub(in crate::view::panels::popover) repo_id: RepoId,
-    pub(in crate::view::panels::popover) mode: FormMode,
+pub(in super::super) struct SettingsForm {
+    pub(super) data: Arc<GitFlowSettings>,
+    pub(super) status: SaveStatus,
+    pub(super) preset: Option<SetupPreset>,
+    pub(super) show_presets: bool,
+    pub(super) initial: FlowConfig,
     /// The settings the form does not edit, kept as they were.
     carried: FlowConfig,
-    pub(in crate::view::panels::popover) bases: Vec<BaseRow>,
-    pub(in crate::view::panels::popover) topics: Vec<TopicRow>,
+    pub(super) bases: Vec<BaseRow>,
+    pub(in super::super) topics: Vec<TopicRow>,
     next_key: usize,
     /// "Use paths from .gitflow", unticked until the user ticks it.
-    pub(in crate::view::panels::popover) trust_paths: bool,
-    pub(in crate::view::panels::popover) trust_focus: FocusHandle,
+    pub(super) trust_paths: bool,
+    pub(super) trust_focus: FocusHandle,
     /// The type row whose "Finish by" list is open.
-    pub(in crate::view::panels::popover) merge_menu: Option<usize>,
+    pub(super) merge_menu: Option<(usize, gpui::Bounds<gpui::Pixels>)>,
 }
 
-pub(in crate::view::panels::popover) struct BaseRow {
+pub(super) struct BaseRow {
     /// Stable across removals, so each row keeps its element ids.
-    pub(in crate::view::panels::popover) key: usize,
-    pub(in crate::view::panels::popover) name: Entity<TextInput>,
-    pub(in crate::view::panels::popover) parent: Entity<TextInput>,
-    pub(in crate::view::panels::popover) auto_update: bool,
-    pub(in crate::view::panels::popover) auto_update_focus: FocusHandle,
+    pub(super) key: usize,
+    pub(super) name: Entity<TextInput>,
+    pub(super) parent: Entity<TextInput>,
+    pub(super) auto_update: bool,
+    pub(super) auto_update_focus: FocusHandle,
     original_parent: Option<String>,
     upstream: MergeStrategy,
     downstream: MergeStrategy,
     _subscriptions: [Subscription; 2],
 }
 
-pub(in crate::view::panels::popover) struct TopicRow {
-    pub(in crate::view::panels::popover) key: usize,
-    pub(in crate::view::panels::popover) id: Entity<TextInput>,
-    pub(in crate::view::panels::popover) prefix: Entity<TextInput>,
-    pub(in crate::view::panels::popover) parent: Entity<TextInput>,
-    pub(in crate::view::panels::popover) start_point: Entity<TextInput>,
-    pub(in crate::view::panels::popover) tag_prefix: Entity<TextInput>,
-    pub(in crate::view::panels::popover) upstream: MergeStrategy,
-    pub(in crate::view::panels::popover) tag: bool,
-    pub(in crate::view::panels::popover) tag_focus: FocusHandle,
-    pub(in crate::view::panels::popover) worktree: bool,
-    pub(in crate::view::panels::popover) worktree_focus: FocusHandle,
+pub(in super::super) struct TopicRow {
+    pub(in super::super) key: usize,
+    pub(super) id: Entity<TextInput>,
+    pub(in super::super) prefix: Entity<TextInput>,
+    pub(super) parent: Entity<TextInput>,
+    pub(super) start_point: Entity<TextInput>,
+    pub(super) tag_prefix: Entity<TextInput>,
+    pub(super) upstream: MergeStrategy,
+    pub(super) tag: bool,
+    pub(super) tag_focus: FocusHandle,
+    pub(super) worktree: bool,
+    pub(super) worktree_focus: FocusHandle,
     downstream: MergeStrategy,
     _subscriptions: [Subscription; 5],
 }
@@ -97,22 +92,32 @@ fn text(input: &Entity<TextInput>, cx: &App) -> String {
     input.read(cx).text().trim().to_owned()
 }
 
-/// A field that repaints the dialog as it changes and submits it on Enter.
+/// A field that repaints the section as it changes and submits it on Enter.
 fn field(
     value: &str,
     placeholder: &'static str,
     window: &mut Window,
-    cx: &mut gpui::Context<PopoverHost>,
+    cx: &mut gpui::Context<RepositoryWindow>,
 ) -> (Entity<TextInput>, Subscription) {
-    let input = single_line_input(placeholder, window, cx);
-    input.update(cx, |input, cx| input.set_text(value.to_owned(), cx));
+    let input = cx.new(|cx| {
+        let mut input = TextInput::new(
+            TextInputOptions {
+                placeholder: placeholder.into(),
+                ..Default::default()
+            },
+            window,
+            cx,
+        );
+        input.set_text(value.to_owned(), cx);
+        input
+    });
     let subscription = cx.observe_in(&input, window, |this, input, window, cx| {
         let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());
         if enter_pressed {
             this.submit_git_flow_settings(window, cx);
             return;
         }
-        if let Some(form) = this.git_flow.settings.as_ref() {
+        if let Some(form) = this.git_flow.form() {
             form.mark_invalid_fields(cx);
         }
         cx.notify();
@@ -198,16 +203,19 @@ impl SettingsForm {
         }
     }
 
-    pub(in crate::view) fn new(
-        repo_id: RepoId,
-        mode: FormMode,
+    pub(super) fn new(
+        data: GitFlowSettings,
+        preset: Option<SetupPreset>,
         config: FlowConfig,
         window: &mut Window,
-        cx: &mut gpui::Context<PopoverHost>,
+        cx: &mut gpui::Context<RepositoryWindow>,
     ) -> Self {
         let mut form = Self {
-            repo_id,
-            mode,
+            data: Arc::new(data),
+            status: SaveStatus::Idle,
+            preset,
+            show_presets: preset.is_some(),
+            initial: config.clone(),
             carried: config.clone(),
             bases: Vec::new(),
             topics: Vec::new(),
@@ -225,8 +233,10 @@ impl SettingsForm {
         &mut self,
         config: &FlowConfig,
         window: &mut Window,
-        cx: &mut gpui::Context<PopoverHost>,
+        cx: &mut gpui::Context<RepositoryWindow>,
     ) {
+        self.carried = config.clone();
+        self.merge_menu = None;
         self.bases.clear();
         self.topics.clear();
         for base in &config.bases {
@@ -247,7 +257,7 @@ impl SettingsForm {
         &mut self,
         base: &BaseBranch,
         window: &mut Window,
-        cx: &mut gpui::Context<PopoverHost>,
+        cx: &mut gpui::Context<RepositoryWindow>,
     ) {
         let key = self.take_key();
         let (name, name_subscription) = field(&base.name, "branch", window, cx);
@@ -270,7 +280,7 @@ impl SettingsForm {
         &mut self,
         topic: &TopicType,
         window: &mut Window,
-        cx: &mut gpui::Context<PopoverHost>,
+        cx: &mut gpui::Context<RepositoryWindow>,
     ) {
         let key = self.take_key();
         let (id, id_subscription) = field(&topic.id, "type", window, cx);
@@ -302,7 +312,11 @@ impl SettingsForm {
     }
 
     /// A new base branch under the first one, the trunk in every preset.
-    pub(super) fn add_base(&mut self, window: &mut Window, cx: &mut gpui::Context<PopoverHost>) {
+    pub(super) fn add_base(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<RepositoryWindow>,
+    ) {
         let parent = self.bases.first().map(|row| text(&row.name, cx));
         self.push_base(
             &BaseBranch {
@@ -320,7 +334,11 @@ impl SettingsForm {
 
     /// A new branch type that starts from and finishes into the last base
     /// branch, the development branch in the classic setup.
-    pub(super) fn add_topic(&mut self, window: &mut Window, cx: &mut gpui::Context<PopoverHost>) {
+    pub(super) fn add_topic(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<RepositoryWindow>,
+    ) {
         let base = self
             .bases
             .last()
@@ -344,9 +362,8 @@ impl SettingsForm {
         self.mark_invalid_fields(cx);
     }
 
-    /// The remote the settings name, which the form does not edit.
-    pub(super) fn remote(&self) -> &str {
-        &self.carried.remote
+    pub(super) fn dirty(&self, cx: &App) -> bool {
+        self.config(cx) != self.initial
     }
 
     pub(super) fn remove_base(&mut self, key: usize, cx: &mut App) {
@@ -377,11 +394,6 @@ impl SettingsForm {
         }
     }
 
-    /// Opens the row's "Finish by" list, or closes it when it is open.
-    pub(super) fn toggle_merge_menu(&mut self, key: usize) {
-        self.merge_menu = (self.merge_menu != Some(key)).then_some(key);
-    }
-
     /// Picks the row's merge method from its list, which then closes.
     pub(super) fn choose_merge_method(&mut self, key: usize, method: MergeStrategy) {
         if let Some(row) = self.topics.iter_mut().find(|row| row.key == key) {
@@ -391,7 +403,7 @@ impl SettingsForm {
     }
 
     /// The settings the rows describe, with everything else kept.
-    pub(in crate::view) fn config(&self, cx: &App) -> FlowConfig {
+    pub(in super::super) fn config(&self, cx: &App) -> FlowConfig {
         let bases = self
             .bases
             .iter()

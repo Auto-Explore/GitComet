@@ -1,28 +1,33 @@
 //! What stops a save, and the base branches a save creates.
 
-use super::availability::branch_names;
-use gitcomet_core::git_flow::config::FlowConfig;
+use super::branch_names;
+use gitcomet_core::git_flow::config::{FlowConfig, FlowSource};
 use gitcomet_core::git_flow::setup::{BaseSource, missing_base_branches};
-use gitcomet_state::model::RepoState;
+use gitcomet_state::store::repository_settings::GitFlowSettings;
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(super) struct Check {
     /// Any error disables saving.
+    pub(super) can_save: bool,
     pub(super) errors: Vec<String>,
     pub(super) creations: Vec<String>,
 }
 
-pub(super) fn check(config: &FlowConfig, repo: &RepoState) -> Check {
+pub(super) fn check(config: &FlowConfig, repo: &GitFlowSettings) -> Check {
     let errors: Vec<String> = config.validate().iter().map(ToString::to_string).collect();
     if !errors.is_empty() {
         return Check {
             errors,
-            creations: Vec::new(),
+            ..Default::default()
         };
     }
     let (local, remote) = branch_names(repo, &config.remote);
     match missing_base_branches(config, local, remote) {
         Ok(creations) => Check {
+            can_save: repo.snapshot.config.as_ref() != Some(config)
+                || config.source == FlowSource::Avh
+                || !repo.snapshot.problems.is_empty()
+                || !creations.is_empty(),
             errors: Vec::new(),
             creations: creations
                 .into_iter()
@@ -42,7 +47,7 @@ pub(super) fn check(config: &FlowConfig, repo: &RepoState) -> Check {
                 "{} doesn't exist here or on {}. Create it first.",
                 missing.name, config.remote
             )],
-            creations: Vec::new(),
+            ..Default::default()
         },
     }
 }

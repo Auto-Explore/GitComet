@@ -610,8 +610,6 @@ pub(crate) enum RepoPopoverKind {
 /// Git Flow's dialogs and the badge's menu.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum GitFlowPopoverKind {
-    Setup,
-    Settings,
     /// Opens on a branch type with a start point and the name typed so far.
     Start {
         type_id: String,

@@ -1,13 +1,11 @@
-//! The Settings dialog's list of problems with the saved settings.
-
-use super::super::PopoverHost;
+use super::super::RepositoryWindow;
 use crate::theme::AppTheme;
 use crate::view::components;
 use gitcomet_core::git_flow::config::FlowProblem;
 use gpui::div;
 use gpui::prelude::*;
 
-/// What a reader of the dialog needs to know about one problem.
+/// What a reader of the settings needs to know about one problem.
 pub(super) fn problem_text(problem: &FlowProblem) -> String {
     match problem {
         FlowProblem::InvalidValue { key, value } => {
@@ -53,8 +51,9 @@ pub(super) fn problem_text(problem: &FlowProblem) -> String {
 /// disagree with the settings.
 pub(super) fn problems(
     problems: &[FlowProblem],
+    dirty: bool,
     theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
+    cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
     let disagree = problems
         .iter()
@@ -77,8 +76,9 @@ pub(super) fn problems(
                 div().flex().child(
                     components::Button::new("git_flow_make_match", "Update git-flow AVH's keys")
                         .style(components::ButtonStyle::Outlined)
-                        .on_click(theme, cx, |this, _e, _window, _cx| {
-                            this.make_git_flow_keys_match();
+                        .disabled(dirty)
+                        .on_click(theme, cx, |this, _e, window, cx| {
+                            this.submit_git_flow_settings(window, cx);
                         }),
                 ),
             )

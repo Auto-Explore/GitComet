@@ -37,8 +37,6 @@ pub(super) struct TrackingRepo {
     pub(super) wait_for_flow_cancellation: bool,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
-    /// What `git_flow_inputs` reads as `.gitflow`.
-    shared_file: Arc<Mutex<gitcomet_core::git_flow::inputs::SharedFlowFile>>,
 }
 
 impl TrackingRepo {
@@ -55,15 +53,7 @@ impl TrackingRepo {
             wait_for_flow_cancellation: false,
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
-            shared_file: Arc::new(Mutex::new(Default::default())),
         }
-    }
-
-    pub(super) fn set_shared_file(&self, file: gitcomet_core::git_flow::inputs::SharedFlowFile) {
-        *self
-            .shared_file
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = file;
     }
 
     /// `branch -d` refuses it until it is force-deleted.
@@ -247,14 +237,7 @@ impl GitRepository for TrackingRepo {
         &self,
         _cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
-        Ok(gitcomet_core::git_flow::inputs::GitFlowInputs {
-            shared_file: self
-                .shared_file
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone(),
-            ..Default::default()
-        })
+        Ok(Default::default())
     }
 
     fn fetch_refspecs_with_output(&self, remote: &str, specs: &[String]) -> Result<CommandOutput> {
@@ -275,14 +258,6 @@ impl GitRepository for TrackingRepo {
         }
         cancellation.check_cancelled()?;
         Ok(vec![FlowPrediction::Clean; checks.len()])
-    }
-
-    fn write_git_flow_shared_file(
-        &self,
-        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
-    ) -> Result<()> {
-        self.record(format!("gitflow-file:{}", entries.len()));
-        Ok(())
     }
 
     fn apply_git_flow_config(

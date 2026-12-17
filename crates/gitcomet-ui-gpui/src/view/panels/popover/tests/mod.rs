@@ -65,7 +65,6 @@ mod file_history_file_picker;
 mod focus;
 mod git_flow;
 mod git_flow_finish;
-mod git_flow_shared;
 mod git_flow_undo;
 mod git_flow_update;
 mod interaction;

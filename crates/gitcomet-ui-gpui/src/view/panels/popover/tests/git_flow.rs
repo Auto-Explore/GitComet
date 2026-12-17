@@ -1,17 +1,14 @@
-//! Git Flow's Setup and Settings dialogs, their menu entry and palette rows.
+//! Git Flow's menu entry and palette rows.
 
 use super::*;
 use crate::view::command_palette::{COMMANDS, Needs, PaletteContext, unavailable_reason};
 use crate::view::commands::Command;
-use crate::view::panels::popover::git_flow::form::FormMode;
-use crate::view::panels::popover::git_flow::setup::SetupPreset;
+use crate::view::settings_window::SettingsDestination;
 use gitcomet_core::domain::{Branch, CommitId, RepoSpec, RepositoryMode};
-use gitcomet_core::git_flow::config::{FlowConfig, MergeStrategy};
 use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
 use gitcomet_core::git_flow::plan::FlowOptions;
 use gitcomet_core::git_flow::preflight::{FlowPrediction, plan_checks};
-use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_state::model::{AppState, Loadable, RepoState};
 
@@ -125,24 +122,6 @@ pub(super) fn complete_preflight(
     cx.run_until_parked();
 }
 
-fn form_config(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FlowConfig {
-    cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        host.git_flow
-            .settings
-            .as_ref()
-            .expect("an open form")
-            .config(app)
-    })
-}
-
-fn form_mode(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FormMode {
-    cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        host.git_flow.settings.as_ref().expect("an open form").mode
-    })
-}
-
 pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
@@ -156,273 +135,6 @@ pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
 
 pub(super) fn is_open(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
     cx.update(|_window, app| view.read(app).popover_host.read(app).is_open())
-}
-
-fn base_names(config: &FlowConfig) -> Vec<&str> {
-    config.bases.iter().map(|base| base.name.as_str()).collect()
-}
-
-fn topic_ids(config: &FlowConfig) -> Vec<&str> {
-    config
-        .topics
-        .iter()
-        .map(|topic| topic.id.as_str())
-        .collect()
-}
-
-#[gpui::test]
-fn setup_starts_from_the_classic_preset_on_the_repository_production_branch(
-    cx: &mut gpui::TestAppContext,
-) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["master"]), tracking);
-
-    open(&view, GitFlowPopoverKind::Setup, cx);
-
-    assert_eq!(
-        form_mode(&view, cx),
-        FormMode::Setup {
-            preset: SetupPreset::Fixed(FlowPreset::Classic)
-        }
-    );
-    let config = form_config(&view, cx);
-    assert_eq!(config, FlowPreset::Classic.config("master"));
-    cx.debug_bounds("git_flow_creations")
-        .expect("the dialog names the develop branch it creates");
-    assert!(cx.debug_bounds("git_flow_errors").is_none());
-}
-
-#[gpui::test]
-fn choosing_a_preset_replaces_the_rows(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
-    open(&view, GitFlowPopoverKind::Setup, cx);
-
-    click(cx, "git_flow_preset_github");
-
-    let config = form_config(&view, cx);
-    assert_eq!(base_names(&config), ["main"]);
-    assert_eq!(topic_ids(&config), ["feature"]);
-    assert_eq!(
-        form_mode(&view, cx),
-        FormMode::Setup {
-            preset: SetupPreset::Fixed(FlowPreset::GitHubFlow)
-        }
-    );
-}
-
-#[gpui::test]
-fn an_empty_prefix_blocks_saving_and_says_why(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(
-        cx,
-        repo_with(temp.path().into(), &["main"]),
-        tracking.clone(),
-    );
-    open(&view, GitFlowPopoverKind::Setup, cx);
-
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                let form = host.git_flow.settings.as_ref().unwrap();
-                form.topics[0]
-                    .prefix
-                    .update(cx, |input, cx| input.set_text("", cx));
-            });
-        });
-    });
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-    cx.debug_bounds("git_flow_errors")
-        .expect("the dialog lists what stops the save");
-
-    click(cx, "git_flow_setup_submit");
-    // Enter in a field submits without the button.
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host
-                .update(cx, |host, cx| host.submit_git_flow_settings(window, cx));
-        });
-    });
-    cx.run_until_parked();
-    assert!(is_open(&view, cx), "a refused save keeps the dialog open");
-    assert_eq!(tracking.actions(), Vec::<String>::new());
-}
-
-fn set_prefix(
-    view: &gpui::Entity<GitCometView>,
-    row: usize,
-    prefix: &'static str,
-    cx: &mut gpui::VisualTestContext,
-) {
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                let form = host.git_flow.settings.as_ref().unwrap();
-                form.topics[row]
-                    .prefix
-                    .update(cx, |input, cx| input.set_text(prefix, cx));
-            });
-        });
-    });
-    cx.run_until_parked();
-}
-
-/// Whether each type row's prefix field is marked invalid.
-fn invalid_prefixes(
-    view: &gpui::Entity<GitCometView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Vec<bool> {
-    cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        let form = host.git_flow.settings.as_ref().unwrap();
-        form.topics
-            .iter()
-            .map(|row| row.prefix.read(app).is_invalid())
-            .collect()
-    })
-}
-
-#[gpui::test]
-fn a_field_that_stops_the_save_is_marked_until_fixed(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
-    open(&view, GitFlowPopoverKind::Setup, cx);
-    assert!(!invalid_prefixes(&view, cx).contains(&true));
-
-    set_prefix(&view, 1, "feature/", cx);
-    let marked = invalid_prefixes(&view, cx);
-    assert_eq!(
-        &marked[..3],
-        [true, true, false],
-        "both copies of a duplicate prefix"
-    );
-
-    set_prefix(&view, 1, "bugfix/", cx);
-    assert!(!invalid_prefixes(&view, cx).contains(&true));
-}
-
-#[gpui::test]
-fn finish_by_lists_the_four_methods_and_takes_the_one_picked(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
-    open(&view, GitFlowPopoverKind::Setup, cx);
-    let key = cx.update(|_window, app| {
-        let host = view.read(app).popover_host.read(app);
-        host.git_flow.settings.as_ref().expect("a form").topics[0].key
-    });
-    let list = format!("git_flow_type_merge_{key}_list");
-    assert!(cx.debug_bounds(list.clone().leak()).is_none());
-
-    click(cx, format!("git_flow_type_merge_{key}").leak());
-    for method in ["merge", "rebase", "squash", "none"] {
-        let choice = format!("git_flow_type_merge_{key}_{method}");
-        assert!(cx.debug_bounds(choice.leak()).is_some(), "{method}");
-    }
-    click(cx, format!("git_flow_type_merge_{key}_squash").leak());
-
-    assert!(cx.debug_bounds(list.leak()).is_none(), "the list closes");
-    assert_eq!(
-        form_config(&view, cx).topics[0].upstream_strategy,
-        MergeStrategy::Squash
-    );
-}
-
-#[gpui::test]
-fn setting_up_writes_the_settings_and_closes(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(
-        cx,
-        repo_with(temp.path().into(), &["main"]),
-        tracking.clone(),
-    );
-    open(&view, GitFlowPopoverKind::Setup, cx);
-
-    click(cx, "git_flow_setup_submit");
-
-    assert!(!is_open(&view, cx));
-    super::branch::wait_until("the settings to be written", || {
-        tracking
-            .actions()
-            .contains(&"config:gitflow.branch.develop.parent=main".to_owned())
-    });
-    let actions = tracking.actions();
-    assert!(actions.contains(&"config:gitflow.branch.master=main".to_owned()));
-    assert!(actions.contains(&"config:gitflow.prefix.feature=feature/".to_owned()));
-}
-
-#[gpui::test]
-fn settings_list_problems_and_offer_to_make_the_keys_match(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
-    repo.git_flow = snapshot(&[
-        ("gitflow.version", "1.0"),
-        ("gitflow.branch.main.type", "base"),
-        ("gitflow.branch.develop.type", "base"),
-        ("gitflow.branch.develop.parent", "main"),
-        ("gitflow.branch.feature.type", "topic"),
-        ("gitflow.branch.feature.parent", "develop"),
-        ("gitflow.branch.feature.prefix", "feat/"),
-        ("gitflow.prefix.feature", "feature/"),
-    ]);
-    let (view, cx) = window_with(cx, repo, tracking.clone());
-    open(&view, GitFlowPopoverKind::Settings, cx);
-
-    assert_eq!(form_mode(&view, cx), FormMode::Settings);
-    let config = form_config(&view, cx);
-    assert_eq!(base_names(&config), ["main", "develop"]);
-    assert_eq!(config.topics[0].prefix, "feat/");
-    cx.debug_bounds("git_flow_problems")
-        .expect("the AVH key that disagrees is listed");
-
-    click(cx, "git_flow_make_match");
-
-    assert!(is_open(&view, cx), "the form's edits stay");
-    super::branch::wait_until("the settings to be rewritten", || {
-        tracking
-            .actions()
-            .contains(&"config:gitflow.branch.feature.prefix=feat/".to_owned())
-    });
-}
-
-#[gpui::test]
-fn an_existing_base_relationship_keeps_both_never_strategies(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
-    repo.git_flow = classic_snapshot();
-    let Loadable::Ready(snapshot) = &mut repo.git_flow else {
-        unreachable!()
-    };
-    let bases = &mut Arc::make_mut(snapshot).config.as_mut().unwrap().bases;
-    let base = bases.iter_mut().find(|base| base.parent.is_some()).unwrap();
-    base.upstream_strategy = MergeStrategy::None;
-    base.downstream_strategy = MergeStrategy::None;
-    let expected = bases.clone();
-    let (view, cx) = window_with(cx, repo, tracking);
-    open(&view, GitFlowPopoverKind::Settings, cx);
-    assert_eq!(form_config(&view, cx).bases, expected);
-}
-
-#[gpui::test]
-fn escape_closes_the_setup_dialog(cx: &mut gpui::TestAppContext) {
-    let temp = tempfile::tempdir().unwrap();
-    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
-    open(&view, GitFlowPopoverKind::Setup, cx);
-    assert!(is_open(&view, cx));
-
-    simulate_key_press(cx, "escape");
-
-    assert!(!is_open(&view, cx));
 }
 
 /// The Local branches menu's Git Flow entry: its label, whether it is off and
@@ -462,12 +174,7 @@ fn section_entry(
                 ..
             } if matches!(
                 action.as_ref(),
-                ContextMenuAction::OpenPopover {
-                    kind: PopoverKind::Repo {
-                        kind: RepoPopoverKind::GitFlow(_),
-                        ..
-                    }
-                }
+                ContextMenuAction::OpenSettings(SettingsDestination::GitFlow(path)) if path == temp.path()
             ) =>
             {
                 Some((

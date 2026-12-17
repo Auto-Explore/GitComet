@@ -1,23 +1,20 @@
-//! The Settings dialog's `.gitflow` section: how the committed file differs
-//! from this clone, "Use the team's settings" with its trust box for paths,
-//! and "Save to .gitflow".
-
-use super::super::{PopoverHost, checkbox_row};
+use super::super::RepositoryWindow;
 use super::form::SettingsForm;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
+use crate::ui_scale::UiScale;
 use crate::view::components::{self, ControlInteractionExt as _};
 use gitcomet_core::git_flow::shared::{SharedDifference, Sharing};
 use gitcomet_core::git_flow::snapshot::SharedSettings;
-use gitcomet_state::msg::{GitFlowMsg, Msg};
+use gitcomet_state::store::repository_settings::GitFlowSettingsChange;
 use gpui::prelude::*;
 use gpui::{ClickEvent, SharedString, div};
 
 /// The section lists this many differences, the last line counting the rest.
 const SHOWN_DIFFERENCES: usize = 4;
-const TEXT_SIZE: f32 = 12.0;
+const TEXT_SIZE: f32 = 13.0;
 const TRUST_WARNING: &str = "Hooks are scripts from the repository, and the other paths can \
-     read or write files on this computer. Tick only if you trust the repository.";
+     read or write files on this computer.";
 
 fn line(theme: AppTheme, color: gpui::Rgba, text: impl Into<SharedString>) -> gpui::Div {
     div()
@@ -49,38 +46,40 @@ fn trusted_paths(shared: &SharedSettings) -> Vec<&SharedDifference> {
         .collect()
 }
 
-/// What the file says against this clone, and the actions on it; `shared`
-/// is `None` when the repository has no `.gitflow`.
 pub(super) fn section(
     form: &SettingsForm,
-    shared: Option<&SharedSettings>,
+    dirty: bool,
     theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
+    scale: UiScale,
+    cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
+    let shared = form.data.snapshot.shared.as_ref();
     let secondary = theme.colors.foreground.secondary;
     let summary = match shared {
-        None => "No .gitflow yet. Save these settings to it to share them with the team.",
+        _ if dirty => "Save or revert before using .gitflow.",
+        None => "Save a .gitflow file to share these settings with your team.",
         Some(shared) if shared.differences.is_empty() => "This clone uses the team's .gitflow.",
-        Some(_) => "The team's .gitflow differs from this clone:",
+        Some(_) => "The team's .gitflow differs from this clone.",
     };
     let differs = shared.is_some_and(|shared| !shared.differences.is_empty());
-    let mut actions = div().flex().gap_2();
+    let mut actions = div().max_w_full().flex().flex_wrap().gap_2();
     if differs {
+        let trust = form.trust_paths;
         actions = actions.child(
             components::Button::new("git_flow_use_shared", "Use the team's settings")
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, |this, _e, window, cx| {
-                    this.use_team_git_flow_settings();
-                    this.close_popover_and_restore_focus(window, cx);
+                .disabled(dirty)
+                .on_click(theme, cx, move |this, _e, window, cx| {
+                    this.save_git_flow(GitFlowSettingsChange::UseShared { trust }, window, cx);
                 }),
         );
     }
     actions = actions.child(
         components::Button::new("git_flow_save_shared", "Save to .gitflow")
             .style(components::ButtonStyle::Outlined)
-            .on_click(theme, cx, |this, _e, _window, cx| {
-                this.save_git_flow_shared_file();
-                cx.notify();
+            .disabled(dirty)
+            .on_click(theme, cx, |this, _e, window, cx| {
+                this.save_git_flow(GitFlowSettingsChange::Export, window, cx);
             }),
     );
     let mut section = div()
@@ -94,9 +93,14 @@ pub(super) fn section(
             div()
                 .flex()
                 .items_center()
+                .flex_wrap()
                 .justify_between()
                 .gap_2()
-                .child(line(theme, secondary, summary))
+                .child(
+                    line(theme, secondary, summary)
+                        .max_w_full()
+                        .debug_selector(|| "git_flow_shared_summary".into()),
+                )
                 .child(actions),
         );
     let Some(shared) = shared.filter(|_| differs) else {
@@ -105,7 +109,7 @@ pub(super) fn section(
     section = section.child(differences(&shared.differences, theme));
     let paths = trusted_paths(shared);
     if !paths.is_empty() {
-        section = section.child(trust_box(form, &paths, theme, cx));
+        section = section.child(trust_box(form, &paths, theme, scale, cx));
     }
     section
 }
@@ -142,22 +146,23 @@ fn trust_box(
     form: &SettingsForm,
     paths: &[&SharedDifference],
     theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
+    scale: UiScale,
+    cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
-    let checkbox = checkbox_row(
-        "git_flow_trust_paths",
+    let checkbox = components::settings_checkbox_row(
         "git_flow_trust_paths",
         "Use paths from .gitflow",
+        "Only enable this for repositories you trust.",
         form.trust_paths,
-        &form.trust_focus,
         theme,
-        cx,
+        scale,
     )
+    .track_focus(&form.trust_focus)
     .on_activate(
         false,
         ControlActivation::Action,
         cx.listener(|this, _e: &ClickEvent, _w, cx| {
-            if let Some(form) = this.git_flow.settings.as_mut() {
+            if let Some(form) = this.git_flow.form_mut() {
                 form.trust_paths = !form.trust_paths;
             }
             cx.notify();
@@ -186,30 +191,4 @@ fn trust_box(
                     TRUST_WARNING,
                 )),
         )
-}
-
-impl PopoverHost {
-    /// Copies the team's settings, with the paths only when the box is
-    /// ticked.
-    pub(in crate::view::panels::popover) fn use_team_git_flow_settings(&mut self) {
-        let Some(form) = self.git_flow.settings.as_mut() else {
-            return;
-        };
-        let (repo_id, trust) = (form.repo_id, form.trust_paths);
-        form.trust_paths = false;
-        self.store
-            .dispatch(Msg::GitFlow(GitFlowMsg::UseSharedSettings {
-                repo_id,
-                trust,
-            }));
-    }
-
-    /// Writes the saved settings to `.gitflow`, for the user to commit.
-    pub(in crate::view::panels::popover) fn save_git_flow_shared_file(&mut self) {
-        let Some(repo_id) = self.git_flow.settings.as_ref().map(|form| form.repo_id) else {
-            return;
-        };
-        self.store
-            .dispatch(Msg::GitFlow(GitFlowMsg::SaveSharedFile { repo_id }));
-    }
 }

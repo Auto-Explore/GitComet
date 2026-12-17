@@ -824,6 +824,7 @@ pub(crate) fn open_settings_window(cx: &mut App) {
 pub(in crate::view) enum SettingsDestination {
     Workspace(session::WorkspaceId),
     Repository(PathBuf),
+    GitFlow(PathBuf),
 }
 
 impl SettingsDestination {
@@ -831,6 +832,9 @@ impl SettingsDestination {
         match self {
             Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
             Self::Repository(path) => repository::open(path, origin, cx),
+            Self::GitFlow(path) => {
+                repository::open_section(path, repository::RepositorySection::GitFlow, origin, cx)
+            }
         }
     }
 }

@@ -21,7 +21,7 @@ A **Git Flow** badge then appears in the action bar after the branch badge. On a
 
 ## Set up and settings
 
-**Set up Git Flow** is in the Local Branches section menu and the command palette. It is available once the repository has a commit. The dialog starts from a preset over the repository's production branch, the first of `production`, `main` and `master` that exists locally or on the remote:
+Open **[Repository Settings](repository-settings.md) → Git Flow**. After the first commit, **Set up Git Flow** in the Local Branches menu or command palette opens the same section. Choose a preset and click **Set up** after reviewing the branches. GitComet suggests the first of `production`, `main` and `master` that exists locally or on the remote as the production branch.
 
 - **Classic**: `main` and `develop`, with feature, bugfix, release, hotfix and support types.
 - **GitHub flow**: `main` and feature.
@@ -29,11 +29,11 @@ A **Git Flow** badge then appears in the action bar after the branch badge. On a
 - **From .gitflow**: the team's [shared settings](#gitflow-and-trust), first and selected when the file exists.
 - **Custom**: an empty type table.
 
-The dialog edits the base branches and a table of topic types: prefix, parent, start point, merge method, tag and tag prefix, and the new-worktree default. A field that stops the save is marked until it is fixed. Saving creates a missing base branch from its remote copy, or `develop` from the production branch, and refuses when the production branch exists nowhere.
+You can edit base branches and branch types, including the prefix, parent, start point, merge method, tag, tag prefix and new-worktree default. A field that stops the save is marked until it is fixed. Saving creates a missing base branch from its remote copy, or `develop` from the production branch, and refuses when the production branch exists nowhere.
 
 Saving writes git-flow-next's keys. When the setup has the classic shape, it also writes git-flow AVH's branch and prefix keys, so Sourcetree, git-flow AVH and git-flow-next keep working on the clone. A repository only AVH set up stays untouched until its settings are saved here.
 
-**Git Flow settings** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
+Once Git Flow is set up, **Git Flow settings** in the Local Branches and Git Flow menus opens this section. Click **Save** to apply edits. The section lists problems such as missing base branches or inconsistent AVH keys. Use **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
 
 ## Start
 
@@ -197,9 +197,9 @@ Push, Checkout and Delete are plain Git actions in GitComet, so `publish`, `trac
 
 ## `.gitflow` and trust
 
-`.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. Git Flow settings shows whether this clone matches it and lists the keys that differ.
+`.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. **Repository Settings → Git Flow** compares your clone with the file in the selected checkout. Save or revert any edits before importing or exporting.
 
-- **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has. The dialog closes. Reopen **Git Flow settings** to edit the imported settings.
+- **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has. The editor refreshes with the imported settings.
 - **Save to .gitflow** writes the clone's shared keys to the file, for you to commit.
 
 Only an allowlist of keys is copied: the branch structure, the per-command boolean options, `merge`, `mergemessage` and `updatemessage`.
