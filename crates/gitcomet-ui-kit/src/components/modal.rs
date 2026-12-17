@@ -24,12 +24,7 @@ pub fn modal_scrim(theme: AppTheme) -> Stateful<Div> {
 
 /// Shared visual shell for scrim-backed modal content.
 pub fn modal_surface(theme: AppTheme) -> Div {
-    div()
-        .bg(theme.colors.surface.raised)
-        .border_1()
-        .border_color(theme.colors.stroke.default)
-        .rounded(px(theme.radii.popover))
-        .overflow_hidden()
+    popover_surface(theme)
 }
 
 /// Shared visual shell for anchored surfaces — popovers and the menus that
