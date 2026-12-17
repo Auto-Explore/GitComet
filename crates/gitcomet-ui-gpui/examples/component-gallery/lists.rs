@@ -52,19 +52,22 @@ impl Lists {
         let normal = InteractiveRowStyle::new(theme, surface);
         let tint = with_alpha(theme.colors.diff.added.foreground, 0.14);
         let styles = [
-            ("Rounded", normal),
-            ("Sidebar", InteractiveRowStyle::sidebar(theme, surface)),
-            ("Flat", normal.flat()),
-            ("Without hover", normal.without_hover()),
-            ("Tinted", normal.tinted(Some(tint))),
-            ("Disabled", normal),
+            ("Rounded", normal, false),
+            (
+                "Sidebar",
+                InteractiveRowStyle::sidebar(theme, surface),
+                false,
+            ),
+            ("Flat", normal.flat(), false),
+            ("Without hover", normal.without_hover(), false),
+            ("Tinted", normal.tinted(Some(tint)), false),
+            ("Disabled", normal, true),
         ];
         let rows = styles
             .into_iter()
             .enumerate()
-            .map(|(index, (label, style))| {
+            .map(|(index, (label, style, disabled))| {
                 let selected = index == self.selected;
-                let disabled = label == "Disabled";
                 let fill = style.selection_fill(theme.colors.interaction.selected_background);
                 let state = InteractiveRowState::default()
                     .selected(selected, fill)

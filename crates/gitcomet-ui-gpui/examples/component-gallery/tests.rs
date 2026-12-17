@@ -134,6 +134,21 @@ fn removing_an_earlier_picker_row_preserves_the_marked_repository(cx: &mut TestA
 }
 
 #[gpui::test]
+fn closing_the_last_visible_repository_keeps_a_tab_and_allows_reopening(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Tabs and navigation");
+    click(cx, "media");
+    click(cx, "close-repo");
+    assert!(cx.debug_bounds("media").is_none());
+    click(cx, "close-repo");
+    assert!(cx.debug_bounds("ui-kit").is_none());
+    assert!(cx.debug_bounds("close-repo").is_none());
+    click(cx, "add-repo");
+    assert!(cx.debug_bounds("ui-kit").is_some());
+    assert!(cx.debug_bounds("close-repo").is_some());
+}
+
+#[gpui::test]
 fn right_click_opens_layout_choices_without_cycling_the_layout(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Tabs and navigation");

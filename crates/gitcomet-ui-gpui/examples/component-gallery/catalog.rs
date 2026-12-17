@@ -89,10 +89,10 @@ pub const PAGES: &[Page] = &[
     Page {
         title: "Tabs and navigation",
         icon: "icons/panel_top.svg",
-        components: "TabBar TabBarScroll BarTab panel_tab_close Tab PanelHeader SegmentedControl Segment list_layout_button ListLayout",
+        components: "TabBar TabBarScroll BarTab panel_tab_close Tab PanelHeader SegmentedControl Segment list_layout_button ListLayout trailing_fade on_nested_control_click",
         source: "panels/repo_tabs_bar.rs",
         behavior: "Repository tabs use fixed window-chrome sizes and scroll to reveal the active tab. Panel tabs scale with density. Their nested close controls consume clicks before the parent can select.",
-        review: "Both file lists attach cycling and a right-click menu to the layout button. A shared handler could take the two actions as callbacks.",
+        review: "The workspace, hosted file lists and partial stash picker all cycle layouts on click and open a menu on right-click. Share the click handling and keep each host’s menu and state updates.",
         build: |_, cx| cx.new(|_| crate::navigation::Navigation::default()).into(),
     },
     Page {
@@ -107,7 +107,7 @@ pub const PAGES: &[Page] = &[
     Page {
         title: "Text and layout",
         icon: "icons/line_break.svg",
-        components: "TruncatedText TruncatedTextFlex PathTruncationAlignmentGroup TextTruncationProfile TooltipHost FadingText trailing_fade resize_grip ResizeGripAxis FoldPlace Folded painted_when_at_least painted_when_in_view painted_when_bounds",
+        components: "TruncatedText TruncatedTextFlex PathTruncationAlignmentGroup TextTruncationProfile TooltipHost FadingText resize_grip ResizeGripAxis FoldPlace Folded painted_when_at_least painted_when_in_view painted_when_bounds",
         source: "rows/file_list/changed_rows.rs",
         behavior: "Changed files align the ellipses across visible rows. Branch labels may keep only the leaf. The host handles dragging and sets the width, while the grip paints feedback.",
         review: "Keep distinct truncation policies. Centralize repeated path colors, alignment and tooltip setup in the changed-file renderer.",

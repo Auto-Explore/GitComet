@@ -9,7 +9,7 @@ use gpui::{
 };
 
 const REPOS: [&str; 8] = [
-    "desktop",
+    "desktop-workspace",
     "ui-kit",
     "media",
     "terminal",
@@ -26,7 +26,7 @@ const PANELS: [(&str, &str); 3] = [
 
 pub struct Navigation {
     selected: usize,
-    count: usize,
+    repos: Vec<&'static str>,
     scroll: TabBarScroll,
     header: usize,
     layout: ListLayout,
@@ -40,7 +40,7 @@ impl Default for Navigation {
     fn default() -> Self {
         Self {
             selected: 0,
-            count: 3,
+            repos: REPOS[..3].to_vec(),
             scroll: TabBarScroll::new(),
             header: 0,
             layout: ListLayout::Flat,
@@ -55,12 +55,42 @@ impl Default for Navigation {
 impl Navigation {
     fn tabs(&self, theme: AppTheme, cx: &mut Context<Self>) -> Div {
         let mut tabs = TabBar::new("repositories").scroll(self.scroll.clone());
-        for (i, label) in REPOS[..self.count].iter().copied().enumerate() {
-            let tab = Tab::new(label)
+        for (i, &label) in self.repos.iter().enumerate() {
+            let mut tab = Tab::new(label)
                 .selected(self.selected == i)
                 .responsive_width(px(156.))
-                .child(div().truncate().child(label))
+                .child(div().overflow_hidden().whitespace_nowrap().child(label));
+            if self.selected == i && self.repos.len() > 1 {
+                let bg = theme.colors.surface.chrome;
+                let close = inline_icon_button(
+                    "close-repo",
+                    theme,
+                    px(20.),
+                    "icons/generic_close.svg",
+                    px(12.),
+                    theme.colors.foreground.primary,
+                    true,
+                )
+                .debug_selector(|| "close-repo".into())
+                .bg(bg);
+                let close = on_nested_control_click(close, cx, move |this, _, _, cx| {
+                    this.repos.remove(i);
+                    this.selected = i.min(this.repos.len() - 1);
+                    this.scroll.scroll_to_tab(this.selected);
+                    cx.notify();
+                })
+                .gitcomet_tooltip(theme, "Close repository".into());
+                tab = tab.end_slot(
+                    div()
+                        .flex()
+                        .h(px(20.))
+                        .child(trailing_fade(bg, px(16.)))
+                        .child(close),
+                );
+            }
+            let tab = tab
                 .render(theme)
+                .debug_selector(move || label.into())
                 .on_activate(
                     false,
                     ControlActivation::Composite,
@@ -72,12 +102,14 @@ impl Navigation {
                 );
             tabs = tabs.tab(tab);
         }
+        let next = REPOS.into_iter().find(|repo| !self.repos.contains(repo));
         let add = Button::new("add-repo", "+")
             .unscaled()
-            .disabled(self.count == REPOS.len())
-            .on_click(theme, cx, |this, _, _, cx| {
-                this.selected = this.count;
-                this.count += 1;
+            .disabled(next.is_none())
+            .on_click(theme, cx, move |this, _, _, cx| {
+                let Some(repo) = next else { return };
+                this.selected = this.repos.len();
+                this.repos.push(repo);
                 this.scroll.scroll_to_tab(this.selected);
                 cx.notify();
             })
@@ -91,17 +123,19 @@ impl Navigation {
                     .h(px(38.))
                     .child(tabs.tab_end(add).render()),
             )
-            .child(
-                div()
-                    .p_3()
-                    .child(format!("Selected repository · {}", REPOS[self.selected])),
-            )
+            .child(div().p_3().child(format!(
+                "Selected repository · {}",
+                self.repos[self.selected]
+            )))
     }
 
     fn header(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
         let layout = list_layout_button("layout", self.layout, theme, scale)
             .open(self.menu.is_some())
-            .on_click(theme, cx, |this, _, _, cx| {
+            .on_click(theme, cx, |this, event, _, cx| {
+                if !event.standard_click() {
+                    return;
+                }
                 this.layout = this.layout.next();
                 cx.notify();
             })
@@ -162,7 +196,7 @@ impl Navigation {
             .flex_col()
             .gap_3()
             .child(header)
-            .child(div().max_w(scale.px(300.)).child(segmented))
+            .child(div().max_w(scale.px(440.)).child(segmented))
             .child(caption(
                 theme,
                 format!("{} · {}", PANELS[self.header].0, self.layout.label()),
@@ -256,8 +290,8 @@ impl Render for Navigation {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         let mut content = column()
-            .child(section(theme, "Repository tabs", "Use + to add tabs. At their minimum width the strip scrolls to reveal the active tab.", self.tabs(theme, cx)))
-            .child(section(theme, "Panel header and segmented control", "The controls share a selection. Narrow the window to fold labels. Click the layout icon to cycle or right-click to choose.", self.header(theme, scale, cx)))
+            .child(section(theme, "Repository tabs", "Close the active tab or add one with +. The close button fades the label beneath it. The strip scrolls at the minimum tab width.", self.tabs(theme, cx)))
+            .child(section(theme, "Panel header and segmented control", "The header folds inactive labels. The segments below adapt to the available width. Click the layout icon to cycle or right-click to choose.", self.header(theme, scale, cx)))
             .child(section(theme, "Panel and bar tabs", "Close and reopen the terminal. The bottom row compares label and icon-only bar tabs.", self.panel_tabs(theme, scale, cx)));
         if let Some(anchor) = self.menu {
             let options = ListLayout::ALL.map(|layout| {

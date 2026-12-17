@@ -159,6 +159,41 @@ impl Buttons {
             )
     }
 
+    fn overrides(&self, theme: AppTheme, cx: &mut Context<Self>) -> Div {
+        let cases = [
+            (
+                "Outlined",
+                Button::new("outlined", "Outlined").style(ButtonStyle::Outlined),
+            ),
+            (
+                "Fixed border",
+                Button::new("fixed-border", "Fixed border")
+                    .style(ButtonStyle::Outlined)
+                    .no_hover_border(),
+            ),
+            (
+                "Borderless",
+                Button::new("borderless", "Borderless")
+                    .style(ButtonStyle::Outlined)
+                    .borderless(),
+            ),
+            (
+                "No outline",
+                Button::new("no-outline", "No outline")
+                    .selected(true)
+                    .selection_outline(false),
+            ),
+            ("Skip Tab", Button::new("skip-tab", "Skip Tab").no_focus()),
+            (
+                "Fixed size",
+                Button::new("unscaled", "Fixed size").unscaled(),
+            ),
+        ];
+        row().children(cases.map(|(label, button)| {
+            button.on_click(theme, cx, move |this, _, _, cx| this.pressed(label, cx))
+        }))
+    }
+
     fn slots(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
         let accent = theme.colors.accent.foreground;
         let foreground = theme.colors.foreground.primary;
@@ -257,5 +292,6 @@ impl Render for Buttons {
                 .child(self.last_press.as_ref().map_or_else(|| "No button pressed".into(), |label| format!("Last press · {label}"))))
             .child(section(theme, "Persistent states", "Click Fetch, Pin or Browse history to toggle busy, selected and open. Only disabled blocks activation.", self.states(theme, scale, cx)))
             .child(section(theme, "Icons and slots", "The save shortcut has a divider. The change count is a custom slot. The branch label shrinks before its chevron.", self.slots(theme, scale, cx)))
+            .child(section(theme, "Caller overrides", "Compare the borders on hover and press. No outline retains selection. Skip Tab stays clickable. Fixed size follows the window chrome as you zoom.", self.overrides(theme, cx)))
     }
 }
