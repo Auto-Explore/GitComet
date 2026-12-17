@@ -23,15 +23,6 @@ impl StoreInstanceId {
     }
 }
 
-impl StoreWorkerCommand {
-    pub(super) fn msg(&self) -> Option<&Msg> {
-        match self {
-            Self::Msg(msg) | Self::Traced(msg, _) | Self::Input { msg, .. } => Some(msg),
-            _ => None,
-        }
-    }
-}
-
 pub(super) enum StoreWorkerCommand {
     Msg(Box<Msg>),
     SetAutoFetchAllowed(bool),

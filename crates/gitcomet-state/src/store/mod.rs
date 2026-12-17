@@ -3,7 +3,6 @@ use crate::msg::{Msg, RepoExternalChange, StoreEvent, WatchReport};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{GitBackend, GitRepository};
 use rustc_hash::FxHashMap;
-use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
@@ -33,6 +32,8 @@ mod send_diagnostics;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 mod worker_channel;
+mod worker_queue;
+use worker_queue::DeferredCommands;
 
 use effects::{EffectExecutors, schedule_effect};
 use executor::StoreExecutorPool;
@@ -208,104 +209,6 @@ fn make_mut_state_with_diagnostics(state: &mut Arc<AppState>) -> &mut AppState {
 
 fn is_feedback_acknowledgement(msg: &Msg) -> bool {
     msg.class().feedback_acknowledgement
-}
-
-fn is_control_msg(msg: &Msg) -> bool {
-    msg.class().control
-}
-
-fn is_control_command(command: &StoreWorkerCommand) -> bool {
-    match command {
-        StoreWorkerCommand::Msg(msg)
-        | StoreWorkerCommand::Traced(msg, _)
-        | StoreWorkerCommand::Input { msg, .. } => is_control_msg(msg),
-        StoreWorkerCommand::Shutdown => true,
-        StoreWorkerCommand::SetAutoFetchAllowed(_) => true,
-        StoreWorkerCommand::Repository { .. } => true,
-        StoreWorkerCommand::ActivationRefresh(_) | StoreWorkerCommand::WatchCoverage { .. } => {
-            false
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::InsertRepoForTest { .. } => true,
-        #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::DisableRepoMonitorsForTest => true,
-        StoreWorkerCommand::Barrier(_) => false,
-        #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::PauseForTest { .. } => false,
-        #[cfg(test)]
-        StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => false,
-    }
-}
-
-fn can_control_command_overtake(command: &StoreWorkerCommand) -> bool {
-    command.msg().is_some_and(|msg| msg.class().completion)
-        || matches!(
-            command,
-            StoreWorkerCommand::ActivationRefresh(_) | StoreWorkerCommand::WatchCoverage { .. }
-        )
-}
-
-fn first_control_command_before_order_barrier(
-    deferred: &VecDeque<StoreWorkerCommand>,
-) -> Option<usize> {
-    for (ix, command) in deferred.iter().enumerate() {
-        if is_control_command(command) {
-            return Some(ix);
-        }
-        if !can_control_command_overtake(command) {
-            return None;
-        }
-    }
-    None
-}
-
-fn has_order_barrier_before_control(deferred: &VecDeque<StoreWorkerCommand>) -> bool {
-    for command in deferred {
-        if is_control_command(command) {
-            return false;
-        }
-        if !can_control_command_overtake(command) {
-            return true;
-        }
-    }
-    false
-}
-
-fn recv_next_worker_command(
-    command_rx: &mpsc::Receiver<StoreWorkerCommand>,
-    deferred: &mut VecDeque<StoreWorkerCommand>,
-) -> Result<StoreWorkerCommand, mpsc::RecvError> {
-    if let Some(ix) = first_control_command_before_order_barrier(deferred) {
-        return Ok(deferred.remove(ix).expect("deferred command exists"));
-    }
-
-    let first = match deferred.pop_front() {
-        Some(command) => command,
-        None => command_rx.recv()?,
-    };
-    if is_control_command(&first) {
-        return Ok(first);
-    }
-    if !can_control_command_overtake(&first) {
-        return Ok(first);
-    }
-    if has_order_barrier_before_control(deferred) {
-        return Ok(first);
-    }
-
-    while let Ok(command) = command_rx.try_recv() {
-        if is_control_command(&command) {
-            deferred.push_front(first);
-            return Ok(command);
-        }
-        if !can_control_command_overtake(&command) {
-            deferred.push_back(command);
-            break;
-        }
-        deferred.push_back(command);
-    }
-
-    Ok(first)
 }
 
 #[cfg(test)]
@@ -969,11 +872,11 @@ impl AppStore {
             let mut repo_monitors = RepoMonitorManager::new();
             let id_alloc = AtomicU64::new(1);
             let active_repo_id = Arc::new(AtomicU64::new(0));
-            let mut deferred_commands = VecDeque::new();
+            let mut deferred_commands = DeferredCommands::default();
             let mut deferred_acknowledgements = Vec::new();
             let mut auto_fetch_inputs = None;
 
-            while let Ok(command) = recv_next_worker_command(&command_rx, &mut deferred_commands) {
+            while let Ok(command) = deferred_commands.recv(&command_rx) {
                 let mut dispatch_epoch = None;
                 let (mut msg, stamp) = match command {
                     StoreWorkerCommand::Input { msg, epoch, stamp } => {
@@ -1007,9 +910,7 @@ impl AppStore {
                             continue;
                         };
                         if refresh.refresh_worktree_dirty && state.active_repo == Some(repo_id) {
-                            deferred_commands.push_front(StoreWorkerCommand::Msg(Box::new(
-                                Msg::LoadWorktreeDirty { repo_id },
-                            )));
+                            deferred_commands.refresh_worktree(repo_id);
                         }
                         (Msg::RepoExternallyChanged { repo_id, change: refresh.change }, None)
                     }
@@ -1081,7 +982,7 @@ impl AppStore {
                         stamp.op,
                         repo_load_trace::stage_label(&msg),
                         stamp.waited_ns(),
-                        0,
+                        deferred_commands.len() as u64,
                     );
                     gitcomet_core::op_trace::scope(stamp.op)
                 });
