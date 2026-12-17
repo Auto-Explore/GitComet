@@ -213,7 +213,14 @@ impl SidebarPaneView {
             self.branch_search_bar.dismiss_menu();
         }
         self.clear_sidebar_search(files, cx);
-        self.focus_after_search(window, cx);
+        window.focus(
+            if files {
+                &self.explorer_focus
+            } else {
+                &self.sidebar_focus
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -254,12 +261,6 @@ impl SidebarPaneView {
         }
     }
 
-    /// Keep focus in the sidebar: Escape can then dismiss a flyout, and
-    /// Cmd/Ctrl-F routes back to this pane's search.
-    fn focus_after_search(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        window.focus(&self.sidebar_focus, cx);
-    }
-
     pub(super) fn on_sidebar_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -270,7 +271,7 @@ impl SidebarPaneView {
             return;
         }
         if event.keystroke.key == "/"
-            && self.sidebar_focus.is_focused(window)
+            && (self.sidebar_focus.is_focused(window) || self.explorer_focus.is_focused(window))
             && (self.collapsed_popover_section.is_some()
                 || (!self.file_history_shown(cx)
                     && self
@@ -1927,6 +1928,28 @@ mod tests {
         ));
         browser.bump_rev();
         state
+    }
+
+    #[gpui::test]
+    fn slash_search_returns_keyboard_navigation_to_the_files_list(cx: &mut gpui::TestAppContext) {
+        let (pane, view, cx) = mount_sidebar(cx, nested_files());
+        click(cx, "file_browser_row_0");
+        test_support::drain_store_worker(&view, cx);
+        test_support::redraw_from_store(&view, cx);
+        let visible = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| pane.read(app).file_browser_visible_rows(app).len())
+        };
+        assert_eq!(visible(cx), 3);
+        cx.simulate_keystrokes("/");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_files_search").is_some());
+        cx.simulate_keystrokes("escape");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_files_search").is_none());
+        cx.simulate_keystrokes("space");
+        test_support::drain_store_worker(&view, cx);
+        test_support::redraw_from_store(&view, cx);
+        assert_eq!(visible(cx), 2);
     }
 
     #[gpui::test]
