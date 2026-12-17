@@ -51,13 +51,36 @@ fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences()
     fs::rename(&folder, &backup).unwrap();
     fs::write(&folder, "blocked").unwrap();
     assert!(save("Second").is_err());
+    assert_eq!(
+        hub.latest(&target.key)
+            .unwrap()
+            .preferences
+            .custom_name
+            .as_deref(),
+        Some("First")
+    );
     fs::remove_file(&folder).unwrap();
     fs::rename(backup, &folder).unwrap();
+    hub.update(
+        target.key.clone(),
+        &RepositoryPreferenceUpdate::Pin {
+            key: "local:topic".into(),
+            pinned: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        crate::session::repository_names(&session)[&target.key.storage_key()],
+        "First"
+    );
     save("Second").unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(session).unwrap()).unwrap();
     let prefs = &file["repository_preferences"][target.key.storage_key()];
     assert_eq!(prefs["custom_name"], "Second");
-    assert_eq!(prefs["pinned_items"], serde_json::json!(["local:main"]));
+    assert_eq!(
+        prefs["pinned_items"],
+        serde_json::json!(["local:main", "local:topic"])
+    );
 }
 
 #[test]
