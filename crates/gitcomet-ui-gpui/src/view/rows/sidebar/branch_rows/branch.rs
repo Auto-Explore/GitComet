@@ -294,8 +294,8 @@ impl SidebarPaneView {
                 let Some(repo) = this.active_repo() else {
                     return gitcomet_ui_kit::tooltip::RichTooltip::default();
                 };
-                let kind = match section {
-                    BranchSection::Local => TooltipBranch::Local {
+                let kind = match &target {
+                    BranchMenuTarget::Local { .. } => TooltipBranch::Local {
                         branch: repo.local_branch(&name),
                         is_head,
                         worktree: worktree.as_deref().map(|path| TooltipWorktree {
@@ -306,14 +306,8 @@ impl SidebarPaneView {
                             changes: this.worktree_change_counts(path),
                         }),
                     },
-                    BranchSection::Remote => TooltipBranch::Remote {
-                        remote: repo.remote_branches.ready().and_then(|remotes| {
-                            remotes.iter().find(|remote| {
-                                name.strip_prefix(remote.remote.as_str())
-                                    .and_then(|rest| rest.strip_prefix('/'))
-                                    == Some(remote.name.as_str())
-                            })
-                        }),
+                    BranchMenuTarget::Remote { remote, branch } => TooltipBranch::Remote {
+                        remote: repo.remote_branch(remote, branch),
                         // Remote tips are dated from ref metadata, which the
                         // row requests when the pointer enters it.
                         committed_at: repo

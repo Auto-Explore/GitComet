@@ -466,12 +466,13 @@ fn checked_out_annex_bookkeeping_branch_stays_visible() {
 
 #[test]
 fn pinned_remote_branch_resolution_does_not_guess_a_slash_boundary() {
-    let mut repo = RepoState::new_opening(
-        RepoId(1),
-        RepoSpec {
-            workdir: PathBuf::from("/tmp/repo"),
-        },
-    );
+    let mut repo = populated_repo();
+    let mut main = repo.current_local_branch().unwrap().clone();
+    main.upstream = Some(Upstream {
+        remote: "team/alice".to_owned(),
+        branch: "main".to_owned(),
+    });
+    repo.branches = Loadable::Ready(Arc::new(vec![main]));
     let pin = branch_pin_storage_key(BranchSection::Remote, "team/alice/main");
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "team/alice".to_string(),
@@ -501,6 +502,22 @@ fn pinned_remote_branch_resolution_does_not_guess_a_slash_boundary() {
     assert!(
         !pinned_branch_renders(&repo, &pin, BranchSection::Remote, ""),
         "a legacy flat pin must not be attached to either ambiguous identity"
+    );
+    let rows = branch_sidebar_rows(&repo, &BTreeSet::new(), &BTreeSet::new(), "");
+    let upstreams = rows
+        .iter()
+        .filter_map(|row| match row {
+            BranchSidebarRow::Branch {
+                target,
+                is_upstream: true,
+                ..
+            } => Some(target.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        upstreams,
+        vec![BranchMenuTarget::remote("team/alice", "main")]
     );
 }
 use super::*;

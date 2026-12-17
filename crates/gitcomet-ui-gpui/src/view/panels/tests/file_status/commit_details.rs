@@ -2579,7 +2579,7 @@ fn commit_card_badges_wrap_below_the_author_when_narrow(cx: &mut gpui::TestAppCo
     );
 }
 
-/// A local branch, its remote and a tag can have the same display name.
+/// Local branches, overlapping remote names and tags can share a flat name.
 /// Only the clicked badge owns the menu, and the tag has none.
 #[gpui::test]
 fn commit_card_same_named_badges_open_independent_branch_menus(cx: &mut gpui::TestAppContext) {
@@ -2597,24 +2597,30 @@ fn commit_card_same_named_badges_open_independent_branch_menus(cx: &mut gpui::Te
                 .find(|repo| repo.id == repo_id)
                 .expect("fixture repo");
             repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
-                name: "origin/feature".into(),
+                name: "origin/team/feature".into(),
                 target: target.clone(),
                 upstream: Some(gitcomet_core::domain::Upstream {
                     remote: "origin".into(),
-                    branch: "feature".into(),
+                    branch: "team/feature".into(),
                 }),
                 divergence: None,
                 publication: Default::default(),
                 committed_at: None,
             }]));
-            repo.remote_branches =
-                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+            repo.remote_branches = Loadable::Ready(Arc::new(vec![
+                gitcomet_core::domain::RemoteBranch {
                     remote: "origin".into(),
+                    name: "team/feature".into(),
+                    target: target.clone(),
+                },
+                gitcomet_core::domain::RemoteBranch {
+                    remote: "origin/team".into(),
                     name: "feature".into(),
                     target: target.clone(),
-                }]));
+                },
+            ]));
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
-                name: "origin/feature".into(),
+                name: "origin/team/feature".into(),
                 target: target.clone(),
                 created: None,
             }]));
@@ -2623,24 +2629,31 @@ fn commit_card_same_named_badges_open_independent_branch_menus(cx: &mut gpui::Te
     });
     draw_and_drain_test_window(cx);
 
-    let local = "commit_card_ref_badge_local:origin/feature";
-    let remote = "commit_card_ref_badge_remote:origin/feature";
+    let local = "commit_card_ref_badge_local:origin/team/feature";
+    let remote = "commit_card_ref_badge_remote:origin:team/feature";
+    let nested = "commit_card_ref_badge_remote:origin/team:feature";
     assert!(
-        cx.debug_bounds("commit_card_ref_badge_tag:origin/feature")
+        cx.debug_bounds("commit_card_ref_badge_tag:origin/team/feature")
             .is_some()
     );
     for (menu, badge, sibling, expected) in [
         (
-            "commit_card_ref_menu_local:origin/feature",
+            "commit_card_ref_menu_local:origin/team/feature",
             local,
             remote,
-            crate::view::branch_sidebar::BranchMenuTarget::local("origin/feature"),
+            crate::view::branch_sidebar::BranchMenuTarget::local("origin/team/feature"),
         ),
         (
-            "commit_card_ref_menu_remote:origin/feature",
+            "commit_card_ref_menu_remote:origin:team/feature",
             remote,
-            local,
-            crate::view::branch_sidebar::BranchMenuTarget::remote("origin", "feature"),
+            nested,
+            crate::view::branch_sidebar::BranchMenuTarget::remote("origin", "team/feature"),
+        ),
+        (
+            "commit_card_ref_menu_remote:origin/team:feature",
+            nested,
+            remote,
+            crate::view::branch_sidebar::BranchMenuTarget::remote("origin/team", "feature"),
         ),
     ] {
         let theme = cx.update(|_, app| AppTheme::current(app));
@@ -2685,7 +2698,7 @@ fn commit_card_same_named_badges_open_independent_branch_menus(cx: &mut gpui::Te
         assert_eq!(paint(cx, badge), resting, "{badge} after dismissal");
     }
     assert!(
-        cx.debug_bounds("commit_card_ref_menu_tag:origin/feature")
+        cx.debug_bounds("commit_card_ref_menu_tag:origin/team/feature")
             .is_none(),
         "a tag badge has no branch menu"
     );
@@ -2743,7 +2756,7 @@ fn commit_card_lists_four_refs_with_head_and_the_default_branch_first(
     let mut previous = None;
     for name in [
         "commit_card_ref_badge_local:main",
-        "commit_card_ref_badge_remote:origin/main",
+        "commit_card_ref_badge_remote:origin:main",
         "commit_card_ref_badge_local:alpha",
         "commit_card_ref_badge_local:beta",
     ] {
@@ -2883,7 +2896,7 @@ fn commit_card_shows_a_shared_remote_once_and_omits_off_commit_tracking(
         "commit_card_ref_badge_local:dev",
         "commit_card_ref_badge_local:work",
         "commit_card_ref_badge_local:ahead",
-        "commit_card_ref_badge_remote:origin/dev",
+        "commit_card_ref_badge_remote:origin:dev",
     ] {
         assert!(
             cx.debug_bounds(badge).is_some(),
@@ -2891,7 +2904,7 @@ fn commit_card_shows_a_shared_remote_once_and_omits_off_commit_tracking(
         );
     }
     for selector in [
-        "commit_card_ref_badge_remote:origin/ahead",
+        "commit_card_ref_badge_remote:origin:ahead",
         "commit_card_ref_badge_ahead:upstream",
         "commit_card_upstream_arrow_ahead",
         "commit_card_ref_divergence_ahead_icons/arrow_up.svg",
@@ -2945,11 +2958,12 @@ fn commit_card_long_branch_badges_truncate_inside_the_card(cx: &mut gpui::TestAp
     let card = cx
         .debug_bounds("commit_details_card")
         .expect("expected the commit card");
-    for (kind, name) in [("local", branch), ("remote", remote.as_str())] {
-        let label: &'static str =
-            Box::leak(format!("commit_card_ref_{kind}:{name}").into_boxed_str());
-        let menu: &'static str =
-            Box::leak(format!("commit_card_ref_menu_{kind}:{name}").into_boxed_str());
+    for (key, name) in [
+        (format!("local:{branch}"), branch),
+        (format!("remote:origin:{branch}"), remote.as_str()),
+    ] {
+        let label: &'static str = Box::leak(format!("commit_card_ref_{key}").into_boxed_str());
+        let menu: &'static str = Box::leak(format!("commit_card_ref_menu_{key}").into_boxed_str());
         let label_bounds = cx.debug_bounds(label).expect(label);
         let menu_bounds = cx.debug_bounds(menu).expect(menu);
         assert!(

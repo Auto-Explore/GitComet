@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::theme::composite_over;
-use crate::view::branch_sidebar::{BranchMenuTarget, branch_pin_storage_key};
+use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::lane_colors::chip_surface;
 use gitcomet_core::domain::CommitDetails;
 use std::cell::Cell;
@@ -395,8 +395,8 @@ impl DetailsPaneView {
         // name. Keep their menus and truncated-label state independent.
         let (name, key, icon, label_color, menu) = match item {
             CardRef::Branch(target) => {
-                let name = target.display_name();
-                let key = branch_pin_storage_key(target.section(), &name);
+                let name = target.label();
+                let key = target.key();
                 let (icon, color) = match &target {
                     BranchMenuTarget::Local { .. } => ("icons/git_branch.svg", primary),
                     BranchMenuTarget::Remote { .. } => ("icons/cloud.svg", secondary),

@@ -118,6 +118,24 @@ impl BranchMenuTarget {
         }
     }
 
+    /// Slashes inside a remote name would otherwise run into the branch path.
+    pub(super) fn label(&self) -> String {
+        match self {
+            Self::Remote { remote, branch } if remote.contains('/') => {
+                format!("{remote} / {branch}")
+            }
+            _ => self.display_name(),
+        }
+    }
+
+    /// A colon cannot occur in either ref component, unlike a slash.
+    pub(super) fn key(&self) -> String {
+        match self {
+            Self::Local { name } => format!("{PIN_LOCAL_PREFIX}{name}"),
+            Self::Remote { remote, branch } => format!("{PIN_REMOTE_PREFIX}{remote}:{branch}"),
+        }
+    }
+
     pub(super) fn history_focus(&self) -> gitcomet_core::domain::HistoryFocus {
         match self {
             Self::Local { name } => gitcomet_core::domain::HistoryFocus::local_branch(name),
@@ -1808,13 +1826,7 @@ fn sidebar_rows(
         + visible_count(&repo.stashes, stash_collapsed);
     let approx_rows = 16 + visible_rows + visible_rows / 8;
     let mut rows = Vec::with_capacity(approx_rows);
-    let mut head_upstream_full = None;
-
-    if local_collapsed && let Loadable::Ready(branches) = &repo.branches {
-        for branch in branches.iter() {
-            record_local_branch_sidebar_metadata(branch, head, &mut head_upstream_full);
-        }
-    }
+    let upstream = head_upstream(repo);
 
     // Worktrees come first: they are where the work happens.
     if !worktrees_hidden {
@@ -1876,10 +1888,6 @@ fn sidebar_rows(
                 let mut tree = SlashTree::default();
                 let mut local_leaf_meta = Vec::with_capacity(branches.len());
                 for branch in branches.iter() {
-                    // Record the checked-out branch's upstream even when the
-                    // filter hides its local row, so a real matching remote row
-                    // retains its upstream tint.
-                    record_local_branch_sidebar_metadata(branch, head, &mut head_upstream_full);
                     if !matches_branch_filter(&branch.name, &filter) {
                         continue;
                     }
@@ -1895,7 +1903,7 @@ fn sidebar_rows(
                     &tree,
                     &mut rows,
                     Some(local_leaf_meta.as_slice()),
-                    head_upstream_full.as_deref(),
+                    upstream,
                     0,
                     false,
                     BranchSection::Local,
@@ -2015,7 +2023,7 @@ fn sidebar_rows(
                         remote.name,
                         remote.branches,
                         &mut rows,
-                        head_upstream_full.as_deref(),
+                        upstream,
                         collapsed_items,
                         hidden_in_history.contains(remote.name),
                     );
@@ -2143,7 +2151,7 @@ fn push_slash_tree_rows(
     tree: &SlashTree<'_>,
     out: &mut Vec<BranchSidebarRow>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     depth: usize,
     muted: bool,
     section: BranchSection,
@@ -2160,7 +2168,7 @@ fn push_slash_tree_rows(
             node,
             out,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             depth,
             muted,
             section,
@@ -2192,7 +2200,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2211,7 +2219,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2228,7 +2236,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2260,7 +2268,7 @@ fn push_slash_tree_rows(
             node,
             out,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             depth,
             muted,
             section,
@@ -2372,22 +2380,10 @@ fn slash_tree_leaf_after_chain<'a>(name: &'a str, chain_segments: &[&str]) -> Op
     Some(&name[leaf_start..leaf_end])
 }
 
-fn record_local_branch_sidebar_metadata(
-    branch: &Branch,
-    head: Option<&str>,
-    head_upstream_full: &mut Option<String>,
-) {
-    let Some(upstream) = branch.upstream.as_ref() else {
-        return;
-    };
-
-    if head_upstream_full.is_none() && head.is_some_and(|current| current == branch.name.as_str()) {
-        let mut full = String::with_capacity(upstream.remote.len() + 1 + upstream.branch.len());
-        full.push_str(&upstream.remote);
-        full.push('/');
-        full.push_str(&upstream.branch);
-        *head_upstream_full = Some(full);
-    }
+/// Keep the remote and branch separate even when both contain slashes.
+fn head_upstream(repo: &RepoState) -> Option<(&str, &str)> {
+    let upstream = repo.current_local_branch()?.upstream.as_ref()?;
+    Some((&upstream.remote, &upstream.branch))
 }
 
 fn push_remote_group_branch<'a>(
@@ -2523,7 +2519,7 @@ fn push_remote_branch_sidebar_rows(
     remote: &str,
     branches: Vec<&str>,
     out: &mut Vec<BranchSidebarRow>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     collapsed_items: &BTreeSet<String>,
     hidden_in_history: bool,
 ) {
@@ -2547,7 +2543,7 @@ fn push_remote_branch_sidebar_rows(
             chain_segments.as_slice(),
             &mut leaf_labels,
             out,
-            upstream_full,
+            upstream,
             collapsed_items,
         );
         return;
@@ -2568,7 +2564,7 @@ fn push_remote_branch_sidebar_rows(
         &tree,
         out,
         None,
-        upstream_full,
+        upstream,
         1,
         true,
         BranchSection::Remote,
@@ -2584,7 +2580,7 @@ fn push_remote_linear_chain_rows(
     chain_segments: &[&str],
     leaf_labels: &mut Vec<&str>,
     out: &mut Vec<BranchSidebarRow>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     collapsed_items: &BTreeSet<String>,
 ) {
     let mut name_prefix = String::with_capacity(
@@ -2645,7 +2641,7 @@ fn push_remote_linear_chain_rows(
             &mut name_prefix,
             None,
             None,
-            upstream_full,
+            upstream,
             BranchSection::Remote,
             Some(remote),
             depth,
@@ -2660,7 +2656,7 @@ fn push_slash_tree_child_rows(
     node: &SlashTree<'_>,
     out: &mut Vec<BranchSidebarRow>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     depth: usize,
     muted: bool,
     section: BranchSection,
@@ -2677,7 +2673,7 @@ fn push_slash_tree_child_rows(
                 name_prefix,
                 node.leaf_meta_index,
                 local_leaf_meta,
-                upstream_full,
+                upstream,
                 section,
                 remote_name,
                 depth,
@@ -2721,7 +2717,7 @@ fn push_slash_tree_child_rows(
             name_prefix,
             node.leaf_meta_index,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             section,
             remote_name,
             depth + 1,
@@ -2738,7 +2734,7 @@ fn push_slash_tree_child_rows(
         node,
         out,
         local_leaf_meta,
-        upstream_full,
+        upstream,
         depth + 1,
         muted,
         section,
@@ -2856,21 +2852,7 @@ fn build_pinned_branch_rows(
         return (Vec::new(), Vec::new());
     }
 
-    // The upstream of HEAD, used to tint a pinned remote branch as "Upstream"
-    // exactly as the Remote section does.
-    let head_upstream_full: Option<String> =
-        head.and_then(|head| match &repo.branches {
-            Loadable::Ready(branches) => branches
-                .iter()
-                .find(|branch| branch.name == head)
-                .and_then(|branch| {
-                    branch
-                        .upstream
-                        .as_ref()
-                        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
-                }),
-            _ => None,
-        });
+    let upstream = head_upstream(repo);
 
     // Resolve all pins in linear passes rather than scanning every branch for
     // each pin. Remote spellings can be ambiguous in legacy persisted keys.
@@ -2972,7 +2954,7 @@ fn build_pinned_branch_rows(
                 node,
                 out,
                 meta,
-                head_upstream_full.as_deref(),
+                upstream,
                 0,
                 section == BranchSection::Remote,
                 section,
@@ -3033,7 +3015,7 @@ fn build_pinned_branch_rows(
                     divergence_behind: None,
                     upstream: SidebarUpstream::Untracked,
                     is_head: false,
-                    is_upstream: head_upstream_full.as_deref() == Some(name),
+                    is_upstream: upstream == Some((&branch.remote, &branch.name)),
                     committed_at: None,
                 });
             }
@@ -3050,15 +3032,13 @@ fn push_branch_sidebar_branch_row(
     name_prefix: &mut String,
     leaf_meta_index: Option<NonZeroU32>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     section: BranchSection,
     remote: Option<&str>,
     depth: usize,
     muted: bool,
 ) {
     name_prefix.push_str(label);
-    let is_upstream = section == BranchSection::Remote
-        && upstream_full.is_some_and(|u| u == name_prefix.as_str());
     let leaf_meta = leaf_meta_index
         .and_then(|index| {
             local_leaf_meta.and_then(|meta| meta.get(index.get().saturating_sub(1) as usize))
@@ -3077,6 +3057,7 @@ fn push_branch_sidebar_branch_row(
         ),
         None => BranchMenuTarget::local(&name),
     };
+    let is_upstream = upstream.is_some() && target.remote_parts() == upstream;
     name_prefix.truncate(name_prefix.len() - label.len());
     let (divergence_ahead, divergence_behind, upstream) = leaf_meta.marks;
     out.push(BranchSidebarRow::Branch {

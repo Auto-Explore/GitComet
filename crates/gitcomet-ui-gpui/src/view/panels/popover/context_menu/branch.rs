@@ -62,7 +62,7 @@ pub(super) fn items(
     };
     let mut items = vec![
         ContextMenuItem::Header(header.into()),
-        ContextMenuItem::Label(name.clone().into()),
+        ContextMenuItem::Label(target.label().into()),
         ContextMenuItem::Separator,
         branch_entry("Checkout", "icons/git_branch.svg", false, checkout),
         branch_entry(

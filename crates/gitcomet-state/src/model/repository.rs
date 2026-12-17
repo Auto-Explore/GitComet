@@ -1227,6 +1227,22 @@ impl RepoState {
             .or_else(|| branches.iter().find(|branch| branch.name == name))
     }
 
+    /// Tracking refs are ordered by remote, then branch. Both names can contain
+    /// slashes, so their combined display label isn't a reliable identifier.
+    pub fn remote_branch(&self, remote: &str, branch: &str) -> Option<&RemoteBranch> {
+        let branches = self.remote_branches.ready()?;
+        let key = (remote, branch);
+        branches
+            .binary_search_by_key(&key, |b| (b.remote.as_str(), b.name.as_str()))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| {
+                branches
+                    .iter()
+                    .find(|b| (b.remote.as_str(), b.name.as_str()) == key)
+            })
+    }
+
     /// The currently attached branch, once both HEAD and the refs have loaded.
     pub fn current_local_branch(&self) -> Option<&Branch> {
         let head = self.head_branch.ready().filter(|name| *name != "HEAD")?;
