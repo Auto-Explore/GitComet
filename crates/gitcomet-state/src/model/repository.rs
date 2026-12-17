@@ -106,6 +106,7 @@ pub struct RepoState {
     /// The shared git directory (the main `.git` of a linked worktree), set
     /// once the repository opens; tabs of one repository share maintenance.
     pub common_dir: Option<Arc<std::path::Path>>,
+    pub(crate) restored_tab_common_dir: Option<Arc<std::path::Path>>,
     pub is_linked_worktree: bool,
     pub shared_preferences: Option<super::RepositoryPreferencesSnapshot>,
     pub maintenance: RepoMaintenanceState,
@@ -413,6 +414,7 @@ impl RepoState {
             commit_in_flight: 0,
             push_preflights_in_flight: 0,
             common_dir: None,
+            restored_tab_common_dir: None,
             is_linked_worktree: false,
             shared_preferences: None,
             maintenance: RepoMaintenanceState::default(),
@@ -606,6 +608,7 @@ impl RepoState {
 
     pub(crate) fn set_spec(&mut self, spec: RepoSpec) {
         if self.spec.workdir != spec.workdir {
+            self.restored_tab_common_dir = None;
             self.watch_coverage = super::RepoWatchCoverage::for_path(&spec.workdir);
         }
         self.session_workdir_key = session::path_storage_key_shared(&spec.workdir);
@@ -1337,6 +1340,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_open(&mut self, v: Loadable<()>) {
+        if matches!(v, Loadable::Ready(()) | Loadable::Error(_)) {
+            self.restored_tab_common_dir = None;
+        }
         self.open = v;
         self.open_rev = self.open_rev.wrapping_add(1);
     }

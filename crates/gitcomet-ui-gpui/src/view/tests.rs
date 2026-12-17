@@ -365,6 +365,7 @@ mod extension_view_panels;
 mod extension_views;
 mod extensions;
 mod focused_diff_host;
+mod grouped_repo_tabs;
 mod hosted_file_lists;
 mod hosted_panes;
 mod invalidation;

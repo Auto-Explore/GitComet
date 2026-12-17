@@ -24,6 +24,14 @@ impl<'a> RepoTabGroup<'a> {
 }
 
 impl RepoState {
+    pub fn accepts_restored_tab_location(&self) -> bool {
+        matches!(self.open, Loadable::NotLoaded)
+            && self.shared_preferences.is_none()
+            && self.common_dir.is_none()
+            && self.repository_mode.is_none()
+            && !self.is_provisional_external_drop_open()
+    }
+
     pub fn tab_common_dir(&self) -> Option<&Path> {
         if self.is_provisional_external_drop_open() || matches!(self.open, Loadable::Error(_)) {
             return None;
@@ -35,7 +43,10 @@ impl RepoState {
         {
             Some(RepositoryKey::CommonDir(path)) => Some(path),
             Some(RepositoryKey::Worktree(_)) => None,
-            None => self.common_dir.as_deref(),
+            None => self
+                .common_dir
+                .as_deref()
+                .or(self.restored_tab_common_dir.as_deref()),
         }
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::{RepoTabMode, RepositoryKey, RepositoryPreferencesSnapshot};
-use crate::msg::{PersistenceEffect, RepoTabSource, RepoTabsMsg};
+use crate::msg::{PersistenceEffect, RepoTabSource, RepoTabsMsg, RestoredTabLocation};
 use crate::session;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
@@ -81,6 +81,45 @@ fn only_siblings_with_a_shared_git_directory_get_a_header() {
             .iter()
             .all(|group| group.common_dir().is_none())
     );
+}
+
+#[test]
+fn restored_tab_identity_does_not_open_a_backend_or_override_a_live_checkout() {
+    let mut state = interleaved_worktrees();
+    let repo = &mut state.repos[2];
+    repo.common_dir = None;
+    let update = RestoredTabLocation {
+        lifetime: repo.lifetime_id(),
+        workdir: repo.spec.workdir.clone(),
+        common_dir: Some(Arc::from(Path::new("project/.git"))),
+    };
+    let saved = session::snapshot_repos_from_state(&state);
+    let apply = |state: &mut AppState, location| {
+        let effects = tab_action(
+            state,
+            Msg::RepoTabs(RepoTabsMsg::RestoredLocations(vec![location])),
+        );
+        assert!(effects.is_empty());
+    };
+    let mut moved = update.clone();
+    moved.workdir = "old/path".into();
+    apply(&mut state, moved);
+    assert_eq!(state.repo_tab_order(), [1, 5, 2, 3, 4].map(RepoId));
+    let mut stale = update.clone();
+    stale.lifetime = crate::model::RepoLifetime::allocate();
+    apply(&mut state, stale);
+    assert_eq!(state.repo_tab_order(), [1, 5, 2, 3, 4].map(RepoId));
+    apply(&mut state, update.clone());
+    assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4].map(RepoId));
+    assert_eq!(state.repos[2].open, Loadable::NotLoaded);
+    assert!(state.repos[2].common_dir.is_none());
+    assert_eq!(session::snapshot_repos_from_state(&state), saved);
+    state.repos[2].set_open(Loadable::Loading);
+    assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4].map(RepoId));
+    state.repos[2].common_dir = Some(Arc::from(Path::new("clone/project/.git")));
+    state.repos[2].set_open(Loadable::Ready(()));
+    apply(&mut state, update);
+    assert_eq!(state.repo_tab_order(), [1, 5, 2, 3, 4].map(RepoId));
 }
 
 #[test]

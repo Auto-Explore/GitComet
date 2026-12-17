@@ -1,5 +1,14 @@
 use super::Msg;
-use crate::model::{RepoId, RepoTabMode};
+use crate::model::{RepoId, RepoLifetime, RepoTabMode};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+pub struct RestoredTabLocation {
+    pub lifetime: RepoLifetime,
+    pub workdir: PathBuf,
+    pub common_dir: Option<Arc<Path>>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepoTabSource {
@@ -26,6 +35,7 @@ impl RepoTabSource {
 #[derive(Debug)]
 pub enum RepoTabsMsg {
     SetMode(RepoTabMode),
+    RestoredLocations(Vec<RestoredTabLocation>),
     Reorder {
         source: RepoTabSource,
         insert_before: Option<RepoId>,
@@ -35,7 +45,7 @@ pub enum RepoTabsMsg {
 impl RepoTabsMsg {
     pub(crate) fn repo_id(&self) -> Option<RepoId> {
         match self {
-            Self::SetMode(_) => None,
+            Self::SetMode(_) | Self::RestoredLocations(_) => None,
             Self::Reorder { source, .. } => Some(source.repo_id()),
         }
     }

@@ -370,26 +370,17 @@ impl RepoTabsBarView {
         }
     }
 
-    fn lookup_restored_tabs(state: &AppState, cx: &mut App) {
-        repository_names::request_missing(
-            state
-                .repos
-                .iter()
-                .filter(|repo| {
-                    repo.shared_preferences.is_none() && !repo.is_provisional_external_drop_open()
-                })
-                .map(|repo| &repo.spec.workdir),
-            cx,
-        );
-    }
-
     fn notify_fingerprint(state: &AppState) -> u64 {
         let mut hasher = FxHasher::default();
         state.active_repo.hash(&mut hasher);
+        state.repo_tab_mode.hash(&mut hasher);
         state.repos.len().hash(&mut hasher);
         for repo in &state.repos {
             repo.id.hash(&mut hasher);
             repo.spec.workdir.hash(&mut hasher);
+            repo.tab_common_dir().hash(&mut hasher);
+            repo.accepts_restored_tab_location().hash(&mut hasher);
+            repo.is_backend_parked().hash(&mut hasher);
             repository_names::custom_name(repo).hash(&mut hasher);
             repo.is_linked_worktree.hash(&mut hasher);
             repo.lifetime().hash(&mut hasher);
@@ -621,7 +612,7 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
-        Self::lookup_restored_tabs(&state, cx);
+        repository_names::lookup_restored_tabs(None, &state, &store, cx);
         cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
             if this
                 .state
@@ -638,6 +629,9 @@ impl RepoTabsBarView {
             let next_fingerprint = Self::notify_fingerprint(&next);
             let showed_spinner = this.active_tab_shows_spinner();
 
+            if next_fingerprint != this.notify_fingerprint {
+                repository_names::lookup_restored_tabs(Some(&this.state), &next, &this.store, cx);
+            }
             this.state = next;
             this.update_repo_tab_spinner_delay(cx);
 
@@ -657,7 +651,6 @@ impl RepoTabsBarView {
             if next_fingerprint != this.notify_fingerprint
                 || showed_spinner != this.active_tab_shows_spinner()
             {
-                Self::lookup_restored_tabs(&this.state, cx);
                 this.notify_fingerprint = next_fingerprint;
                 cx.notify();
             }

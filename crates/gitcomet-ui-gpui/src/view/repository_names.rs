@@ -1,10 +1,15 @@
 use super::path_display;
-use gitcomet_state::model::{AppState, RepoId, RepoState};
+use gitcomet_state::model::{
+    AppState, RepoId, RepoLifetime, RepoState, RepoTabMode, RepositoryKey,
+};
+use gitcomet_state::msg::{Msg, RepoTabsMsg, RestoredTabLocation};
+use gitcomet_state::store::AppStore;
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
 use gpui::{App, SharedString};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 const LOOKUP_BATCH_SIZE: usize = 16;
 
@@ -179,9 +184,15 @@ pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoStat
     RepositoryNames::apply(changes, cx);
 }
 
+struct Lookup {
+    path: PathBuf,
+    tab: Option<(Weak<AppStore>, RepoLifetime)>,
+}
+
 #[derive(Default)]
 struct Pending {
-    paths: std::collections::VecDeque<PathBuf>,
+    paths: std::collections::VecDeque<Lookup>,
+    running: bool,
     requested: FxHashSet<PathBuf>,
     deferred: Option<FxHashSet<PathBuf>>,
 }
@@ -207,25 +218,82 @@ pub(super) fn request_missing<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: 
     refresh_names(paths.filter(|path| !names.entries.contains_key(*path)), cx);
 }
 
+pub(super) fn lookup_restored_tabs(
+    previous: Option<&AppState>,
+    state: &AppState,
+    store: &Arc<AppStore>,
+    cx: &mut App,
+) {
+    let grouped =
+        |state: &AppState| state.repo_tab_mode == RepoTabMode::Grouped && state.repos.len() > 1;
+    let repos = state.repos.iter().filter(|repo| {
+        repo.shared_preferences.is_none() && !repo.is_provisional_external_drop_open()
+    });
+    let group = grouped(state);
+    request_missing(
+        repos
+            .clone()
+            .filter(|repo| !group || !repo.accepts_restored_tab_location())
+            .map(|repo| &repo.spec.workdir),
+        cx,
+    );
+    if !group {
+        return;
+    }
+    let mut restored = repos
+        .filter(|repo| repo.accepts_restored_tab_location())
+        .peekable();
+    if restored.peek().is_none() {
+        return;
+    }
+    let previous: FxHashMap<_, _> = previous
+        .filter(|state| grouped(state))
+        .into_iter()
+        .flat_map(|state| &state.repos)
+        .filter(|repo| repo.accepts_restored_tab_location())
+        .map(|repo| (repo.lifetime_id(), &repo.spec.workdir))
+        .collect();
+    enqueue(
+        restored.filter_map(|repo| {
+            let lifetime = repo.lifetime_id();
+            (previous.get(&lifetime).copied() != Some(&repo.spec.workdir)).then(|| Lookup {
+                path: repo.spec.workdir.clone(),
+                tab: Some((Arc::downgrade(store), lifetime)),
+            })
+        }),
+        cx,
+    );
+}
+
 pub(super) fn request_unseen<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
     let names = RepositoryNames::snapshot(cx);
     request(paths.filter(|path| !names.entries.contains_key(*path)), cx);
 }
 
 pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
+    enqueue(
+        paths.map(|path| Lookup {
+            path: path.clone(),
+            tab: None,
+        }),
+        cx,
+    );
+}
+
+fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
     let Some(settings) = crate::app::repository_settings(cx) else {
         return;
     };
     let pending = cx.default_global::<Pending>();
-    let running = !pending.requested.is_empty();
-    for path in paths {
-        if pending.requested.insert(path.clone()) {
-            pending.paths.push_back(path.clone());
+    for request in requests {
+        if request.tab.is_some() || pending.requested.insert(request.path.clone()) {
+            pending.paths.push_back(request);
         }
     }
-    if running || pending.paths.is_empty() {
+    if pending.running || pending.paths.is_empty() {
         return;
     }
+    pending.running = true;
     cx.spawn(async move |cx| {
         let mut lookup = crate::ui_runtime::background_compute(move || settings.lookup()).await;
         loop {
@@ -238,39 +306,77 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
             if paths.is_empty() {
                 break;
             }
-            let (reader, mut rows) = crate::ui_runtime::background_compute(move || {
+            let (reader, rows) = crate::ui_runtime::background_compute(move || {
                 let rows = paths
                     .into_iter()
-                    .map(|path| {
-                        let result = lookup.resolve(&path).ok();
-                        (path, result)
+                    .map(|request| {
+                        let result = lookup.resolve(&request.path).ok();
+                        (request, result)
                     })
                     .collect::<Vec<_>>();
                 (lookup, rows)
             })
             .await;
             lookup = reader;
-            let more = cx.update(move |cx| {
-                let names = RepositoryNames::snapshot(cx);
-                let pending = cx.default_global::<Pending>();
-                if before.saves != names.saves {
-                    pending.paths.extend(rows.into_iter().map(|(path, _)| path));
-                    return true;
-                }
-                rows.retain(|(path, target)| {
-                    pending.requested.remove(path);
-                    let current = names.entries.get(path);
-                    current == before.entries.get(path) && current != Some(target)
-                });
-                let more = !pending.paths.is_empty();
-                drop((before, names));
-                RepositoryNames::apply(rows, cx);
-                more
-            });
-            if !more {
+            if !cx.update(move |cx| finish_batch(before, rows, cx)) {
                 break;
             }
         }
     })
     .detach();
+}
+
+fn finish_batch(
+    before: RepositoryNames,
+    rows: Vec<(Lookup, Option<RepositorySettingsTarget>)>,
+    cx: &mut App,
+) -> bool {
+    let names = RepositoryNames::snapshot(cx);
+    let pending = cx.default_global::<Pending>();
+    if before.saves != names.saves {
+        pending
+            .paths
+            .extend(rows.into_iter().map(|(request, _)| request));
+        return true;
+    }
+    let mut updates = Vec::new();
+    let mut windows: Vec<(Arc<AppStore>, Vec<RestoredTabLocation>)> = Vec::new();
+    for (Lookup { path, tab }, target) in rows {
+        if let Some((store, lifetime)) = tab {
+            let Some(store) = store.upgrade() else {
+                continue;
+            };
+            let common_dir = match target.as_ref().map(|target| &target.key) {
+                Some(RepositoryKey::CommonDir(dir)) => Some(Arc::from(dir.as_path())),
+                Some(RepositoryKey::Worktree(_)) | None => None,
+            };
+            let location = RestoredTabLocation {
+                lifetime,
+                workdir: path.clone(),
+                common_dir,
+            };
+            if let Some((_, locations)) = windows
+                .iter_mut()
+                .find(|(other, _)| Arc::ptr_eq(&store, other))
+            {
+                locations.push(location);
+            } else {
+                windows.push((store, vec![location]));
+            }
+        } else {
+            pending.requested.remove(&path);
+        }
+        let current = names.entries.get(&path);
+        if current == before.entries.get(&path) && current != Some(&target) {
+            updates.push((path, target));
+        }
+    }
+    pending.running = !pending.paths.is_empty();
+    let more = pending.running;
+    drop((before, names));
+    RepositoryNames::apply(updates, cx);
+    for (store, locations) in windows {
+        store.dispatch(Msg::RepoTabs(RepoTabsMsg::RestoredLocations(locations)));
+    }
+    more
 }
