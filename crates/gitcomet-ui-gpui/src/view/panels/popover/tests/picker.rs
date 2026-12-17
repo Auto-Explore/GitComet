@@ -1,3 +1,4 @@
+use super::super::picker_nav::PickerNavRows;
 use super::branch::{create_tracking_store, wait_until};
 use super::*;
 use gitcomet_core::domain::{Branch, CommitId};

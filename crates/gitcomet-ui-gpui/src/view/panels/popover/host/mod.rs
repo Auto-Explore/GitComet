@@ -1309,7 +1309,7 @@ impl PopoverHost {
         &self,
         query: &str,
     ) -> Vec<std::path::PathBuf> {
-        file_history_file_picker::nav_targets(self, query)
+        file_history_file_picker::cached(self, query).filtered_payloads()
     }
 
     #[cfg(test)]
