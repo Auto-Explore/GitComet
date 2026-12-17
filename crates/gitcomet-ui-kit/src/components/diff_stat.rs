@@ -70,3 +70,40 @@ pub fn diff_stat_optional(
             theme.colors.diff.removed.foreground,
         ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, Window, px};
+
+    struct Counts;
+
+    impl Render for Counts {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let theme = AppTheme::gitcomet_dark();
+            let scale = UiScale::from_percent(100);
+            div().flex().flex_col().items_start().children([
+                diff_stat(theme, scale, 0, 0).debug_selector(|| "known".into()),
+                diff_stat_optional(theme, scale, None, None).debug_selector(|| "unknown".into()),
+                diff_stat_optional(theme, scale, None, Some(0)).debug_selector(|| "partial".into()),
+                diff_stat_optional(theme, scale, Some(u32::MAX), None)
+                    .debug_selector(|| "wide".into()),
+            ])
+        }
+    }
+
+    #[gpui::test]
+    fn missing_counts_reserve_the_same_columns_and_wide_counts_can_grow(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::test_support::use_real_text_backend(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Counts);
+        crate::test_support::redraw(cx);
+
+        let mut width = |key| cx.debug_bounds(key).unwrap().size.width;
+        assert!(width("known") >= px(60.0));
+        assert_eq!(width("unknown"), width("known"));
+        assert_eq!(width("partial"), width("known"));
+        assert!(width("wide") > width("known"));
+    }
+}
