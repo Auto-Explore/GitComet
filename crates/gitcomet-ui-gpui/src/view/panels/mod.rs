@@ -733,6 +733,11 @@ enum ContextMenuItem {
     /// Muted helper text placed directly under the menu's header.
     Description(components::ContextMenuText),
     Label(components::ContextMenuText),
+    Submenu {
+        label: &'static str,
+        icon: &'static str,
+        menu: std::rc::Rc<ContextMenuModel>,
+    },
     Entry {
         label: SharedString,
         icon: Option<SharedString>,
@@ -748,6 +753,36 @@ enum ContextMenuItem {
         label: SharedString,
         segments: Vec<ContextMenuSegment>,
     },
+}
+
+impl ContextMenuItem {
+    fn submenu(label: &'static str, icon: &'static str, menu: ContextMenuModel) -> Self {
+        Self::Submenu {
+            label,
+            icon,
+            menu: std::rc::Rc::new(menu),
+        }
+    }
+
+    fn is_selectable(&self) -> bool {
+        match self {
+            Self::Entry { disabled, .. } => !disabled,
+            Self::Submenu { menu, .. } => menu.first_selectable().is_some(),
+            _ => false,
+        }
+    }
+
+    fn clear_shortcuts(&mut self) {
+        match self {
+            Self::Entry { shortcut, .. } => *shortcut = None,
+            Self::Submenu { menu, .. } => {
+                for item in &mut std::rc::Rc::make_mut(menu).items {
+                    item.clear_shortcuts();
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// One option inside a [`ContextMenuItem::Segmented`] row.
@@ -808,9 +843,22 @@ impl ContextMenuModel {
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry { label, .. } => Some(label.as_ref()),
+                ContextMenuItem::Submenu { label, .. } => Some(*label),
                 _ => None,
             })
             .collect()
+    }
+
+    fn submenu(&self, name: &str) -> &Self {
+        self.items
+            .iter()
+            .find_map(|item| match item {
+                ContextMenuItem::Submenu { label, menu, .. } if *label == name => {
+                    Some(menu.as_ref())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected {name} submenu"))
     }
 }
 
@@ -831,11 +879,12 @@ impl ContextMenuModel {
     /// Ends the menu with "Hide <title>", under a separator when the menu
     /// has other entries.
     fn with_hide_section(mut self, section_key: SharedString, title: &str) -> Self {
-        if self
-            .items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { .. }))
-        {
+        if self.items.iter().any(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { .. } | ContextMenuItem::Submenu { .. }
+            )
+        }) {
             self.items.push(ContextMenuItem::Separator);
         }
         self.items.push(ContextMenuItem::Entry {
@@ -849,9 +898,12 @@ impl ContextMenuModel {
     }
 
     fn has_icons(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
+        self.items.iter().any(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { icon: Some(_), .. } | ContextMenuItem::Submenu { .. }
+            )
+        })
     }
 
     fn with_extension_slot(mut self, index: usize) -> Self {
@@ -926,10 +978,9 @@ impl ContextMenuModel {
     }
 
     fn is_selectable(&self, ix: usize) -> bool {
-        matches!(
-            self.items.get(ix),
-            Some(ContextMenuItem::Entry { disabled, .. }) if !*disabled
-        )
+        self.items
+            .get(ix)
+            .is_some_and(ContextMenuItem::is_selectable)
     }
 
     fn first_selectable(&self) -> Option<usize> {

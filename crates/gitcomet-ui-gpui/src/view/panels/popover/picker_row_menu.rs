@@ -191,32 +191,19 @@ pub(super) fn activate_nth(
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
-    let Some(action) = nav_actions(this, cx).and_then(|actions| actions.into_iter().nth(ix)) else {
-        return;
-    };
-    activate(this, action, window, cx);
+    if let Some(model) = model(this, cx)
+        && let Some(row) = model.selectable_indices().nth(ix)
+    {
+        this.activate_menu_row(this.menu_generation, 0, &model, row, window, cx);
+    }
 }
 
-/// The entries the arrow keys walk while a menu is open — the enabled ones, from
-/// the same model the menu renders.
-pub(super) fn nav_actions(
-    this: &PopoverHost,
-    cx: &gpui::Context<PopoverHost>,
-) -> Option<Vec<ContextMenuAction>> {
-    let menu = this.picker_row_menu.as_ref()?;
-    Some(
-        menu.target
-            .model(this, cx)
-            .items
-            .into_iter()
-            .filter_map(|item| match item {
-                ContextMenuItem::Entry {
-                    action, disabled, ..
-                } => (!disabled).then_some(*action),
-                _ => None,
-            })
-            .collect(),
-    )
+fn model(this: &PopoverHost, cx: &gpui::Context<PopoverHost>) -> Option<ContextMenuModel> {
+    Some(this.picker_row_menu.as_ref()?.target.model(this, cx))
+}
+
+pub(super) fn nav_len(this: &PopoverHost, cx: &gpui::Context<PopoverHost>) -> Option<usize> {
+    Some(model(this, cx)?.selectable_indices().count())
 }
 
 /// The filter text the picker in front is showing right now. Empty before its
@@ -236,6 +223,8 @@ pub(super) fn open(
 ) {
     let kind = target.popover_kind(this);
     this.prepare_worktree_menu_location(kind.as_ref(), cx);
+    this.submenus.clear();
+    this.menu_generation = this.menu_generation.wrapping_add(1);
     this.picker_row_menu = Some(PickerRowMenu {
         target,
         position,
@@ -281,6 +270,8 @@ pub(super) fn close(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         // whatever the arrow keys were on alone.
         return;
     };
+    this.submenus.clear();
+    this.menu_generation = this.menu_generation.wrapping_add(1);
     if let PickerRowMenuTarget::StashDiff { pane, .. } = &menu.target {
         pane.update(cx, |pane, cx| {
             pane.set_active_context_menu_invoker(None, cx)
@@ -321,6 +312,8 @@ pub(super) fn close_on_query_change(
 /// rows, so the invoking row's index no longer names the same repository.
 fn close_for_action(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     this.prepare_worktree_menu_location(None, cx);
+    this.submenus.clear();
+    this.menu_generation = this.menu_generation.wrapping_add(1);
     this.picker_row_menu = None;
     if let Some(index) = this.open_picker_selected_index() {
         *index = None;
@@ -385,102 +378,20 @@ fn track_pointer_for_tooltips(
 /// The floating row menu, drawn by [`PopoverHost::render`] above the picker.
 /// Returns `None` unless a row menu is open.
 pub(super) fn layer(
-    this: &PopoverHost,
+    this: &mut PopoverHost,
     window: &Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> Option<gpui::AnyElement> {
     let menu = this.picker_row_menu.clone()?;
-    let model = menu.target.model(this, cx);
+    let model = Rc::new(menu.target.model(this, cx));
+    this.submenus.sync(&model);
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);
-    let ui_scale_percent = ui_scale.percent();
-    let selected_index = this.open_picker_selected_index_value();
-
-    let mut list = div()
-        .flex()
-        .flex_col()
+    let selected_index = this.menu_selection(0, &model);
+    let list = this
+        .menu_rows(model, 0, cx)
         .w(super::REPO_TAB_MENU_WIDTH.preferred_px(ui_scale))
-        .p(crate::ui_scale::design_px_from_percent(
-            4.0,
-            ui_scale_percent,
-        ));
-    // Same rule as the shared context menu: once any entry has an icon, the
-    // icon-less ones keep its column so every label starts at one edge.
-    let reserve_icon_column = model.has_icons();
-    // Only enabled entries are keyboard targets, so the menu's own selection
-    // index counts those alone. `child_nav` maps each list child to that index.
-    let mut nav_ix = 0usize;
-    let mut child_nav: Vec<Option<usize>> = Vec::new();
-    for (ix, item) in model.items.into_iter().enumerate() {
-        let nav_target = matches!(
-            item,
-            ContextMenuItem::Entry {
-                disabled: false,
-                ..
-            }
-        );
-        if !matches!(item, ContextMenuItem::Segmented { .. }) {
-            child_nav.push(nav_target.then_some(nav_ix));
-        }
-        match item {
-            ContextMenuItem::Separator => {
-                list = list.child(components::context_menu_separator(theme, ui_scale_percent));
-            }
-            ContextMenuItem::Header(text) => {
-                list = list.child(components::context_menu_header(
-                    theme,
-                    ui_scale_percent,
-                    text,
-                    Some(this.tooltip_host.clone()),
-                    cx,
-                ));
-            }
-            ContextMenuItem::Description(text) | ContextMenuItem::Label(text) => {
-                list = list.child(components::context_menu_label(
-                    theme,
-                    ui_scale_percent,
-                    text,
-                    Some(this.tooltip_host.clone()),
-                    cx,
-                ));
-            }
-            ContextMenuItem::Entry {
-                label,
-                icon,
-                action,
-                disabled,
-                ..
-            } => {
-                let selected = !disabled && selected_index == Some(nav_ix);
-                if !disabled {
-                    nav_ix += 1;
-                }
-                let (icon_slot, tone) = crate::view::menu_presentation::entry_presentation(
-                    label.as_ref(),
-                    icon,
-                    action.as_ref(),
-                    reserve_icon_column,
-                );
-                list = list.child(
-                    components::ContextMenuEntry::new(
-                        ("picker_row_action", ix),
-                        components::ContextMenuText::new(label),
-                    )
-                    .icon(icon_slot)
-                    .tone(tone)
-                    .disabled(disabled)
-                    .selected(selected)
-                    .on_select(theme, ui_scale_percent, cx, move |this, _e, window, cx| {
-                        activate(this, (*action).clone(), window, cx);
-                    })
-                    .role(gpui::Role::MenuItem)
-                    .debug_selector(move || format!("picker_row_action_{ix}")),
-                );
-            }
-            // Clicked rather than keyboard-selected, and no row menu has one.
-            ContextMenuItem::Segmented { .. } => {}
-        }
-    }
+        .p(ui_scale.px(4.0));
 
     let dismiss_menu = cx.listener(|this, _e: &MouseDownEvent, _w, cx| {
         cx.stop_propagation();
@@ -497,29 +408,11 @@ pub(super) fn layer(
     if selected_index.is_some() {
         placement.borrow_mut().latch();
     }
-    let rows = this.picker_row_menu_rows.clone();
-    rows.borrow_mut().resize(nav_ix, None);
     if this.picker_row_menu_revealed.replace(selected_index) != selected_index
-        && let Some((top, height)) = selected_index
-            .and_then(|nav| rows.borrow().get(nav).copied())
-            .flatten()
+        && let Some(ix) = selected_index
     {
-        let offset = scroll.offset();
-        let target = crate::kit::menu_placement::reveal_scroll(
-            top,
-            top + height,
-            scroll.bounds().size.height,
-            scroll.max_offset().y,
-            -offset.y,
-            ui_scale.px(components::MENU_SCROLL_ARROW_HEIGHT_PX),
-        );
-        scroll.set_offset(gpui::point(offset.x, -target));
+        this.reveal_menu_row(0, ix, ui_scale);
     }
-    let list = list.on_children_prepainted(context_menu::record_row_extents(
-        rows,
-        scroll.clone(),
-        move |child| child_nav.get(child).copied().flatten(),
-    ));
 
     let request = crate::kit::menu_placement::MenuRequest {
         anchor: crate::kit::menu_placement::MenuAnchor::Point(menu.position),
@@ -527,10 +420,7 @@ pub(super) fn layer(
         prefer_right: true,
         gap: gpui::px(0.0),
     };
-    let limits = super::menu_layer::menu_limits(
-        window,
-        crate::ui_scale::design_px_from_percent(16.0, ui_scale_percent),
-    );
+    let limits = super::menu_layer::menu_limits(window, ui_scale.px(16.));
     // Less the surface's 1px border on both sides.
     let content_max_h =
         (placement.borrow().height_cap(&request, limits) - gpui::px(2.0)).max(gpui::px(0.0));

@@ -1572,7 +1572,7 @@ impl PopoverHost {
         self.context_menu_activate_action(action, window, cx);
     }
 
-    pub(super) fn context_menu_activate_model_entry(
+    pub(in crate::view::panels::popover) fn context_menu_activate_model_entry(
         &mut self,
         generation: u64,
         model: &ContextMenuModel,

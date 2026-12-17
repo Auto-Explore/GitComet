@@ -266,10 +266,44 @@ pub(super) fn context_menu_entry_debug_selector(label: &str) -> String {
     }
 }
 
+fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
+    let entries = [
+        ("Reset soft", ResetMode::Soft),
+        ("Reset mixed", ResetMode::Mixed),
+        ("Reset hard", ResetMode::Hard),
+    ]
+    .into_iter()
+    .map(|(label, mode)| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: None,
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::ResetPrompt {
+                repo_id,
+                target: target.to_owned(),
+                mode,
+            },
+        }),
+    })
+    .collect();
+    ContextMenuItem::submenu(
+        "Reset",
+        "icons/refresh.svg",
+        ContextMenuModel::new(entries).with_entry_tone(2, components::ContextMenuTone::Danger),
+    )
+}
+
 pub(super) fn selection_key(
     model: &ContextMenuModel,
     ix: usize,
-) -> Option<(std::mem::Discriminant<ContextMenuAction>, SharedString)> {
+) -> Option<(
+    Option<std::mem::Discriminant<ContextMenuAction>>,
+    SharedString,
+)> {
+    if let Some(ContextMenuItem::Submenu { label, .. }) = model.items.get(ix) {
+        return Some((None, (*label).into()));
+    }
     let ContextMenuItem::Entry { label, action, .. } = model.items.get(ix)? else {
         return None;
     };
@@ -278,7 +312,7 @@ pub(super) fn selection_key(
         ContextMenuAction::PushWithTags { mode, .. } => mode.label().into(),
         _ => label.clone(),
     };
-    Some((std::mem::discriminant(action.as_ref()), identity))
+    Some((Some(std::mem::discriminant(action.as_ref())), identity))
 }
 
 pub(super) fn context_menu_entry_action_at(
@@ -305,9 +339,10 @@ pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
 ) -> Option<usize> {
-    selected_ix
-        .filter(|&ix| model.is_selectable(ix))
-        .or_else(|| model.first_selectable())
+    match selected_ix {
+        Some(ix) => model.is_selectable(ix).then_some(ix),
+        None => model.first_selectable(),
+    }
 }
 
 pub(in super::super) fn context_menu_shortcut_entry_ix(
@@ -1366,78 +1401,21 @@ impl PopoverHost {
             .map(Into::into)
     }
 
-    /// Scrolls the least that fully shows the selected row, counting the area
-    /// under a visible scroll arrow as hidden. Reads the extents recorded in the
-    /// last prepaint; navigation does not change the rows, so they still hold.
-    fn scroll_context_menu_selection(&self, cx: &mut gpui::Context<Self>) {
-        let Some((top, height)) = self
-            .context_menu_selected_ix
-            .and_then(|ix| self.context_menu_row_extents.borrow().get(ix).copied())
-            .flatten()
-        else {
-            return;
-        };
-        let scroll = &self.context_menu_scroll;
-        let offset = scroll.offset();
-        let current = -offset.y;
-        let edge = super::popover_ui_scale(cx).px(components::MENU_SCROLL_ARROW_HEIGHT_PX);
-        let target = crate::kit::menu_placement::reveal_scroll(
-            top,
-            top + height,
-            scroll.bounds().size.height,
-            scroll.max_offset().y,
-            current,
-            edge,
-        );
-        if target != current {
-            scroll.set_offset(point(offset.x, -target));
-        }
-    }
-
     pub(super) fn context_menu_view(
         &mut self,
         kind: PopoverKind,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
-        let theme = AppTheme::current(cx);
         let ui_scale = super::popover_ui_scale(cx);
         let width = super::popover_width_spec(&kind).unwrap_or(super::DEFAULT_CONTEXT_MENU_WIDTH);
         let model = self
             .context_menu_model(&kind, cx)
             .unwrap_or_else(|| ContextMenuModel::new(vec![]));
-        self.context_menu_row_extents
-            .borrow_mut()
-            .resize(model.items.len(), None);
-        let row_extents = self.context_menu_row_extents.clone();
-        let menu_scroll = self.context_menu_scroll.clone();
-        let tooltip_host = self.tooltip_host.clone();
-        let slots = context_menu_slots(model.items.len(), &model.groups);
-
-        // No fallback highlight: the menu opens with nothing selected (like
-        // native menus), and hovering a disabled entry parks the selection on
-        // it, which renders as no highlight at all rather than jumping to the
-        // first selectable row.
-        let current_selected = self.context_menu_selected_ix;
-        let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
-
-        let reserve_icon_column = model.has_icons();
-        let generation = self.menu_generation;
         let menu_model = Rc::new(model);
-        let model_for_keys = Rc::clone(&menu_model);
-
-        div()
-            .flex()
-            .flex_col()
-            .items_stretch()
-            .text_color(theme.colors.foreground.primary)
+        self.submenus.sync(&menu_model);
+        self.menu_rows(menu_model, 0, cx)
             .min_w(width.min_px(ui_scale))
             .max_w(width.max_px(ui_scale))
-            .track_focus(&self.context_menu_focus_handle)
-            // Tab moves the selection.
-            .key_context(gitcomet_ui_kit::focus_order::key_context(
-                "ContextMenu",
-                true,
-            ))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _e: &MouseDownEvent, window, cx| {
@@ -1447,96 +1425,28 @@ impl PopoverHost {
                     window.focus(&this.context_menu_focus_handle, cx);
                 }),
             )
-            .on_key_down(
-                cx.listener(move |this, e: &gpui::KeyDownEvent, window, cx| {
-                    this.latch_context_menu_placement();
-                    let key = e.keystroke.key.as_str();
-                    let mods = e.keystroke.modifiers;
-                    if mods.control || mods.platform || mods.alt || mods.function {
-                        return;
-                    }
+    }
 
-                    match key {
-                        "escape" => {
-                            cx.stop_propagation();
-                            this.close_popover_and_restore_focus(window, cx);
-                        }
-                        "right" => {
-                            if let Some(ix) = this.context_menu_selected_ix
-                                && let Some(ContextMenuAction::ToggleHistoryRefGroup { target }) =
-                                    context_menu_entry_action_at(&model_for_keys, ix)
-                                && this.expanded_history_ref.as_ref() != Some(&target)
-                            {
-                                cx.stop_propagation();
-                                this.context_menu_activate_action(
-                                    ContextMenuAction::ToggleHistoryRefGroup { target },
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                        "left" => {
-                            if let Some(target) = this.expanded_history_ref.clone() {
-                                cx.stop_propagation();
-                                this.context_menu_activate_action(
-                                    ContextMenuAction::ToggleHistoryRefGroup { target },
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                        "up" | "down" | "tab" => {
-                            cx.stop_propagation();
-                            let backwards = key == "up" || (key == "tab" && mods.shift);
-                            let direction = if backwards { -1 } else { 1 };
-                            this.context_menu_selected_ix = model_for_keys
-                                .next_selectable(this.context_menu_selected_ix, direction);
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "home" => {
-                            cx.stop_propagation();
-                            this.context_menu_selected_ix = model_for_keys.first_selectable();
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "end" => {
-                            cx.stop_propagation();
-                            this.context_menu_selected_ix = model_for_keys.last_selectable();
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "enter" | "space" => {
-                            let Some(ix) = context_menu_activate_entry_ix(
-                                &model_for_keys,
-                                this.context_menu_selected_ix,
-                            ) else {
-                                return;
-                            };
-                            cx.stop_propagation();
-                            this.context_menu_activate_model_entry(
-                                generation,
-                                &model_for_keys,
-                                ix,
-                                window,
-                                cx,
-                            );
-                        }
-                        _ => {
-                            if let Some(ix) = context_menu_shortcut_entry_ix(&model_for_keys, key) {
-                                cx.stop_propagation();
-                                this.context_menu_activate_model_entry(
-                                    generation,
-                                    &model_for_keys,
-                                    ix,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        }
-                    }
-                }),
-            )
+    pub(super) fn menu_rows(
+        &self,
+        menu_model: Rc<ContextMenuModel>,
+        depth: usize,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let ui_scale = super::popover_ui_scale(cx);
+        let (menu_scroll, row_extents, selected) = self.menu_rows_state(depth, &menu_model);
+        let tooltip_host = self.tooltip_host.clone();
+        let slots = context_menu_slots(menu_model.items.len(), &menu_model.groups);
+        let reserve_icon_column = menu_model.has_icons();
+        let selected_for_render = selected.filter(|&ix| menu_model.is_selectable(ix));
+        let generation = self.menu_generation;
+        let picker_root = self.picker_row_menu.is_some() && depth == 0;
+        div()
+            .flex()
+            .flex_col()
+            .items_stretch()
+            .text_color(theme.colors.foreground.primary)
             .on_children_prepainted({
                 let slots = slots.clone();
                 record_row_extents(row_extents.clone(), menu_scroll.clone(), move |child| {
@@ -1636,92 +1546,111 @@ impl PopoverHost {
                             .child(control)
                             .into_any_element()
                         }
-                        ContextMenuItem::Entry {
-                            label,
-                            icon,
-                            shortcut,
-                            disabled,
-                            action,
-                        } => {
+                        ContextMenuItem::Submenu { .. } | ContextMenuItem::Entry { .. } => {
                             let selected = selected_for_render == Some(ix);
-                            let debug_selector = menu_model
-                                .entry_debug_selectors
-                                .get(&ix)
-                                .map(|selector| selector.to_string())
-                                .unwrap_or_else(|| {
-                                    context_menu_entry_debug_selector(label.as_ref())
-                                });
+                            let disabled = !item.is_selectable();
+                            let (label, entry, default_tooltip) = match item {
+                                ContextMenuItem::Submenu { label, icon, .. } => {
+                                    let entry = components::ContextMenuEntry::new(
+                                        ("context_menu_entry", ix),
+                                        *label,
+                                    )
+                                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                                    .submenu(self.submenus.expanded(depth, ix));
+                                    (*label, entry, None)
+                                }
+                                ContextMenuItem::Entry {
+                                    label,
+                                    icon,
+                                    shortcut,
+                                    action,
+                                    ..
+                                } => {
+                                    let (icon_slot, tone) =
+                                        crate::view::menu_presentation::entry_presentation(
+                                            label.as_ref(),
+                                            icon.clone(),
+                                            action.as_ref(),
+                                            reserve_icon_column,
+                                        );
+                                    let entry = components::ContextMenuEntry::new(
+                                        ("context_menu_entry", ix),
+                                        label.clone(),
+                                    )
+                                    .icon(icon_slot)
+                                    .tone(menu_model.entry_tones.get(&ix).copied().unwrap_or(tone))
+                                    .shortcut(shortcut.clone())
+                                    .shortcut_keycaps(menu_model.shortcut_keycaps);
+                                    (label.as_ref(), entry, context_menu_entry_tooltip(action))
+                                }
+                                _ => unreachable!(),
+                            };
+                            let selector = if picker_root {
+                                format!("picker_row_action_{ix}")
+                            } else {
+                                menu_model
+                                    .entry_debug_selectors
+                                    .get(&ix)
+                                    .map(ToString::to_string)
+                                    .unwrap_or_else(|| context_menu_entry_debug_selector(label))
+                            };
                             let tooltip_text = menu_model
                                 .entry_tooltips
                                 .get(&ix)
                                 .cloned()
-                                .or_else(|| context_menu_entry_tooltip(action.as_ref()));
-                            let tooltip_host_for_move = tooltip_host.clone();
+                                .or(default_tooltip);
                             let tooltip_text_for_move = tooltip_text.clone();
-                            let tooltip_host_for_hover = tooltip_host.clone();
-                            let activate_on_release = Rc::clone(&menu_model);
-                            let (icon_slot, tone) =
-                                crate::view::menu_presentation::entry_presentation(
-                                    label.as_ref(),
-                                    icon.clone(),
-                                    action.as_ref(),
-                                    reserve_icon_column,
-                                );
-                            let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
-                            let row = components::ContextMenuEntry::new(
-                                ("context_menu_entry", ix),
-                                label.clone(),
-                            )
-                            .detail(menu_model.entry_details.get(&ix).cloned())
-                            .icon(icon_slot)
-                            .tone(tone)
-                            .shortcut(shortcut.clone())
-                            .shortcut_keycaps(menu_model.shortcut_keycaps)
-                            .selected(selected)
-                            .disabled(*disabled)
-                            .tooltip_host(tooltip_host.clone())
-                            .render(theme, ui_scale, cx)
-                            .role(gpui::Role::MenuItem)
-                            .debug_selector(move || debug_selector.clone());
-
-                            row.on_mouse_move(cx.listener(
-                                move |this, event: &MouseMoveEvent, _w, cx| {
-                                    this.context_menu_selected_ix = Some(ix);
-                                    if let Some(tooltip_text) = tooltip_text_for_move.as_ref() {
-                                        let _ = tooltip_host_for_move.update(cx, |host, cx| {
-                                            host.on_mouse_moved(event.position, cx);
-                                            host.set_tooltip_text_if_changed(
-                                                Some(tooltip_text.clone()),
-                                                cx,
-                                            );
-                                        });
+                            let move_model = menu_model.clone();
+                            let activate_model = menu_model.clone();
+                            entry
+                                .detail(menu_model.entry_details.get(&ix).cloned())
+                                .selected(selected)
+                                .disabled(disabled)
+                                .tooltip_host(tooltip_host.clone())
+                                .render(theme, ui_scale, cx)
+                                .role(gpui::Role::MenuItem)
+                                .when(selected && depth == self.submenus.active_depth(), |row| {
+                                    row.aria_active_descendant()
+                                })
+                                .debug_selector(move || selector.clone())
+                                .on_mouse_move(cx.listener(
+                                    move |this, event: &MouseMoveEvent, _, cx| {
+                                        this.hover_menu_row(depth, &move_model, ix, cx);
+                                        if let Some(text) = &tooltip_text_for_move {
+                                            let _ = this.tooltip_host.update(cx, |host, cx| {
+                                                host.on_mouse_moved(event.position, cx);
+                                                host.set_tooltip_text_if_changed(
+                                                    Some(text.clone()),
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    },
+                                ))
+                                .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                                    if !*hovering {
+                                        this.submenus.leave(depth, ix);
+                                        if let Some(text) = &tooltip_text {
+                                            let _ = this.tooltip_host.update(cx, |host, cx| {
+                                                host.clear_tooltip_if_matches(text, cx)
+                                            });
+                                        }
                                     }
-                                    cx.notify();
-                                },
-                            ))
-                            .on_hover(cx.listener(move |this, hovering: &bool, _w, cx| {
-                                if *hovering {
-                                    this.context_menu_selected_ix = Some(ix);
-                                    cx.notify();
-                                } else if let Some(tooltip_text) = tooltip_text.as_ref() {
-                                    let _ = tooltip_host_for_hover.update(cx, |host, cx| {
-                                        host.clear_tooltip_if_matches(tooltip_text, cx);
-                                    });
-                                }
-                            }))
-                            .on_menu_activate(
-                                *disabled,
-                                cx.listener(move |this, _e: &ClickEvent, window, cx| {
-                                    this.context_menu_activate_model_entry(
-                                        generation,
-                                        &activate_on_release,
-                                        ix,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .into_any_element()
+                                }))
+                                .on_menu_activate(
+                                    disabled,
+                                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                        this.activate_menu_row(
+                                            generation,
+                                            depth,
+                                            &activate_model,
+                                            ix,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                )
+                                .into_any_element()
                         }
                     }),
                 &slots,
@@ -1985,7 +1914,7 @@ mod tests {
     }
 
     #[test]
-    fn context_menu_activate_entry_ix_prefers_selected_entry_and_falls_back_to_first_selectable() {
+    fn context_menu_activation_never_substitutes_another_item_for_a_disabled_or_stale_selection() {
         let model = ContextMenuModel::new(vec![
             ContextMenuItem::Header("Test".into()),
             ContextMenuItem::Entry {
@@ -2013,8 +1942,8 @@ mod tests {
 
         assert_eq!(context_menu_activate_entry_ix(&model, None), Some(2));
         assert_eq!(context_menu_activate_entry_ix(&model, Some(3)), Some(3));
-        assert_eq!(context_menu_activate_entry_ix(&model, Some(1)), Some(2));
-        assert_eq!(context_menu_activate_entry_ix(&model, Some(99)), Some(2));
+        assert_eq!(context_menu_activate_entry_ix(&model, Some(1)), None);
+        assert_eq!(context_menu_activate_entry_ix(&model, Some(99)), None);
     }
 
     #[test]

@@ -647,37 +647,7 @@ fn model_with_header(
     }
 
     items.push(ContextMenuItem::Separator);
-    for (label, icon, mode) in [
-        (
-            "Reset (--soft) to here",
-            "icons/refresh.svg",
-            ResetMode::Soft,
-        ),
-        (
-            "Reset (--mixed) to here",
-            "icons/refresh.svg",
-            ResetMode::Mixed,
-        ),
-        (
-            "Reset (--hard) to here",
-            "icons/refresh.svg",
-            ResetMode::Hard,
-        ),
-    ] {
-        items.push(ContextMenuItem::Entry {
-            label: label.into(),
-            icon: Some(icon.into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::ResetPrompt {
-                    repo_id,
-                    target: sha.clone(),
-                    mode,
-                },
-            }),
-        });
-    }
+    items.push(super::reset_submenu(repo_id, &sha));
 
     ContextMenuModel::new(items).with_entry_tooltips(entry_tooltips)
 }

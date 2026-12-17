@@ -135,11 +135,16 @@ fn append_actions(model: &mut ContextMenuModel, source: ContextMenuModel, clear_
     let first = source
         .items
         .iter()
-        .position(|item| matches!(item, ContextMenuItem::Entry { .. }))
+        .position(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { .. } | ContextMenuItem::Submenu { .. }
+            )
+        })
         .unwrap_or(source.items.len());
     for (old_index, mut item) in source.items.into_iter().enumerate().skip(first) {
-        if clear_shortcuts && let ContextMenuItem::Entry { shortcut, .. } = &mut item {
-            *shortcut = None;
+        if clear_shortcuts {
+            item.clear_shortcuts();
         }
         let index = model.items.len();
         if let Some(tooltip) = source.entry_tooltips.get(&old_index) {

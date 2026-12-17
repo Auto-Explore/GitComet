@@ -328,6 +328,7 @@ pub struct ContextMenuEntry {
     tone: ContextMenuTone,
     shortcut: Option<SharedString>,
     shortcut_keycaps: bool,
+    submenu: Option<bool>,
     selected: bool,
     disabled: bool,
     tooltip_host: Option<WeakEntity<TooltipHost>>,
@@ -343,6 +344,7 @@ impl ContextMenuEntry {
             tone: ContextMenuTone::default(),
             shortcut: None,
             shortcut_keycaps: false,
+            submenu: None,
             selected: false,
             disabled: false,
             tooltip_host: None,
@@ -371,6 +373,11 @@ impl ContextMenuEntry {
 
     pub fn shortcut_keycaps(mut self, shortcut_keycaps: bool) -> Self {
         self.shortcut_keycaps = shortcut_keycaps;
+        self
+    }
+
+    pub fn submenu(mut self, expanded: bool) -> Self {
+        self.submenu = Some(expanded);
         self
     }
 
@@ -428,6 +435,7 @@ fn context_menu_entry<V: 'static>(
         tone,
         shortcut,
         shortcut_keycaps,
+        submenu,
         selected,
         disabled,
         tooltip_host,
@@ -516,7 +524,12 @@ fn context_menu_entry<V: 'static>(
                 .child(text.flex_1().min_w(px(0.0))),
         );
 
-    if let Some(shortcut) = shortcut {
+    if let Some(expanded) = submenu {
+        row = row.aria_expanded(expanded).child(
+            crate::icons::svg_icon("icons/chevron_right.svg", icon_color, scaled_px(14.0))
+                .flex_shrink_0(),
+        );
+    } else if let Some(shortcut) = shortcut {
         let end = div()
             .flex_shrink_0()
             .flex()

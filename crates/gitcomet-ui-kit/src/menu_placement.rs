@@ -18,6 +18,7 @@ pub enum MenuAnchor {
     Point(Point<Pixels>),
     /// The control that opened the menu. The menu never covers it vertically.
     Trigger(Bounds<Pixels>),
+    Submenu(Bounds<Pixels>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +133,26 @@ pub fn place_menu(
                 may_cover_anchor: true,
             },
         ),
+        MenuAnchor::Submenu(row) => {
+            let (x, _) = Axis {
+                len: size.width,
+                after: row.right() + request.gap,
+                before: row.left() - request.gap,
+                lo: limits.left(),
+                hi: limits.right(),
+                prefer_forward: request.prefer_right,
+                may_cover_anchor: true,
+            }
+            .place();
+            let y = row
+                .top()
+                .min(limits.bottom() - size.height)
+                .max(limits.top());
+            return MenuPlacement {
+                origin: point(x, y),
+                below: true,
+            };
+        }
         MenuAnchor::Trigger(trigger) => (
             Axis {
                 len: size.height,
@@ -201,6 +222,7 @@ impl MenuPlacementState {
             _ => limits.bottom(),
         };
         if self.latched
+            && !matches!(request.anchor, MenuAnchor::Submenu(_))
             && let Some(last) = self.last
         {
             let top = last.placement.origin.y.max(limits.top());
@@ -208,7 +230,7 @@ impl MenuPlacementState {
                 .max(px(0.0));
         }
         match request.anchor {
-            MenuAnchor::Point(_) => limits.size.height.max(px(0.0)),
+            MenuAnchor::Point(_) | MenuAnchor::Submenu(_) => limits.size.height.max(px(0.0)),
             MenuAnchor::Trigger(trigger) => {
                 let below = limits.bottom() - (trigger.bottom() + request.gap);
                 let above = (trigger.top() - request.gap) - limits.top();
@@ -225,6 +247,7 @@ impl MenuPlacementState {
         limits: Bounds<Pixels>,
     ) -> Point<Pixels> {
         if self.latched
+            && !matches!(request.anchor, MenuAnchor::Submenu(_))
             && let Some(last) = self.last
             && (last.limits == limits || fits_within(last.placement.origin, size, limits))
         {
@@ -450,6 +473,33 @@ mod tests {
 
     fn menu(w: f32, h: f32) -> Size<Pixels> {
         size(px(w), px(h))
+    }
+
+    #[test]
+    fn submenus_follow_their_parent_row_and_flip_or_slide_at_the_edges() {
+        let request = |x, y| MenuRequest {
+            anchor: MenuAnchor::Submenu(Bounds {
+                origin: point(px(x), px(y)),
+                size: menu(240., 32.),
+            }),
+            gap: px(3.),
+            ..at(x, y)
+        };
+        let mut state = MenuPlacementState::default();
+        assert_eq!(
+            state.resolve(&request(100., 128.), menu(200., 260.), limits()),
+            point(px(343.), px(128.))
+        );
+        state.latch();
+        assert_eq!(
+            state.resolve(&request(632., 600.), menu(200., 260.), limits()),
+            point(px(429.), px(524.))
+        );
+        assert_eq!(state.height_cap(&request(632., 600.), limits()), px(768.));
+        assert_eq!(
+            state.resolve(&request(320., 60.), menu(960., 768.), limits()),
+            point(px(24.), px(16.))
+        );
     }
 
     #[test]

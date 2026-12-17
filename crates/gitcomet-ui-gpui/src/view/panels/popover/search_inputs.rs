@@ -440,8 +440,8 @@ impl PopoverHost {
                     // edit to the filter dismisses it — the rows underneath are
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
-                    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                        return Some(branch_picker::NavRows::RowMenu(actions.len()));
+                    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+                        return Some(branch_picker::NavRows::RowMenu(nav_len));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -651,9 +651,9 @@ impl PopoverHost {
                         // A menu floating over a row takes the arrow keys, and an
                         // edit to the filter dismisses it.
                         picker_row_menu::close_on_query_change(this, query, cx);
-                        if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
+                        if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
                             return Some(
-                                (0..actions.len())
+                                (0..nav_len)
                                     .map(worktree_badge_picker::WorktreeBadgeRow::RowAction)
                                     .collect::<Vec<_>>(),
                             );

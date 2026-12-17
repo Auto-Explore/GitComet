@@ -235,8 +235,17 @@ open the same menu. It includes commit actions and named groups for each local
 branch, remote branch and tag on that commit. Expand a group to act on that ref;
 only one group opens at a time. Sidebar ref menus remain specific to their ref.
 
-Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
-activate and Escape to close and return focus.
+An arrow at the right edge opens a submenu. Hover briefly or click to open
+it. The submenu stays alongside its parent when there is room. In a narrow
+window, use the back row to return.
+
+In the history, file history and reflog menus, choose **Reset** and then
+**Reset soft**, **Reset mixed** or **Reset hard**. Each opens the reset
+dialog for the commit you clicked. Check the target and mode before confirming.
+
+Use Up and Down to navigate, Right to open and Left to go back. Enter or
+Space activates the selected row. Escape closes one submenu at a time,
+then closes the main menu and returns focus.
 
 ## Folding sidebar sections
 

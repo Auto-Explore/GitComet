@@ -436,8 +436,11 @@ Context-menu keyboard behavior is the same on every platform:
 | Action | Shortcut | Notes |
 | --- | --- | --- |
 | Move menu selection | `Up`, `Down`, `Tab`, `Shift-Tab` | |
-| Activate selected menu item | `Enter` | Uses the first enabled item if nothing is selected. |
-| Close the menu | `Escape` | |
+| Go to the first or last enabled item | `Home`, `End` | |
+| Open a submenu | `Right`, `Enter`, `Space` | Right also expands a branch or tag group in history. |
+| Return to the parent menu | `Left`, `Escape` | Left also collapses an expanded history group. |
+| Activate selected menu item | `Enter`, `Space` | Uses the first enabled item if nothing is selected. |
+| Close the menu | `Escape` | Closes the innermost submenu first. |
 | Activate an inline menu shortcut | Letter or digit shown beside the item | |
 
 Additional note:

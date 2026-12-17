@@ -92,6 +92,25 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                     }
                 }
                 assert_eq!(guarded_entries, 3);
+                let reflog = host
+                    .context_menu_model(
+                        &PopoverKind::ReflogEntryMenu {
+                            repo_id: RepoId(1),
+                            target: CommitId("deadbeef".into()),
+                            selector: "HEAD@{1}".into(),
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let reset = reflog.submenu("Reset");
+                assert_eq!(reset.selectable_indices().collect::<Vec<_>>(), [0]);
+                for ix in [1, 2] {
+                    assert_eq!(
+                        reset.entry_tooltips[&ix].as_ref(),
+                        "Requires a working tree; this repository is bare."
+                    );
+                }
+
                 let supported = ContextMenuAction::OpenWorktreeAddPrompt {
                     repo_id: RepoId(1),
                     prefill: WorktreeAddPrefill {

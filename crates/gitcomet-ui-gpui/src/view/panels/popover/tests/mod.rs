@@ -76,6 +76,7 @@ mod section_menus;
 mod sidebar_details;
 mod stash;
 mod status;
+mod submenus;
 mod submodule;
 mod upstream;
 mod worktree;

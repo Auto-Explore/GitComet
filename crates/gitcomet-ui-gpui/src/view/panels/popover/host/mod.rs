@@ -996,6 +996,7 @@ impl PopoverHost {
             tab_scope,
             picker_search_inputs: Vec::new(),
             context_menu_selected_ix: None,
+            submenus: Default::default(),
             worktree_menu_location: None,
             worktree_menu_location_task: None,
             context_menu_scroll: ScrollHandle::new(),
@@ -1836,6 +1837,7 @@ impl PopoverHost {
 
     fn sync_popover_overlays(&mut self, kind: Option<&PopoverKind>, cx: &mut gpui::Context<Self>) {
         self.menu_generation = self.menu_generation.wrapping_add(1);
+        self.submenus.clear();
         self.clear_truncated_tooltip(cx);
         tooltip::set_window_tooltips_suppressed(self.window_id, kind.is_some(), cx);
         self.diff_settings_subscription = matches!(

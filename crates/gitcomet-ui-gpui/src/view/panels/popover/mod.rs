@@ -68,6 +68,7 @@ mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;
 mod stash_prompt;
+mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
 mod submodule_picker;
@@ -274,6 +275,7 @@ pub(in super::super) struct PopoverHost {
     /// Every picker search field made so far.
     picker_search_inputs: Vec<Entity<components::TextInput>>,
     context_menu_selected_ix: Option<usize>,
+    submenus: submenus::Submenus,
     worktree_menu_location: Option<(std::path::PathBuf, bool)>,
     worktree_menu_location_task: Option<gpui::Task<()>>,
     context_menu_scroll: ScrollHandle,

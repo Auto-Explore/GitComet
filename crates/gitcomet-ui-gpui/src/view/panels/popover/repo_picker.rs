@@ -608,10 +608,8 @@ pub(super) fn nav_targets(
     query: &str,
     cx: &gpui::Context<PopoverHost>,
 ) -> Vec<RepoPickerNavTarget> {
-    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-        return (0..actions.len())
-            .map(RepoPickerNavTarget::RowAction)
-            .collect();
+    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+        return (0..nav_len).map(RepoPickerNavTarget::RowAction).collect();
     }
     if this.repo_picker_sort_menu_open {
         return RepoPickerSort::ALL
