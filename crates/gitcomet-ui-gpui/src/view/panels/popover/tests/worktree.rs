@@ -278,6 +278,82 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
 }
 
 #[gpui::test]
+fn integration_actions_cannot_switch_the_destination_branch_under_the_user(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let initial = repo_with_default_branch(repo_id);
+    let (view, cx) = open_view(cx, initial.clone(), repo_id);
+    let update = |cx: &mut gpui::VisualTestContext, repo| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+            })
+        });
+        redraw(cx);
+    };
+    for kind in [
+        PopoverKind::RebaseOntoConfirm {
+            repo_id,
+            onto: "refs/heads/feat/free".into(),
+        },
+        PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::Menu {
+                path: FEATURE.into(),
+                branch: Some("feat/x".to_owned()),
+            },
+        ),
+        PopoverKind::BranchMenu {
+            repo_id,
+            target: BranchMenuTarget::local("feat/free"),
+        },
+    ] {
+        update(cx, initial.clone());
+        open_popover(&view, cx, kind.clone());
+        update(cx, initial.clone());
+        assert_eq!(popover_kind(&view, cx), Some(kind));
+        let mut next = initial.clone();
+        next.head_branch = Loadable::Ready("other".to_string());
+        next.worktrees = Loadable::Ready(Arc::new(vec![
+            worktree(MAIN, Some("other")),
+            worktree(FEATURE, Some("feat/x")),
+        ]));
+        next.worktrees_rev += 1;
+        update(cx, next);
+        assert!(
+            popover_kind(&view, cx).is_none(),
+            "main is no longer the destination"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_rebase_confirmation_closes_when_its_local_target_is_pruned(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_default_branch(repo_id);
+    let (view, cx) = open_view(cx, repo.clone(), repo_id);
+    let prompt = PopoverKind::RebaseOntoConfirm {
+        repo_id,
+        onto: "refs/heads/feat/free".into(),
+    };
+    open_popover(&view, cx, prompt.clone());
+    assert_eq!(popover_kind(&view, cx), Some(prompt));
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches).retain(|b| b.name != "feat/free");
+    repo.branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx)
+        });
+    });
+    redraw(cx);
+    assert!(popover_kind(&view, cx).is_none());
+}
+
+#[gpui::test]
 fn an_open_remote_branch_menu_cannot_fall_back_to_a_different_ref_after_pruning(
     cx: &mut gpui::TestAppContext,
 ) {
