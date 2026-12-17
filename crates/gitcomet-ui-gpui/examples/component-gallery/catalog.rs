@@ -143,4 +143,22 @@ pub const PAGES: &[Page] = &[
         review: "Prefer svg_icon for plain monochrome icons. Keep the image renderer for multicolor branding and the animated spinner for pending work.",
         build: |window, cx| cx.new(|cx| crate::icons::Icons::new(window, cx)).into(),
     },
+    Page {
+        title: "Terminal",
+        icon: "icons/terminal.svg",
+        components: "TerminalViewportView ANSI color grid terminal_config alacritty",
+        source: "terminal_panel.rs",
+        behavior: "The panel supplies a terminal backend, handles shortcuts and owns the process. The viewport draws the grid, tracks selection and adapts to the theme.",
+        review: "Reuse the backend injection point for tests. Keep shell lifecycle and repository actions outside the viewport.",
+        build: |_, cx| cx.new(crate::terminal::Terminal::new).into(),
+    },
+    Page {
+        title: "Media previews",
+        icon: "icons/diff_split.svg",
+        components: "image_preview viewport toolbar ImageViewport image sampling zoom DiagramPreview Mermaid rendered_preview mode_toggle PreviewContent SVG",
+        source: "panes/diff/media.rs",
+        behavior: "The diff pane and Documents use the same viewport and toolbar. The hosts open menus and choose panes. Linked zoom and per-image state belong to the image group.",
+        review: "Share the two menu adapters where their target and preferences match. Preserve per-side zoom when comparisons are unlinked.",
+        build: |_, cx| cx.new(crate::media::Media::new).into(),
+    },
 ];

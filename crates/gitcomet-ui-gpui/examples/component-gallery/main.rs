@@ -6,12 +6,14 @@ mod icons;
 mod identity;
 mod inputs;
 mod lists;
+mod media;
 mod menus;
 mod navigation;
 mod picker;
 mod preview;
 mod search;
 mod settings;
+mod terminal;
 mod text;
 
 use catalog::PAGES;
