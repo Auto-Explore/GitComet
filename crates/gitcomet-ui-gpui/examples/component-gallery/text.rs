@@ -7,11 +7,14 @@ use gpui::{
     Context, CursorStyle, DispatchPhase, Div, Entity, MouseButton, MouseDownEvent, Pixels, Window,
     deferred, div,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 const PATH: &str = "crates/desktop-ui-kit/src/components/truncated_text.rs";
 
 pub struct Text {
     width: f32,
+    visible_width: Rc<Cell<f32>>,
     height: f32,
     drag: Option<(ResizeGripAxis, Pixels, f32)>,
     tooltip: Entity<TooltipHost>,
@@ -21,6 +24,7 @@ impl Text {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             width: 398.,
+            visible_width: Default::default(),
             height: 100.,
             drag: None,
             tooltip: cx.new(|_| TooltipHost::default()),
@@ -58,7 +62,7 @@ impl Text {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let (position, value) = if vertical {
-                        (event.position.x, this.width)
+                        (event.position.x, this.visible_width.get())
                     } else {
                         (event.position.y, this.height)
                     };
@@ -126,8 +130,14 @@ impl Text {
                 .full_text_tooltip(self.tooltip.downgrade());
             lines = lines.child(text.render(cx));
         }
+        let visible_width = Rc::clone(&self.visible_width);
         div()
             .flex()
+            .on_children_prepainted(move |children, _, _| {
+                if let Some(lines) = children.first() {
+                    visible_width.set(scale.design_units_from_pixels(lines.size.width));
+                }
+            })
             .child(lines)
             .child(self.grip(theme, scale, ResizeGripAxis::Vertical, cx))
     }
@@ -214,17 +224,32 @@ impl Render for Text {
         let tooltip = self.tooltip.clone();
         let drag = self.drag;
         column()
-            .child(section(theme, "Truncation and fading", "Drag the right divider to compare five profiles, a fading label and three aligned paths. Hover over clipped text for the full path.", self.samples(theme, scale, cx)))
-            .child(section(theme, "Folding and conditional painting", "The width follows the divider above. When the worktree label wraps, only its icon remains. Drag the bottom divider to change height.", self.fold(theme, scale, cx)))
+            .child(section(
+                theme,
+                "Truncation and fading",
+                "Drag the right divider to compare profiles. Hover over clipped text for the full path.",
+                self.samples(theme, scale, cx),
+            ))
+            .child(section(
+                theme,
+                "Folding and conditional painting",
+                "The worktree label folds to an icon. Drag the bottom divider to change the height.",
+                self.fold(theme, scale, cx),
+            ))
             .child(deferred(self.tooltip.clone()).priority(2))
             .on_mouse_move_all(move |event, phase, _, _, cx| {
                 if phase != DispatchPhase::Capture { return; }
                 tooltip.update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
                 if let Some((axis, start, initial)) = drag {
                     let _ = view.update(cx, |this, cx| {
-                        match axis {
-                            ResizeGripAxis::Vertical => this.width = (initial + scale.design_units_from_pixels(event.position.x - start)).clamp(150., 600.),
-                            ResizeGripAxis::Horizontal => this.height = (initial + scale.design_units_from_pixels(event.position.y - start)).clamp(30., 175.),
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            this.drag = None;
+                        } else {
+                            let size = |position| initial + scale.design_units_from_pixels(position - start);
+                            match axis {
+                                ResizeGripAxis::Vertical => this.width = size(event.position.x).clamp(150., 600.),
+                                ResizeGripAxis::Horizontal => this.height = size(event.position.y).clamp(30., 175.),
+                            }
                         }
                         cx.notify();
                     });

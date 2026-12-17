@@ -193,17 +193,7 @@ impl Render for Identity {
                     cx.notify();
                 },
             );
-            content = content.child(popup(
-                theme,
-                scale,
-                anchor,
-                cx,
-                |this, cx| {
-                    this.menu = None;
-                    cx.notify();
-                },
-                inspect,
-            ));
+            content = content.child(popup(anchor, window, cx, |this| this.menu = None, inspect));
         }
         content
     }

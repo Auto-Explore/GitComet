@@ -153,15 +153,88 @@ fn right_click_opens_layout_choices_without_cycling_the_layout(cx: &mut TestAppC
     let cx = setup(cx);
     click(cx, "Tabs and navigation");
     click(cx, "layout_flat");
-    let center = cx.debug_bounds("layout_tree").unwrap().center();
-    cx.simulate_mouse_down(center, gpui::MouseButton::Right, Default::default());
-    cx.simulate_mouse_up(center, gpui::MouseButton::Right, Default::default());
-    refresh_and_draw(cx);
+    right_click(cx, "layout_tree");
     assert!(cx.debug_bounds("example-popup").is_some());
     assert!(cx.debug_bounds("layout_tree").is_some());
     click(cx, "usage");
     assert!(cx.debug_bounds("example-popup").is_none());
     assert!(cx.debug_bounds("usage-notes").is_some());
+}
+
+fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, Default::default());
+    refresh_and_draw(cx);
+}
+
+#[gpui::test]
+fn escape_dismisses_the_right_click_menu_without_changing_layout(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Tabs and navigation");
+    right_click(cx, "layout_flat");
+    assert!(cx.debug_bounds("example-popup").is_some());
+    cx.simulate_keystrokes("escape");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("example-popup").is_none());
+    assert!(cx.debug_bounds("layout_flat").is_some());
+}
+
+#[gpui::test]
+fn escape_dismisses_the_sample_dialog_then_the_theme_picker(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Menus and dialogs");
+    click(cx, "open-dialog");
+    assert!(cx.debug_bounds("cancel").is_some());
+    cx.simulate_keystrokes("escape");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("open-dialog").is_some());
+    click(cx, "choose-theme");
+    assert!(cx.debug_bounds("gitcomet_light").is_some());
+    cx.simulate_keystrokes("escape");
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("gitcomet_light").is_none());
+}
+
+#[gpui::test]
+fn split_actions_only_open_menus_from_the_arrow(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Actions and bars");
+    for (action, arrow) in [("Pull", "Pull-menu"), ("Commit", "Commit-menu")] {
+        click(cx, action);
+        assert!(cx.debug_bounds("example-popup").is_none());
+        click(cx, arrow);
+        assert!(cx.debug_bounds("example-popup").is_some());
+        cx.simulate_keystrokes("escape");
+        refresh_and_draw(cx);
+        assert!(cx.debug_bounds("example-popup").is_none());
+    }
+}
+
+#[gpui::test]
+fn resizing_a_squeezed_column_starts_at_its_visible_width(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Text and layout");
+    cx.simulate_resize(size(px(820.), px(900.)));
+    cx.update(|window, cx| {
+        ui_scale::set_window_percent(cx, window.window_handle().window_id(), Some(200));
+        ui_scale::apply_to_window(window, 200);
+    });
+    refresh_and_draw(cx);
+    let grip = cx.debug_bounds("column-grip").unwrap();
+    let start = gpui::point(grip.center().x, grip.top() + px(20.));
+    let end = start - gpui::point(px(40.), px(0.));
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(start, left, Default::default());
+    refresh_and_draw(cx);
+    cx.simulate_mouse_move(end, Some(left), Default::default());
+    cx.simulate_mouse_up(end, left, Default::default());
+    refresh_and_draw(cx);
+    let moved = cx.debug_bounds("column-grip").unwrap();
+    assert!(
+        (moved.center().x - end.x).abs() <= px(1.),
+        "{grip:?} -> {moved:?}"
+    );
 }
 
 #[gpui::test]

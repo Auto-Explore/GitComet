@@ -286,7 +286,7 @@ impl Navigation {
 }
 
 impl Render for Navigation {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         let mut content = column()
@@ -305,14 +305,10 @@ impl Render for Navigation {
                     })
             });
             content = content.child(popup(
-                theme,
-                scale,
                 anchor,
+                window,
                 cx,
-                |this, cx| {
-                    this.menu = None;
-                    cx.notify();
-                },
+                |this| this.menu = None,
                 div().flex().flex_col().children(options),
             ));
         }

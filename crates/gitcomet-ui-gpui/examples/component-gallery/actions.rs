@@ -1,7 +1,7 @@
 use crate::preview::{caption, column, labeled, popup, row, section};
 use gitcomet_ui_kit::{components::*, icons::svg_icon, theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
-use gpui::{Bounds, ClickEvent, Context, Div, KeyDownEvent, Pixels, Window, div};
+use gpui::{Bounds, ClickEvent, Context, Div, Pixels, Window, div};
 
 #[derive(Default)]
 pub struct Actions {
@@ -146,7 +146,7 @@ impl Actions {
 }
 
 impl Render for Actions {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         let split = row()
@@ -197,23 +197,8 @@ impl Render for Actions {
                     move |this, _, _, cx| this.record(label, cx),
                 )
             }));
-            content = content.child(popup(
-                theme,
-                scale,
-                anchor,
-                cx,
-                |this, cx| {
-                    this.menu = None;
-                    cx.notify();
-                },
-                options,
-            ));
+            content = content.child(popup(anchor, window, cx, |this| this.menu = None, options));
         }
-        content.capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "escape" && this.menu.take().is_some() {
-                cx.notify();
-                cx.stop_propagation();
-            }
-        }))
+        content
     }
 }

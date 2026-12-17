@@ -73,6 +73,7 @@ impl Media {
         &self,
         theme: AppTheme,
         scale: UiScale,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (menu, pos) = self.menu?;
@@ -127,14 +128,10 @@ impl Media {
             }
         }
         Some(popup(
-            theme,
-            scale,
             Bounds::new(pos, Default::default()),
+            window,
             cx,
-            |this, cx| {
-                this.menu = None;
-                cx.notify();
-            },
+            |this| this.menu = None,
             items,
         ))
     }
@@ -192,12 +189,12 @@ impl Media {
 }
 
 impl Render for Media {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         column()
             .child(section(theme, "Image comparison", "Compare the bundled app icon and vector logo. Change sampling or zoom, then unlink the views to pan them separately.", self.comparison(theme, scale, cx)))
             .child(section(theme, "Diagram preview", "Switch between the Mermaid source and its rendered diagram.", self.diagram(theme, scale, cx)))
-            .children(self.options(theme, scale, cx))
+            .children(self.options(theme, scale, window, cx))
     }
 }

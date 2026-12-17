@@ -2,24 +2,49 @@ use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, Context, Div, FontWeight, MouseDownEvent, Pixels, ScrollHandle,
-    SharedString, anchored, deferred, div, point, px,
+    SharedString, Window, anchored, deferred, div, point, px,
 };
 
+pub fn dismiss_on_escape<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    dismiss: fn(&mut V),
+) {
+    let view = cx.weak_entity();
+    window.use_state(cx, move |window, cx| {
+        let id = window.window_handle().window_id();
+        cx.intercept_keystrokes(move |key, window, cx| {
+            if key.keystroke.key == "escape" && window.window_handle().window_id() == id {
+                let _ = view.update(cx, |this, cx| {
+                    dismiss(this);
+                    cx.notify();
+                    cx.stop_propagation();
+                });
+            }
+        })
+    });
+}
+
 pub fn popup<V: 'static>(
-    theme: AppTheme,
-    scale: UiScale,
     bounds: Bounds<Pixels>,
-    cx: &Context<V>,
-    dismiss: impl Fn(&mut V, &mut Context<V>) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    dismiss: fn(&mut V),
     items: impl IntoElement,
 ) -> AnyElement {
+    dismiss_on_escape(window, cx, dismiss);
+    let theme = AppTheme::current(cx);
+    let scale = UiScale::current(cx);
     let surface = popover_surface(theme)
         .id("example-popup")
         .debug_selector(|| "example-popup".to_owned())
         .w(scale.px(220.))
         .p_1()
         .occlude()
-        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| dismiss(this, cx)))
+        .on_mouse_down_out(cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            dismiss(this);
+            cx.notify();
+        }))
         .child(context_menu(theme, items));
     deferred(
         anchored()

@@ -1,7 +1,7 @@
-use crate::preview::{caption, column, row, section};
+use crate::preview::{caption, column, dismiss_on_escape, row, section};
 use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
-use gpui::{Context, Div, Window, div};
+use gpui::{Context, Div, MouseDownEvent, Window, div};
 
 #[derive(Default)]
 pub struct Menus {
@@ -90,6 +90,10 @@ impl Menus {
             .bg(theme.colors.surface.canvas)
             .rounded(gpui::px(theme.radii.panel));
         if self.dialog_open {
+            stage = stage.on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                this.dialog_open = false;
+                cx.notify();
+            }));
             let buttons = row()
                 .child(
                     Button::new("cancel", "Cancel").on_click(theme, cx, |this, _, _, cx| {
@@ -135,9 +139,12 @@ impl Menus {
 }
 
 impl Render for Menus {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
+        if self.dialog_open {
+            dismiss_on_escape(window, cx, |this| this.dialog_open = false);
+        }
         let arrows = popover_surface(theme)
             .relative()
             .h(scale.px(100.))
@@ -183,6 +190,6 @@ impl Render for Menus {
             .child(variants);
         column()
             .child(section(theme, "ContextMenuEntry", "Click with either mouse button to test the five tones, text shortcuts, keycaps and grouped rows. Remote is disabled.", preview))
-            .child(section(theme, "Modal surface", "The dialog uses the same raised surface as the menu, with a scrim behind it. Both choices stay local.", self.dialog(theme, scale, cx)))
+            .child(section(theme, "Modal surface", "The dialog uses the same raised surface as the menu, with a scrim behind it. Press Escape to dismiss it.", self.dialog(theme, scale, cx)))
     }
 }
