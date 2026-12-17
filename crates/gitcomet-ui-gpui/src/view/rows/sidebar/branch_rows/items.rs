@@ -58,10 +58,7 @@ impl SidebarPaneView {
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let age = created.map(|at| {
-            let secs = at
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs() as i64);
-            date_time::format_age_or_date(secs, ctx.now, ctx.timezone)
+            date_time::format_age_or_date(date_time::unix_seconds(at), ctx.now, ctx.timezone)
         });
         let context_menu_invoker: SharedString = format!("tag_menu_{}_{}", repo_id.0, name).into();
         let context_menu_active =

@@ -203,15 +203,6 @@ pub fn format_datetime_into(
     timezone: Timezone,
     show_timezone: bool,
 ) {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn unix_seconds(t: SystemTime) -> i64 {
-        match t.duration_since(UNIX_EPOCH) {
-            Ok(d) => d.as_secs() as i64,
-            Err(e) => -(e.duration().as_secs() as i64),
-        }
-    }
-
     /// Two-digit ASCII lookup table: DEC_PAIR[n] = "00".."99" for n in 0..100.
     static DEC_PAIR: [[u8; 2]; 100] = {
         let mut table = [[0u8; 2]; 100];
@@ -370,6 +361,14 @@ pub fn format_datetime_utc(time: std::time::SystemTime, format: DateTimeFormat) 
     format_datetime(time, format, Timezone::Utc, true)
 }
 
+/// Whole seconds since the Unix epoch, negative for pre-epoch times.
+pub fn unix_seconds(time: std::time::SystemTime) -> i64 {
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+        Err(e) => i64::try_from(e.duration().as_secs()).map_or(i64::MIN, |secs| -secs),
+    }
+}
+
 /// Convert unix seconds to a `SystemTime`, handling pre-epoch values.
 pub fn system_time_from_unix(secs: i64) -> std::time::SystemTime {
     use std::time::{Duration, UNIX_EPOCH};
@@ -387,12 +386,7 @@ pub fn system_time_from_unix(secs: i64) -> std::time::SystemTime {
 /// `just now`. The breakpoints intentionally favour readable approximations
 /// (30-day months, 365-day years) over calendar accuracy.
 pub fn format_relative_time(unix_secs: i64, now: std::time::SystemTime) -> String {
-    use std::time::UNIX_EPOCH;
-
-    let now_secs = match now.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(e) => -(e.duration().as_secs() as i64),
-    };
+    let now_secs = unix_seconds(now);
 
     // `unix_secs` is an untrusted i64 straight from a git author timestamp; a
     // corrupt/crafted commit near i64::MIN would overflow a plain subtraction
@@ -436,10 +430,7 @@ pub fn format_relative_time(unix_secs: i64, now: std::time::SystemTime) -> Strin
 /// `now`, `45s`, `22m`, `12h`, `6d`, `3w`, `5mo`, `2y`. The breakpoints
 /// match [`format_relative_time`], so the two never disagree about the unit.
 pub fn format_relative_time_short(unix_secs: i64, now: std::time::SystemTime) -> String {
-    let now_secs = match now.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(e) => -(e.duration().as_secs() as i64),
-    };
+    let now_secs = unix_seconds(now);
     // Saturate: the timestamp is untrusted, as in `format_relative_time`.
     let delta = now_secs.saturating_sub(unix_secs);
     let days = delta / 86_400;
@@ -473,10 +464,7 @@ pub fn format_age_or_date(
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let now_secs = match now.duration_since(std::time::UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as i64,
-        Err(e) => -(e.duration().as_secs() as i64),
-    };
+    let now_secs = unix_seconds(now);
     let days = now_secs.saturating_sub(unix_secs) / 86_400;
     if days < 14 {
         return format_relative_time_short(unix_secs, now);
@@ -735,6 +723,27 @@ mod tests {
         );
         // i64::MAX in the future -> negative delta saturates -> "just now".
         assert_eq!(format_relative_time(i64::MAX, now), "just now");
+    }
+
+    #[test]
+    fn sidebar_dates_keep_the_sign_of_times_before_the_epoch() {
+        let then = UNIX_EPOCH - Duration::from_secs(86_400);
+        let now = UNIX_EPOCH + Duration::from_secs(30 * 86_400);
+        assert_eq!(unix_seconds(then), -86_400);
+        assert_eq!(
+            format_age_or_date(unix_seconds(then), now, Timezone::Utc),
+            "Dec 31, 1969"
+        );
+    }
+
+    #[test]
+    fn the_earliest_signed_unix_second_formats_without_overflow() {
+        // This time is representable on 64-bit Unix. Windows stops at 1601.
+        if let Some(earliest) = UNIX_EPOCH.checked_sub(Duration::from_secs(i64::MIN.unsigned_abs()))
+        {
+            let text = format_datetime(earliest, DateTimeFormat::YmdHm, Timezone::Utc, false);
+            assert!(text.starts_with("0000-"), "{text}");
+        }
     }
 
     #[test]

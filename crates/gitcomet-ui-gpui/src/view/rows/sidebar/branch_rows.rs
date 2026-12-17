@@ -1279,10 +1279,7 @@ impl SidebarRowContext {
     }
 
     pub(in crate::view) fn short_time(&self, at: std::time::SystemTime) -> SharedString {
-        let secs = at
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs() as i64);
-        date_time::format_relative_time_short(secs, self.now).into()
+        date_time::format_relative_time_short(date_time::unix_seconds(at), self.now).into()
     }
 
     /// The end of an item row: its time, which gives way to the row's actions
