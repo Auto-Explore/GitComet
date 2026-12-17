@@ -35,7 +35,7 @@ impl Checkpoint {
 
 struct WalkState {
     walk: history_graph::GraphWalk,
-    labels: SmallVec<[Option<(u16, u32)>; 8]>,
+    labels: cache_build::LaneLabels,
 }
 
 impl WalkState {
@@ -670,45 +670,20 @@ impl IndexedGraph {
         next: &[(usize, history_graph::LanePaint)],
         next_len: usize,
     ) -> Option<u16> {
-        let mut resolved = state.labels.get(node).copied().flatten();
-        for edge in joins_in {
-            if let Some(candidate) = state
-                .labels
-                .get(usize::from(edge.from_col))
-                .copied()
-                .flatten()
-                && resolved.is_none_or(|(_, seeded)| candidate.1 > seeded)
-            {
-                resolved = Some(candidate);
-            }
-        }
         let contained = self
             .containment
             .iter()
             .find(|set| set.bits[raw / 64] & (1u64 << (raw % 64)) != 0)
             .map(|set| set.label);
-        if let Some(label) = contained.or_else(|| self.direct_labels.get(&row).copied()) {
-            resolved = Some((label, row as u32));
-        }
-        if state.labels.len() <= node {
-            state.labels.resize(node + 1, None);
-        }
-        state.labels[node] = resolved;
-        if state.labels.len() < next_len {
-            state.labels.resize(next_len, None);
-        }
-        for &(col, lane) in next {
-            if col >= state.labels.len() {
-                continue;
-            }
-            if !lane.is_active() {
-                state.labels[col] = None;
-            } else if lane.starts_at_node() {
-                state.labels[col] = resolved;
-            }
-        }
-        state.labels.truncate(next_len);
-        resolved.map(|(label, _)| label)
+        let direct = contained.or_else(|| self.direct_labels.get(&row).copied());
+        cache_build::advance_lane_labels(
+            &mut state.labels,
+            direct.map(|label| (label, row as u32)),
+            node,
+            joins_in,
+            next_len,
+            next.iter().copied(),
+        )
     }
 
     pub(super) fn has_reserved_head(&self) -> bool {

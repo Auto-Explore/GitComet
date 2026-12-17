@@ -301,7 +301,7 @@ pub(super) fn build_history_decoration_cache(
         .collect();
     // Index into `branch_names`, plus the row its branch head was seen on. The
     // row is what breaks ties where several branches contain the same commit.
-    let mut lane_branch_by_col: SmallVec<[Option<(u16, usize)>; 8]> = SmallVec::new();
+    let mut lane_branch_by_col = LaneLabels::new();
 
     // Integration branches present in this repo, each with the set of commits it
     // contains. A commit that is *in* `dev` is dev's, however the graph happens
@@ -359,29 +359,6 @@ pub(super) fn build_history_decoration_cache(
         let graph_row = base.graph_rows.get(visible_ix);
         let node_col = graph_row.map_or(0, |row| usize::from(row.node_col));
 
-        // Where lanes converge -- a fork point, where a feature branch rejoins
-        // the branch it was cut from -- the commit is contained by every
-        // converging branch, and taking whichever lane happens to own the node
-        // is arbitrary. Prefer the branch head seen *nearest above* this commit,
-        // which for the usual "feature cut from dev" shape is the base branch:
-        // the feature's head sits further up the log, dev's nearer the shared
-        // history. Both answers are true -- git would list both -- but this is
-        // the one that matches how people read the graph.
-        let mut resolved = lane_branch_by_col.get(node_col).copied().flatten();
-        if let Some(graph_row) = graph_row {
-            for edge in graph_row.joins_in.iter() {
-                let candidate = lane_branch_by_col
-                    .get(usize::from(edge.from_col))
-                    .copied()
-                    .flatten();
-                if let Some(candidate) = candidate
-                    && resolved.is_none_or(|(_, seeded_at)| candidate.1 > seeded_at)
-                {
-                    resolved = Some(candidate);
-                }
-            }
-        }
-
         // Containment in an integration branch outranks everything: the commit
         // genuinely belongs to that branch, whatever lane it is drawn on. The
         // name is already interned, so the common case allocates nothing.
@@ -396,33 +373,16 @@ pub(super) fn build_history_decoration_cache(
             let name = history_row_attribution_branch(&ref_items, &tracked_local_branches)?;
             intern_branch_name(&mut branch_names, &mut branch_name_ix, name)
         });
-        if let Some(ix) = attributed {
-            resolved = Some((ix, visible_ix));
-        }
-
-        // The surviving lane carries whatever the convergence resolved to, so
-        // the rest of the shared history follows the same branch.
-        if lane_branch_by_col.len() <= node_col {
-            lane_branch_by_col.resize(node_col + 1, None);
-        }
-        lane_branch_by_col[node_col] = resolved;
-
-        let lane_branch = resolved.map(|(ix, _)| ix);
-
-        // Carry the attribution into the next row: a lane born at this node
-        // inherits the node's branch, and a column left empty forgets its own.
-        if let Some(graph_row) = graph_row {
-            if lane_branch_by_col.len() < graph_row.lanes_next.len() {
-                lane_branch_by_col.resize(graph_row.lanes_next.len(), None);
-            }
-            for (col, lane) in graph_row.lanes_next.iter().enumerate() {
-                if !lane.is_active() {
-                    lane_branch_by_col[col] = None;
-                } else if lane.starts_at_node() {
-                    lane_branch_by_col[col] = resolved;
-                }
-            }
-        }
+        let joins = graph_row.map_or(&[][..], |r| r.joins_in.as_slice());
+        let next = graph_row.map_or(&[][..], |r| r.lanes_next.as_slice());
+        let lane_branch = advance_lane_labels(
+            &mut lane_branch_by_col,
+            attributed.map(|ix| (ix, visible_ix as u32)),
+            node_col,
+            joins,
+            next.len(),
+            next.iter().copied().enumerate(),
+        );
 
         row_vms.push(HistoryDecorationRowVm {
             branches_text,
@@ -438,6 +398,49 @@ pub(super) fn build_history_decoration_cache(
         row_vms: row_vms.into(),
         branch_names: branch_names.into(),
     }
+}
+
+/// Each column holds a branch name index and the graph row that supplied it.
+pub(super) type LaneLabels = SmallVec<[Option<(u16, u32)>; 8]>;
+
+/// Carry branch names down the graph. The paged log supplies every outgoing
+/// column and the indexed log supplies just the ones that changed.
+pub(super) fn advance_lane_labels(
+    labels: &mut LaneLabels,
+    direct: Option<(u16, u32)>,
+    node: usize,
+    joins: &[history_graph::GraphEdge],
+    width: usize,
+    next: impl Iterator<Item = (usize, history_graph::LanePaint)>,
+) -> Option<u16> {
+    // At a fork the nearest branch head above the join usually identifies
+    // the base branch. Explicit containment or a ref on this row wins.
+    let resolved = direct.or_else(|| {
+        let mut nearest = labels.get(node).copied().flatten();
+        for edge in joins {
+            if let Some(candidate) = labels.get(usize::from(edge.from_col)).copied().flatten()
+                && nearest.is_none_or(|(_, seeded)| candidate.1 > seeded)
+            {
+                nearest = Some(candidate);
+            }
+        }
+        nearest
+    });
+    labels.resize(width, None);
+    if let Some(column) = labels.get_mut(node) {
+        *column = resolved;
+    }
+    for (col, lane) in next {
+        let Some(column) = labels.get_mut(col) else {
+            continue;
+        };
+        if !lane.is_active() {
+            *column = None;
+        } else if lane.starts_at_node() {
+            *column = resolved;
+        }
+    }
+    resolved.map(|(label, _)| label)
 }
 
 /// Records `name` in the decoration cache's shared name table and returns its
