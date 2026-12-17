@@ -2587,6 +2587,13 @@ pub trait GitBackend: Send + Sync {
         })
     }
 
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        Ok((self.repository_location(workdir)?, None))
+    }
+
     fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         Err(Error::new(ErrorKind::Unsupported(
             "Repository settings are unavailable for this backend",
@@ -2668,6 +2675,13 @@ impl ConfiguredBackend {
 impl GitBackend for ConfiguredBackend {
     fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
         self.inner.repository_location(workdir)
+    }
+
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositoryLocation, Option<String>)> {
+        self.inner.repository_tab_location(workdir)
     }
 
     fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {

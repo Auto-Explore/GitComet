@@ -8,6 +8,7 @@ pub struct RestoredTabLocation {
     pub lifetime: RepoLifetime,
     pub workdir: PathBuf,
     pub common_dir: Option<Arc<Path>>,
+    pub branch: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

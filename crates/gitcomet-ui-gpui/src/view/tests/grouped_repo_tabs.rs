@@ -31,6 +31,7 @@ fn interleaved() -> AppState {
 #[derive(Default)]
 struct LocationBackend {
     requests: Mutex<Vec<PathBuf>>,
+    branch_requests: Mutex<Vec<PathBuf>>,
 }
 
 impl GitBackend for LocationBackend {
@@ -44,9 +45,27 @@ impl GitBackend for LocationBackend {
     ) -> Result<gitcomet_core::services::RepositoryLocation> {
         self.requests.lock().unwrap().push(workdir.into());
         Ok(gitcomet_core::services::RepositoryLocation {
-            common_dir: Some("/work/project/.git".into()),
-            linked: true,
+            common_dir: Some(if workdir == Path::new("/work/feature") {
+                "/work/project/.git".into()
+            } else {
+                workdir.join(".git")
+            }),
+            linked: workdir == Path::new("/work/feature"),
         })
+    }
+
+    fn repository_tab_location(
+        &self,
+        workdir: &Path,
+    ) -> Result<(gitcomet_core::services::RepositoryLocation, Option<String>)> {
+        self.branch_requests.lock().unwrap().push(workdir.into());
+        Ok((
+            gitcomet_core::services::RepositoryLocation {
+                common_dir: Some("/work/project/.git".into()),
+                linked: true,
+            },
+            Some("topic/restore".into()),
+        ))
     }
 }
 
@@ -72,21 +91,38 @@ fn restored_repo_tab_refreshes_stale_identity_without_an_alias_or_activation(
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = interleaved();
-    state.repos[2].common_dir = None;
-    state.repos[2].open = Loadable::NotLoaded;
-    state.repos[2].head_branch = Loadable::NotLoaded;
+    for repo in &mut state.repos[1..] {
+        repo.common_dir = None;
+        repo.open = Loadable::NotLoaded;
+        repo.head_branch = Loadable::NotLoaded;
+    }
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
     pump_until(cx, "refreshed tab locations", |_| {
         store.snapshot().repo_tab_order() == [1, 3, 2].map(RepoId)
     });
+    sync_view_snapshot(cx, &view);
+    pump_until(cx, "restored tab branch", |_| {
+        store.snapshot().repos[2].restored_tab_branch.is_some()
+    });
     let state = store.snapshot();
     assert_eq!(state.repos[2].open, Loadable::NotLoaded);
+    assert_eq!(
+        state.repos[2].restored_tab_branch.as_deref(),
+        Some("topic/restore")
+    );
     assert_eq!(state.active_repo, Some(RepoId(1)));
     sync_view_snapshot(cx, &view);
     cx.run_until_parked();
     assert_eq!(
         *backend.requests.lock().unwrap(),
+        [
+            PathBuf::from("/other/project"),
+            PathBuf::from("/work/feature")
+        ]
+    );
+    assert_eq!(
+        *backend.branch_requests.lock().unwrap(),
         [PathBuf::from("/work/feature")]
     );
 }

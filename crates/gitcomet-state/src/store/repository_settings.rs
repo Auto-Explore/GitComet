@@ -2,7 +2,7 @@ use super::executor::{StoreExecutorPool, TaskExecutor};
 use super::repository_preferences::PreferenceHub;
 use crate::model::{RepositoryKey, RepositoryPreferenceUpdate};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{GitBackend, Result};
+use gitcomet_core::services::{GitBackend, RepositoryLocation, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,7 +78,8 @@ impl RepositorySettings {
 
     fn prepare_save(&self, target: &RepositorySettingsTarget) -> Result<()> {
         if let Some(snapshot) = self.hub.latest(&target.key) {
-            let (key, _) = self.location(&target.workdir)?;
+            let location = self.backend.repository_location(&target.workdir)?;
+            let key = location_key(&target.workdir, location);
             target.verify(&key)?;
             target.verify(&snapshot.key)?;
             return Ok(());
@@ -89,15 +90,13 @@ impl RepositorySettings {
         let (current, _) = self.hub.initialize(key, &target.workdir, repo.as_ref());
         target.verify(&current.key)
     }
+}
 
-    fn location(&self, workdir: &Path) -> Result<(RepositoryKey, bool)> {
-        let location = self.backend.repository_location(workdir)?;
-        let key = location
-            .common_dir
-            .map(RepositoryKey::CommonDir)
-            .unwrap_or_else(|| RepositoryKey::Worktree(workdir.to_owned()));
-        Ok((key, location.linked))
-    }
+fn location_key(workdir: &Path, location: RepositoryLocation) -> RepositoryKey {
+    location
+        .common_dir
+        .map(RepositoryKey::CommonDir)
+        .unwrap_or_else(|| RepositoryKey::Worktree(workdir.to_owned()))
 }
 
 impl RepositorySettingsTarget {
@@ -113,16 +112,30 @@ impl RepositorySettingsTarget {
 
 impl RepositoryLookup {
     pub fn resolve(&self, workdir: &Path) -> Result<RepositorySettingsTarget> {
-        let (key, linked) = self.settings.location(workdir)?;
+        let location = self.settings.backend.repository_location(workdir)?;
+        Ok(self.target(workdir, location))
+    }
+
+    pub fn resolve_tab(
+        &self,
+        workdir: &Path,
+    ) -> Result<(RepositorySettingsTarget, Option<String>)> {
+        let (location, branch) = self.settings.backend.repository_tab_location(workdir)?;
+        Ok((self.target(workdir, location), branch))
+    }
+
+    fn target(&self, workdir: &Path, location: RepositoryLocation) -> RepositorySettingsTarget {
+        let linked = location.linked;
+        let key = location_key(workdir, location);
         let custom_name = match self.settings.hub.latest(&key) {
             Some(snapshot) => snapshot.preferences.custom_name.clone(),
             None => self.names.get(&key.storage_key()).cloned(),
         };
-        Ok(RepositorySettingsTarget {
+        RepositorySettingsTarget {
             key,
             workdir: workdir.to_owned(),
             linked,
             custom_name,
-        })
+        }
     }
 }

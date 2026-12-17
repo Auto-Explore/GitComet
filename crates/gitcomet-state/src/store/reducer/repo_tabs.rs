@@ -21,6 +21,7 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
                     && repo.accepts_restored_tab_location()
                 {
                     repo.restored_tab_common_dir = location.common_dir;
+                    repo.restored_tab_branch = location.branch;
                 }
             }
         }

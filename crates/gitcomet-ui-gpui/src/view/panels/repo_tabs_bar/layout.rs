@@ -85,14 +85,22 @@ fn branch_or_folder(
         if let Some(branch) = head.branch() {
             return branch.clone();
         }
-        if head == WorktreeHead::Unknown
-            && !repo.is_backend_parked()
-            && !repo.incoming_is_stale()
-            && let RepoIncomingState::Current(snapshot) = &repo.incoming
-            && let HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } =
-                &snapshot.tracking
-        {
-            return SharedString::new(branch.as_str());
+        if head == WorktreeHead::Unknown && !repo.is_backend_parked() {
+            if !repo.incoming_is_stale()
+                && let RepoIncomingState::Current(snapshot) = &repo.incoming
+            {
+                match &snapshot.tracking {
+                    HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } => {
+                        return SharedString::new(branch.as_str());
+                    }
+                    HeadTracking::Detached => {
+                        return path_display::repo_path_name(&repo.spec.workdir);
+                    }
+                }
+            }
+            if let Some(branch) = &repo.restored_tab_branch {
+                return SharedString::new(branch.as_ref());
+            }
         }
     }
     path_display::repo_path_name(&repo.spec.workdir)
@@ -237,6 +245,10 @@ mod tests {
         );
         state.repos[1].set_backend_parked_for_test(true);
         assert_eq!(titles(&state)[2], "listed");
+        state.repos[3].restored_tab_branch = Some("old".into());
+        assert_eq!(titles(&state)[4], "listed");
+        state.repos[4].restored_tab_branch = Some("newly-restored".into());
+        assert_eq!(titles(&state)[5], "newly-restored");
         state.repos[4].incoming =
             RepoIncomingState::Current(gitcomet_state::model::RepoIncomingSnapshot {
                 tracking: HeadTracking::Untracked {

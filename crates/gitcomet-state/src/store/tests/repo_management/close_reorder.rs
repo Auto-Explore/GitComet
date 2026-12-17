@@ -110,6 +110,7 @@ fn restored_tab_identity_does_not_open_a_backend_or_override_a_live_checkout() {
         lifetime: repo.lifetime_id(),
         workdir: repo.spec.workdir.clone(),
         common_dir: Some(Arc::from(Path::new("project/.git"))),
+        branch: Some("review".into()),
     };
     let saved = session::snapshot_repos_from_state(&state);
     let apply = |state: &mut AppState, location| {
@@ -131,12 +132,18 @@ fn restored_tab_identity_does_not_open_a_backend_or_override_a_live_checkout() {
     assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4].map(RepoId));
     assert_eq!(state.repos[2].open, Loadable::NotLoaded);
     assert!(state.repos[2].common_dir.is_none());
+    assert_eq!(
+        state.repos[2].restored_tab_branch.as_deref(),
+        Some("review")
+    );
+    assert_eq!(state.repos[2].head_branch, Loadable::NotLoaded);
     assert_eq!(session::snapshot_repos_from_state(&state), saved);
     state.repos[2].set_open(Loadable::Loading);
     assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4].map(RepoId));
     state.repos[2].common_dir = Some(Arc::from(Path::new("clone/project/.git")));
     state.repos[2].set_open(Loadable::Ready(()));
     apply(&mut state, update);
+    assert!(state.repos[2].restored_tab_branch.is_none());
     assert_eq!(state.repo_tab_order(), [1, 5, 2, 3, 4].map(RepoId));
 }
 

@@ -194,6 +194,13 @@ pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoStat
 struct Lookup {
     path: PathBuf,
     tab: Option<(Weak<AppStore>, RepoLifetime)>,
+    read_branch: bool,
+}
+
+struct LookupResult {
+    request: Lookup,
+    target: Option<RepositorySettingsTarget>,
+    branch: Option<String>,
 }
 
 #[derive(Default)]
@@ -247,29 +254,46 @@ pub(super) fn lookup_restored_tabs(
     if !group {
         return;
     }
-    let mut restored = repos
-        .filter(|repo| repo.accepts_restored_tab_location())
-        .peekable();
-    if restored.peek().is_none() {
+    if !repos
+        .clone()
+        .any(|repo| repo.accepts_restored_tab_location())
+    {
         return;
     }
     let previous: FxHashMap<_, _> = previous
         .filter(|state| grouped(state))
         .into_iter()
-        .flat_map(|state| &state.repos)
-        .filter(|repo| repo.accepts_restored_tab_location())
-        .map(|repo| (repo.lifetime_id(), &repo.spec.workdir))
+        .flat_map(restored_tabs)
+        .map(|(repo, has_group)| (repo.lifetime_id(), (&repo.spec.workdir, has_group)))
         .collect();
     enqueue(
-        restored.filter_map(|repo| {
+        restored_tabs(state).filter_map(|(repo, read_branch)| {
             let lifetime = repo.lifetime_id();
-            (previous.get(&lifetime).copied() != Some(&repo.spec.workdir)).then(|| Lookup {
+            if let Some((path, had_group)) = previous.get(&lifetime)
+                && *path == &repo.spec.workdir
+                && (!read_branch || *had_group)
+            {
+                return None;
+            }
+            Some(Lookup {
                 path: repo.spec.workdir.clone(),
                 tab: Some((Arc::downgrade(store), lifetime)),
+                read_branch,
             })
         }),
         cx,
     );
+}
+
+fn restored_tabs(state: &AppState) -> impl Iterator<Item = (&RepoState, bool)> {
+    state.repo_tab_groups().into_iter().flat_map(|group| {
+        let grouped = group.members.len() > 1;
+        group
+            .members
+            .into_iter()
+            .filter(|repo| repo.accepts_restored_tab_location())
+            .map(move |repo| (repo, grouped))
+    })
 }
 
 pub(super) fn request_unseen<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App) {
@@ -282,6 +306,7 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
         paths.map(|path| Lookup {
             path: path.clone(),
             tab: None,
+            read_branch: false,
         }),
         cx,
     );
@@ -317,8 +342,16 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
                 let rows = paths
                     .into_iter()
                     .map(|request| {
-                        let result = lookup.resolve(&request.path).ok();
-                        (request, result)
+                        let (target, branch) = if request.read_branch {
+                            lookup.resolve_tab(&request.path).ok().unzip()
+                        } else {
+                            (lookup.resolve(&request.path).ok(), None)
+                        };
+                        LookupResult {
+                            request,
+                            target,
+                            branch: branch.flatten(),
+                        }
                     })
                     .collect::<Vec<_>>();
                 (lookup, rows)
@@ -333,22 +366,23 @@ fn enqueue(requests: impl Iterator<Item = Lookup>, cx: &mut App) {
     .detach();
 }
 
-fn finish_batch(
-    before: RepositoryNames,
-    rows: Vec<(Lookup, Option<RepositorySettingsTarget>)>,
-    cx: &mut App,
-) -> bool {
+fn finish_batch(before: RepositoryNames, rows: Vec<LookupResult>, cx: &mut App) -> bool {
     let names = RepositoryNames::snapshot(cx);
     let pending = cx.default_global::<Pending>();
     if before.saves != names.saves {
         pending
             .paths
-            .extend(rows.into_iter().map(|(request, _)| request));
+            .extend(rows.into_iter().map(|row| row.request));
         return true;
     }
     let mut updates = Vec::new();
     let mut windows: Vec<(Arc<AppStore>, Vec<RestoredTabLocation>)> = Vec::new();
-    for (Lookup { path, tab }, target) in rows {
+    for LookupResult {
+        request: Lookup { path, tab, .. },
+        target,
+        branch,
+    } in rows
+    {
         if let Some((store, lifetime)) = tab {
             let Some(store) = store.upgrade() else {
                 continue;
@@ -361,6 +395,7 @@ fn finish_batch(
                 lifetime,
                 workdir: path.clone(),
                 common_dir,
+                branch: branch.map(Into::into),
             };
             if let Some((_, locations)) = windows
                 .iter_mut()

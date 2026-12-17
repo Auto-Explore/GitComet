@@ -18,7 +18,7 @@ Extension commands declare working-file access with `CommandDescriptor::requirin
 
 The [repository tab order](../crates/gitcomet-state/src/model/repo_tabs.rs) groups open checkouts by their shared Git directory. The first open tab for a repository determines the group's position. Cycling through tabs and choosing a neighbor after closing a tab use this order. The session keeps the original order in `AppState.repos` until a [drag changes the order](../crates/gitcomet-state/src/store/reducer/repo_tabs.rs).
 
-Inactive tabs restored from a session use the [background repository lookup](../crates/gitcomet-ui-gpui/src/view/repository_names.rs) to find their Git directory. A result only applies to the same tab lifetime and checkout path. Opening the checkout replaces this temporary identity with the live repository information.
+Inactive tabs restored from a session use the [background repository lookup](../crates/gitcomet-ui-gpui/src/view/repository_names.rs) to find their Git directory and read the branch from a symbolic HEAD. A result only applies to the same tab lifetime and checkout path. Opening the checkout replaces this temporary identity with the live repository information. The tab strip prefers a live HEAD or a sibling's worktree listing over the restored branch.
 
 Back and Forward follow repository tabs, view tabs, History steps and deliberate visits inside extension views on one timeline per window. Closing a repository removes its visits. Canvas overlays and standalone documents sit outside the timeline. [Window timeline](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs)
 
