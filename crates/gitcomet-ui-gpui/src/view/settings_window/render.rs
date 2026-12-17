@@ -334,16 +334,10 @@ impl SettingsWindowView {
                     .child(list),
             )
             .child(
-                {
-                    let scrollbar = components::Scrollbar::new(
-                        "settings_window_open_source_licenses_scrollbar",
-                        self.open_source_licenses_scroll.clone(),
-                    );
-                    #[cfg(test)]
-                    let scrollbar =
-                        scrollbar.debug_selector("settings_window_open_source_licenses_scrollbar");
-                    scrollbar
-                }
+                components::Scrollbar::new(
+                    "settings_window_open_source_licenses_scrollbar",
+                    self.open_source_licenses_scroll.clone(),
+                )
                 .render(theme),
             );
 

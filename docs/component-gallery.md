@@ -138,6 +138,10 @@ A method search finds one additional `.selected_bg` call on the
 [sidebar search overflow button](../crates/gitcomet-ui-kit/src/components/quick_search_bar.rs).
 It applies a sidebar-specific style to a local variable.
 
+Named [scrollbars](../crates/gitcomet-ui-kit/src/scrollbar.rs) also use
+their ID as the test selector. The review list overrides the name. Markdown
+assigns an indexed ID to each track and uses a shared name for tests.
+
 ### Shortcut keys
 
 The [shortcut renderer](../crates/gitcomet-ui-kit/src/components/shortcut_keys.rs)

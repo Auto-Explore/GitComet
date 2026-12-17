@@ -149,11 +149,7 @@ impl gpui::Render for DragFeedbackView {
                             .track_scroll(&self.scroll)
                             .child(div().w(px(1200.0)).h(px(1200.0)).flex_none()),
                     )
-                    .child(
-                        scrollbar
-                            .debug_selector("feedback_scrollbar")
-                            .render(self.theme),
-                    ),
+                    .child(scrollbar.render(self.theme)),
             )
             .child(grip("feedback_vertical_grip", ResizeGripAxis::Vertical, cx))
             .child(grip(

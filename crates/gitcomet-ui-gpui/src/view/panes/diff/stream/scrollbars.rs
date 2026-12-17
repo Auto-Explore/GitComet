@@ -154,7 +154,6 @@ impl VariableHeightListDecoration for HorizontalScrollbars {
                             id,
                             handle.clone(),
                             px(0.0),
-                            id,
                         )),
                 );
             }

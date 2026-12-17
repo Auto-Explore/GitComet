@@ -386,9 +386,7 @@ impl gpui::Render for ScrollbarTestView {
                 .track_scroll(&self.handle)
                 .child(div().flex().flex_col().children(rows))
                 .child(
-                    components::Scrollbar::new("test_scrollbar", self.handle.clone())
-                        .debug_selector("test_scrollbar")
-                        .render(theme),
+                    components::Scrollbar::new("test_scrollbar", self.handle.clone()).render(theme),
                 ),
         )
     }
@@ -448,7 +446,6 @@ impl gpui::Render for ScrollbarMismatchedBoundsView {
                 )
                 .child(
                     components::Scrollbar::new("outer_scrollbar", self.handle.clone())
-                        .debug_selector("outer_scrollbar")
                         .render(theme),
                 ),
         )

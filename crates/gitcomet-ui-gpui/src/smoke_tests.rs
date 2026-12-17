@@ -899,8 +899,6 @@ impl gpui::Render for PanelLayoutTestView {
             .child({
                 let scrollbar =
                     components::Scrollbar::new("diff_scrollbar_test", self.handle.clone());
-                #[cfg(test)]
-                let scrollbar = scrollbar.debug_selector("diff_scrollbar_test");
 
                 div()
                     .flex_1()

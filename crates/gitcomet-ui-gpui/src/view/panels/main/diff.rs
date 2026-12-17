@@ -82,11 +82,8 @@ impl DiffRenderer {
         id: &'static str,
         handle: UniformListScrollHandle,
         right_inset: Pixels,
-        _debug_selector: &'static str,
     ) -> AnyElement {
         let scrollbar = components::Scrollbar::horizontal(id, handle);
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector(_debug_selector);
 
         div()
             .absolute()

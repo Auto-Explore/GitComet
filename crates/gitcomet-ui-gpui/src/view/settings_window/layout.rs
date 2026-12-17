@@ -135,14 +135,7 @@ pub(super) fn page(
                 .child(scroll_surface),
         )
         .child(
-            {
-                let scrollbar =
-                    components::Scrollbar::new("settings_window_scrollbar", scroll.clone());
-                #[cfg(test)]
-                let scrollbar = scrollbar.debug_selector("settings_window_scrollbar");
-                scrollbar
-            }
-            .render(theme),
+            components::Scrollbar::new("settings_window_scrollbar", scroll.clone()).render(theme),
         );
 
     div()

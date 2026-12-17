@@ -378,8 +378,6 @@ pub(super) fn visible_scroll_surface(
     child: impl IntoElement,
 ) -> AnyElement {
     let scrollbar = components::Scrollbar::new(scrollbar_id, scroll.clone());
-    #[cfg(test)]
-    let scrollbar = scrollbar.debug_selector(scrollbar_id);
 
     let surface = restrict_scroll_to_vertical_axis(
         div()

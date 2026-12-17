@@ -1932,8 +1932,6 @@ impl Render for DiffStreamView {
             components::ScrollbarAxis::Vertical,
         );
         let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone());
-        #[cfg(test)]
-        let scrollbar = scrollbar.debug_selector("diff_stream_scrollbar");
         div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())

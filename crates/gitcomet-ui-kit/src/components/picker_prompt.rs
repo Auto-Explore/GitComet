@@ -976,12 +976,7 @@ impl PickerPrompt {
         // Mirrors the list's left padding so rows stay centred in the list, with
         // the scrollbar's own gutter added on top of it when one is showing.
         let list = list.pr(scrollbar_gutter + scaled_px(LIST_PAD_PX));
-        let scrollbar = {
-            let scrollbar = Scrollbar::new("picker_prompt_scrollbar", scroll_handle);
-            #[cfg(any(test, feature = "test-support"))]
-            let scrollbar = scrollbar.debug_selector("picker_prompt_scrollbar");
-            scrollbar.render(theme)
-        };
+        let scrollbar = Scrollbar::new("picker_prompt_scrollbar", scroll_handle).render(theme);
 
         body.child(
             div()

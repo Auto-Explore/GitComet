@@ -652,32 +652,18 @@ impl Scrollbar {
         .left_0()
         .size_full();
 
-        let base = match axis {
-            ScrollbarAxis::Vertical => div()
-                .id(self.id)
-                .absolute()
-                .top_0()
-                .right_0()
-                .bottom_0()
-                .w(px(SCROLLBAR_GUTTER_PX))
-                .child(paint),
-            ScrollbarAxis::Horizontal => div()
-                .id(self.id)
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(SCROLLBAR_GUTTER_PX))
-                .child(paint),
-        };
-
+        let base = div().absolute().right_0().bottom_0().child(paint);
         #[cfg(any(test, feature = "test-support"))]
-        let base = match self.debug_selector {
-            Some(selector) => base.debug_selector(|| selector.to_string()),
-            None => base,
+        let base = match (self.debug_selector, &self.id) {
+            (Some(selector), _) => base.debug_selector(|| selector.to_string()),
+            (None, ElementId::Name(name)) => base.debug_selector(|| name.to_string()),
+            _ => base,
         };
-
-        base
+        let base = base.id(self.id);
+        match axis {
+            ScrollbarAxis::Vertical => base.top_0().w(Self::gutter()),
+            ScrollbarAxis::Horizontal => base.left_0().h(Self::gutter()),
+        }
     }
 
     pub fn gutter() -> Pixels {

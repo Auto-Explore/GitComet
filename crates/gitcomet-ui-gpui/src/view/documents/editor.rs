@@ -31,8 +31,6 @@ impl EditorViewport<'_> {
         let vertical_width = Scrollbar::gutter();
         let horizontal_height = if self.wrap { px(0.0) } else { vertical_width };
         let vertical = Scrollbar::new(self.vertical_id, self.scroll.clone());
-        #[cfg(test)]
-        let vertical = vertical.debug_selector(self.vertical_id);
 
         // The editor is the master: its offset is copied into the virtualized
         // gutter before layout, and again after prepaint for caret autoscroll.
@@ -137,8 +135,6 @@ impl EditorViewport<'_> {
                     .when(!self.wrap, |container| {
                         let horizontal =
                             Scrollbar::horizontal(self.horizontal_id, self.scroll.clone());
-                        #[cfg(test)]
-                        let horizontal = horizontal.debug_selector(self.horizontal_id);
                         container.child(
                             div()
                                 .absolute()
