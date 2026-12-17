@@ -1272,6 +1272,93 @@ fn render_menu<V: 'static>(
 mod tests {
     use super::*;
 
+    struct Search {
+        wide: Rc<QuickSearchState>,
+        side: Rc<QuickSearchState>,
+        narrow: Rc<QuickSearchState>,
+        focus: gpui::FocusHandle,
+        steps: Vec<bool>,
+    }
+
+    impl Render for Search {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let theme = AppTheme::gitcomet_dark();
+            let scale = UiScale::from_percent(100);
+            let bar = |prefix: &'static str, state: &Rc<QuickSearchState>| {
+                QuickSearchBar::<Self>::new(
+                    prefix,
+                    state,
+                    QuickSearchStatus::Position {
+                        current: Some(0),
+                        total: 3,
+                        complete: true,
+                    },
+                )
+                .navigation(
+                    true,
+                    |this, _, _| this.steps.push(false),
+                    |this, _, _| this.steps.push(true),
+                )
+            };
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(bar("wide", &self.wide).render(theme, scale, cx))
+                .child(
+                    bar("side", &self.side)
+                        .sidebar(self.focus.clone())
+                        .render(theme, scale, cx),
+                )
+                .child(
+                    div()
+                        .w(px(130.0))
+                        .child(bar("narrow", &self.narrow).render(theme, scale, cx)),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn inline_buttons_sidebar_and_overflow_step_in_the_same_directions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = cx.add_window_view(|_, cx| Search {
+            wide: QuickSearchState::new(),
+            side: QuickSearchState::new(),
+            narrow: QuickSearchState::new(),
+            focus: cx.focus_handle(),
+            steps: vec![],
+        });
+        cx.simulate_resize(gpui::size(px(740.0), px(480.0)));
+        crate::test_support::refresh_and_draw(cx);
+        crate::test_support::refresh_and_draw(cx);
+        for (selector, shift) in [
+            ("wide_prev", false),
+            ("wide_next", false),
+            ("side_match_label", true),
+            ("side_match_label", false),
+            ("narrow_more", false),
+            ("context_menu_entry_icon_Previous match", false),
+            ("context_menu_entry_icon_Next match", false),
+        ] {
+            let target = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"));
+            cx.simulate_click(
+                target.center(),
+                gpui::Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+            );
+            crate::test_support::refresh_and_draw(cx);
+        }
+        assert_eq!(
+            view.read_with(cx, |view, _| view.steps.clone()),
+            [false, true, false, true, false, true]
+        );
+    }
+
     #[test]
     fn quick_search_status_labels() {
         let label = |status: QuickSearchStatus| status.label().to_string();
