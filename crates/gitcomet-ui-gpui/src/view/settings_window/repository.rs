@@ -230,12 +230,17 @@ impl RepositoryWindow {
         self.input
             .update(cx, |input, cx| input.set_read_only(true, cx));
         self.save_state = SaveState::Saving;
-        let result = self.settings.save_name(self.target.clone(), name.clone());
+        let saved = self.settings.save_name(self.target.clone(), name.clone());
         cx.spawn(async move |view, cx| {
-            let result = crate::ui_runtime::background_compute(move || result.recv_blocking())
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
+            // The store already runs the write on its own executor. Only the
+            // deterministic UI runtime needs to wait for it before parking.
+            let result = if crate::ui_runtime::current().uses_background_compute() {
+                saved.recv().await
+            } else {
+                saved.recv_blocking()
+            }
+            .map_err(|error| error.to_string())
+            .and_then(|result| result.map_err(|error| error.to_string()));
             let _ = view.update(cx, |this, cx| {
                 this.input
                     .update(cx, |input, cx| input.set_read_only(false, cx));
