@@ -3020,41 +3020,61 @@ fn toggle_card_refs(cx: &mut gpui::VisualTestContext) {
 fn commit_card_with_many_refs_can_be_collapsed_in_a_short_pane(cx: &mut gpui::TestAppContext) {
     let (view, cx) = commit_card_chip_fixture(cx);
     cx.simulate_resize(gpui::size(px(1260.), px(600.)));
-    let names = (0..80)
-        .map(|i| format!("long-name-of-branch-{i}"))
-        .collect::<Vec<_>>();
-    show_card_branches(
-        cx,
-        &view,
-        &names.iter().map(String::as_str).collect::<Vec<_>>(),
-        340.,
-    );
-    toggle_card_refs(cx);
-    let card = cx.debug_bounds("commit_details_card").unwrap();
-    let scroll = cx.debug_bounds("commit_card_refs_scroll").unwrap();
-    assert!(scroll.bottom() <= card.bottom() && card.bottom() < px(600.));
-    cx.simulate_event(gpui::ScrollWheelEvent {
-        position: scroll.center(),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-3000.))),
-        modifiers: Default::default(),
-        touch_phase: gpui::TouchPhase::Moved,
-    });
-    draw_and_drain_test_window(cx);
-    let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
-    let last = cx
-        .debug_bounds("commit_card_ref_badge_local:long-name-of-branch-79")
-        .unwrap();
-    for control in [toggle, last] {
+    for (count, last) in [
+        (20, "commit_card_ref_badge_local:long-name-of-branch-19"),
+        (80, "commit_card_ref_badge_local:long-name-of-branch-79"),
+        (
+            2_000,
+            "commit_card_ref_badge_local:long-name-of-branch-1999",
+        ),
+    ] {
+        let names = (0..count)
+            .map(|i| format!("long-name-of-branch-{i}"))
+            .collect::<Vec<_>>();
+        show_card_branches(
+            cx,
+            &view,
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            340.,
+        );
+        toggle_card_refs(cx);
+        let card = cx.debug_bounds("commit_details_card").unwrap();
+        let scroll = cx.debug_bounds("commit_card_refs_scroll").unwrap();
+        assert!(scroll.bottom() <= card.bottom() && card.bottom() < px(600.));
+        if count >= 80 {
+            assert!(
+                cx.debug_bounds(last).is_none(),
+                "offscreen refs shouldn't build controls"
+            );
+        }
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: scroll.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100_000.))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+        });
+        draw_and_drain_test_window(cx);
+        let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
+        let last = cx.debug_bounds(last).unwrap();
         assert!(
-            control.top() >= scroll.top() && control.bottom() <= scroll.bottom(),
-            "{control:?} outside {scroll:?}"
+            last.top() >= scroll.top() && last.bottom() <= scroll.bottom(),
+            "{last:?} outside {scroll:?}"
+        );
+        if count >= 80 {
+            assert!(
+                toggle.top() >= card.top() && toggle.bottom() <= scroll.top(),
+                "Show less stays above the list"
+            );
+        } else {
+            assert!(toggle.top() >= scroll.top() && toggle.bottom() <= scroll.bottom());
+        }
+        toggle_card_refs(cx);
+        assert!(cx.debug_bounds("commit_card_refs_scroll").is_none());
+        assert!(
+            cx.debug_bounds("commit_card_ref_badge_local:long-name-of-branch-4")
+                .is_none()
         );
     }
-    toggle_card_refs(cx);
-    assert!(
-        cx.debug_bounds("commit_card_ref_badge_local:long-name-of-branch-4")
-            .is_none()
-    );
 }
 
 #[gpui::test]

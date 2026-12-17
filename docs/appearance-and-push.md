@@ -194,7 +194,8 @@ commit, even if several local branches track it. Use the sidebar or the
 toolbar to check upstream status.
 
 The card shows up to four refs at first. Select **+N** to see the rest.
-The arrow on a branch or stash badge opens its actions.
+Long lists scroll inside the card. Select **Show less** to return to the
+first four refs. The arrow on a branch or stash badge opens its actions.
 
 ## History context menu
 

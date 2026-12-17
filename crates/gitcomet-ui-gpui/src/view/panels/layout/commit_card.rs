@@ -10,6 +10,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 const MAX_REF_PILLS: usize = 4;
+/// Wrapping measures every badge. Switch to a virtual list for long sets.
+const MAX_WRAPPED_REFS: usize = 32;
 const CHIP_HEIGHT_PX: f32 = 22.0;
 /// The narrowest a ref badge gets before it wraps: badges pack onto a line
 /// at this width, then share what the line has left up to their whole names.
@@ -79,7 +81,7 @@ impl ShaChip {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum CardRef {
     Branch(BranchMenuTarget),
     Tag(String),
@@ -525,6 +527,28 @@ impl DetailsPaneView {
         }
         let hidden = total.saturating_sub(MAX_REF_PILLS);
         let expanded = expanded.filter(|_| hidden > 0);
+        // Leave the message and changed files reachable in short windows.
+        let max_height = self
+            .ui_scale()
+            .px(160.0)
+            .min(window.viewport_size().height / 3.);
+        if let Some((_, _, scroll)) = expanded
+            && refs.len() > MAX_WRAPPED_REFS
+        {
+            // Keep Show less reachable without scrolling to the last ref.
+            let (toggle, _) =
+                self.commit_card_refs_toggle((repo_id, commit.clone()), true, hidden, window, cx);
+            let list = self.commit_card_ref_list(refs, repo_id, current, scroll, cx);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(REF_GAP)
+                .w_full()
+                .min_w(px(0.0))
+                .child(parents.child(toggle))
+                .child(list.flex_none().h(max_height))
+                .into_any_element();
+        }
         let gap = REF_GAP.to_pixels(window.rem_size());
         let mut natural = gap * (refs.len() - 1) as f32;
         let mut list = div()
@@ -575,19 +599,51 @@ impl DetailsPaneView {
         let Some((_, _, scroll)) = expanded else {
             return row.into_any_element();
         };
-        // Leave the message and changed files reachable in short windows.
-        let max_height = self
-            .ui_scale()
-            .px(160.0)
-            .min(window.viewport_size().height / 3.);
         components::ScrollContainer::vertical(
             ("commit_card_refs", repo_id.0),
             ("commit_card_refs_scrollbar", repo_id.0),
-            scroll.clone(),
+            scroll.0.borrow().base_handle.clone(),
             max_height,
         )
         .debug_selector("commit_card_refs_scroll")
         .render(AppTheme::current(cx), row)
+    }
+
+    fn commit_card_ref_list(
+        &self,
+        refs: Vec<CardRef>,
+        repo_id: RepoId,
+        current: bool,
+        scroll: &UniformListScrollHandle,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<Div> {
+        let list = uniform_list(
+            ("commit_card_ref_list", repo_id.0),
+            refs.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                refs[range]
+                    .iter()
+                    .map(|item| {
+                        let (badge, _) =
+                            this.commit_card_ref_pill(item.clone(), repo_id, current, window, cx);
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .h(this.ui_scale().px(CHIP_HEIGHT_PX + 4.0))
+                            .child(badge)
+                    })
+                    .collect()
+            }),
+        );
+        Self::vertical_scroll_frame(
+            AppTheme::current(cx),
+            ("commit_card_refs", repo_id.0),
+            ("commit_card_refs_scrollbar", repo_id.0),
+            scroll,
+            list,
+        )
+        .debug_selector(|| "commit_card_refs_scroll".to_owned())
     }
 
     /// Show every ref on the commit or fold the list back to the first four.
@@ -645,8 +701,8 @@ impl DetailsPaneView {
                     if !e.standard_click() {
                         return;
                     }
-                    this.commit_refs_expanded =
-                        (!expanded).then(|| (target.0, target.1.clone(), ScrollHandle::new()));
+                    this.commit_refs_expanded = (!expanded)
+                        .then(|| (target.0, target.1.clone(), UniformListScrollHandle::new()));
                     cx.notify();
                 }),
             )

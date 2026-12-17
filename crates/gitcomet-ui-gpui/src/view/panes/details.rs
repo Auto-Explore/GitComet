@@ -167,7 +167,7 @@ pub(in super::super) struct DetailsPaneView {
 
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
     /// The repository, commit and scroll position of the expanded ref list.
-    pub(in super::super) commit_refs_expanded: Option<(RepoId, CommitId, ScrollHandle)>,
+    pub(in super::super) commit_refs_expanded: Option<(RepoId, CommitId, UniformListScrollHandle)>,
     /// Comparison cards memoized on the revs that feed them; they walked
     /// the whole log page and cloned every selected commit 2-3 times per frame.
     pub(in super::super) range_comparison_commits_cache:
