@@ -229,6 +229,40 @@ fn branch(name: &str, target: CommitId) -> Branch {
 }
 
 #[test]
+fn detached_worktrees_on_unlabelled_commits_keep_their_tone_outside_the_window() {
+    let cancel = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("detached-worktree".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    // Two unrelated roots that happen to hash to the same lane colour.
+    for id in [raw(1), raw(278)] {
+        builder
+            .push(&id, std::iter::empty::<&[u8]>(), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancel).unwrap();
+    let graph = IndexedGraph::build(index, &[], &[], &[], None, None, &cancel).unwrap();
+    let rows = graph.window(0..2, &cancel).unwrap().rows;
+    assert_eq!(rows[0].node_color_ix, rows[1].node_color_ix);
+    let detached = graph.projection.commit_id(1).unwrap();
+    for anchor in [0, 1] {
+        let selection = graph
+            .selected_lane(anchor, None, 0, &cancel)
+            .unwrap()
+            .unwrap();
+        let visible = selection.primary_at(1, rows[1].node_col).is_some();
+        assert_eq!(visible, anchor == 1);
+        assert_eq!(
+            graph.commit_lanes.on_lane(&detached, &selection),
+            Some(visible)
+        );
+    }
+}
+
+#[test]
 fn a_merge_lane_and_a_branch_using_the_same_slot_stay_separate_across_windows() {
     let cancel = CancellationToken::new();
     let mut builder = HistoryIndexBuilder::new(
@@ -278,7 +312,7 @@ fn a_merge_lane_and_a_branch_using_the_same_slot_stay_separate_across_windows() 
                     .unwrap()
                     .unwrap();
                 assert_eq!(
-                    graph.tip_on_lane(&branches[1].target, &selection),
+                    graph.commit_lanes.on_lane(&branches[1].target, &selection),
                     Some(anchor != 2),
                     "the sidebar badge follows the branch even when its tip is offscreen"
                 );

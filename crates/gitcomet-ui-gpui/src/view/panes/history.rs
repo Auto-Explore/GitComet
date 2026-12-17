@@ -2304,18 +2304,7 @@ impl HistoryView {
             if color != lane.color_ix {
                 return Some(LaneTone::Washed);
             }
-            let base = base?;
-            if let Some(&row) = base.visible_ix_by_commit.get(head) {
-                return Some(
-                    if lane.primary_at(row, base.graph_rows.get(row)?.node_col) == Some(color) {
-                        LaneTone::Full
-                    } else {
-                        LaneTone::Washed
-                    },
-                );
-            }
-            let graph = &self.indexed.presentation.as_ref()?.graph;
-            Some(if graph.tip_on_lane(head, lane)? {
+            Some(if base?.commit_lanes.on_lane(head, lane)? {
                 LaneTone::Full
             } else {
                 LaneTone::Washed

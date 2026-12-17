@@ -105,6 +105,11 @@ impl CommitLanes {
         }
     }
 
+    pub(in crate::view) fn on_lane(&self, id: &CommitId, lane: &SelectedLane) -> Option<bool> {
+        let node = self.node(id)?;
+        Some(lane.includes(node.row as usize, node.col))
+    }
+
     pub(in crate::view) fn select(
         self: &Arc<Self>,
         lane: Option<&SelectedLane>,

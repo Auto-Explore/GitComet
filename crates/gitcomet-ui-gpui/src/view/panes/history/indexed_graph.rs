@@ -180,15 +180,6 @@ pub(in crate::view) struct IndexedGraph {
 struct LaneSpans {
     columns: Vec<Vec<LaneSpan>>,
     joins: Vec<(u32, history_graph::GraphEdge)>,
-    /// Worktree badges stay on screen when the branch tips scroll away.
-    tips: Vec<TipPosition>,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-struct TipPosition {
-    row: u32,
-    col: u16,
-    continues: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -262,7 +253,6 @@ impl IndexedGraph {
         };
         nodes
             + self.lane_spans.columns.capacity() * std::mem::size_of::<Vec<LaneSpan>>()
-            + self.lane_spans.tips.capacity() * std::mem::size_of::<TipPosition>()
             + self.lane_spans.joins.capacity()
                 * std::mem::size_of::<(u32, history_graph::GraphEdge)>()
             + self
@@ -554,19 +544,6 @@ impl IndexedGraph {
             for (col, lane) in transition.now {
                 spans.change(col, row, lane, len, LaneStart::Tip);
             }
-            if self.tip_colors.contains_key(&row) || self.main.is_some_and(|(head, _)| head == row)
-            {
-                let col = transition.paint.node_col;
-                let continues = transition
-                    .next
-                    .iter()
-                    .any(|&(column, lane)| column == usize::from(col) && lane.is_active());
-                spans.tips.push(TipPosition {
-                    row: row as u32,
-                    col,
-                    continues,
-                });
-            }
             if let Some(edge) = transition.paint.node_join() {
                 spans.joins.push((row as u32, edge));
             }
@@ -728,20 +705,6 @@ impl IndexedGraph {
         }
         state.labels.truncate(next_len);
         resolved.map(|(label, _)| label)
-    }
-
-    pub(super) fn tip_on_lane(
-        &self,
-        id: &CommitId,
-        lane: &crate::view::rows::history_graph_paint::SelectedLane,
-    ) -> Option<bool> {
-        let row = self.projection.position(id.as_ref())?;
-        let tips = &self.lane_spans.tips;
-        let index = tips
-            .binary_search_by_key(&(row as u32), |tip| tip.row)
-            .ok()?;
-        let tip = &tips[index];
-        Some(lane.at_tip(row, tip.col, tip.continues))
     }
 
     pub fn selected_lane(

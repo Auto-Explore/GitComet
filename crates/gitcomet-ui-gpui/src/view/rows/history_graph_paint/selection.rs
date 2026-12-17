@@ -52,12 +52,6 @@ impl SelectedLane {
             .map(|run| run.col)
     }
 
-    /// An indexed branch tip can be outside the painted window. A fork
-    /// can start at the tip and occupy its column only below the node.
-    pub(in crate::view) fn at_tip(&self, row: usize, col: u16, continues: bool) -> bool {
-        self.includes(row, col) || (continues && self.column(row + 1) == Some(col))
-    }
-
     /// The branch at the top of the selected path. A side parent never owns
     /// the branch label on the merge that created it.
     pub(in crate::view) fn origin(&self) -> Option<(usize, u16)> {
@@ -69,7 +63,8 @@ impl SelectedLane {
         }
     }
 
-    fn includes(&self, row: usize, col: u16) -> bool {
+    /// Test an absolute graph position, even outside the current window.
+    pub(in crate::view) fn includes(&self, row: usize, col: u16) -> bool {
         if self.last_join == Some(col) && self.runs.last().is_some_and(|run| run.last == row) {
             return true;
         }
