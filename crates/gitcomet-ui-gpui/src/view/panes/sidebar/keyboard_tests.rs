@@ -366,6 +366,38 @@ fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
 }
 
 #[gpui::test]
+fn opening_a_group_that_also_has_a_pin_keeps_focus_on_its_tree_copy(cx: &mut gpui::TestAppContext) {
+    let (_store, _view, pane, cx) = open_with_state(cx, long_list_tests::branch_fixture(400));
+    let key = branch_sidebar::local_group_storage_key("shared");
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.toggle_sidebar_pin(RepoId(81), "group:local:shared".into(), cx);
+            pane.set_collapsed_keys_for_test(&[key.as_str()]);
+        })
+    });
+    cx.simulate_resize(gpui::size(px(1150.0), px(600.0)));
+    focus_sidebar(cx, &pane);
+    let list = rows(&pane, cx);
+    let tree = list.structure.headers[key.as_str()];
+    assert_eq!(list.pins.len(), 1);
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            pane.focus_sidebar_row(tree, list.row_keys[tree].clone(), window, cx)
+        })
+    });
+    press(cx, "right");
+    let list = rows(&pane, cx);
+    let expanded = list.structure.headers[key.as_str()];
+    assert!(expanded > tree + 300);
+    let marker = focus_rect(cx, expanded);
+    assert!(marker.top() > px(0.) && marker.bottom() <= px(600.));
+    press(cx, "left");
+    assert_eq!(rows(&pane, cx).structure.headers[key.as_str()], tree);
+    let marker = focus_rect(cx, tree);
+    assert!(marker.top() > px(0.) && marker.bottom() <= px(600.));
+}
+
+#[gpui::test]
 fn sidebar_arrows_reveal_neighboring_rows_between_sticky_headers(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_with_state(cx, long_list_tests::branch_fixture(400));
     cx.simulate_resize(gpui::size(px(1150.0), px(600.0)));

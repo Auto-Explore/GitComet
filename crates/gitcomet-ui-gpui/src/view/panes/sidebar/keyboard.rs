@@ -193,6 +193,11 @@ impl SidebarPaneView {
                 self.navigate_sidebar_row(ix, cx);
             } else {
                 self.toggle_active_repo_collapse_key(id.clone(), cx);
+                // A pinned copy expands with its tree group. Follow the
+                // focused copy to its restored position in the new list.
+                self.pending_sidebar_navigation = Some(sticky::NavigationTarget::Keyboard {
+                    center_if_hidden: false,
+                });
             }
             return;
         }
