@@ -6,6 +6,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+const LOOKUP_BATCH_SIZE: usize = 16;
+
 pub(super) fn custom_name(repo: &RepoState) -> Option<&str> {
     repo.shared_preferences
         .as_ref()?
@@ -54,7 +56,6 @@ pub(crate) fn label(path: &Path, name: Option<&str>, linked: bool) -> SharedStri
 #[derive(Clone, Default)]
 pub(crate) struct RepositoryNames {
     entries: Rc<FxHashMap<PathBuf, Option<RepositorySettingsTarget>>>,
-    revision: u64,
     pub(crate) label_revision: u64,
     saves: u64,
 }
@@ -96,45 +97,50 @@ impl RepositoryNames {
             self.label_revision += 1;
         }
         Rc::make_mut(&mut self.entries).insert(path, target);
-        self.revision += 1;
     }
 
-    fn publish(self, cx: &mut App) {
-        if cx.try_global::<Self>().map_or(0, |names| names.revision) == self.revision {
-            return;
-        }
+    fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {
+        let names = cx.default_global::<Self>();
         #[cfg(target_os = "macos")]
-        if cx
-            .try_global::<Self>()
-            .map_or(0, |names| names.label_revision)
-            != self.label_revision
-        {
+        let previous = names.label_revision;
+        change(names);
+        #[cfg(target_os = "macos")]
+        if names.label_revision != previous {
             cx.defer(crate::app::refresh_macos_app_menus);
         }
-        cx.set_global(self);
+    }
+
+    fn apply(rows: Vec<(PathBuf, Option<RepositorySettingsTarget>)>, cx: &mut App) {
+        if rows.is_empty() {
+            return;
+        }
+        Self::update(cx, |names| {
+            for (path, target) in rows {
+                names.set(path, target);
+            }
+        });
     }
 }
 
 pub(super) fn saved(target: &RepositorySettingsTarget, cx: &mut App) {
-    let mut names = RepositoryNames::snapshot(cx);
-    names.saves += 1;
-    names.revision += 1;
-    names.set(target.workdir.clone(), Some(target.clone()));
-    for other in Rc::make_mut(&mut names.entries).values_mut().flatten() {
-        if other.key == target.key && other.custom_name != target.custom_name {
-            other.custom_name.clone_from(&target.custom_name);
-            names.label_revision += 1;
-            names.revision += 1;
+    RepositoryNames::update(cx, |names| {
+        names.saves += 1;
+        names.set(target.workdir.clone(), Some(target.clone()));
+        for other in Rc::make_mut(&mut names.entries).values_mut().flatten() {
+            if other.key == target.key && other.custom_name != target.custom_name {
+                other.custom_name.clone_from(&target.custom_name);
+                names.label_revision += 1;
+            }
         }
-    }
-    names.publish(cx);
+    });
     if let Some(paths) = cx.default_global::<Pending>().deferred.take() {
         request_unseen(paths.iter(), cx);
     }
 }
 
 pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoState>, cx: &mut App) {
-    let mut names = RepositoryNames::snapshot(cx);
+    let names = cx.try_global::<RepositoryNames>();
+    let mut changes = Vec::new();
     for repo in &state.repos {
         let Some(snapshot) = &repo.shared_preferences else {
             continue;
@@ -150,14 +156,17 @@ pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoStat
             continue;
         }
         let path = &repo.spec.workdir;
-        if names.target(path).is_some_and(|target| {
-            target.key == snapshot.key
-                && target.linked == repo.is_linked_worktree
-                && target.custom_name == snapshot.preferences.custom_name
-        }) {
+        if names
+            .and_then(|names| names.target(path))
+            .is_some_and(|target| {
+                target.key == snapshot.key
+                    && target.linked == repo.is_linked_worktree
+                    && target.custom_name == snapshot.preferences.custom_name
+            })
+        {
             continue;
         }
-        names.set(
+        changes.push((
             path.clone(),
             Some(RepositorySettingsTarget {
                 key: snapshot.key.clone(),
@@ -165,9 +174,9 @@ pub(super) fn sync_open(state: &AppState, previous: &FxHashMap<RepoId, &RepoStat
                 linked: repo.is_linked_worktree,
                 custom_name: snapshot.preferences.custom_name.clone(),
             }),
-        );
+        ));
     }
-    names.publish(cx);
+    RepositoryNames::apply(changes, cx);
 }
 
 #[derive(Default)]
@@ -222,14 +231,14 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
         loop {
             let (before, paths) = cx.update(|cx| {
                 let pending = cx.default_global::<Pending>();
-                let count = pending.paths.len().min(16);
+                let count = pending.paths.len().min(LOOKUP_BATCH_SIZE);
                 let paths = pending.paths.drain(..count).collect::<Vec<_>>();
                 (RepositoryNames::snapshot(cx), paths)
             });
             if paths.is_empty() {
                 break;
             }
-            let (reader, rows) = crate::ui_runtime::background_compute(move || {
+            let (reader, mut rows) = crate::ui_runtime::background_compute(move || {
                 let rows = paths
                     .into_iter()
                     .map(|path| {
@@ -242,20 +251,20 @@ pub(crate) fn request<'a>(paths: impl Iterator<Item = &'a PathBuf>, cx: &mut App
             .await;
             lookup = reader;
             let more = cx.update(move |cx| {
-                let mut names = RepositoryNames::snapshot(cx);
+                let names = RepositoryNames::snapshot(cx);
                 let pending = cx.default_global::<Pending>();
                 if before.saves != names.saves {
                     pending.paths.extend(rows.into_iter().map(|(path, _)| path));
                     return true;
                 }
-                for (path, target) in rows {
-                    pending.requested.remove(&path);
-                    if names.entries.get(&path) == before.entries.get(&path) {
-                        names.set(path, target);
-                    }
-                }
+                rows.retain(|(path, target)| {
+                    pending.requested.remove(path);
+                    let current = names.entries.get(path);
+                    current == before.entries.get(path) && current != Some(target)
+                });
                 let more = !pending.paths.is_empty();
-                names.publish(cx);
+                drop((before, names));
+                RepositoryNames::apply(rows, cx);
                 more
             });
             if !more {
