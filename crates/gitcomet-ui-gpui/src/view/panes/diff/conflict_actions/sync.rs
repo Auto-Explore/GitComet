@@ -47,7 +47,20 @@ impl DiffRenderer {
             self.conflict_edits.lifetime = current.map(|(_, lifetime)| lifetime);
         }
         if self.restore_resolution(cx) {
-            return true;
+            self.conflict_edits.rejoining = true;
+            if let Some(repo) = self.active_repo()
+                && let Some(path) = self.conflict_resolver.path.as_ref()
+                && repo.conflict_state.conflict_file_path.as_ref() != Some(path)
+            {
+                // A retained editor is already visible. Ask for the new
+                // session without clearing it like a first-time open.
+                self.store.dispatch(Msg::LoadConflictFile {
+                    repo_id: repo.id,
+                    path: path.clone(),
+                    mode: gitcomet_state::model::ConflictFileLoadMode::Full,
+                });
+                return true;
+            }
         }
         if self.holds_resolver_output() {
             self.conflict_resolver.refresh_deferred = true;
@@ -127,8 +140,24 @@ impl DiffRenderer {
         conflict_rev: u64,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let changed = self.conflict_resolver.source_hash != Some(source_hash)
-            && !self.confirms_worktree_save(file);
+        if self.conflict_edits.rejoining
+            && self
+                .conflict_resolver
+                .loaded_file
+                .as_ref()
+                .is_some_and(|loaded| {
+                    loaded.base_bytes.is_some()
+                        || loaded.ours_bytes.is_some()
+                        || loaded.theirs_bytes.is_some()
+                })
+            && file.base_bytes.is_none()
+            && file.ours_bytes.is_none()
+            && file.theirs_bytes.is_none()
+            && self
+                .request_conflict_file_load_mode(gitcomet_state::model::ConflictFileLoadMode::Full)
+        {
+            return false;
+        }
         let same_target = self
             .conflict_resolver
             .matches_target(repo_id, file.path.as_path());
@@ -143,6 +172,13 @@ impl DiffRenderer {
                         .as_deref()
                         .or_else(|| file.current.as_deref().map(str::as_bytes))
             });
+        // A sample is only a rendering hint. On a new load compare the
+        // actual bytes too, while ignoring a delayed pre-write snapshot.
+        let changed = (self.conflict_resolver.source_hash != Some(source_hash)
+            || (!before_write
+                && self.conflict_resolver.conflict_rev != conflict_rev
+                && self.conflict_resolver.loaded_file.as_ref() != Some(file)))
+            && !self.confirms_worktree_save(file);
         self.conflict_resolver.refresh_deferred = same_target
             && (self.conflict_save_pending()
                 || (changed && before_write)
@@ -154,8 +190,14 @@ impl DiffRenderer {
             return false;
         }
         if changed || !same_target {
+            self.conflict_edits.rejoining = false;
             self.conflict_edits.superseded = None;
             return true;
+        }
+        if std::mem::take(&mut self.conflict_edits.rejoining) {
+            self.conflict_resolver.conflict_rev = conflict_rev;
+            self.rejoin_conflict_choices();
+            return false;
         }
         // Update choices and visibility without rebuilding the diff or syntax.
         if self.conflict_resolver.conflict_rev != conflict_rev {

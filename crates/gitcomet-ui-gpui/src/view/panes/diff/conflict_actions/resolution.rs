@@ -635,6 +635,53 @@ impl DiffRenderer {
         self.conflict_resolver_dispatch_session_resolution_updates(updates)
     }
 
+    /// Restore the draft's choices only to the same set of source regions.
+    /// The editor keeps its own text (including edits inside picked blocks).
+    pub(super) fn rejoin_conflict_choices(&self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let Some(path) = self.conflict_resolver.dispatch_path() else {
+            return;
+        };
+        let Some(origin) = self.conflict_resolver.region_origin.clone() else {
+            return;
+        };
+        let Some(session) = repo
+            .conflict_state
+            .conflict_session
+            .as_ref()
+            .filter(|s| s.path == path.as_path() && origin.matches_session(s))
+        else {
+            return;
+        };
+        let displayed = conflict_resolver::derive_region_resolution_updates_from_segments(
+            &self.conflict_resolver.marker_segments,
+            &self.conflict_resolver.conflict_region_indices,
+        );
+        let updates: Vec<_> = group_displayed_resolutions(displayed)
+            .into_iter()
+            .filter_map(|(region_index, choices)| {
+                let resolution = whole_region_resolution(&choices)?;
+                let region = session.regions.get(region_index)?;
+                (region.resolution != *resolution).then(|| {
+                    gitcomet_state::msg::ConflictRegionResolutionUpdate {
+                        region_index,
+                        resolution: resolution.clone(),
+                    }
+                })
+            })
+            .collect();
+        if !updates.is_empty() {
+            self.store.dispatch(Msg::ConflictSyncRegionResolutions {
+                repo_id: repo.id,
+                path,
+                origin,
+                updates,
+            });
+        }
+    }
+
     fn conflict_resolver_dispatch_session_resolution_updates(
         &mut self,
         updates: Vec<(

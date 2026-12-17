@@ -600,3 +600,109 @@ fn the_resolver_blocks_moving_only_the_origin_of_a_visible_or_parked_draft(
     });
     finish(cx, &view, &store);
 }
+
+#[gpui::test]
+fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    let (dir, store, view, renderer, cx) = super::open_text_resolver_on(cx, |dir| {
+        super::conflicted_merge_files(dir, false, &["a.txt", "b.txt"]);
+    });
+    pick_ours(cx, &renderer, &view, &store);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.conflict_resolver_input
+                .update(cx, |input, cx| input.replace_utf8_range(2..2, "!", cx));
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let select = |cx: &mut gpui::VisualTestContext, file: &str| {
+        store.dispatch(Msg::SelectDiff {
+            repo_id: REPO,
+            target: DiffTarget::working_tree(file.into(), DiffArea::Unstaged),
+        });
+        wait_for(
+            cx,
+            &view,
+            &store,
+            &format!("selecting the conflict at {file}"),
+            |repo| matches!(&repo.conflict_state.conflict_file, Loadable::Ready(Some(loaded)) if loaded.path.as_path()==std::path::Path::new(file)),
+        );
+        draw_and_drain_test_window(cx);
+    };
+    select(cx, "b.txt");
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert!(pane.conflict_save_check(cx).blocks_save())
+        });
+    });
+    select(cx, "a.txt");
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert_eq!(pane.conflict_resolver_input.read(cx).text(), "ou!rs\n");
+            assert!(!pane.conflict_save_check(cx).blocks_save());
+            pane.conflict_resolver_toggle_hide_resolved(cx);
+        })
+    });
+    wait_for(cx, &view, &store, "hide resolved after reselect", |repo| {
+        repo.conflict_state.conflict_hide_resolved
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert_eq!(pane.conflict_resolver_input.read(cx).text(), "ou!rs\n");
+            assert!(!pane.conflict_save_check(cx).blocks_save());
+            assert!(pane.conflict_resolved_output_is_modified());
+        });
+    });
+    wait_for_full_ours_choice(cx, &view, &store);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"ou!rs\n");
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
+fn the_resolver_sees_a_clean_reload_between_fingerprint_windows(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let mut state = (*store.snapshot()).clone();
+    for byte in [b'a', b'b'] {
+        let mut raw = vec![b'a'; 4096];
+        raw[300] = byte;
+        let conflict = &mut state.repos[0].conflict_state;
+        let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
+            panic!()
+        };
+        file.current_bytes = Some(raw.clone().into());
+        file.current = Some(String::from_utf8(raw.clone()).unwrap().into());
+        conflict.conflict_rev += 1;
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                pane.apply_input(DiffPaneInput::selected(state.clone().into()), cx);
+                assert_eq!(
+                    pane.conflict_resolver
+                        .loaded_file
+                        .as_ref()
+                        .unwrap()
+                        .current_bytes
+                        .as_ref()
+                        .unwrap()[300],
+                    byte
+                );
+                assert_eq!(
+                    pane.conflict_resolver
+                        .loaded_file
+                        .as_ref()
+                        .unwrap()
+                        .current
+                        .as_ref()
+                        .unwrap()
+                        .as_bytes()[300],
+                    byte
+                );
+            })
+        });
+    }
+    finish(cx, &view, &store);
+}

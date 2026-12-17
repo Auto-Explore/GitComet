@@ -31,6 +31,8 @@ pub(super) async fn save_receipt(
 pub(super) struct ConflictEditSession {
     pub(super) saved_snapshot: Option<TextModelSnapshot>,
     pub(super) modified: bool,
+    /// Reselecting a file can create a store session with no choices yet.
+    pub(super) rejoining: bool,
     /// Format supplied by this conflict's session, before any pending conversion.
     pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
     /// A watcher load started before the last write can arrive afterwards.

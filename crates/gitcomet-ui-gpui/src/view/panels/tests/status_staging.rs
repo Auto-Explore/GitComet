@@ -1206,6 +1206,10 @@ fn conflicted_merge(dir: &Path) {
 }
 
 fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
+    conflicted_merge_files(dir, autocrlf, &["a.txt"]);
+}
+
+fn conflicted_merge_files(dir: &Path, autocrlf: bool, files: &[&str]) {
     git(dir, &["init", "-q", "-b", "main"]);
     let autocrlf = if autocrlf { "true" } else { "false" };
     git(dir, &["config", "core.autocrlf", autocrlf]);
@@ -1215,10 +1219,14 @@ fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
     git(dir, &["add", "."]);
     commit(dir, "base");
     git(dir, &["checkout", "-qb", "theirs"]);
-    std::fs::write(dir.join("a.txt"), "theirs\n").unwrap();
+    for file in files {
+        std::fs::write(dir.join(file), "theirs\n").unwrap();
+    }
     commit(dir, "theirs");
     git(dir, &["checkout", "-q", "main"]);
-    std::fs::write(dir.join("a.txt"), "ours\n").unwrap();
+    for file in files {
+        std::fs::write(dir.join(file), "ours\n").unwrap();
+    }
     commit(dir, "ours");
     let merge = gitcomet_core::test_support::git_fixture::git_command()
         .arg("-C")
