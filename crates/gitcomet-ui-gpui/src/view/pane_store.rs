@@ -261,6 +261,14 @@ impl PaneStore {
         self.store.upgrade().map(|store| store.snapshot())
     }
 
+    pub(in crate::view) fn forget_recent_repo(&self, path: &std::path::Path) {
+        if !self.read_only
+            && let Some(store) = self.store.upgrade()
+        {
+            crate::session_writes::remove_recent_repo(&store, path);
+        }
+    }
+
     pub fn dispatch(&self, msg: impl Into<Msg>) {
         if self.read_only {
             return msg.into().reject_worktree_save();

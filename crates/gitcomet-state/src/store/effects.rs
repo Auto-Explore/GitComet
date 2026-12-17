@@ -12,6 +12,7 @@ mod indexed_history;
 mod load_tokens;
 mod open_repo;
 mod persistence;
+pub(super) use persistence::forget_recent;
 mod references;
 mod repo_actions;
 mod repo_commands;

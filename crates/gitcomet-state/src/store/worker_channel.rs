@@ -26,6 +26,7 @@ impl StoreInstanceId {
 pub(super) enum StoreWorkerCommand {
     Msg(Box<Msg>),
     SetAutoFetchAllowed(bool),
+    ForgetRecent(std::path::PathBuf),
     /// A message sent while operation tracing is on, carrying the sender's
     /// operation and enqueue time. Handled exactly like [`Self::Msg`].
     Traced(Box<Msg>, op_trace::Stamp),
@@ -116,6 +117,21 @@ impl StoreWorkerSender {
             &repo.spec().workdir,
             &super::auto_fetch::repository_key(repo),
         );
+    }
+
+    pub(super) fn forget_recent_repo(&self, path: &std::path::Path) {
+        match &self.inner {
+            StoreWorkerSenderInner::Command(tx) => {
+                send_diagnostics::send_or_log(
+                    tx,
+                    StoreWorkerCommand::ForgetRecent(path.to_owned()),
+                    SendFailureKind::StoreDispatch,
+                    "AppStore::forget_recent_repo",
+                );
+            }
+            #[cfg(test)]
+            StoreWorkerSenderInner::MsgForTest(_) => {}
+        }
     }
 
     pub(super) fn set_auto_fetch_allowed(&self, allowed: bool) {

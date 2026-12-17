@@ -249,3 +249,57 @@ fn exit_drains_published_and_queued_tab_changes_from_a_retiring_store() {
             .any(|(key, _)| *key == id)
     );
 }
+
+#[test]
+fn forget_follows_a_pending_close_and_preserves_another_windows_tabs() {
+    use crate::store::{AppStore, StoreExecutorPool, tests::FailingBackend};
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let path = root.join("session.json");
+    let _guard = session::push_test_session_file_path_override(path.clone());
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    let mut state = AppState::test_default();
+    let closing = root.join("closed");
+    let other = root.join("another-window");
+    state.repos.push(RepoState::new_opening(
+        RepoId(7),
+        RepoSpec {
+            workdir: closing.clone(),
+        },
+    ));
+    state.active_repo = Some(RepoId(7));
+    store.replace_snapshot_for_test(Arc::new(state));
+    let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+    let (release, paused) = mpsc::channel();
+    writer.spawn(move || {
+        let _ = paused.recv();
+    });
+    store.dispatch(Msg::CloseRepo { repo_id: RepoId(7) });
+    store.barrier_for_test().recv().unwrap();
+    let other_path = other.clone();
+    let target = path.clone();
+    writer.spawn(move || {
+        let mut state = AppState::test_default();
+        state.repos.push(RepoState::new_opening(
+            RepoId(2),
+            RepoSpec {
+                workdir: other_path,
+            },
+        ));
+        state.active_repo = Some(RepoId(2));
+        session::RepoUpdate {
+            tabs: session::snapshot_repos_from_state(&state),
+            recent: Vec::new(),
+        }
+        .persist(&target)
+        .unwrap();
+    });
+    store.forget_recent_repo(&closing);
+    store.barrier_for_test().recv().unwrap();
+    release.send(()).unwrap();
+    crate::store::flush_session_updates(std::iter::empty(), &writer);
+    let saved = session::load_from_path(&path);
+    assert_eq!(saved.active_repo.as_ref(), Some(&other));
+    assert_eq!(saved.open_repos, [other]);
+    assert!(saved.recent_repos.is_empty(), "{:?}", saved.recent_repos);
+}

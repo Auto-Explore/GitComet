@@ -5,6 +5,46 @@ use crate::session;
 use crate::store::{executor::TaskExecutor, worker_channel::StoreWorkerSender};
 use std::sync::{Arc, RwLock};
 
+pub(in crate::store) fn forget_recent(
+    executor: &TaskExecutor,
+    msg_tx: StoreWorkerSender,
+    path: std::path::PathBuf,
+) {
+    schedule_recent(
+        executor,
+        msg_tx,
+        session::RecentRepoChange::Remove(path),
+        PersistenceFailure {
+            repo_id: None,
+            action: "forgetting a recent repository",
+        },
+    );
+}
+
+fn schedule_recent(
+    executor: &TaskExecutor,
+    msg_tx: StoreWorkerSender,
+    change: session::RecentRepoChange,
+    failure: PersistenceFailure,
+) {
+    let Some(path) = msg_tx.preferences.session_path.clone() else {
+        return;
+    };
+    executor.spawn(move || {
+        let result = match change {
+            session::RecentRepoChange::Promote(root) => {
+                session::persist_recent_repo_to_path(&root, &path)
+            }
+            session::RecentRepoChange::Remove(root) => {
+                session::remove_recent_repo_to_path(&root, &path)
+            }
+        };
+        if let Err(error) = result {
+            util::send_or_log(&msg_tx, failure.message(error));
+        }
+    });
+}
+
 pub(super) fn schedule(
     session_persist_executor: &TaskExecutor,
     thread_state: &Arc<RwLock<Arc<AppState>>>,
@@ -37,18 +77,12 @@ pub(super) fn schedule(
                 }
             });
         }
-        PersistenceEffect::PersistRecentRepo { workdir, .. } => {
-            let Some(session_file_path) = msg_tx.preferences.session_path.clone() else {
-                return;
-            };
-            session_persist_executor.spawn(move || {
-                if let Err(error) =
-                    session::persist_recent_repo_to_path(&workdir, &session_file_path)
-                {
-                    util::send_or_log(&msg_tx, failure.message(error));
-                }
-            });
-        }
+        PersistenceEffect::PersistRecentRepo { workdir, .. } => schedule_recent(
+            session_persist_executor,
+            msg_tx,
+            session::RecentRepoChange::Promote(workdir),
+            failure,
+        ),
         PersistenceEffect::PersistRepoHistoryMode {
             repo_id,
             workdir,

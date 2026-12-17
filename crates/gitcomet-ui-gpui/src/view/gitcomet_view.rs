@@ -1138,10 +1138,7 @@ impl GitCometView {
             home.set_workspace_id(workspace_id);
             home
         });
-        let home_subscription = cx.subscribe(&home, |this, _, event, cx| match event {
-            super::home::HomeEvent::OpenWorkspace(id) => this.open_workspace_from_home(*id, cx),
-            super::home::HomeEvent::OpenRepository(path) => this.open_repo_path(path.clone(), cx),
-        });
+        let home_subscription = cx.subscribe(&home, Self::handle_home_event);
 
         let open_repo_input_subscription = cx.observe(&open_repo_input, |this, input, cx| {
             let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());

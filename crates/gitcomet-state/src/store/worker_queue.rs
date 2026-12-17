@@ -42,7 +42,7 @@ impl DeferredCommands {
                 Order::Control
             }
             Command::ActivationRefresh(_) | Command::WatchCoverage { .. } => Order::Completion,
-            Command::Barrier(_) => Order::Barrier,
+            Command::Barrier(_) | Command::ForgetRecent(_) => Order::Barrier,
             #[cfg(any(test, feature = "test-support"))]
             Command::InsertRepoForTest { .. } | Command::DisableRepoMonitorsForTest => {
                 Order::Control

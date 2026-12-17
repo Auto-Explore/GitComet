@@ -178,6 +178,23 @@ fn wanted_worktree_monitors(
     wanted
 }
 
+fn activation_refresh_msg(
+    state: &AppState,
+    refresh: repo_monitor::CheckedActivation,
+    deferred_commands: &mut DeferredCommands,
+) -> Option<Msg> {
+    let repo_id = refresh.repo_id;
+    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
+    let refresh = refresh.into_refresh(repo)?;
+    if refresh.refresh_worktree_dirty && state.active_repo == Some(repo_id) {
+        deferred_commands.refresh_worktree(repo_id);
+    }
+    Some(Msg::RepoExternallyChanged {
+        repo_id,
+        change: refresh.change,
+    })
+}
+
 fn watch_report_msg(
     state: &AppState,
     repo_id: RepoId,
@@ -884,6 +901,12 @@ impl AppStore {
         auto_fetch::AutoFetchCoordinator::shared().shutdown();
     }
 
+    /// Order an explicit removal after this window's queued tab changes,
+    /// leaving any open tabs saved by other windows untouched.
+    pub fn forget_recent_repo(&self, workdir: &std::path::Path) {
+        self.msg_tx.forget_recent_repo(workdir);
+    }
+
     pub fn set_auto_fetch_allowed(&self, allowed: bool) {
         self.msg_tx.set_auto_fetch_allowed(allowed);
     }
@@ -993,6 +1016,10 @@ impl AppStore {
                         (*msg, stamp)
                     }
                     StoreWorkerCommand::Msg(msg) => (*msg, None),
+                    StoreWorkerCommand::ForgetRecent(path) => {
+                        effects::forget_recent(&session_persist_executor, thread_msg_tx.clone(), path);
+                        continue;
+                    }
                     StoreWorkerCommand::SetAutoFetchAllowed(allowed) => {
                         thread_msg_tx.auto_fetch_allowed.store(allowed, Ordering::Release);
                         let settings = thread_state.read().unwrap_or_else(|error| error.into_inner()).remote_settings;
@@ -1011,17 +1038,10 @@ impl AppStore {
                     }
                     StoreWorkerCommand::ActivationRefresh(refresh) => {
                         let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-                        let repo_id = refresh.repo_id;
-                        let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+                        let Some(msg) = activation_refresh_msg(&state, *refresh, &mut deferred_commands) else {
                             continue;
                         };
-                        let Some(refresh) = refresh.into_refresh(repo) else {
-                            continue;
-                        };
-                        if refresh.refresh_worktree_dirty && state.active_repo == Some(repo_id) {
-                            deferred_commands.refresh_worktree(repo_id);
-                        }
-                        (Msg::RepoExternallyChanged { repo_id, change: refresh.change }, None)
+                        (msg, None)
                     }
                     StoreWorkerCommand::Shutdown => break,
                     StoreWorkerCommand::Repository {

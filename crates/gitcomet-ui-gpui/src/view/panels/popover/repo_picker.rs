@@ -822,7 +822,7 @@ pub(super) fn forget(
     if this.cached_pinned_repos.iter().any(|pin| pin == path) {
         return;
     }
-    let _ = crate::session_writes::remove_recent_repo(path);
+    this.store.forget_recent_repo(path);
     this.cached_recent_repos.retain(|recent| recent != path);
     // The rows below the removed one shift up, so a stale selection would
     // point at a different repository than the one it highlighted.
