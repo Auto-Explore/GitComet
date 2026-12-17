@@ -3303,6 +3303,49 @@ fn close_details_tooltip(
     text
 }
 
+#[gpui::test]
+fn the_commit_card_distinguishes_stashes_that_share_a_commit(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let entries: Vec<_> = ["On main: new", "On main: old"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, message)| gitcomet_core::domain::StashEntry {
+            index,
+            id: gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into()),
+            message: message.into(),
+            created_at: None,
+        })
+        .collect();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .unwrap();
+            repo.stashes = Loadable::Ready(Arc::new(entries.clone()));
+            repo.stashes_rev += 1;
+            push_test_state(view, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_some());
+    let older = cx
+        .debug_bounds("commit_card_stash_menu_1")
+        .expect("older stash menu");
+    simulate_counted_click(cx, older.center(), 1);
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_, app| crate::view::test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::StashMenu {
+            repo_id,
+            stash: gitcomet_state::model::StashTarget::at(&entries, 1).unwrap()
+        })
+    );
+}
+
 /// A selected stash is titled as one and carries a Stash pill whose menu
 /// follows the stash as the list renumbers. A plain commit gets neither.
 #[gpui::test]

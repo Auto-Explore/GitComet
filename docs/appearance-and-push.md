@@ -295,7 +295,8 @@ local tags. Fetching tags never moves a local tag that differs from the
 remote's.
 
 Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
-holds the stash's actions.
+holds the stash's actions. If several entries reference the same commit, each
+gets a separate menu labeled with its number, such as `stash@{1}`.
 
 ## Rows that extensions add
 

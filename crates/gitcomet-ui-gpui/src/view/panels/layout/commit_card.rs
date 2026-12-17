@@ -83,7 +83,10 @@ impl ShaChip {
 enum CardRef {
     Branch(BranchMenuTarget),
     Tag(String),
-    Stash(StashTarget),
+    Stash {
+        target: StashTarget,
+        show_index: bool,
+    },
 }
 
 /// What a chip's chevron opens, anchored under the whole chip. `invoker`
@@ -173,10 +176,18 @@ impl DetailsPaneView {
             return Vec::new();
         };
         let mut refs = commit_refs(repo, commit);
-        if self.listed_stash(commit).is_some()
-            && let Some(stash) = repo.stash_targets().find(|stash| &stash.key.id == commit)
-        {
-            refs.insert(0, CardRef::Stash(stash));
+        if let Some(entries) = repo.stashes.ready() {
+            let count = entries.iter().filter(|entry| &entry.id == commit).count();
+            if count > 0 {
+                let stashes = repo
+                    .stash_targets()
+                    .filter(|target| &target.key.id == commit)
+                    .map(|target| CardRef::Stash {
+                        target,
+                        show_index: count > 1,
+                    });
+                refs.splice(0..0, stashes);
+            }
         }
         refs
     }
@@ -398,7 +409,10 @@ impl DetailsPaneView {
                 };
                 (name, key, icon, color, Some(menu))
             }
-            CardRef::Stash(stash) => {
+            CardRef::Stash {
+                target: stash,
+                show_index,
+            } => {
                 let index = stash.index;
                 let menu = ChipMenu {
                     invoker: format!("commit_card_stash_menu_{index}").into(),
@@ -407,7 +421,11 @@ impl DetailsPaneView {
                     enabled: current,
                 };
                 (
-                    "Stash".to_owned(),
+                    if show_index {
+                        format!("stash@{{{index}}}")
+                    } else {
+                        "Stash".to_owned()
+                    },
                     format!("stash:{index}"),
                     crate::view::icons::STASH_ICON_PATH,
                     primary,
