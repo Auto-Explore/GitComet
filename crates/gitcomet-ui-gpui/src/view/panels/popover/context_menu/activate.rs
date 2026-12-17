@@ -64,20 +64,13 @@ impl PopoverHost {
                 return;
             }
         };
-        let store = self.store.clone();
+        let request = self.store.repository_read(repo_id, lifetime);
         let (snapshots, cleanup) = Snapshots::for_app(cx);
         cx.spawn(async move |host, cx| {
-            let run = move || {
-                let repo = store
-                    .repository(repo_id, lifetime)
-                    .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                snapshots.run(repo.as_ref(), &target, kind, tool)
-            };
-            let result = if crate::ui_runtime::current().uses_background_compute() {
-                smol::unblock(run).await
-            } else {
-                run()
-            };
+            let Some(result) = request.run(gitcomet_core::services::CancellationToken::new(), move |repo, _| {
+                let repo = repo.ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                snapshots.run(repo, &target, kind, tool)
+            }).await else { return };
             drop(cleanup);
             let _ = host.update(cx, |host, cx| match result {
                 Ok(DifftoolOutcome::Launched) => {}

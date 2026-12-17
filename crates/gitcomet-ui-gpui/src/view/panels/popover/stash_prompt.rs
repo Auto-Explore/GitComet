@@ -60,6 +60,7 @@ struct Draft {
     engine_override: Option<DiffEngineOverride>,
     preview: Loadable<Preview>,
     preview_cancel: CancellationToken,
+    preview_queue: preview::PreviewQueue,
 }
 
 pub(super) fn name_input(
@@ -114,15 +115,18 @@ impl PopoverHost {
             menu_index: None,
             error: None,
         }));
-        let repository = self.store.repository(repo_id, lifetime);
+        let request = self.store.repository_read(repo_id, lifetime);
         cx.spawn(async move |host, cx| {
-            let token = cancellation.clone();
-            let result = crate::ui_runtime::background_compute(move || {
-                let repo = repository.ok_or_else(|| "Repository unavailable.".to_string())?;
-                repo.stash_snapshot(&token)
-                    .map_err(|error| error.to_string())
-            })
-            .await;
+            let Some(result) = request
+                .run(cancellation.clone(), move |repo, token| {
+                    let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
+                    repo.stash_snapshot(token)
+                        .map_err(|error| error.to_string())
+                })
+                .await
+            else {
+                return;
+            };
             let _ = host.update(cx, |host, cx| {
                 if cancellation.is_cancelled() {
                     return;
