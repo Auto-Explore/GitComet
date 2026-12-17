@@ -96,24 +96,24 @@ row, column and color of each merge path. When two branches use the same
 column on opposite sides of a merge, their highlights stop at the junction
 even if they share a color. When a line already leads to the parent in
 the same column, color and dash style, the first merge curves directly
-into it at the merge row. The graph reserves an unused gap between lanes
-for additional paths or a different color or dash style. A separate line
-turns into the parent at its own row, passing through any worktree rows.
-Only full gaps that clear both neighboring author discs can carry a
-separate line. When no such gap is available, the curve joins the existing
-line directly. The saved checkpoints, selection spans and branch labels
-keep the original lane identities.
+into it at the merge row. Additional paths and changes in color or dash
+style can use a spare gap between lanes. A separate line passes through
+any worktree rows and bends into the parent on the parent's row.
+
+The graph counts ordinary joins first. If two curves already enter the
+parent, further merges join the existing lane on their own rows. This
+also happens when no gap clears both neighboring author discs. The saved
+checkpoints, selection spans and branch labels keep the original lane
+identities.
 
 Selecting a merge highlights its own lane, its direct parents and the lines
 connecting them. On a side branch the highlight stops at the parent node.
-Selecting that parent directly highlights its lane back to the merge.
-The graph resolves a full lane only for the selection. For each additional
-parent it keeps the endpoint and the route from the selected merge. When
-merges share a parent, only the selected connection lights up, including
-where it joins a shared line in a narrow graph.
-The sidebar still follows the selected commit's branch. For narrow columns,
-the graph indexes merge lines that change columns at the parent, so the
-painter can keep a selected line at the edge without scanning hidden lanes.
+Selecting an ordinary commit highlights its own lane. Merge curves that
+join that lane stay dim, even when they end at the selected commit.
+For each direct parent the graph keeps the endpoint and route from the
+selected merge. When merges share a parent, only the selected connection
+lights up, including where it joins a shared line in a narrow graph.
+The sidebar still follows the selected commit's branch.
 
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the

@@ -955,7 +955,7 @@ impl GitRepository for CutOff {
         checkout_commit(&self, id: &CommitId) -> Result<()>;
         stash_create(&self, message: &str, include_untracked: bool) -> Result<()>;
         stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
-        stash_apply(&self, index: usize) -> Result<()>;
+        stash_apply(&self, commit: &CommitId) -> Result<()>;
         stash_drop(&self, index: usize) -> Result<()>;
         stage(&self, paths: &[&Path]) -> Result<()>;
         unstage(&self, paths: &[&Path]) -> Result<()>;

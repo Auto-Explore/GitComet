@@ -700,22 +700,7 @@ impl Render for GitCometView {
                 cx.notify();
             }
         }));
-        root = root.on_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
-            this.dismiss_history_refs_menus(cx);
-        }));
-        root = root
-            .on_mouse_down(
-                MouseButton::Navigate(gpui::NavigationDirection::Back),
-                cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
-                    this.dispatch_global_nav(false, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Navigate(gpui::NavigationDirection::Forward),
-                cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
-                    this.dispatch_global_nav(true, cx);
-                }),
-            );
+        root = Self::with_mouse_navigation(root, cx.weak_entity());
         if tiling.is_some() {
             root = root.on_mouse_down(
                 MouseButton::Left,
@@ -799,6 +784,21 @@ enum PaneDivider {
 }
 
 impl GitCometView {
+    pub(super) fn with_mouse_navigation<E: gpui::InteractiveElement>(
+        element: E,
+        root: WeakEntity<Self>,
+    ) -> E {
+        element.on_any_mouse_down(move |event, _, cx| {
+            let _ = root.update(cx, |this, cx| {
+                this.dismiss_history_refs_menus(cx);
+                if let MouseButton::Navigate(direction) = event.button {
+                    cx.stop_propagation();
+                    this.dispatch_global_nav(direction == gpui::NavigationDirection::Forward, cx);
+                }
+            });
+        })
+    }
+
     pub(super) fn pane_resize_handle(
         &self,
         id: &'static str,

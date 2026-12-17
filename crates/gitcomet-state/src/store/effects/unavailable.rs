@@ -34,6 +34,18 @@ fn send_repo_action_unavailable(
     }))
 }
 
+fn send_stash_unavailable(
+    repo_id: RepoId,
+    submission: crate::msg::StashSubmission,
+    runtime: &GitRuntimeState,
+    send: &impl Fn(Msg),
+) {
+    if let crate::msg::StashSubmission::Selected { completion, .. } = submission {
+        let _ = completion.try_send(Err(git_unavailable_error(runtime)));
+    }
+    send_repo_action_unavailable(repo_id, RepoActionKind::Stash, runtime, send)
+}
+
 fn send_inline_diff_unavailable(
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     repo_id: RepoId,
@@ -59,6 +71,8 @@ pub(super) fn send_unavailable_git_effect_result(
     runtime: &GitRuntimeState,
 ) {
     let send = |msg| util::send_or_log(msg_tx, msg);
+    let unavailable =
+        |repo_id, action| send_repo_action_unavailable(repo_id, action, runtime, &send);
 
     match effect {
         Effect::Status(work) => send(Msg::Internal(work.failed(git_unavailable_error(runtime)))),
@@ -533,21 +547,14 @@ pub(super) fn send_unavailable_git_effect_result(
             runtime,
             &send,
         ),
-        Effect::Stash { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::Stash, runtime, &send)
-        }
-        Effect::ApplyStash { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::ApplyStash, runtime, &send)
-        }
-        Effect::PopStash { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::PopStash, runtime, &send)
-        }
-        Effect::DropStash { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::DropStash, runtime, &send)
-        }
-        Effect::StashBranch { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::StashBranch, runtime, &send)
-        }
+        Effect::Stash {
+            repo_id,
+            submission,
+        } => send_stash_unavailable(repo_id, submission, runtime, &send),
+        Effect::ApplyStash { repo_id, .. } => unavailable(repo_id, RepoActionKind::ApplyStash),
+        Effect::PopStash { repo_id, .. } => unavailable(repo_id, RepoActionKind::PopStash),
+        Effect::DropStash { repo_id, .. } => unavailable(repo_id, RepoActionKind::DropStash),
+        Effect::StashBranch { repo_id, .. } => unavailable(repo_id, RepoActionKind::StashBranch),
         Effect::CloneRepo { url, dest, .. } => {
             send(Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                 url,

@@ -694,22 +694,6 @@ fn chip_active(
     }
 }
 
-fn mode_for(layout: crate::view::FileListLayout) -> FileListMode {
-    match layout {
-        crate::view::FileListLayout::Flat => FileListMode::Flat,
-        crate::view::FileListLayout::Tree => FileListMode::Tree,
-        crate::view::FileListLayout::Groups => FileListMode::Grouped,
-    }
-}
-
-fn layout_for(mode: FileListMode) -> crate::view::FileListLayout {
-    match mode {
-        FileListMode::Flat => crate::view::FileListLayout::Flat,
-        FileListMode::Grouped => crate::view::FileListLayout::Groups,
-        _ => crate::view::FileListLayout::Tree,
-    }
-}
-
 /// A choice menu: a header, then one entry per option, the current checked.
 fn menu<const N: usize>(
     header: &'static str,
@@ -754,23 +738,6 @@ fn worktree_line_stats<'a>(
         }
         _ => None,
     }
-}
-
-/// `files` with the counts and edits `stats` has for them. A new vector, so
-/// every cache keyed on the files sees them change.
-fn with_line_stats(
-    files: &[CommitFileChange],
-    stats: &rustc_hash::FxHashMap<std::path::PathBuf, gitcomet_core::domain::LineStats>,
-) -> Arc<Vec<CommitFileChange>> {
-    Arc::new(
-        files
-            .iter()
-            .map(|file| match stats.get(&file.path) {
-                Some(stats) => file.clone().with_line_stats(*stats),
-                None => file.clone(),
-            })
-            .collect(),
-    )
 }
 
 /// Applies `chip`'s filter, or clears it.

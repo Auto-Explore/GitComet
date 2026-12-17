@@ -544,7 +544,7 @@ impl GitRepository for RecordingHistoryModeRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> super::Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> super::Result<()> {
         unsupported()
     }
 

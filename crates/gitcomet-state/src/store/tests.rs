@@ -17,6 +17,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+fn stash_entry(index: usize) -> StashEntry {
+    StashEntry {
+        index,
+        id: CommitId(format!("stash-{index}").into()),
+        message: "saved work".into(),
+        created_at: None,
+    }
+}
+
+fn stash_target(index: usize) -> crate::model::StashTarget {
+    crate::model::StashTarget::at(&[stash_entry(index)], index).unwrap()
+}
+
 fn fill_set_active_repo_inline(
     repos: &RepositoryRuntimes,
     state: &mut AppState,

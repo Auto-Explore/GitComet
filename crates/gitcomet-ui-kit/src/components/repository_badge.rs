@@ -74,26 +74,34 @@ pub fn repository_initials_box(
     initials: SharedString,
     active: bool,
 ) -> Div {
+    repository_initials_box_with_color(theme, scale, initials, active, None)
+}
+
+pub fn repository_initials_box_with_color(
+    theme: AppTheme,
+    scale: impl Into<UiScale>,
+    initials: SharedString,
+    active: bool,
+    color: Option<gpui::Rgba>,
+) -> Div {
     let scale = scale.into();
-    let foreground = if active {
-        theme.colors.accent.foreground
-    } else {
-        with_alpha(
-            theme.colors.foreground.primary,
-            if theme.is_dark { 0.72 } else { 0.62 },
-        )
+    let foreground = color.unwrap_or_else(|| {
+        if active {
+            theme.colors.accent.foreground
+        } else {
+            with_alpha(
+                theme.colors.foreground.primary,
+                if theme.is_dark { 0.72 } else { 0.62 },
+            )
+        }
+    });
+    let opacity = match (active, theme.is_dark) {
+        (true, true) => 0.28,
+        (true, false) => 0.18,
+        (false, true) => 0.16,
+        (false, false) => 0.11,
     };
-    let background = if active {
-        with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.28 } else { 0.18 },
-        )
-    } else {
-        with_alpha(
-            theme.colors.foreground.primary,
-            if theme.is_dark { 0.16 } else { 0.11 },
-        )
-    };
+    let background = with_alpha(foreground, opacity);
     repository_mark_box(
         scale,
         initials,

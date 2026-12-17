@@ -7,9 +7,165 @@ use crate::model::{
 };
 use crate::msg::PersistenceEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
+use crate::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::services::HistoryWalk;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[test]
+fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences() {
+    let (dir, main, linked) = repo_with_linked_worktree();
+    let folder = dir.path().join("settings");
+    let session = folder.join("session.json");
+    fs::create_dir(&folder).unwrap();
+    fs::write(
+        &session,
+        serde_json::json!({
+            "version": 5,
+            "open_repos": [],
+            "repo_sidebar_pinned_branches": {
+                (crate::session::path_storage_key(&main)): ["local:main"]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let hub = crate::store::repository_preferences::PreferenceHub::new(Some(session.clone()));
+    let settings = RepositorySettings::new(Arc::new(gitcomet_git_gix::GixBackend), hub.clone());
+    let target = settings.lookup().resolve(&linked).unwrap();
+    let save = |name: &str| {
+        settings
+            .save_name(target.clone(), name.to_owned())
+            .recv_blocking()
+            .unwrap()
+    };
+    save("First").unwrap();
+    assert!(
+        hub.latest(&target.key)
+            .unwrap()
+            .preferences
+            .pinned_items
+            .contains("local:main")
+    );
+    let backup = dir.path().join("backup");
+    fs::rename(&folder, &backup).unwrap();
+    fs::write(&folder, "blocked").unwrap();
+    assert!(save("Second").is_err());
+    assert_eq!(
+        hub.latest(&target.key)
+            .unwrap()
+            .preferences
+            .custom_name
+            .as_deref(),
+        Some("First")
+    );
+    fs::remove_file(&folder).unwrap();
+    fs::rename(backup, &folder).unwrap();
+    hub.update(
+        target.key.clone(),
+        &RepositoryPreferenceUpdate::Pin {
+            key: "local:topic".into(),
+            pinned: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        crate::session::repository_names(&session)[&target.key.storage_key()],
+        "First"
+    );
+    save("Second").unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(session).unwrap()).unwrap();
+    let prefs = &file["repository_preferences"][target.key.storage_key()];
+    assert_eq!(prefs["custom_name"], "Second");
+    assert_eq!(
+        prefs["pinned_items"],
+        serde_json::json!(["local:main", "local:topic"])
+    );
+}
+
+#[test]
+fn repository_settings_follow_the_clone_without_opening_tabs() {
+    let (dir, main, linked) = repo_with_linked_worktree();
+    let session = dir.path().join("session.json");
+    let _guard = crate::session::push_test_session_file_path_override(Some(session.clone()));
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (first, _events) = AppStore::new_test(backend.clone());
+    let settings = RepositorySettings::new(backend.clone(), first.msg_tx.preferences.clone());
+    let read = |path: &std::path::Path| settings.lookup().resolve(path).unwrap();
+    let target = read(&linked);
+    assert!(target.linked);
+    assert!(!read(&main).linked);
+    assert_eq!(read(&main).key, target.key);
+    assert!(!session.exists());
+    assert!(!crate::session::load_from_path(&session).has_custom_repository_names);
+    let save = |target: &RepositorySettingsTarget, name: &str| {
+        settings
+            .save_name(target.clone(), name.to_owned())
+            .recv_blocking()
+            .unwrap()
+    };
+    save(&target, "  Comet  ").unwrap();
+    assert!(first.snapshot().repos.is_empty());
+    assert!(crate::session::load_from_path(&session).has_custom_repository_names);
+    assert_eq!(read(&main).custom_name.as_deref(), Some("Comet"));
+    let (second, _events) = AppStore::new_test_sharing_preferences(backend.clone(), &first);
+    let main_id = open_repo_and_wait(&first, &main);
+    let linked_id = open_repo_and_wait(&second, &linked);
+    assert!(second.snapshot().repos[0].is_linked_worktree);
+    assert_eq!(
+        preferences(&first, main_id)
+            .preferences
+            .custom_name
+            .as_deref(),
+        Some("Comet")
+    );
+    let fresh = RepositorySettings::new(
+        backend,
+        crate::store::repository_preferences::PreferenceHub::new(Some(session.clone())),
+    );
+    assert_eq!(
+        fresh
+            .lookup()
+            .resolve(&linked)
+            .unwrap()
+            .custom_name
+            .as_deref(),
+        Some("Comet")
+    );
+    update(
+        &first,
+        main_id,
+        RepositoryPreferenceUpdate::Pin {
+            key: "local:main".into(),
+            pinned: true,
+        },
+    );
+    save(&target, "  ").unwrap();
+    assert!(!crate::session::load_from_path(&session).has_custom_repository_names);
+    wait_until("both windows see reset and pin", || {
+        [
+            preferences(&first, main_id),
+            preferences(&second, linked_id),
+        ]
+        .iter()
+        .all(|snapshot| {
+            snapshot.preferences.custom_name.is_none()
+                && snapshot.preferences.pinned_items.contains("local:main")
+        })
+    });
+    let other = dir.path().join("other");
+    run_git(dir.path(), &["init", "-q", other.to_str().unwrap()]);
+    let mut stale = target;
+    stale.workdir = other.clone();
+    assert!(save(&stale, "Wrong clone").is_err());
+    assert!(read(&other).custom_name.is_none());
+    assert!(
+        settings
+            .lookup()
+            .resolve(&dir.path().join("missing"))
+            .is_err()
+    );
+}
 
 fn preferences(store: &AppStore, id: RepoId) -> RepositoryPreferencesSnapshot {
     store
@@ -423,7 +579,13 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             RepositoryPreferenceUpdate::FileSort { list, sort },
         );
     }
+    update(
+        &first,
+        main_id,
+        RepositoryPreferenceUpdate::CustomName(Some("Project".into())),
+    );
     let expected = SharedRepositoryPreferences {
+        custom_name: Some("Project".into()),
         history_mode: HistoryMode::FirstParent,
         pinned_items: BTreeSet::from(["local:dev".into(), "group:local:topic".into()]),
         collapsed_items: BTreeSet::from(["group:local:topic".into()]),

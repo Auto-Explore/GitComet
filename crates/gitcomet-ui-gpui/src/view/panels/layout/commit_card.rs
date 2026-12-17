@@ -2,13 +2,16 @@
 //! short SHA on one row, and the parents with the refs on this commit below.
 
 use super::*;
-use crate::theme::with_alpha;
+use crate::theme::composite_over;
 use crate::view::branch_sidebar::BranchMenuTarget;
+use crate::view::lane_colors::chip_surface;
 use gitcomet_core::domain::CommitDetails;
 use std::cell::Cell;
 use std::rc::Rc;
 
 const MAX_REF_PILLS: usize = 4;
+/// Wrapping measures every badge. Switch to a virtual list for long sets.
+const MAX_WRAPPED_REFS: usize = 32;
 const CHIP_HEIGHT_PX: f32 = 22.0;
 /// The narrowest a ref badge gets before it wraps: badges pack onto a line
 /// at this width, then share what the line has left up to their whole names.
@@ -24,6 +27,11 @@ const CHIP_BORDER_PX: f32 = 1.0;
 const CHIP_DIVIDER_PX: f32 = 1.0;
 const CHIP_CHEVRON_PAD_X: gpui::Rems = gpui::rems(0.25);
 const CHIP_CHEVRON_ICON_PX: f32 = 12.0;
+const REF_GAP: gpui::Rems = gpui::rems(0.5);
+const REF_TOGGLE_SPACING: gpui::Rems = gpui::rems(0.25);
+/// The rule between the parents and the refs.
+const REF_DIVIDER_WIDTH_PX: f32 = 1.0;
+const REF_DIVIDER_HEIGHT_PX: f32 = 14.0;
 
 #[derive(Clone, Copy)]
 enum ShaChip {
@@ -73,21 +81,14 @@ impl ShaChip {
     }
 }
 
-enum RefPillKind {
-    /// Opens the sidebar's branch menu from its chevron.
+#[derive(Clone, Debug, PartialEq)]
+enum CardRef {
     Branch(BranchMenuTarget),
     Tag(String),
-    /// The listed stash this commit is; its chevron opens the stash menu.
     Stash {
-        index: usize,
-        message: String,
+        target: StashTarget,
+        show_index: bool,
     },
-}
-
-struct RefPill {
-    kind: RefPillKind,
-    /// The checked-out branch, tinted like the sidebar's HEAD row.
-    is_head: bool,
 }
 
 /// What a chip's chevron opens, anchored under the whole chip. `invoker`
@@ -99,65 +100,98 @@ struct ChipMenu {
     enabled: bool,
 }
 
-impl DetailsPaneView {
-    /// Refs that point at `commit`: its stash entry, then local branches,
-    /// remote branches and tags.
-    fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPill> {
-        let Some(repo) = self.active_repo() else {
-            return Vec::new();
-        };
-        let mut pills = Vec::new();
-        if let Some(stash) = self.listed_stash(commit) {
-            pills.push(RefPill {
-                kind: RefPillKind::Stash {
-                    index: stash.index,
-                    message: stash.message.to_string(),
-                },
-                is_head: false,
-            });
-        }
-        let head = match &repo.head_branch {
-            Loadable::Ready(head) => Some(head.as_str()),
-            _ => None,
-        };
-        if let Loadable::Ready(branches) = &repo.branches {
-            pills.extend(
-                branches
-                    .iter()
-                    .filter(|branch| &branch.target == commit)
-                    .map(|branch| RefPill {
-                        is_head: head == Some(branch.name.as_str()),
-                        kind: RefPillKind::Branch(BranchMenuTarget::local(&branch.name)),
+/// Keep the total for the disclosure even when most refs are hidden.
+/// Stashes, HEAD and remote defaults already arrive in priority order.
+/// Defer the other branches until those have taken their places.
+fn commit_refs(repo: &RepoState, commit: &CommitId, limit: usize) -> (Vec<CardRef>, usize) {
+    let mut shown = Vec::new();
+    let mut total = 0;
+    if let Some(entries) = repo.stashes.ready() {
+        total = entries.iter().filter(|entry| &entry.id == commit).count();
+        if total > 0 {
+            shown.extend(
+                repo.stash_targets()
+                    .filter(|target| &target.key.id == commit)
+                    .take(limit)
+                    .map(|target| CardRef::Stash {
+                        target,
+                        show_index: total > 1,
                     }),
             );
         }
-        if let Loadable::Ready(branches) = &repo.remote_branches {
-            pills.extend(
-                branches
-                    .iter()
-                    .filter(|branch| &branch.target == commit)
-                    .map(|branch| RefPill {
-                        kind: RefPillKind::Branch(BranchMenuTarget::remote(
-                            &branch.remote,
-                            &branch.name,
-                        )),
-                        is_head: false,
-                    }),
-            );
-        }
-        if let Loadable::Ready(tags) = &repo.tags {
-            pills.extend(
-                tags.iter()
-                    .filter(|tag| &tag.target == commit)
-                    .map(|tag| RefPill {
-                        kind: RefPillKind::Tag(tag.name.clone()),
-                        is_head: false,
-                    }),
-            );
-        }
-        pills
     }
 
+    let mut locals = Vec::new();
+    if let Some(branches) = repo.branches.ready() {
+        let head = repo.head_branch.ready();
+        for branch in branches.iter().filter(|b| &b.target == commit) {
+            total += 1;
+            if head == Some(&branch.name) {
+                if shown.len() < limit {
+                    shown.push(CardRef::Branch(BranchMenuTarget::local(&branch.name)));
+                }
+            } else if locals.len() < limit {
+                locals.push(&branch.name);
+            }
+        }
+    }
+
+    let mut remotes = Vec::new();
+    let remote_ref = |branch: &gitcomet_core::domain::RemoteBranch| {
+        CardRef::Branch(BranchMenuTarget::remote(&branch.remote, &branch.name))
+    };
+    if let Some(branches) = repo.remote_branches.ready() {
+        for branch in branches.iter().filter(|b| &b.target == commit) {
+            total += 1;
+            if shown.len() == limit {
+                continue;
+            }
+            if repo.remotes.ready().is_some_and(|remotes| {
+                remotes.iter().any(|remote| {
+                    remote.name == branch.remote
+                        && remote.default_branch.as_deref() == Some(branch.name.as_str())
+                })
+            }) {
+                shown.push(remote_ref(branch));
+            } else if remotes.len() < limit {
+                remotes.push(branch);
+            }
+        }
+    }
+    let rest = locals
+        .into_iter()
+        .map(|name| CardRef::Branch(BranchMenuTarget::local(name)))
+        .chain(remotes.into_iter().map(remote_ref));
+    shown.extend(rest.take(limit - shown.len()));
+    if let Some(tags) = repo.tags.ready() {
+        for tag in tags.iter().filter(|tag| &tag.target == commit) {
+            total += 1;
+            if shown.len() < limit {
+                shown.push(CardRef::Tag(tag.name.clone()));
+            }
+        }
+    }
+    (shown, total)
+}
+
+fn card_text_width(
+    text: SharedString,
+    font: gpui::Font,
+    size: gpui::Rems,
+    window: &Window,
+) -> Pixels {
+    let run = gpui::TextRun {
+        len: text.len(),
+        font,
+        ..Default::default()
+    };
+    window
+        .text_system()
+        .shape_line(text, size.to_pixels(window.rem_size()), &[run])
+        .width
+}
+
+impl DetailsPaneView {
     /// A short SHA whose body runs the chip's click and whose chevron opens
     /// the commit menu under the whole chip. While the card still shows the
     /// previous selection (`!current`) only copying stays live.
@@ -226,12 +260,7 @@ impl DetailsPaneView {
             tooltip: "Commit actions",
             enabled: current,
         };
-        let bg = if chip.washed() {
-            with_alpha(theme.colors.accent.foreground, 0.18)
-        } else {
-            theme.colors.surface.raised
-        };
-        self.commit_card_chip(body, bg, menu, cx)
+        self.commit_card_chip(body, chip.washed(), menu, cx)
             .when(chip.washed(), |d| {
                 d.debug_selector(|| "commit_card_sha_find_wash".to_string())
             })
@@ -242,7 +271,7 @@ impl DetailsPaneView {
     fn commit_card_chip(
         &self,
         body: impl IntoElement,
-        bg: gpui::Rgba,
+        find_matched: bool,
         menu: ChipMenu,
         cx: &mut gpui::Context<Self>,
     ) -> Div {
@@ -254,10 +283,13 @@ impl DetailsPaneView {
             tooltip,
             enabled,
         } = menu;
-        let open = self
-            .active_context_menu_invoker
-            .as_ref()
-            .is_some_and(|active| active == &invoker);
+        let open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        let surface = chip_surface(theme);
+        let fill = if open || find_matched {
+            composite_over(surface, theme.active_overlay())
+        } else {
+            surface
+        };
         let chip_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let chevron = div()
             .id(invoker.clone())
@@ -279,7 +311,7 @@ impl DetailsPaneView {
             .child(svg_icon(
                 "icons/chevron_down.svg",
                 if open {
-                    theme.colors.accent.foreground
+                    theme.colors.foreground.primary
                 } else {
                     theme.colors.foreground.secondary
                 },
@@ -320,7 +352,7 @@ impl DetailsPaneView {
                     .rounded(px(theme.radii.control))
                     .border(px(CHIP_BORDER_PX))
                     .border_color(theme.colors.stroke.default)
-                    .bg(bg)
+                    .bg(fill)
                     .overflow_hidden()
                     .text_color(theme.colors.foreground.primary)
                     .child(body)
@@ -345,92 +377,79 @@ impl DetailsPaneView {
             + self.ui_scale().px(CHIP_CHEVRON_ICON_PX)
     }
 
-    /// A ref with the sidebar's icon and colours and the HEAD tint. A branch
-    /// is a chip whose chevron opens the sidebar's branch menu; a tag is a
-    /// plain pill.
-    ///
-    /// Badges pack onto a line at [`REF_PILL_MIN_WIDTH_PX`], so as many share
-    /// it as fit, and then grow into the space the line has left, each up to
-    /// its whole name. A name that still does not fit keeps the part after
-    /// its last `/`, as the history graph's ref chips do, and shows in full
-    /// in a tooltip.
+    /// Each ref wraps independently. A long label keeps its final component
+    /// and gives way to the chevron on narrow cards.
     fn commit_card_ref_pill(
         &self,
-        pill: RefPill,
+        item: CardRef,
         repo_id: RepoId,
         current: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> Div {
+    ) -> (Div, Pixels) {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
+        let primary = theme.colors.foreground.primary;
         let secondary = theme.colors.foreground.secondary;
-        let (icon, label_color) = match &pill.kind {
-            RefPillKind::Branch(BranchMenuTarget::Local { .. }) => {
-                ("icons/git_branch.svg", theme.colors.foreground.primary)
+        // Local branches, remote branches and tags may share a display
+        // name. Keep their menus and truncated-label state independent.
+        let (name, key, icon, label_color, menu) = match item {
+            CardRef::Branch(target) => {
+                let name = target.label();
+                let key = target.key();
+                let (icon, color) = match &target {
+                    BranchMenuTarget::Local { .. } => ("icons/git_branch.svg", primary),
+                    BranchMenuTarget::Remote { .. } => ("icons/cloud.svg", secondary),
+                };
+                let menu = ChipMenu {
+                    invoker: format!("commit_card_ref_menu_{key}").into(),
+                    kind: PopoverKind::BranchMenu { repo_id, target },
+                    tooltip: "Branch actions",
+                    enabled: current,
+                };
+                (name, key, icon, color, Some(menu))
             }
-            RefPillKind::Branch(BranchMenuTarget::Remote { .. }) => {
-                ("icons/git_branch.svg", secondary)
+            CardRef::Stash {
+                target: stash,
+                show_index,
+            } => {
+                let index = stash.index;
+                let menu = ChipMenu {
+                    invoker: format!("commit_card_stash_menu_{index}").into(),
+                    kind: PopoverKind::StashMenu { repo_id, stash },
+                    tooltip: "Stash actions",
+                    enabled: current,
+                };
+                (
+                    if show_index {
+                        format!("stash@{{{index}}}")
+                    } else {
+                        "Stash".to_owned()
+                    },
+                    format!("stash:{index}"),
+                    crate::view::icons::STASH_ICON_PATH,
+                    primary,
+                    Some(menu),
+                )
             }
-            RefPillKind::Tag(_) => ("icons/tag.svg", secondary),
-            RefPillKind::Stash { .. } => (
-                crate::view::icons::STASH_ICON_PATH,
-                theme.colors.foreground.primary,
-            ),
+            CardRef::Tag(name) => {
+                let key = format!("tag:{name}");
+                (name, key, "icons/tag.svg", secondary, None)
+            }
         };
-        let icon_color = if pill.is_head {
-            theme.colors.accent.foreground
-        } else {
-            secondary
-        };
-        let head_tint = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.18 } else { 0.12 },
-        );
-        let name: SharedString = match &pill.kind {
-            RefPillKind::Branch(target) => target.display_name(),
-            RefPillKind::Tag(name) => name.clone(),
-            // The chevron's menu names which stash; the pill says what it is.
-            RefPillKind::Stash { .. } => "Stash".to_owned(),
-        }
-        .into();
+        let key: SharedString = key.into();
+        let name: SharedString = name.into();
         let font = crate::font_preferences::current_ui_font(cx);
-        let font_family = font.family.clone();
         let text_size = theme.ui_text(REF_TEXT_PX);
-        let text_width = {
-            let font_size = text_size.to_pixels(window.rem_size());
-            let run = gpui::TextRun {
-                len: name.len(),
-                font,
-                ..Default::default()
-            };
-            window
-                .text_system()
-                .shape_line(name.clone(), font_size, &[run])
-                .width
-        };
+        let text_width = card_text_width(name.clone(), font.clone(), text_size, window);
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
             + ui_scale.px(REF_ICON_PX)
             + px(REF_LABEL_GAP_PX)
             + text_width;
-        // Basis and minimum at the packing width; grown at most to the whole
-        // name, with a pixel to spare so rounding never cuts its last glyph.
-        let badge_selector = format!("commit_card_ref_badge_{name}");
-        let sized = move |badge: Div, natural: Pixels| {
-            let natural = natural.ceil() + px(1.0);
-            let packed = natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX));
-            badge
-                .debug_selector(move || badge_selector)
-                .flex_grow(1.0)
-                .flex_shrink(1.0)
-                .flex_basis(packed)
-                .min_w(packed)
-                .max_w(natural)
-        };
         let label = div()
             .debug_selector({
-                let name = name.clone();
-                move || format!("commit_card_ref_{name}")
+                let key = key.clone();
+                move || format!("commit_card_ref_{key}")
             })
             .flex()
             .items_center()
@@ -441,12 +460,12 @@ impl DetailsPaneView {
             .text_size(text_size)
             .text_color(label_color)
             .whitespace_nowrap()
-            .child(svg_icon(icon, icon_color, ui_scale.px(REF_ICON_PX)))
+            .child(svg_icon(icon, secondary, ui_scale.px(REF_ICON_PX)))
             .child(
-                components::TruncatedText::new(name.clone(), text_size)
+                components::TruncatedText::new(name, text_size)
                     .profile(components::TextTruncationProfile::RefLeaf)
-                    .font_family(font_family)
-                    .id(SharedString::from(format!("commit_card_ref_label_{name}")))
+                    .font_family(font.family)
+                    .id(SharedString::from(format!("commit_card_ref_label_{key}")))
                     // Explicit: the line is shaped in a deferred closure that
                     // never sees the label's `.text_color`.
                     .text_color(label_color)
@@ -454,39 +473,241 @@ impl DetailsPaneView {
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
             );
-        let menu = match pill.kind {
-            RefPillKind::Branch(target) => ChipMenu {
-                invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
-                kind: PopoverKind::BranchMenu { repo_id, target },
-                tooltip: "Branch actions",
-                enabled: current,
-            },
-            RefPillKind::Stash { index, message } => ChipMenu {
-                invoker: format!("commit_card_stash_menu_{index}").into(),
-                kind: PopoverKind::StashMenu {
-                    repo_id,
-                    index,
-                    message,
-                },
-                tooltip: "Stash actions",
-                enabled: current,
-            },
-            RefPillKind::Tag(_) => {
-                return sized(label, label_width)
-                    .h(ui_scale.px(CHIP_HEIGHT_PX))
-                    .rounded(px(theme.radii.row))
-                    .when(pill.is_head, |d| d.bg(head_tint));
-            }
-        };
-        let bg = if pill.is_head {
-            head_tint
+        let (badge, natural) = if let Some(menu) = menu {
+            (
+                self.commit_card_chip(label, false, menu, cx),
+                label_width + self.commit_card_chip_chrome_width(window),
+            )
         } else {
-            theme.colors.surface.raised
+            (
+                label
+                    .h(ui_scale.px(CHIP_HEIGHT_PX))
+                    .rounded(px(theme.radii.row)),
+                label_width,
+            )
         };
-        // Unlike the SHA chips, a ref chip narrows below its whole name;
-        // its label gives way and the chevron stays whole.
-        let natural = label_width + self.commit_card_chip_chrome_width(window);
-        sized(self.commit_card_chip(label, bg, menu, cx), natural)
+        // One spare pixel keeps rounding from cutting the last glyph.
+        let natural = natural.ceil() + px(1.0);
+        let badge = badge
+            .debug_selector(move || format!("commit_card_ref_badge_{key}"))
+            .flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis(natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX)))
+            .min_w(natural - text_width)
+            .max_w(natural);
+        (badge, natural)
+    }
+
+    /// Keep the full names beside the parents when they fit. Otherwise
+    /// start a fresh line before the badges begin sharing the available width.
+    fn append_commit_refs(
+        &self,
+        parents: Div,
+        commit: &CommitId,
+        repo_id: RepoId,
+        current: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let Some(repo) = self.active_repo() else {
+            return parents.into_any_element();
+        };
+        let expanded = self
+            .commit_refs_expanded
+            .as_ref()
+            .filter(|(id, shown, _)| *id == repo_id && shown == commit);
+        let limit = if expanded.is_some() {
+            usize::MAX
+        } else {
+            MAX_REF_PILLS
+        };
+        let (refs, total) = commit_refs(repo, commit, limit);
+        if refs.is_empty() {
+            return parents.into_any_element();
+        }
+        let hidden = total.saturating_sub(MAX_REF_PILLS);
+        let expanded = expanded.filter(|_| hidden > 0);
+        // Leave the message and changed files reachable in short windows.
+        let max_height = self
+            .ui_scale()
+            .px(160.0)
+            .min(window.viewport_size().height / 3.);
+        if let Some((_, _, scroll)) = expanded
+            && refs.len() > MAX_WRAPPED_REFS
+        {
+            // Keep Show less reachable without scrolling to the last ref.
+            let (toggle, _) =
+                self.commit_card_refs_toggle((repo_id, commit.clone()), true, hidden, window, cx);
+            let list = self.commit_card_ref_list(refs, repo_id, current, scroll, cx);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(REF_GAP)
+                .w_full()
+                .min_w(px(0.0))
+                .child(parents.child(toggle))
+                .child(list.flex_none().h(max_height))
+                .into_any_element();
+        }
+        let gap = REF_GAP.to_pixels(window.rem_size());
+        let mut natural = gap * (refs.len() - 1) as f32;
+        let mut list = div()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(REF_GAP)
+            .min_w(px(0.0));
+        for item in refs {
+            let (badge, width) = self.commit_card_ref_pill(item, repo_id, current, window, cx);
+            natural += width;
+            list = list.child(badge);
+        }
+        if hidden > 0 {
+            let (toggle, width) = self.commit_card_refs_toggle(
+                (repo_id, commit.clone()),
+                expanded.is_some(),
+                hidden,
+                window,
+                cx,
+            );
+            natural += gap + width;
+            list = list.child(toggle);
+        }
+        // The parent row clips the divider when the refs begin a fresh line.
+        let divider = div()
+            .debug_selector(|| "commit_card_refs_divider".to_string())
+            .absolute()
+            .top_0()
+            .left(-(gap + px(REF_DIVIDER_WIDTH_PX)) * 0.5)
+            .w(px(REF_DIVIDER_WIDTH_PX))
+            .h(self.ui_scale().px(CHIP_HEIGHT_PX))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(REF_DIVIDER_HEIGHT_PX))
+                    .bg(AppTheme::current(cx).colors.stroke.default),
+            );
+        let row = parents.child(
+            list.flex_basis(natural)
+                .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .child(divider),
+        );
+        let Some((_, _, scroll)) = expanded else {
+            return row.into_any_element();
+        };
+        components::ScrollContainer::vertical(
+            ("commit_card_refs", repo_id.0),
+            ("commit_card_refs_scrollbar", repo_id.0),
+            scroll.0.borrow().base_handle.clone(),
+            max_height,
+        )
+        .debug_selector("commit_card_refs_scroll")
+        .render(AppTheme::current(cx), row)
+    }
+
+    fn commit_card_ref_list(
+        &self,
+        refs: Vec<CardRef>,
+        repo_id: RepoId,
+        current: bool,
+        scroll: &UniformListScrollHandle,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<Div> {
+        let list = uniform_list(
+            ("commit_card_ref_list", repo_id.0),
+            refs.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                refs[range]
+                    .iter()
+                    .map(|item| {
+                        let (badge, _) =
+                            this.commit_card_ref_pill(item.clone(), repo_id, current, window, cx);
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .h(this.ui_scale().px(CHIP_HEIGHT_PX + 4.0))
+                            .child(badge)
+                    })
+                    .collect()
+            }),
+        );
+        Self::vertical_scroll_frame(
+            AppTheme::current(cx),
+            ("commit_card_refs", repo_id.0),
+            ("commit_card_refs_scrollbar", repo_id.0),
+            scroll,
+            list,
+        )
+        .debug_selector(|| "commit_card_refs_scroll".to_owned())
+    }
+
+    /// Show every ref on the commit or fold the list back to the first four.
+    fn commit_card_refs_toggle(
+        &self,
+        target: (RepoId, CommitId),
+        expanded: bool,
+        hidden_refs: usize,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> (Stateful<Div>, Pixels) {
+        let theme = AppTheme::current(cx);
+        let ui_scale = self.ui_scale();
+        let (label, icon, tooltip): (SharedString, _, _) = if expanded {
+            (
+                "Show less".into(),
+                "icons/chevron_up.svg",
+                "Show fewer refs",
+            )
+        } else {
+            (
+                format!("+{hidden_refs}").into(),
+                "icons/chevron_down.svg",
+                "Show every ref on this commit",
+            )
+        };
+        let font = crate::font_preferences::current_ui_font(cx);
+        let text_size = theme.ui_text(12.0);
+        let icon_size = ui_scale.px(CHIP_CHEVRON_ICON_PX);
+        let width = card_text_width(label.clone(), font, text_size, window).ceil()
+            + REF_TOGGLE_SPACING.to_pixels(window.rem_size()) * 3.0
+            + icon_size;
+        let toggle = div()
+            .id("commit_card_refs_toggle")
+            .debug_selector(|| "commit_card_refs_toggle".to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(REF_TOGGLE_SPACING)
+            .px(REF_TOGGLE_SPACING)
+            .h(ui_scale.px(CHIP_HEIGHT_PX))
+            .rounded(px(theme.radii.control))
+            .text_size(text_size)
+            .text_color(theme.colors.foreground.secondary)
+            .control_interaction(
+                components::InteractionStyle::new(theme),
+                components::InteractionState::default(),
+            )
+            .child(label)
+            .child(svg_icon(icon, theme.colors.foreground.secondary, icon_size))
+            .on_activate(
+                false,
+                components::ControlActivation::Action,
+                cx.listener(move |this, e: &ClickEvent, _window, cx| {
+                    if !e.standard_click() {
+                        return;
+                    }
+                    this.commit_refs_expanded = (!expanded)
+                        .then(|| (target.0, target.1.clone(), UniformListScrollHandle::new()));
+                    cx.notify();
+                }),
+            )
+            .gitcomet_tooltip(theme, tooltip.into());
+        (toggle, width)
     }
 
     pub(super) fn commit_details_card(
@@ -587,13 +808,13 @@ impl DetailsPaneView {
             .child(author)
             .child(badges);
 
-        let pills = self.commit_ref_pills(&details.id);
-        let hidden = pills.len().saturating_sub(MAX_REF_PILLS);
         let mut bottom = div()
+            .debug_selector(|| "commit_card_ref_row".to_string())
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(REF_GAP)
+            .overflow_hidden()
             .pt_2()
             .border_t_1()
             .border_color(theme.colors.stroke.subtle)
@@ -624,21 +845,7 @@ impl DetailsPaneView {
                 cx,
             ));
         }
-        if !pills.is_empty() {
-            bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
-            for pill in pills.into_iter().take(MAX_REF_PILLS) {
-                bottom =
-                    bottom.child(self.commit_card_ref_pill(pill, repo_id, current, window, cx));
-            }
-            if hidden > 0 {
-                bottom = bottom.child(
-                    div()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(format!("+{hidden}")),
-                );
-            }
-        }
+        let bottom = self.append_commit_refs(bottom, &details.id, repo_id, current, window, cx);
 
         div()
             .id("commit_details_card")
@@ -656,3 +863,6 @@ impl DetailsPaneView {
             .child(bottom)
     }
 }
+
+#[cfg(test)]
+mod tests;

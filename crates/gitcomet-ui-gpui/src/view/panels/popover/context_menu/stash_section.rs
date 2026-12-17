@@ -32,7 +32,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
             shortcut: Some("S".into()),
             disabled: !has_changes,
             action: Box::new(ContextMenuAction::OpenPopover {
-                kind: PopoverKind::StashPrompt,
+                kind: PopoverKind::stash_all(),
             }),
         },
     ];

@@ -30,6 +30,23 @@ fn dl(kind: K, text: &str) -> AnnotatedDiffLine {
     }
 }
 
+#[test]
+fn patch_text_keeps_the_same_content_in_inline_and_split_rows() {
+    let marker = r"\ No newline at end of file";
+    for (kind, raw, expected) in [
+        (K::Context, marker, marker),
+        (K::Context, "  indented", " indented"),
+        (K::Add, "++count", "+count"),
+        (K::Remove, "--count", "-count"),
+        (K::Header, "+++ b/file", "+++ b/file"),
+        (K::Context, "old mode 100644", "old mode 100644"),
+    ] {
+        let line = dl(kind, raw);
+        assert_eq!(diff_content_text(&line), expected);
+        assert_eq!(diff_content_line_text(&line).as_ref(), expected);
+    }
+}
+
 fn example_two_hunk_diff() -> Vec<AnnotatedDiffLine> {
     vec![
         dl(K::Header, "diff --git a/file.txt b/file.txt"),

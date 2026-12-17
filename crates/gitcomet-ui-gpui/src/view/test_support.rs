@@ -1,6 +1,21 @@
 use super::*;
 use std::time::Duration;
 
+pub(in crate::view) fn stash_target(
+    index: usize,
+    id: &str,
+    message: &str,
+    created_at: Option<std::time::SystemTime>,
+) -> StashTarget {
+    let entry = gitcomet_core::domain::StashEntry {
+        index,
+        id: CommitId(id.into()),
+        message: message.into(),
+        created_at,
+    };
+    StashTarget::at(&[entry], index).unwrap()
+}
+
 pub(in crate::view) fn diff_renderer(
     cx: &mut gpui::VisualTestContext,
     view: &Entity<GitCometView>,
@@ -259,6 +274,40 @@ pub(in crate::view) fn popover_kind(view: &GitCometView, app: &App) -> Option<Po
     view.popover_host.read(app).popover_kind_for_tests()
 }
 
+pub(in crate::view) fn right_click_menu(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    selector: &'static str,
+) -> Option<PopoverKind> {
+    let at = cx.debug_bounds(selector).expect(selector).center();
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, modifiers);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, modifiers);
+    cx.simulate_mouse_move(point(px(2.0), px(2.0)), None, modifiers);
+    cx.run_until_parked();
+    redraw(cx);
+    cx.update(|_, app| popover_kind(view.read(app), app))
+}
+
+pub(in crate::view) fn assert_active_badge(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+) {
+    let open = cx.update(|_, app| lane_colors::ChipColors::menu_open(AppTheme::current(app)));
+    let quads = crate::test_support::painted_control_quads(cx, selector);
+    assert!(
+        quads.iter().any(|(fill, _)| *fill == open.bg.into()),
+        "{selector} fill"
+    );
+    assert!(
+        quads
+            .iter()
+            .any(|(_, border)| *border == open.border.into()),
+        "{selector} outline"
+    );
+}
+
 pub(crate) fn click_with(
     cx: &mut gpui::VisualTestContext,
     selector: &'static str,
@@ -288,6 +337,13 @@ pub(crate) fn shift() -> gpui::Modifiers {
         shift: true,
         ..Default::default()
     }
+}
+
+/// Deliver the store's current state to the UI model and draw the frame it produces.
+/// Callers that just dispatched a message must first wait for the worker.
+pub(crate) fn redraw_from_store(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, app| view.update(app, |view, cx| sync_store_snapshot(view, cx)));
+    redraw(cx);
 }
 
 pub(crate) fn redraw(cx: &mut gpui::VisualTestContext) {

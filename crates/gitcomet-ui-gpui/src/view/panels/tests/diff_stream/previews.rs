@@ -14,7 +14,18 @@ pub(super) fn load_section(
     path: &str,
     contents: impl FnOnce(&mut gitcomet_state::model::DiffState),
 ) {
-    let mut state = cx.update(|_, app| (*view.read(app).store.snapshot()).clone());
+    // Drawing queues the session on the store worker. Let its initial reads
+    // finish before replacing the content so a late reply cannot overwrite it.
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    wait_until(cx, &format!("the initial load of {path}"), |_| {
+        store.snapshot().repos[0]
+            .diff_sessions
+            .values()
+            .any(|session| {
+                session.target.file_path() == Some(Path::new(path)) && !session.is_loading()
+            })
+    });
+    let mut state = (*store.snapshot()).clone();
     let session = Arc::make_mut(&mut state.repos[0].diff_sessions)
         .values_mut()
         .find(|session| session.target.file_path() == Some(Path::new(path)))

@@ -1144,8 +1144,8 @@ fn side_button(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     direction: gpui::NavigationDirection,
+    inside: gpui::Point<gpui::Pixels>,
 ) {
-    let inside = gpui::point(px(200.0), px(200.0));
     cx.simulate_mouse_down(
         inside,
         gpui::MouseButton::Navigate(direction),
@@ -1204,15 +1204,22 @@ fn mouse_navigation_shows_the_queue_cached_review_and_unavailable_revision_file(
     views.respond(1, FILE, Show(Unavailable));
 
     use gpui::NavigationDirection::{Back, Forward};
-    for (direction, page, presentation, visit) in [
-        (Back, REVIEW, Cached, review),
-        (Back, QUEUE, Live, queue),
-        (Forward, REVIEW, Cached, review),
-        (Forward, FILE, Unavailable, file),
+    let header = cx.debug_bounds("sidebar_sticky_header_0").unwrap();
+    for inside in [
+        header.center(),
+        gpui::point(px(200.0), px(200.0)),
+        gpui::point(px(500.0), px(200.0)),
     ] {
-        side_button(&view, cx, direction);
-        assert_eq!(assert_review(&view, cx, 1, page, presentation), visit);
-        assert_eq!(views.displayed(), [(RepoId(1), page)]);
+        for (direction, page, presentation, visit) in [
+            (Back, REVIEW, Cached, review),
+            (Back, QUEUE, Live, queue),
+            (Forward, REVIEW, Cached, review),
+            (Forward, FILE, Unavailable, file),
+        ] {
+            side_button(&view, cx, direction, inside);
+            assert_eq!(assert_review(&view, cx, 1, page, presentation), visit);
+            assert_eq!(views.displayed(), [(RepoId(1), page)]);
+        }
     }
     assert_eq!(can_step(&view, cx), [true, false]);
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar;
+use gitcomet_state::history_filter::HistoryFilterMsg;
 
 /// Context menu for a `/`-prefix group row in the branch tree (`feat/`).
 ///
@@ -13,6 +14,7 @@ pub(super) fn model(
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
+    collapsed: bool,
 ) -> ContextMenuModel {
     let (member_count, deletable_count) = member_counts(this, repo_id, section, remote, path);
     let filtered = this.active_branch_filter().is_some();
@@ -22,8 +24,6 @@ pub(super) fn model(
             branch_sidebar::remote_group_storage_key(remote.unwrap_or_default(), path)
         }
     };
-    let collapsed = this.sidebar_collapse_key_is_collapsed(repo_id, &collapse_key);
-
     // What the group is called in prose: `origin/feat/` for a remote group so
     // the entries cannot be mistaken for the identically named local one.
     let group_label = match (section, remote) {
@@ -51,9 +51,9 @@ pub(super) fn model(
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
         disabled: false,
-        action: Box::new(ContextMenuAction::ToggleBranchGroupPin {
+        action: Box::new(ContextMenuAction::ToggleSidebarPin {
             repo_id,
-            group_key: collapse_key.clone(),
+            key: collapse_key.clone(),
         }),
     });
 
@@ -69,8 +69,9 @@ pub(super) fn model(
         ),
         shortcut: None,
         disabled: false,
-        action: Box::new(ContextMenuAction::ToggleSidebarCollapseKey {
+        action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
             collapse_key: collapse_key.clone().into(),
+            collapsed: !collapsed,
         }),
     });
     for (label, icon, collapsed) in [
@@ -296,22 +297,28 @@ pub(super) fn deletable_branches(
     names
 }
 
-/// The members the focus entries act on, resolved once when one is activated.
-pub(super) fn focus_targets(
+/// Resolve the group at activation so a changed filter or a closed repository
+/// cannot send a stale list of branches to the history.
+pub(super) fn set_focus(
     this: &PopoverHost,
     repo_id: RepoId,
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
-) -> Vec<gitcomet_core::domain::HistoryFocus> {
-    this.state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| {
-            branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path)
-        })
-        .unwrap_or_default()
+    focused: bool,
+) {
+    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return;
+    };
+    let targets =
+        branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path);
+    if !targets.is_empty() {
+        this.store.dispatch(HistoryFilterMsg::FocusRefs {
+            repo_id,
+            targets,
+            focused,
+        });
+    }
 }
 
 fn current_branch_name(this: &PopoverHost, repo_id: RepoId) -> Option<&str> {

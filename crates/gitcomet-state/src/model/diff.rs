@@ -147,6 +147,22 @@ impl DiffState {
         self.diff_target.is_some() && self.content_image_target == self.diff_target
     }
 
+    /// The side with content when a loaded text or image diff has only one.
+    pub fn loaded_file_side(&self) -> Option<DiffPreviewTextSide> {
+        if let Some(file) = self.diff_file.ready().and_then(Option::as_ref) {
+            return file.present_side();
+        }
+        let image = self.diff_file_image.ready()?.as_ref()?;
+        match (
+            image.old.is_some() || image.old_large.is_some(),
+            image.new.is_some() || image.new_large.is_some(),
+        ) {
+            (true, false) => Some(DiffPreviewTextSide::Old),
+            (false, true) => Some(DiffPreviewTextSide::New),
+            _ => None,
+        }
+    }
+
     /// Drops everything loaded for the selected diff, and what its plan
     /// recorded about it.
     pub(crate) fn clear_loads(&mut self) {

@@ -104,21 +104,18 @@ pub(super) fn scrollbar_markers_from_visible_ranges(
     scrollbar_markers_from_bucket_flags(buckets.as_slice())
 }
 
+// A context record can also be a Git notice, such as a missing newline.
+// Remove a patch prefix only when the corresponding sign is present.
+fn diff_content_start(kind: gitcomet_core::domain::DiffLineKind, text: &str) -> usize {
+    use gitcomet_core::domain::DiffLineKind::{Add, Context, Remove};
+    usize::from(matches!(
+        (kind, text.as_bytes().first()),
+        (Add, Some(b'+')) | (Remove, Some(b'-')) | (Context, Some(b' '))
+    ))
+}
+
 pub(super) fn diff_content_text(line: &AnnotatedDiffLine) -> &str {
-    match line.kind {
-        gitcomet_core::domain::DiffLineKind::Add => {
-            line.text.strip_prefix('+').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Remove => {
-            line.text.strip_prefix('-').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Context => {
-            line.text.strip_prefix(' ').unwrap_or(&line.text)
-        }
-        gitcomet_core::domain::DiffLineKind::Header | gitcomet_core::domain::DiffLineKind::Hunk => {
-            &line.text
-        }
-    }
+    &line.text[diff_content_start(line.kind, &line.text)..]
 }
 
 pub(super) fn diff_content_line_text(
@@ -131,14 +128,7 @@ pub(super) fn diff_content_line_slice(
     kind: gitcomet_core::domain::DiffLineKind,
     text: &gitcomet_core::domain::SharedLineText,
 ) -> gitcomet_core::file_diff::FileDiffLineText {
-    let content_start = match kind {
-        gitcomet_core::domain::DiffLineKind::Add
-        | gitcomet_core::domain::DiffLineKind::Remove
-        | gitcomet_core::domain::DiffLineKind::Context => 1,
-        gitcomet_core::domain::DiffLineKind::Header | gitcomet_core::domain::DiffLineKind::Hunk => {
-            0
-        }
-    };
+    let content_start = diff_content_start(kind, text);
     text.slice(content_start..text.len())
         .unwrap_or_else(|| text.clone())
         .into()

@@ -196,7 +196,7 @@ impl GitRepository for ReadyOpenRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Ok(())
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -508,7 +508,7 @@ impl GitRepository for BlockingDiffRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Ok(())
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {

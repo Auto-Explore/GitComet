@@ -39,20 +39,14 @@ fn state_and_listing<'a>(
     let status = listed.map(|submodule| submodule.status);
 
     let fallback_initialized = fallback_submodule_initialized(open_path.as_deref());
-    let initialized = match status {
-        Some(SubmoduleStatus::NotInitialized) => false,
-        Some(SubmoduleStatus::MergeConflict | SubmoduleStatus::MissingMapping) => false,
-        Some(_) => true,
-        None => fallback_initialized,
-    };
+    let initialized = status.map_or(
+        fallback_initialized,
+        crate::view::repo_open::submodule_can_open,
+    );
     let show_load = matches!(status, Some(SubmoduleStatus::NotInitialized))
         || (status.is_none() && !fallback_initialized);
     let can_open = open_path.is_some() && initialized;
-    let can_change_pointer = can_open
-        && !matches!(
-            status,
-            Some(SubmoduleStatus::MergeConflict | SubmoduleStatus::MissingMapping)
-        );
+    let can_change_pointer = can_open;
 
     let state = SubmoduleMenuState {
         open_path,

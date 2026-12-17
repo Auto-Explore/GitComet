@@ -14,6 +14,8 @@ impl SettingsWindowView {
         let mut settings = session::UiSettings {
             repo_picker_sort: None,
             repo_picker_collapsed_sections: None,
+            // Saved by `publish_hidden_sections`, which a sidebar menu also calls.
+            sidebar_hidden_sections: None,
             window_width: None,
             window_height: None,
             sidebar_width: None,
@@ -378,11 +380,7 @@ impl SettingsWindowView {
         }
 
         self.ui_scale_percent = percent;
-        ui_scale::apply_to_window(window, percent);
-        crate::app::ensure_window_respects_min_size(
-            window,
-            settings_window_min_size_for_percent(percent),
-        );
+        apply_settings_window_scale(window, percent);
         cx.notify();
     }
 
@@ -391,7 +389,7 @@ impl SettingsWindowView {
         change: PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        crate::view::preference_sync::apply_to_main_windows_after_this_update(change, cx);
+        crate::view::preference_sync::apply_to_windows_after_this_update(change, cx);
     }
 }
 
@@ -690,6 +688,11 @@ impl SettingsWindowView {
         self.expanded_section = None;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::ThemeMode(mode.clone()), cx);
+        for handle in repository::open_windows(cx) {
+            let _ = handle.update(cx, |view, window, cx| {
+                view.apply_theme_mode(mode.clone(), window, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -1360,6 +1363,45 @@ impl SettingsWindowView {
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::PullFetchScope(scope), cx);
         cx.notify();
+    }
+
+    /// Shows or hides one sidebar section in every repository and window.
+    pub(super) fn set_sidebar_section_shown(
+        &mut self,
+        key: &str,
+        shown: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut hidden = crate::view::panes::hidden_sections::current_hidden_sections(cx)
+            .unwrap_or_else(|| Arc::clone(&self.sidebar_hidden_sections));
+        let sections = Arc::make_mut(&mut hidden);
+        let changed = if shown {
+            sections.remove(key)
+        } else {
+            sections.insert(key.to_owned())
+        };
+        if !changed {
+            return;
+        }
+        self.sidebar_hidden_sections = Arc::clone(&hidden);
+        crate::view::panes::hidden_sections::publish_hidden_sections(hidden, cx);
+        cx.notify();
+    }
+
+    /// Takes a change a main window can make as well as this window. Every
+    /// other preference changes only here, and is already applied.
+    pub(in crate::view) fn apply_preference_change(
+        &mut self,
+        change: &PreferenceChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let PreferenceChange::SidebarHiddenSections = change
+            && let Some(hidden) = crate::view::panes::hidden_sections::current_hidden_sections(cx)
+            && self.sidebar_hidden_sections != hidden
+        {
+            self.sidebar_hidden_sections = hidden;
+            cx.notify();
+        }
     }
 
     pub(super) fn set_recommend_repo_maintenance(

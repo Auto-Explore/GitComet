@@ -460,6 +460,16 @@ impl RepoCommandKind {
         }
     }
 
+    pub(crate) fn may_clean_up_worktree(&self) -> bool {
+        match self {
+            Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
+            // Continue reads the remaining steps from disk after taking the gate.
+            Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
+            Self::GitFlow(command) => command.worktree_cleanup().is_some(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn worktree_cleanup(&self, succeeded: bool) -> Option<WorktreeCleanup> {
         match self {
             Self::RemoveWorktree { path, .. } | Self::ForceRemoveWorktree { path, .. }

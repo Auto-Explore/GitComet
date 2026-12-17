@@ -118,7 +118,7 @@ impl GitRepository for CommonDirRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {

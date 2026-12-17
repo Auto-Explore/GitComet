@@ -225,13 +225,19 @@ impl DiffRenderer {
     }
 
     /// Change blocks of the text diff, as source-visible rows.
-    fn diff_change_blocks(&self) -> Vec<std::ops::Range<usize>> {
+    fn diff_change_blocks(&self) -> std::borrow::Cow<'_, [std::ops::Range<usize>]> {
         if self.is_file_diff_view_active() {
-            self.file_change_blocks()
+            self.file_change_blocks().into()
         } else if self.is_collapsed_diff_projection_active() {
-            self.collapsed_change_blocks()
+            self.collapsed_change_blocks().into()
         } else {
-            self.patch_change_blocks()
+            // The toolbar asks on every frame. Walking a split patch pulls
+            // every row through the paged provider, even for a one-row scroll.
+            self.patch_line_kinds
+                .changes
+                .get_or_init(|| self.patch_change_blocks())
+                .as_slice()
+                .into()
         }
     }
 
@@ -246,8 +252,9 @@ impl DiffRenderer {
             None
         } else {
             self.diff_change_blocks()
-                .into_iter()
+                .iter()
                 .find(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start) == target)
+                .cloned()
         };
         self.diff_focused_change_block = rows.map(|rows| DiffFocusedChangeBlock {
             anchor: target,
@@ -334,7 +341,7 @@ impl DiffRenderer {
             return self.markdown_preview_change_visible_indices();
         }
         self.diff_change_blocks()
-            .into_iter()
+            .iter()
             .map(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start))
             .collect()
     }
@@ -519,7 +526,7 @@ impl DiffRenderer {
     pub(in crate::view) fn arm_stage_advance(&mut self, first_row: usize) {
         let blocks_above = self
             .diff_change_blocks()
-            .into_iter()
+            .iter()
             .filter(|rows| self.diff_visual_ix_for_source_visible_ix(rows.end - 1) < first_row)
             .count();
         self.diff_stage_advance = Some(DiffStageAdvance {

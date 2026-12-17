@@ -144,6 +144,42 @@ impl NavigationFixture {
     }
 }
 
+fn arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 100);
+    fixture.resize_to_rows(cx, 10.5);
+    cx.simulate_keystrokes("down down down down down down down down down");
+    fixture.assert_commit(cx, 9);
+    assert_eq!(fixture.metrics(cx).0, 0.0, "row 9 is still fully visible");
+
+    cx.simulate_keystrokes("down");
+    fixture.assert_commit(cx, 10);
+    fixture.assert_visible(cx, 10);
+    fixture.assert_visible(cx, 13);
+    let after_down = fixture.metrics(cx).0;
+    cx.simulate_keystrokes("down");
+    fixture.assert_commit(cx, 11);
+    assert_eq!(fixture.metrics(cx).0, after_down);
+
+    cx.simulate_keystrokes("up up up up up up");
+    fixture.assert_commit(cx, 5);
+    fixture.assert_visible(cx, 5);
+    fixture.assert_visible(cx, 2);
+    let after_up = fixture.metrics(cx).0;
+    cx.simulate_keystrokes("up");
+    fixture.assert_commit(cx, 4);
+    assert_eq!(fixture.metrics(cx).0, after_up);
+}
+
+#[gpui::test]
+fn cached_history_arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext) {
+    arrows_reveal_neighboring_rows(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext) {
+    arrows_reveal_neighboring_rows(cx, true);
+}
+
 fn paging_tracks_viewport_and_repeated_keys(cx: &mut gpui::TestAppContext, indexed: bool) {
     let (fixture, cx) = mount_navigation(cx, indexed, 300);
     fixture.resize_to_rows(cx, 10.5);
@@ -1048,7 +1084,7 @@ fn going_to_the_graph_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext)
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let opened = fixture.open_split_on(cx, 0);
     fixture.focus_stop(cx, MainStop::Diff);
-    fixture.navigate(cx, ReviewNavigation::Graph);
+    fixture.navigate(cx, ReviewNavigation::Graph { close_diff: true });
     assert_eq!(fixture.focused_stop(cx), MainStop::History);
     assert_eq!(fixture.shown_diff(), Some(opened));
 }
@@ -1082,8 +1118,7 @@ fn a_new_paged_selection_cancels_the_old_reveal_before_a_row_arrives(
                 repo_id: RepoId(1),
                 commit_id: fixture.commits[4].id.clone(),
                 fallback_scope: None,
-                missing_tag: None,
-                worktree_path: None,
+                target: HistoryRevealTarget::Commit,
             });
             history.history_select_adjacent_commit(1, cx);
             history.drive_pending_history_reveal(cx);

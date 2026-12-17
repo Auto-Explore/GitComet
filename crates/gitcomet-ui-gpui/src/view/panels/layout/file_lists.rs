@@ -350,6 +350,11 @@ impl DetailsPaneView {
             cx,
         );
 
+        let label = if self.commit_is_stash(&details.id) {
+            "Stashed files"
+        } else {
+            "Committed files"
+        };
         let heading = div()
             .flex()
             .items_center()
@@ -364,7 +369,7 @@ impl DetailsPaneView {
                     .text_size(theme.ui_text(14.0))
                     .text_color(theme.colors.foreground.secondary)
                     .line_clamp(1)
-                    .child(format!("Committed files ({})", projection.counts.all)),
+                    .child(format!("{label} ({})", projection.counts.all)),
             )
             .child(controls);
         let filters_width = self

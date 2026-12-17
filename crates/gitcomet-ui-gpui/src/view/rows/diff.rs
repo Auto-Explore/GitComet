@@ -3,13 +3,15 @@ use super::diff_text::*;
 use super::*;
 use crate::view::panes::diff::diff_search::DiffSearchMatcher;
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
-use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use crate::view::panes::diff::helpers::state::VersionedCachedDiffStyledText;
 use crate::view::panes::diff::helpers::state::versioned_query_cached_diff_styled_text_is_current;
 use blame_presentation::BlameRenderCtx;
+use lines::DiffRowStyle;
 
 pub(super) mod blame_presentation;
 mod file_rows;
+mod headers;
+mod lines;
 mod patch_rows;
 
 pub(in crate::view) fn whole_file_bar_color(
@@ -24,41 +26,134 @@ pub(in crate::view) fn whole_file_bar_color(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PatchSplitColumn {
+pub(super) enum SplitColumn {
     Left,
     Right,
 }
 
+impl SplitColumn {
+    fn pick<T>(self, old: T, new: T) -> T {
+        match self {
+            Self::Left => old,
+            Self::Right => new,
+        }
+    }
+
+    fn side(self) -> gitcomet_extension_api::DiffLineSide {
+        use gitcomet_extension_api::DiffLineSide;
+        self.pick(DiffLineSide::Old, DiffLineSide::New)
+    }
+
+    fn text(self, row: &FileDiffRow) -> Option<&gitcomet_core::file_diff::FileDiffLineText> {
+        self.pick(row.old.as_ref(), row.new.as_ref())
+    }
+}
+
 struct DiffRowsRenderPass {
-    tab_width: usize,
-    annot_hover: Option<(usize, AnnotArea)>,
-    stage_area: Option<DiffArea>,
-    stage_hover: Option<diff_canvas::DiffStageHover>,
-    min_width: Pixels,
+    style: DiffRowStyle,
     query: SharedString,
     query_options: DiffSearchOptions,
     query_matcher: Option<Arc<DiffSearchMatcher>>,
-    reveal_whitespace_chars: bool,
-    ui_scale_percent: u32,
-    annotation_width: Pixels,
     blame_ctx: Option<BlameRenderCtx>,
-    /// Whether hosted views go after any line's text: the rows' canvases
-    /// then find where their text ends.
-    line_end_views: bool,
+}
+
+impl DiffRowsRenderPass {
+    fn new(
+        pane: &mut DiffRenderer,
+        region: DiffTextRegion,
+        cx: &mut gpui::Context<DiffRenderer>,
+    ) -> Self {
+        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
+        // Keep the annotation width stable while blame loads. Only the
+        // inline view and the left split column need the blame data.
+        let primary = region != DiffTextRegion::SplitRight;
+        let annotation_width = if primary && pane.annotation_active() {
+            pane.annotate_column_width_px(ui_scale_percent)
+        } else {
+            px(0.0)
+        };
+        let min_width = pane
+            .diff_horizontal_layout_min_width(diff_canvas::horizontal_column(region))
+            + annotation_width;
+        Self {
+            style: DiffRowStyle {
+                tab_width: pane.display_tab_width,
+                theme: pane.theme,
+                ui_scale_percent,
+                min_width,
+                reveal_whitespace_chars: pane.reveal_whitespace_chars,
+                numbers: pane.line_number_cells(region),
+                annotation_width,
+                line_end_views: pane.has_hosted_line_end_views(),
+                annot_hover: pane.blame_annot_hover,
+                stage_area: pane.diff_stage_gutter_area(),
+                stage_hover: pane.diff_stage_gutter_hover,
+            },
+            query: pane.diff_search_query_or_empty(),
+            query_options: pane.diff_search_options_or_default(),
+            query_matcher: pane.diff_search_query_matcher_shared(),
+            blame_ctx: if primary {
+                pane.blame_render_ctx(ui_scale_percent)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn truncated_text(
+        &self,
+        text: &gitcomet_core::file_diff::FileDiffLineText,
+    ) -> Option<CachedDiffStyledText> {
+        if !should_truncate_file_diff_display(text) {
+            return None;
+        }
+        let display = file_diff_display_text(self.style.tab_width, text);
+        Some(build_cached_diff_styled_text(
+            self.style.tab_width,
+            self.style.theme,
+            &display,
+            &[],
+            "",
+            None,
+            DiffSyntaxMode::HeuristicOnly,
+            None,
+        ))
+    }
+
+    fn streamed_text(
+        &self,
+        text: &gitcomet_core::file_diff::FileDiffLineText,
+        word_ranges: Arc<[Range<usize>]>,
+        word_kind: Option<crate::theme::DiffColorKind>,
+        syntax: diff_canvas::StreamedDiffTextSyntaxSource,
+    ) -> diff_canvas::StreamedDiffTextPaintSpec {
+        diff_canvas::StreamedDiffTextPaintSpec {
+            raw_text: text.clone(),
+            query: self.query.clone(),
+            query_options: self.query_options,
+            query_matcher: self.query_matcher.clone(),
+            query_emphasis: DiffSearchMatchEmphasis::Other,
+            word_ranges,
+            word_kind,
+            syntax,
+        }
+    }
 }
 
 struct SplitDiffRowsRenderPass {
     common: DiffRowsRenderPass,
-    column: PatchSplitColumn,
-    is_left: bool,
+    column: SplitColumn,
     region: DiffTextRegion,
     id_missing: &'static str,
     id_oob: &'static str,
-    id_src_oob: &'static str,
-    id_hidden: &'static str,
 }
 
 impl DiffRenderer {
+    fn diff_row_selected(&self, visible_ix: usize) -> bool {
+        self.diff_selection_range
+            .is_some_and(|(a, b)| (a.min(b)..=a.max(b)).contains(&visible_ix))
+    }
+
     fn diff_text_segments_cache_get_for_query(
         &mut self,
         key: usize,
@@ -120,46 +215,8 @@ impl DiffRenderer {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        let tab_width = this.display_tab_width;
-
-        let annot_hover = this.blame_annot_hover;
-        let stage_area = this.diff_stage_gutter_area();
-        let stage_hover = this.diff_stage_gutter_hover;
-        let query = this.diff_search_query_or_empty();
-        let query_options = this.diff_search_options_or_default();
-        let query_matcher = this.diff_search_query_matcher_shared();
-        let reveal_whitespace_chars = this.reveal_whitespace_chars;
-        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
-        let annotation_width = if this.annotation_active() {
-            this.annotate_column_width_px(ui_scale_percent)
-        } else {
-            px(0.0)
-        };
-        let min_width = this.diff_horizontal_layout_min_width(DiffHorizontalScrollColumn::Primary)
-            + annotation_width;
-        let blame_ctx = this.blame_render_ctx(ui_scale_percent);
-
-        let pass = DiffRowsRenderPass {
-            tab_width,
-            annot_hover,
-            stage_area,
-            stage_hover,
-            min_width,
-            query,
-            query_options,
-            query_matcher,
-            reveal_whitespace_chars,
-            ui_scale_percent,
-            annotation_width,
-            blame_ctx,
-            line_end_views: this.has_hosted_line_end_views(),
-        };
-
-        if this.is_collapsed_diff_projection_active() {
-            return file_rows::render_collapsed_diff_rows(this, range, pass, cx);
-        }
-
-        if this.is_file_diff_view_active() {
+        let pass = DiffRowsRenderPass::new(this, DiffTextRegion::Inline, cx);
+        if this.lists_file_diff_rows() {
             return file_rows::render_file_diff_rows(this, range, pass, cx);
         }
 
@@ -172,8 +229,7 @@ impl DiffRenderer {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        let annot_hover = this.blame_annot_hover;
-        Self::render_diff_split_rows(this, PatchSplitColumn::Left, range, annot_hover, cx)
+        Self::render_diff_split_rows(this, SplitColumn::Left, range, cx)
     }
 
     pub(in super::super) fn render_diff_split_right_rows(
@@ -182,102 +238,31 @@ impl DiffRenderer {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        let annot_hover = this.blame_annot_hover;
-        Self::render_diff_split_rows(this, PatchSplitColumn::Right, range, annot_hover, cx)
+        Self::render_diff_split_rows(this, SplitColumn::Right, range, cx)
     }
 
     fn render_diff_split_rows(
         this: &mut Self,
-        column: PatchSplitColumn,
+        column: SplitColumn,
         range: Range<usize>,
-        annot_hover: Option<(usize, AnnotArea)>,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        let tab_width = this.display_tab_width;
-
-        let stage_area = this.diff_stage_gutter_area();
-        let stage_hover = this.diff_stage_gutter_hover;
-        let query = this.diff_search_query_or_empty();
-        let query_options = this.diff_search_options_or_default();
-        let query_matcher = this.diff_search_query_matcher_shared();
-        let reveal_whitespace_chars = this.reveal_whitespace_chars;
-        let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
-
-        let is_left = matches!(column, PatchSplitColumn::Left);
-        // The annotation column is only drawn in the left split column. Reserve
-        // its width whenever annotate mode is on — even before blame data is
-        // ready — so the column space is stable and content does not shift when
-        // blame finishes loading. Only the left column needs the blame context;
-        // building it for the right column would clone the blame data and rescan
-        // the time range for nothing.
-        let blame_ctx = if is_left {
-            this.blame_render_ctx(ui_scale_percent)
-        } else {
-            None
-        };
-        let annotation_width = if this.annotation_active() && is_left {
-            this.annotate_column_width_px(ui_scale_percent)
-        } else {
-            px(0.0)
-        };
-        // As in inline: the scroll range includes the annotation column.
-        let min_width = this.diff_horizontal_layout_min_width(if is_left {
-            DiffHorizontalScrollColumn::Primary
-        } else {
-            DiffHorizontalScrollColumn::SplitRight
-        }) + annotation_width;
-        let region = if is_left {
-            DiffTextRegion::SplitLeft
-        } else {
-            DiffTextRegion::SplitRight
-        };
-        // Static ID tags to avoid format!/String allocation in element IDs.
-        let (id_missing, id_oob, id_src_oob, id_hidden) = if is_left {
-            (
-                "diff_split_left_missing",
-                "diff_split_left_oob",
-                "diff_split_left_src_oob",
-                "diff_split_left_hidden_header",
-            )
-        } else {
-            (
-                "diff_split_right_missing",
-                "diff_split_right_oob",
-                "diff_split_right_src_oob",
-                "diff_split_right_hidden_header",
-            )
-        };
+        let region = column.pick(DiffTextRegion::SplitLeft, DiffTextRegion::SplitRight);
+        // Static ID tags avoid formatting strings for individual rows.
+        let (id_missing, id_oob) = column.pick(
+            ("diff_split_left_missing", "diff_split_left_oob"),
+            ("diff_split_right_missing", "diff_split_right_oob"),
+        );
 
         let pass = SplitDiffRowsRenderPass {
-            common: DiffRowsRenderPass {
-                tab_width,
-                annot_hover,
-                stage_area,
-                stage_hover,
-                min_width,
-                query,
-                query_options,
-                query_matcher,
-                reveal_whitespace_chars,
-                ui_scale_percent,
-                annotation_width,
-                blame_ctx,
-                line_end_views: this.has_hosted_line_end_views(),
-            },
+            common: DiffRowsRenderPass::new(this, region, cx),
             column,
-            is_left,
             region,
             id_missing,
             id_oob,
-            id_src_oob,
-            id_hidden,
         };
 
-        if this.is_collapsed_diff_projection_active() {
-            return file_rows::render_collapsed_diff_split_rows(this, range, pass, cx);
-        }
-
-        if this.is_file_diff_view_active() {
+        if this.lists_file_diff_rows() {
             return file_rows::render_file_diff_split_rows(this, range, pass, cx);
         }
 

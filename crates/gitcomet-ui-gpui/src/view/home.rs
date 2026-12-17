@@ -29,6 +29,7 @@ pub(super) struct HomeRows {
 /// inputs can change their contents or ordering.
 struct HomeRowsInputs {
     workspace_revision: Option<u64>,
+    label_revision: u64,
     own: Option<WorkspaceId>,
     query: String,
     pinned: Vec<PathBuf>,
@@ -38,6 +39,20 @@ struct HomeRowsInputs {
 impl HomeRows {
     fn len(&self) -> usize {
         self.workspaces.len() + self.repositories.len()
+    }
+
+    fn remap_selection(&self, index: usize, next: &Self) -> Option<usize> {
+        if let Some(workspace) = self.workspaces.get(index) {
+            return next
+                .workspaces
+                .iter()
+                .position(|row| row.id == workspace.id);
+        }
+        let path = self.repositories.get(index - self.workspaces.len())?;
+        next.repositories
+            .iter()
+            .position(|row| row == path)
+            .map(|ix| next.workspaces.len() + ix)
     }
 }
 
@@ -63,11 +78,16 @@ fn matches_query(query: &str, haystacks: &[&str]) -> bool {
             .any(|haystack| haystack.to_lowercase().contains(query))
 }
 
-fn repo_name(path: &Path) -> String {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .map_or_else(|| path.display().to_string(), ToOwned::to_owned)
+fn matches_repository(query: &str, path: &Path, names: &repository_names::RepositoryNames) -> bool {
+    query.is_empty()
+        || matches_query(
+            query,
+            &[
+                names.custom_name(path).unwrap_or_default(),
+                &path.to_string_lossy(),
+                &path_display::home_relative_display(path),
+            ],
+        )
 }
 
 /// Open workspaces first, then most recently used; the window's own one is left
@@ -128,6 +148,13 @@ impl HomeView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this.active {
+                this.sync_rows(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         let search_input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
@@ -164,22 +191,30 @@ impl HomeView {
         self.workspace_id = id;
     }
 
-    pub(super) fn set_active(&mut self, active: bool) {
+    pub(super) fn set_active(&mut self, active: bool, cx: &mut App) {
+        if active && !self.active {
+            self.load_names(cx);
+        }
         self.active = active;
+    }
+
+    fn load_names(&self, cx: &mut App) {
+        repository_names::refresh_names(self.pinned_repos.iter().chain(&self.recent_repos), cx);
     }
 
     /// Reload pinned and recent repositories from the session file. Called on
     /// entering Home and on window activation, never from render.
-    pub(super) fn refresh_repositories(&mut self) {
+    pub(super) fn refresh_repositories(&mut self, cx: &mut gpui::Context<Self>) {
         let session = session::load();
         self.pinned_repos = session.pinned_repos;
         self.recent_repos = session.recent_repos;
+        self.load_names(cx);
     }
 
     /// Entering Home after closing `closed`: the store records them as recent
     /// in the background, so promote them here rather than race that write.
-    pub(super) fn enter(&mut self, closed: &[PathBuf]) {
-        self.refresh_repositories();
+    pub(super) fn enter(&mut self, closed: &[PathBuf], cx: &mut gpui::Context<Self>) {
+        self.refresh_repositories(cx);
         for path in closed.iter().rev() {
             session::promote_recent_repo(&mut self.recent_repos, path);
         }
@@ -226,35 +261,28 @@ impl HomeView {
         theme.ui_text(18.0 + 16.0 + 12.0)
     }
 
-    fn compute_rows(&self, cx: &App) -> HomeRows {
+    fn compute_rows(&self, names: &repository_names::RepositoryNames, cx: &App) -> HomeRows {
         let query = self.search_query.trim().to_lowercase();
         let workspaces = home_workspaces(cx, self.workspace_id)
             .into_iter()
             .filter(|workspace| {
-                let name = workspace.display_name();
-                let paths: Vec<String> = workspace
-                    .repositories
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect();
-                let mut haystacks = vec![name.as_str()];
-                haystacks.extend(paths.iter().map(String::as_str));
-                matches_query(&query, &haystacks)
+                matches_query(&query, &[&workspace.display_name()])
+                    || workspace
+                        .repositories
+                        .iter()
+                        .any(|path| matches_repository(&query, path, names))
             })
             .collect();
         let repositories = home_repositories(&self.pinned_repos, &self.recent_repos)
             .into_iter()
-            .filter(|path| {
-                let name = repo_name(path);
-                let full = path.display().to_string();
-                matches_query(&query, &[name.as_str(), full.as_str()])
-            })
+            .filter(|path| matches_repository(&query, path, names))
             .collect();
         HomeRows {
             workspaces,
             repositories,
             inputs: Some(HomeRowsInputs {
                 workspace_revision: crate::workspaces::revision(cx),
+                label_revision: names.label_revision,
                 own: self.workspace_id,
                 query: self.search_query.clone(),
                 pinned: self.pinned_repos.clone(),
@@ -265,18 +293,34 @@ impl HomeView {
 
     /// Refresh the filtered rows and keep a row selected while any exist.
     pub(super) fn sync_rows(&mut self, cx: &App) {
+        let names = repository_names::RepositoryNames::snapshot(cx);
         let current = self.rows.inputs.as_ref().is_some_and(|inputs| {
             inputs.workspace_revision == crate::workspaces::revision(cx)
+                && inputs.label_revision == names.label_revision
                 && inputs.own == self.workspace_id
                 && inputs.query == self.search_query
                 && inputs.pinned == self.pinned_repos
                 && inputs.recent == self.recent_repos
         });
+        let previous = self.selected;
         if !current {
-            self.rows = self.compute_rows(cx);
+            let next = self.compute_rows(&names, cx);
+            if let Some(ix) = previous
+                && self
+                    .rows
+                    .inputs
+                    .as_ref()
+                    .is_some_and(|inputs| inputs.label_revision != names.label_revision)
+            {
+                self.selected = self.rows.remap_selection(ix, &next);
+            }
+            self.rows = next;
         }
         let count = self.rows.len();
         self.selected = (count > 0).then(|| self.selected.unwrap_or(0).min(count - 1));
+        if previous.is_some() && self.selected != previous {
+            self.scroll_selection_into_view();
+        }
     }
 
     fn scroll_selection_into_view(&self) {
@@ -319,6 +363,15 @@ impl HomeView {
             )
         });
         if self.search_query != text {
+            if self.search_query.is_empty() && !text.is_empty() {
+                let workspaces = home_workspaces(cx, self.workspace_id);
+                repository_names::refresh_names(
+                    workspaces
+                        .iter()
+                        .flat_map(|workspace| &workspace.repositories),
+                    cx,
+                );
+            }
             self.search_query = text;
             self.selected = None;
             self.sync_rows(cx);
@@ -590,17 +643,24 @@ impl HomeView {
         let theme = AppTheme::current(cx);
         let scale = crate::ui_scale::UiScale::from_percent(crate::ui_scale::current(cx).percent);
         let offset = this.rows.workspaces.len();
+        let names = repository_names::RepositoryNames::snapshot(cx);
         range
             .filter_map(|ix| this.rows.repositories.get(ix).cloned().map(|p| (ix, p)))
             .map(|(ix, path)| {
                 let selected = this.selected == Some(offset + ix);
-                let name = repo_name(&path);
-                let parent = path
-                    .parent()
-                    .map(|parent| {
-                        crate::view::path_display::home_relative_display(parent).to_string()
-                    })
-                    .unwrap_or_default();
+                let (name, parent) = if let Some(name) = names.alias(&path) {
+                    (
+                        name.to_string(),
+                        path_display::home_relative_display(&path).to_string(),
+                    )
+                } else {
+                    (
+                        path_display::repo_path_name(&path).to_string(),
+                        path.parent()
+                            .map(|parent| path_display::home_relative_display(parent).to_string())
+                            .unwrap_or_default(),
+                    )
+                };
                 let detail = if this.pinned_repos.contains(&path) {
                     format!("Pinned · {parent}")
                 } else {
@@ -609,7 +669,8 @@ impl HomeView {
                 let badge = components::repository_initials_box(
                     theme,
                     scale,
-                    components::repository_initials(&name).into(),
+                    components::repository_initials(names.custom_name(&path).unwrap_or(&name))
+                        .into(),
                     selected,
                 )
                 .into_any_element();

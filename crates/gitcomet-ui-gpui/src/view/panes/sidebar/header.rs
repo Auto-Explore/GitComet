@@ -12,7 +12,7 @@ enum SidebarTabTarget {
 enum SidebarTool {
     Search,
     ExplorerSettings,
-    LocateBranch,
+    LocateWorktree,
     LocateFile,
 }
 
@@ -20,7 +20,7 @@ impl SidebarTabTarget {
     /// The tools after the tabs while this tab is selected, in order.
     fn tools(self) -> &'static [SidebarTool] {
         match self {
-            Self::Branches => &[SidebarTool::Search, SidebarTool::LocateBranch],
+            Self::Branches => &[SidebarTool::Search, SidebarTool::LocateWorktree],
             Self::Files => &[
                 SidebarTool::Search,
                 SidebarTool::ExplorerSettings,
@@ -125,6 +125,136 @@ impl SidebarPaneView {
         header.measure(theme, scale, window)
     }
 
+    pub(in crate::view) fn sidebar_width(&self, cx: &App) -> Pixels {
+        self.root_view
+            .read_with(cx, |root, _| root.sidebar_width)
+            .unwrap_or_default()
+    }
+
+    fn explorer_settings_button(
+        &self,
+        theme: AppTheme,
+        tool_size: Pixels,
+        icon_size: Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let explorer_settings = self
+            .active_repo_id()
+            .and_then(|repo_id| self.section_header_menu(&CollapsedSidebarSection::Files, repo_id));
+        let explorer_settings_open = explorer_settings
+            .as_ref()
+            .is_some_and(|(invoker, _)| self.active_context_menu_invoker.as_ref() == Some(invoker));
+
+        components::Button::new("sidebar_explorer_settings", "")
+            .borderless()
+            .square(tool_size)
+            .style(components::ButtonStyle::Subtle)
+            .open(explorer_settings_open)
+            .disabled(explorer_settings.is_none())
+            .selected_bg(with_alpha(
+                theme.colors.accent.foreground,
+                if theme.is_dark { 0.34 } else { 0.24 },
+            ))
+            .start_slot(crate::view::icons::svg_icon(
+                "icons/cog.svg",
+                if explorer_settings_open {
+                    theme.colors.accent.foreground
+                } else if explorer_settings.is_some() {
+                    theme.colors.foreground.secondary
+                } else {
+                    with_alpha(theme.colors.foreground.secondary, 0.45)
+                },
+                icon_size,
+            ))
+            .on_click(theme, cx, move |this, e, window, cx| {
+                if let Some((invoker, kind)) = explorer_settings.clone() {
+                    this.open_popover_at(kind.invoked_by(invoker), e.position(), window, cx);
+                }
+            })
+            .gitcomet_tooltip(theme, "Files settings".into())
+            .debug_selector(|| "sidebar_explorer_settings".to_string())
+            .into_any_element()
+    }
+
+    fn render_header_tool(
+        &self,
+        tool: SidebarTool,
+        theme: AppTheme,
+        tool_size: Pixels,
+        icon_size: Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let (id, enabled, tooltip) = match tool {
+            SidebarTool::Search => {
+                return self.render_search_toggle("sidebar_search_toggle", tool_size, cx);
+            }
+            SidebarTool::ExplorerSettings => {
+                return self.explorer_settings_button(theme, tool_size, icon_size, cx);
+            }
+            SidebarTool::LocateWorktree => {
+                let worktree = self
+                    .section_locator_target(CollapsedSidebarSection::Worktrees)
+                    .and_then(|_| self.active_repo());
+                let tooltip = worktree.map_or_else(
+                    || SharedString::from("No active worktree to show"),
+                    |repo| {
+                        format!(
+                            "Show and select the active worktree: {}",
+                            repo.spec.workdir.display()
+                        )
+                        .into()
+                    },
+                );
+                (
+                    "sidebar_locate_active_worktree",
+                    worktree.is_some(),
+                    tooltip,
+                )
+            }
+            SidebarTool::LocateFile => {
+                let enabled = self
+                    .active_repo()
+                    .and_then(|repo| repo.open_file_path())
+                    .is_some();
+                let tooltip = if enabled {
+                    format!(
+                        "Show the open file in the explorer ({})",
+                        crate::kit::components::secondary_shortcut("Shift+L")
+                    )
+                    .into()
+                } else {
+                    SharedString::from("No file is open")
+                };
+                ("sidebar_locate_open_file", enabled, tooltip)
+            }
+        };
+        let color = theme.colors.foreground.secondary;
+        components::Button::new(id, "")
+            .borderless()
+            .square(tool_size)
+            .style(components::ButtonStyle::Subtle)
+            .disabled(!enabled)
+            .start_slot(crate::view::icons::svg_icon(
+                "icons/locate.svg",
+                if enabled {
+                    color
+                } else {
+                    with_alpha(color, 0.45)
+                },
+                icon_size,
+            ))
+            .on_click(theme, cx, move |this, _, window, cx| {
+                if tool == SidebarTool::LocateWorktree {
+                    this.locate_active_worktree(window, cx);
+                } else {
+                    this.locate_open_file(cx);
+                }
+            })
+            .gitcomet_tooltip(theme, tooltip)
+            .debug_selector(move || id.to_string())
+            .into_any_element()
+    }
+
     pub(super) fn render_tab_bar(
         &mut self,
         theme: AppTheme,
@@ -134,141 +264,33 @@ impl SidebarPaneView {
         let ui_scale = ui_scale::UiScale::current(cx);
         let scaled_px = ui_scale::scaler(ui_scale_percent);
         let (header, targets, active) = self.header(cx);
-        let bg = crate::theme::content_header_bg(theme);
+        let width = self.sidebar_width(cx);
+        let header = if width <= scaled_px(300.0) {
+            header.fold_inactive_labels()
+        } else {
+            header
+        };
+        let tool_size = if width <= scaled_px(components::SIDEBAR_COMPACT_WIDTH_PX) {
+            components::in_row_control_height(ui_scale)
+        } else {
+            components::control_height(ui_scale)
+        };
+        let bg = theme.colors.sidebar.background;
         let bg = if active == SidebarTabTarget::Files
             && self
                 .active_repo()
                 .is_some_and(|repo| repo.browsing_commit().is_some())
         {
-            crate::theme::historical_header_bg(theme, bg)
+            crate::theme::historical_surface_bg(theme, bg)
         } else {
             bg
         };
-        let active_local_branch_name = self
-            .section_locator_target(CollapsedSidebarSection::Local)
-            .and_then(|target| match target {
-                sticky::NavigationTarget::Branch(BranchMenuTarget::Local { name }) => Some(name),
-                _ => None,
-            });
-        let can_locate_active_branch = active_local_branch_name.is_some();
-        let can_locate_open_file = self
-            .active_repo()
-            .and_then(|repo| repo.open_file_path())
-            .is_some();
-        let explorer_settings = self
-            .active_repo_id()
-            .and_then(|repo_id| CollapsedSidebarSection::Files.section_menu(repo_id));
-        let explorer_settings_open = explorer_settings
-            .as_ref()
-            .is_some_and(|(invoker, _)| self.active_context_menu_invoker.as_ref() == Some(invoker));
-
-        let mut tools_row: Vec<AnyElement> = Vec::new();
-        for tool in active.tools() {
-            tools_row.push(match tool {
-                SidebarTool::Search => self.render_search_toggle("sidebar_search_toggle", cx),
-                SidebarTool::ExplorerSettings => {
-                    let explorer_settings = explorer_settings.clone();
-                    components::Button::new("sidebar_explorer_settings", "")
-                        .borderless()
-                        .style(components::ButtonStyle::Subtle)
-                        .open(explorer_settings_open)
-                        .disabled(explorer_settings.is_none())
-                        .selected_bg(with_alpha(
-                            theme.colors.accent.foreground,
-                            if theme.is_dark { 0.34 } else { 0.24 },
-                        ))
-                        .start_slot(crate::view::icons::svg_icon(
-                            "icons/cog.svg",
-                            if explorer_settings_open {
-                                theme.colors.accent.foreground
-                            } else if explorer_settings.is_some() {
-                                theme.colors.foreground.secondary
-                            } else {
-                                with_alpha(theme.colors.foreground.secondary, 0.45)
-                            },
-                            scaled_px(13.0),
-                        ))
-                        .on_click(theme, cx, move |this, e, window, cx| {
-                            if let Some((invoker, kind)) = explorer_settings.clone() {
-                                this.open_popover_at(
-                                    kind.invoked_by(invoker),
-                                    e.position(),
-                                    window,
-                                    cx,
-                                );
-                            }
-                        })
-                        .w(components::control_height(ui_scale))
-                        .h(components::control_height(ui_scale))
-                        .gitcomet_tooltip(theme, "Files settings".into())
-                        .debug_selector(|| "sidebar_explorer_settings".to_string())
-                        .into_any_element()
-                }
-                SidebarTool::LocateBranch => {
-                    let tooltip = active_local_branch_name.clone().map_or_else(
-                        || SharedString::from("No active local branch to show"),
-                        |name| {
-                            SharedString::from(format!(
-                                "Show and select the active local branch: {name}"
-                            ))
-                        },
-                    );
-                    components::Button::new("sidebar_locate_active_branch", "")
-                        .borderless()
-                        .style(components::ButtonStyle::Subtle)
-                        .disabled(!can_locate_active_branch)
-                        .start_slot(crate::view::icons::svg_icon(
-                            "icons/locate.svg",
-                            if can_locate_active_branch {
-                                theme.colors.foreground.secondary
-                            } else {
-                                with_alpha(theme.colors.foreground.secondary, 0.45)
-                            },
-                            scaled_px(13.0),
-                        ))
-                        .on_click(theme, cx, |this, _e, _window, cx| {
-                            this.locate_active_local_branch(cx);
-                        })
-                        .w(components::control_height(ui_scale))
-                        .h(components::control_height(ui_scale))
-                        .gitcomet_tooltip(theme, tooltip)
-                        .debug_selector(|| "sidebar_locate_active_branch".to_string())
-                        .into_any_element()
-                }
-                SidebarTool::LocateFile => components::Button::new("sidebar_locate_open_file", "")
-                    .borderless()
-                    .style(components::ButtonStyle::Subtle)
-                    .disabled(!can_locate_open_file)
-                    .start_slot(crate::view::icons::svg_icon(
-                        "icons/locate.svg",
-                        if can_locate_open_file {
-                            theme.colors.foreground.secondary
-                        } else {
-                            with_alpha(theme.colors.foreground.secondary, 0.45)
-                        },
-                        scaled_px(13.0),
-                    ))
-                    .on_click(theme, cx, |this, _e, _window, cx| {
-                        this.locate_open_file(cx);
-                    })
-                    .w(components::control_height(ui_scale))
-                    .h(components::control_height(ui_scale))
-                    .gitcomet_tooltip(
-                        theme,
-                        if can_locate_open_file {
-                            format!(
-                                "Show the open file in the explorer ({})",
-                                crate::kit::components::secondary_shortcut("Shift+L")
-                            )
-                            .into()
-                        } else {
-                            SharedString::from("No file is open")
-                        },
-                    )
-                    .debug_selector(|| "sidebar_locate_open_file".to_string())
-                    .into_any_element(),
-            });
-        }
+        let icon_size = scaled_px(14.0);
+        let tools_row = active
+            .tools()
+            .iter()
+            .map(|&tool| self.render_header_tool(tool, theme, tool_size, icon_size, cx))
+            .collect();
         header
             .render(
                 theme,

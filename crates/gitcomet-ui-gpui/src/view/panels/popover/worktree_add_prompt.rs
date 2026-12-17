@@ -16,14 +16,58 @@ pub(super) enum WorktreeAddBlocked {
 
 pub(super) struct WorktreeAddFields<'a> {
     pub(super) folder: &'a str,
-    pub(super) source: &'a str,
+    pub(super) source: &'a WorktreeSource,
     pub(super) create_branch: bool,
     pub(super) new_branch: &'a str,
 }
 
+impl WorktreeSource {
+    pub(super) fn local(name: &str) -> Self {
+        Self::Revision(format!("refs/heads/{name}"))
+    }
+
+    pub(super) fn remote(remote: &str, branch: &str) -> Self {
+        Self::Remote(Upstream {
+            remote: remote.to_owned(),
+            branch: branch.to_owned(),
+        })
+    }
+
+    pub(super) fn head_branch(repo: &RepoState) -> Self {
+        match &repo.head_branch {
+            Loadable::Ready(head) if head != "HEAD" => Self::local(head),
+            _ => Self::Revision("HEAD".to_owned()),
+        }
+    }
+
+    pub(super) fn label(&self) -> String {
+        match self {
+            Self::Revision(source) => branch_picker::source_label(source).to_owned(),
+            Self::Remote(upstream) => {
+                BranchMenuTarget::remote(upstream.remote.clone(), upstream.branch.clone()).label()
+            }
+        }
+    }
+
+    fn revision<'a>(&'a self, repo: &'a RepoState) -> Result<&'a str, WorktreeAddBlocked> {
+        match self {
+            Self::Revision(reference) => Ok(reference.trim()),
+            Self::Remote(upstream) => repo
+                .remote_branch(&upstream.remote, &upstream.branch)
+                .map(|branch| branch.target.as_ref())
+                .ok_or_else(|| {
+                    WorktreeAddBlocked::Refused(format!(
+                        "Remote branch '{}' is unavailable",
+                        self.label()
+                    ))
+                }),
+        }
+    }
+}
+
 /// The ref the dialog starts from: the remote's default branch, preferring the
 /// local branch that tracks it, then a local `main` or `master`, then HEAD's branch.
-pub(super) fn default_worktree_source(repo: &RepoState) -> String {
+pub(super) fn default_worktree_source(repo: &RepoState) -> WorktreeSource {
     let branches = repo.branches.ready().map_or(&[][..], |b| b.as_slice());
     let remotes = repo.remotes.ready().map_or(&[][..], |r| r.as_slice());
     let remote_branches = repo.remote_branches.ready().map(|b| b.as_slice());
@@ -44,19 +88,21 @@ pub(super) fn default_worktree_source(repo: &RepoState) -> String {
                 .is_some_and(|upstream| upstream.remote == remote && upstream.branch == default)
         });
         if let Some(tracking) = tracking {
-            return tracking.name.clone();
+            return WorktreeSource::local(&tracking.name);
         }
         if branches.iter().any(|branch| branch.name == default) {
-            return default.to_string();
+            return WorktreeSource::local(default);
         }
-        return format!("{remote}/{default}");
+        return WorktreeSource::remote(remote, default);
     }
     ["main", "master"]
         .into_iter()
         .find(|name| branches.iter().any(|branch| branch.name == *name))
         .or(head)
-        .unwrap_or_default()
-        .to_string()
+        .map_or_else(
+            || WorktreeSource::Revision(String::new()),
+            WorktreeSource::local,
+        )
 }
 
 /// The first remote with a known default branch, as `(remote, branch)`: the one
@@ -97,17 +143,18 @@ fn preferred_remote_default<'a>(
 /// known, even before the folder is filled in.
 pub(super) fn worktree_add_request(
     repo: &RepoState,
+    open_repos: &[RepoState],
     fields: &WorktreeAddFields<'_>,
 ) -> Result<(PathBuf, WorktreeCheckout), WorktreeAddBlocked> {
     let folder = fields.folder.trim();
     let path = PathBuf::from(folder);
     // The folder starts as the current worktree's path; it needs a new one.
     let new_folder = (!folder.is_empty() && !is_listed_worktree(repo, &path)).then_some(&path);
-    let source = fields.source.trim();
+    let source = fields.source.revision(repo)?;
     let checkout = if fields.create_branch {
-        new_branch_checkout(repo, new_folder, source, fields.new_branch.trim())?
+        new_branch_checkout(repo, new_folder, source, fields)?
     } else {
-        existing_checkout(repo, source)?
+        existing_checkout(repo, open_repos, source)?
     };
     match new_folder {
         Some(path) => Ok((path.clone(), checkout)),
@@ -127,24 +174,32 @@ fn is_listed_worktree(repo: &RepoState, path: &Path) -> bool {
 
 /// Unticked with a source that is no local branch, git starts the worktree on a
 /// detached HEAD.
-fn checks_out_detached(repo: &RepoState, create_branch: bool, source: &str) -> bool {
+fn checks_out_detached(repo: &RepoState, create_branch: bool, source: &WorktreeSource) -> bool {
+    if create_branch {
+        return false;
+    }
+    let WorktreeSource::Revision(source) = source else {
+        return true;
+    };
     let source = source.trim();
-    !create_branch
-        && !source.is_empty()
-        && repo
-            .branches
-            .ready()
-            .is_some_and(|branches| branches.iter().all(|branch| branch.name != source))
+    let source = source.strip_prefix("refs/heads/").unwrap_or(source);
+    !source.is_empty() && repo.branches.ready().is_some() && repo.local_branch(source).is_none()
 }
 
 fn existing_checkout(
     repo: &RepoState,
+    open_repos: &[RepoState],
     source: &str,
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
+    // A qualified branch name would check out detached in an existing
+    // worktree. Only a new branch takes its starting point as a revision.
+    let source = source.strip_prefix("refs/heads/").unwrap_or(source);
     if source.is_empty() {
         return Err(WorktreeAddBlocked::Incomplete);
     }
-    if let Some(at) = crate::view::rows::branch_checked_out_at(repo, source) {
+    if let Some(at) = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos)
+        .checked_out_at(repo, source)
+    {
         return Err(WorktreeAddBlocked::CheckedOut(at));
     }
     Ok(WorktreeCheckout::Existing {
@@ -158,9 +213,9 @@ fn new_branch_checkout(
     repo: &RepoState,
     new_folder: Option<&PathBuf>,
     source: &str,
-    typed_name: &str,
+    fields: &WorktreeAddFields<'_>,
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
-    let name = match typed_name {
+    let name = match fields.new_branch.trim() {
         "" => new_folder
             .and_then(|folder| folder.file_name())
             .map(|name| name.to_string_lossy().into_owned())
@@ -184,26 +239,30 @@ fn new_branch_checkout(
             "Branch '{name}' already exists"
         )));
     }
-    let tracked = repo.remote_branches.ready().and_then(|branches| {
-        branches.iter().find(|branch| {
-            branch.name == name
-                && source
-                    .strip_prefix(branch.remote.as_str())
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    == Some(branch.name.as_str())
-        })
-    });
-    Ok(match tracked {
-        Some(branch) => WorktreeCheckout::TrackRemote {
-            name,
-            upstream: Upstream {
+    let tracked = match fields.source {
+        WorktreeSource::Remote(upstream) => (upstream.branch == name).then(|| upstream.clone()),
+        WorktreeSource::Revision(_) if source.starts_with("refs/") => None,
+        // The ref field also accepts a remote name typed by hand.
+        WorktreeSource::Revision(_) => source
+            .strip_suffix(&name)
+            .and_then(|prefix| prefix.strip_suffix('/'))
+            .and_then(|remote| repo.remote_branch(remote, &name))
+            .map(|branch| Upstream {
                 remote: branch.remote.clone(),
                 branch: branch.name.clone(),
-            },
-        },
+            }),
+    };
+    Ok(match tracked {
+        Some(upstream) => WorktreeCheckout::TrackRemote { name, upstream },
         None => WorktreeCheckout::NewBranch {
             name,
-            start: (!source.is_empty()).then(|| source.to_string()),
+            start: (!source.is_empty()).then(|| {
+                if !source.starts_with("refs/") && repo.local_branch(source).is_some() {
+                    format!("refs/heads/{source}")
+                } else {
+                    source.to_owned()
+                }
+            }),
         },
     })
 }
@@ -225,7 +284,7 @@ pub(super) fn panel(
     let checked_out = checked_out_at.map(|at| {
         format!(
             "'{}' is already checked out in {}.",
-            this.worktree_ref_source_target.trim(),
+            this.worktree_ref_source_target.label(),
             at.display()
         )
     });
@@ -519,7 +578,7 @@ mod tests {
             ],
             vec![remote("origin", Some("main"))],
         );
-        assert_eq!(default_worktree_source(&repo), "trunk");
+        assert_eq!(default_worktree_source(&repo).label(), "trunk");
     }
 
     #[test]
@@ -529,7 +588,7 @@ mod tests {
             vec![branch("feature", None)],
             vec![remote("origin", Some("main"))],
         );
-        assert_eq!(default_worktree_source(&repo), "origin/main");
+        assert_eq!(default_worktree_source(&repo).label(), "origin/main");
     }
 
     #[test]
@@ -542,7 +601,7 @@ mod tests {
                 remote("upstream", Some("develop")),
             ],
         );
-        assert_eq!(default_worktree_source(&repo), "upstream/develop");
+        assert_eq!(default_worktree_source(&repo).label(), "upstream/develop");
     }
 
     #[test]
@@ -552,9 +611,9 @@ mod tests {
             vec![branch("feature", None), branch("master", None)],
             vec![remote("origin", None)],
         );
-        assert_eq!(default_worktree_source(&with_master), "master");
+        assert_eq!(default_worktree_source(&with_master).label(), "master");
         let bare = repo("feature", vec![branch("feature", None)], Vec::new());
-        assert_eq!(default_worktree_source(&bare), "feature");
+        assert_eq!(default_worktree_source(&bare).label(), "feature");
     }
 
     /// A repo on `main` with `origin/x` fetched and `main` also listed as a worktree.
@@ -592,13 +651,35 @@ mod tests {
     ) -> Result<(PathBuf, WorktreeCheckout), WorktreeAddBlocked> {
         worktree_add_request(
             &request_repo(),
+            &[],
             &WorktreeAddFields {
                 folder,
-                source,
+                source: &WorktreeSource::Revision(source.into()),
                 create_branch,
                 new_branch,
             },
         )
+    }
+
+    #[test]
+    fn pruned_remote_cannot_fall_back_to_an_existing_local_worktree_source() {
+        let mut repo = request_repo();
+        let source = WorktreeSource::remote("origin", "x");
+        assert!(checks_out_detached(&repo, false, &source));
+        repo.remote_branches = Loadable::Ready(Arc::new(vec![]));
+        for create_branch in [false, true] {
+            let request = worktree_add_request(
+                &repo,
+                &[],
+                &WorktreeAddFields {
+                    folder: "/tmp/ws/new",
+                    source: &source,
+                    create_branch,
+                    new_branch: "x",
+                },
+            );
+            assert!(matches!(request, Err(WorktreeAddBlocked::Refused(_))));
+        }
     }
 
     #[test]
@@ -612,6 +693,39 @@ mod tests {
                 }
             ))
         );
+    }
+
+    #[test]
+    fn the_source_picker_keeps_branches_attached_and_tags_distinct() {
+        for source in ["refs/heads/free", "refs/tags/free"] {
+            let folder = "/tmp/ws/new";
+            let existing = request(folder, source, false, "").unwrap().1;
+            assert_eq!(
+                existing,
+                WorktreeCheckout::Existing {
+                    reference: source
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(source)
+                        .to_owned()
+                }
+            );
+            assert_eq!(
+                checks_out_detached(
+                    &request_repo(),
+                    false,
+                    &WorktreeSource::Revision(source.into())
+                ),
+                source == "refs/tags/free"
+            );
+            let new = request(folder, source, true, "next").unwrap().1;
+            assert_eq!(
+                new,
+                WorktreeCheckout::NewBranch {
+                    name: "next".into(),
+                    start: Some(source.into()),
+                }
+            );
+        }
     }
 
     #[test]
@@ -632,7 +746,7 @@ mod tests {
                 PathBuf::from("/tmp/ws/next"),
                 WorktreeCheckout::NewBranch {
                     name: "next".to_string(),
-                    start: Some("main".to_string()),
+                    start: Some("refs/heads/main".to_string()),
                 }
             ))
         );
@@ -715,9 +829,10 @@ mod tests {
         assert_eq!(
             worktree_add_request(
                 &repo,
+                &[],
                 &WorktreeAddFields {
                     folder: "/tmp/ws/again",
-                    source: "free",
+                    source: &WorktreeSource::local("free"),
                     create_branch: false,
                     new_branch: "",
                 },
@@ -761,9 +876,10 @@ mod tests {
         assert_eq!(
             worktree_add_request(
                 &repo,
+                &[],
                 &WorktreeAddFields {
                     folder: "/tmp/ws/detached",
-                    source: "HEAD",
+                    source: &WorktreeSource::Revision("HEAD".into()),
                     create_branch: false,
                     new_branch: "",
                 },
@@ -797,7 +913,7 @@ mod tests {
             vec![remote("origin", Some("gone"))],
         );
         repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
-        assert_eq!(default_worktree_source(&repo), "master");
+        assert_eq!(default_worktree_source(&repo).label(), "master");
     }
 
     #[test]

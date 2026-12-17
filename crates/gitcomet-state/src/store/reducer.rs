@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use crate::msg::RepoCommandEffect;
+use crate::msg::{RepoCommandEffect, StashSubmission};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 mod actions_emit_effects;
@@ -172,6 +172,33 @@ fn begin_local_action(state: &mut AppState, repo_id: RepoId) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_add(1);
         repo_state.bump_ops_rev();
     }
+}
+
+fn begin_stash(state: &mut AppState, repo_id: RepoId, submission: StashSubmission) -> Vec<Effect> {
+    if let StashSubmission::Selected {
+        lifetime,
+        completion,
+        ..
+    } = &submission
+        && !state.repos.iter().any(|repo| {
+            repo.id == repo_id
+                && repo.lifetime() == *lifetime
+                && repo.local_actions_in_flight == 0
+                && !repo.git_operation_in_flight()
+        })
+    {
+        let _ = completion.try_send(Err(gitcomet_core::error::Error::new(
+            gitcomet_core::error::ErrorKind::Backend(
+                "The repository changed or is busy. Review the changes and try again.".into(),
+            ),
+        )));
+        return Vec::new();
+    }
+    begin_local_action(state, repo_id);
+    vec![Effect::Stash {
+        repo_id,
+        submission,
+    }]
 }
 
 /// The repo of a command that writes sequencer state or moves HEAD. Counted
@@ -1518,17 +1545,10 @@ fn reduce_inner(
             path,
             delete_branch,
         } => {
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
                 repo_id,
-                path: normalized_path,
+                path,
                 delete_branch,
             })]
         }
@@ -1545,18 +1565,11 @@ fn reduce_inner(
             {
                 state.force_remove_worktree_prompt = None;
             }
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(
                 RepoCommandEffect::ForceRemoveWorktree {
                     repo_id,
-                    path: normalized_path,
+                    path,
                     delete_branch,
                 },
             )]
@@ -2262,32 +2275,24 @@ fn reduce_inner(
         }
         Msg::Stash {
             repo_id,
-            message,
-            include_untracked,
-        } => {
+            submission,
+        } => begin_stash(state, repo_id, submission),
+        Msg::ApplyStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::Stash {
-                repo_id,
-                message,
-                include_untracked,
-            }]
+            vec![Effect::ApplyStash { repo_id, stash }]
         }
-        Msg::ApplyStash { repo_id, index } => {
+        Msg::PopStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, index }]
+            vec![Effect::PopStash { repo_id, stash }]
         }
-        Msg::PopStash { repo_id, index } => {
+        Msg::DropStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, index }]
-        }
-        Msg::DropStash { repo_id, index } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, index }]
+            vec![Effect::DropStash { repo_id, stash }]
         }
         Msg::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         } => {
             // The branch is checked out before the stash is applied, so HEAD
             // moves even when the apply then fails.
@@ -2298,7 +2303,7 @@ fn reduce_inner(
             vec![Effect::StashBranch {
                 repo_id,
                 name,
-                index,
+                stash,
             }]
         }
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),

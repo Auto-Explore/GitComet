@@ -250,8 +250,9 @@ pub(super) fn repo_externally_changed(
     // Outside the index/worktree chain below: an event that touched both must
     // still tell the view to look at the open file.
     repo_state.record_external_diff_change(&change);
-    let session_reloads =
+    let mut effects =
         if change.worktree || change.index || change.git_state || change.text_attributes {
+            repo_state.external_checkout_rev = repo_state.external_checkout_rev.wrapping_add(1);
             super::diff_session::reload_worktree_sessions(repo_state, &change, None)
         } else {
             Vec::new()
@@ -264,7 +265,6 @@ pub(super) fn repo_externally_changed(
     );
 
     // Coalesce refreshes while a refresh is already in flight.
-    let mut effects = session_reloads;
     effects.extend(if change.git_state {
         // A git-state watcher event can be produced by the safety fetch that
         // prepared a pending force-push lease. Preserve that offer; the force
@@ -759,9 +759,8 @@ pub(super) fn log_loaded(
 }
 
 fn reconcile_detached_head_from_log(repo_state: &mut crate::model::RepoState, scope: LogScope) {
-    if repo_state.history_state.history_focus.head_is_first(scope)
-        && matches!(repo_state.head_branch, Loadable::Ready(ref head) if head == "HEAD")
-        && let Loadable::Ready(page) = &repo_state.history_state.log
+    if matches!(repo_state.head_branch, Loadable::Ready(ref head) if head == "HEAD")
+        && let Some(page) = repo_state.history_state.head_first_page(scope)
     {
         repo_state.set_detached_head_commit(page.commits.first().map(|c| c.id.clone()));
     }

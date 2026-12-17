@@ -265,9 +265,7 @@ fn integrate_starts_without_a_tag_or_push_and_a_typed_tag_joins_the_plan(
 fn branch_menu(name: &str) -> PopoverKind {
     PopoverKind::BranchMenu {
         repo_id: REPO,
-        target: BranchMenuTarget::Local {
-            name: name.to_owned(),
-        },
+        target: BranchMenuTarget::local(name.to_owned()),
     }
 }
 

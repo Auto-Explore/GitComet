@@ -32,6 +32,7 @@ impl TextInput {
             probe_action: 0,
             content: TextModel::new(),
             placeholder: options.placeholder,
+            text_colors: None,
             leading_icon: options.leading_icon,
             multiline: options.multiline,
             read_only: options.read_only,
@@ -64,6 +65,11 @@ impl TextInput {
         }
     }
 
+    pub fn with_text_colors(mut self, text_and_placeholder: fn(AppTheme) -> (Rgba, Rgba)) -> Self {
+        self.text_colors = Some(text_and_placeholder);
+        self
+    }
+
     pub fn text(&self) -> &str {
         self.content.as_ref()
     }
@@ -86,7 +92,11 @@ impl TextInput {
     pub(super) fn sync_theme(&mut self, cx: &App) {
         let theme = AppTheme::current(cx);
         let mut style = TextInputStyle::from_theme(theme);
-        if self.secondary_text {
+        if let Some(colors) = self.text_colors {
+            let (text, placeholder) = colors(theme);
+            style.text = text.into_color();
+            style.placeholder = placeholder.into_color();
+        } else if self.secondary_text {
             style.text = theme.colors.foreground.secondary.into_color();
         }
         let fonts = crate::bundled_fonts::FontGeneration::current();

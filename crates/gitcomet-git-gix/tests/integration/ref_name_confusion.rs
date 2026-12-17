@@ -110,6 +110,10 @@ fn merge_of_a_local_branch_merges_the_branch_not_a_same_named_tag() {
 
 #[test]
 fn merge_of_an_unambiguous_branch_keeps_the_short_name_in_the_message() {
+    check_merge_message("topic");
+}
+
+fn check_merge_message(reference: &str) {
     let dir = tempfile::tempdir().expect("create tempdir");
     let repo = dir.path().join("repo");
     init(&repo);
@@ -121,13 +125,52 @@ fn merge_of_an_unambiguous_branch_keeps_the_short_name_in_the_message() {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .merge_ref_with_output("topic", &MergeOptions::default())
+        .merge_ref_with_output(reference, &MergeOptions::default())
         .expect("merge local branch topic");
 
     assert_eq!(
         capture(&repo, &["log", "-1", "--format=%s"]),
         "Merge branch 'topic'"
     );
+}
+
+#[test]
+fn a_qualified_branch_keeps_its_name_in_the_merge_message() {
+    check_merge_message("refs/heads/topic");
+}
+
+#[test]
+fn a_removed_local_branch_cannot_fall_back_to_a_tag_named_like_its_full_ref() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    let refs = branch_and_tag_named_topic(&repo);
+    run(&repo, &["tag", "refs/heads/topic", &refs.tag_target]);
+    run(&repo, &["branch", "-D", "topic"]);
+    let before = capture(&repo, &["rev-parse", "HEAD"]);
+    let opened = GixBackend.open(&repo).expect("open repository");
+    assert!(
+        opened
+            .merge_ref_with_output("refs/heads/topic", &MergeOptions::default())
+            .is_err()
+    );
+    assert_eq!(capture(&repo, &["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn a_branch_named_like_a_ref_or_full_commit_id_resolves_to_the_selected_branch() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    let refs = branch_and_tag_named_topic(&repo);
+    let opened = GixBackend.open(&repo).expect("open repository");
+    for name in ["refs/heads/topic", refs.tag_target.as_str()] {
+        run(&repo, &["branch", name, &refs.branch_tip]);
+        opened
+            .squash_ref_with_output(&format!("refs/heads/{name}"))
+            .expect("squash selected branch");
+        assert!(repo.join("topic.txt").is_file(), "{name}");
+        assert!(!repo.join("decoy.txt").exists());
+        run(&repo, &["reset", "--hard", "HEAD"]);
+    }
 }
 
 #[test]
@@ -441,4 +484,28 @@ fn create_branch_from_a_qualified_branch_ignores_a_same_named_tag() {
         capture(&repo, &["rev-parse", "refs/heads/from-topic"]),
         refs.branch_tip
     );
+}
+
+#[test]
+fn worktree_new_branch_uses_the_selected_ref_when_a_branch_and_tag_share_a_name() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    let refs = branch_and_tag_named_topic(&repo);
+    let opened = GixBackend.open(&repo).expect("open repository");
+    for (name, start, tip) in [
+        ("from-topic", "refs/heads/topic", refs.branch_tip),
+        ("from-tag", "refs/tags/topic", refs.tag_target),
+    ] {
+        let path = dir.path().join(name);
+        opened
+            .add_worktree_with_output(
+                &path,
+                &gitcomet_core::services::WorktreeCheckout::NewBranch {
+                    name: name.into(),
+                    start: Some(start.into()),
+                },
+            )
+            .expect("add worktree");
+        assert_eq!(capture(&path, &["rev-parse", "HEAD"]), tip);
+    }
 }

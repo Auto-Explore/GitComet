@@ -41,8 +41,9 @@ pub(in crate::view) use text_format::TextEncodingMenuState;
 // The editor's free functions are exercised directly by the panel tests; the
 // pane itself reaches them through `impl DiffRenderer`.
 use crate::view::documents::disk::DiskIdentity;
+pub(in crate::view) use crate::view::rows::LineNumberCells;
 pub(in crate::view) use core_impl::{
-    DiffRendererInit, EngineNotice, LineNumberCells, ZeroRowNotice, device_snapped, list_row_pitch,
+    DiffRendererInit, EngineNotice, ZeroRowNotice, device_snapped, list_row_pitch,
 };
 #[cfg(test)]
 pub(in crate::view) use diff_text::take_opened_web_links_for_tests;
@@ -51,6 +52,7 @@ pub(in crate::view) use file_disk::{DiskCheckCause, DiskSurface, FileDiskNotice,
 pub(in crate::view) use file_editor::*;
 pub(crate) use helpers::state::DiffRenderer;
 use helpers::*;
+pub(in crate::view) use hosted_binding::PatchControlTarget;
 pub(in crate::view) use hosted_views::measure_hosted_views;
 use input::{DiffPaneInput, DiffSourceId};
 pub(in crate::view) use markdown_state::*;
@@ -121,7 +123,8 @@ impl Render for DiffRenderer {
         {
             self.render_count += 1;
         }
-        self.diff_surface_frame = self.diff_surface_frame.wrapping_add(1);
+        // Preview eligibility can change on disk between frames.
+        self.invalidate_diff_surface();
         self.last_window_size = window.viewport_size();
         self.sync_layout_snapshot(cx);
         let bare_working_file = self.active_repo().is_some_and(RepoState::is_bare)

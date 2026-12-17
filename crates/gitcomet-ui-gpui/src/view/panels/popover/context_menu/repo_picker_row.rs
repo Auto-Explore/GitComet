@@ -7,45 +7,53 @@
 
 use super::*;
 
+fn workspace_model(
+    host: &PopoverHost,
+    workspace_id: gitcomet_state::session::WorkspaceId,
+) -> ContextMenuModel {
+    let Some(workspace) = host
+        .cached_workspaces
+        .iter()
+        .find(|workspace| workspace.id == workspace_id)
+    else {
+        return ContextMenuModel::new(Vec::new());
+    };
+    ContextMenuModel::new(vec![
+        ContextMenuItem::Header(workspace.display_name().into()),
+        ContextMenuItem::Entry {
+            label: "Activate".into(),
+            // Same icon as a repository row's Activate.
+            icon: Some("icons/check.svg".into()),
+            shortcut: None,
+            // This window already is that workspace.
+            disabled: host.cached_workspace_id == Some(workspace_id),
+            action: Box::new(ContextMenuAction::ActivateWorkspace { workspace_id }),
+        },
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
+            label: "Workspace Settings".into(),
+            icon: Some("icons/cog.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::OpenSettings(
+                SettingsDestination::Workspace(workspace_id),
+            )),
+        },
+        // Destructive last, as on repository rows; the trash icon makes it red.
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
+            label: "Delete workspace".into(),
+            icon: Some("icons/trash.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::DeleteWorkspace { workspace_id }),
+        },
+    ])
+}
+
 pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) -> ContextMenuModel {
-    if let repo_picker::RepoPickerEntry::Workspace(workspace_id) = entry {
-        let Some(workspace) = host
-            .cached_workspaces
-            .iter()
-            .find(|workspace| workspace.id == *workspace_id)
-        else {
-            return ContextMenuModel::new(Vec::new());
-        };
-        let workspace_id = *workspace_id;
-        return ContextMenuModel::new(vec![
-            ContextMenuItem::Header(workspace.display_name().into()),
-            ContextMenuItem::Entry {
-                label: "Activate".into(),
-                // Same icon as a repository row's Activate.
-                icon: Some("icons/check.svg".into()),
-                shortcut: None,
-                // This window already is that workspace.
-                disabled: host.cached_workspace_id == Some(workspace_id),
-                action: Box::new(ContextMenuAction::ActivateWorkspace { workspace_id }),
-            },
-            ContextMenuItem::Separator,
-            ContextMenuItem::Entry {
-                label: "Workspace Settings".into(),
-                icon: Some("icons/cog.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::OpenWorkspaceSettings { workspace_id }),
-            },
-            // Destructive last, as on repository rows; the trash icon makes it red.
-            ContextMenuItem::Separator,
-            ContextMenuItem::Entry {
-                label: "Delete workspace".into(),
-                icon: Some("icons/trash.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::DeleteWorkspace { workspace_id }),
-            },
-        ]);
+    if let repo_picker::RepoPickerEntry::Workspace(id) = entry {
+        return workspace_model(host, *id);
     }
 
     let workdir = entry.workdir(host);
@@ -99,6 +107,16 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
 
     if let Some(workdir) = workdir.clone() {
         items.push(ContextMenuItem::Separator);
+        let provisional = match entry {
+            repo_picker::RepoPickerEntry::Open(id) => host
+                .state
+                .repos
+                .iter()
+                .any(|repo| repo.id == *id && repo.is_provisional_external_drop_open()),
+            repo_picker::RepoPickerEntry::Closed(_)
+            | repo_picker::RepoPickerEntry::Workspace(_) => false,
+        };
+        items.push(super::repo_tab::settings_entry(&workdir, provisional));
         items.push(ContextMenuItem::Entry {
             label: "Open repository location".into(),
             icon: Some("icons/folder.svg".into()),

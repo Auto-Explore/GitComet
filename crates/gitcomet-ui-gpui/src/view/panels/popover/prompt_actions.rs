@@ -17,6 +17,22 @@ impl PopoverAnchor {
 }
 
 impl PopoverHost {
+    fn on_prompt_scrim_click(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.showing_stash_prompt() {
+            cx.stop_propagation();
+            return;
+        }
+        self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
+        if !self.dismiss_hook_activity_workflow(window, cx) {
+            self.close_popover_and_restore_focus(window, cx);
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -45,7 +61,10 @@ impl PopoverHost {
         }
         let menu_layout =
             is_context_menu.then(|| self.context_menu_layout(&kind, window, ui_scale));
-        let center_hook_workflow = matches!(&kind, PopoverKind::HookActivity { .. });
+        let center_vertically = matches!(
+            &kind,
+            PopoverKind::HookActivity { .. } | PopoverKind::StashPrompt(_)
+        );
         let mut anchor_corner = popover_anchor_corner(&kind);
 
         // Some popovers have large minimum widths. If the anchor is close to the edge, the popover
@@ -95,8 +114,8 @@ impl PopoverHost {
                 name,
                 is_current_branch,
             } => rename_branch_prompt::panel(self, repo_id, name, is_current_branch, cx),
-            PopoverKind::StashBranchPrompt { message, .. } => {
-                stash_branch_prompt::panel(self, message, cx)
+            PopoverKind::StashBranchPrompt { stash, .. } => {
+                stash_branch_prompt::panel(self, stash.key.message.to_string(), cx)
             }
             PopoverKind::CheckoutRemoteBranchPrompt {
                 repo_id,
@@ -109,7 +128,7 @@ impl PopoverHost {
                 target,
                 operation,
             } => branch_exists_prompt::panel(self, repo_id, name, target, operation, cx),
-            PopoverKind::StashPrompt => stash_prompt::panel(self, cx),
+            PopoverKind::StashPrompt(_) => stash_prompt::panel(self, window, cx),
             PopoverKind::CommitPrompt { repo_id } => commit_prompt::panel(self, repo_id, cx),
             PopoverKind::FileHistoryFilePicker { repo_id } => {
                 file_history_file_picker::panel(self, repo_id, cx)
@@ -117,11 +136,9 @@ impl PopoverHost {
             PopoverKind::StashPickerPrompt { repo_id, purpose } => {
                 stash_picker_prompt::panel(self, repo_id, purpose, cx)
             }
-            PopoverKind::StashDropConfirm {
-                repo_id,
-                index,
-                message,
-            } => stash_drop_confirm::panel(self, repo_id, index, message, cx),
+            PopoverKind::StashDropConfirm { repo_id, stash } => {
+                stash_drop_confirm::panel(self, repo_id, stash, cx)
+            }
             PopoverKind::CloneRepo => clone_repo::panel(self, cx),
             PopoverKind::ResetPrompt {
                 repo_id,
@@ -530,50 +547,36 @@ impl PopoverHost {
             PopoverKind::TagSectionMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::TagSectionMenu { repo_id }, cx)
             }
-            PopoverKind::StashMenu {
-                repo_id,
-                index,
-                message,
-            } => self.context_menu_view(
-                PopoverKind::StashMenu {
-                    repo_id,
-                    index,
-                    message,
-                },
-                cx,
-            ),
+            kind @ PopoverKind::StashMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::ChangeFileMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::WorktreeFileMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 self.context_menu_view(PopoverKind::FileBrowserFileMenu { repo_id, path }, cx)
             }
-            PopoverKind::FileBrowserFolderMenu { repo_id, path } => {
-                self.context_menu_view(PopoverKind::FileBrowserFolderMenu { repo_id, path }, cx)
-            }
+            kind @ PopoverKind::FileBrowserFolderMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::ExplorerSettingsMenu { repo_id }, cx)
             }
-            kind @ PopoverKind::FileListFolderMenu { .. } => self.context_menu_view(kind, cx),
-            PopoverKind::BranchGroupMenu {
-                repo_id,
-                section,
-                remote,
-                path,
-            } => self.context_menu_view(
-                PopoverKind::BranchGroupMenu {
-                    repo_id,
-                    section,
-                    remote,
-                    path,
-                },
-                cx,
-            ),
+            kind @ (PopoverKind::FileListFolderMenu { .. }
+            | PopoverKind::BranchGroupMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::SidebarPinnedOverflow { repo_id, bottom } => {
                 self.sidebar_pin_overflow_view(repo_id, bottom, surface.size.height / 2.0, cx)
             }
             PopoverKind::SidebarAncestorMenu { repo_id, section } => {
                 self.context_menu_view(PopoverKind::SidebarAncestorMenu { repo_id, section }, cx)
             }
+            PopoverKind::SidebarSectionMenu {
+                repo_id,
+                section_key,
+                title,
+            } => self.context_menu_view(
+                PopoverKind::SidebarSectionMenu {
+                    repo_id,
+                    section_key,
+                    title,
+                },
+                cx,
+            ),
             PopoverKind::DeleteBranchesConfirm {
                 repo_id,
                 section,
@@ -837,29 +840,24 @@ impl PopoverHost {
             .p_1()
             .child(panel);
 
-        if popover_is_prompt || center_hook_workflow {
+        if popover_is_prompt || center_vertically {
             popover_container = popover_container
                 .key_context("PopoverPrompt")
                 .on_action(cx.listener(Self::dismiss_prompt));
         }
 
         if is_centered {
-            let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                this.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
-                if !this.dismiss_hook_activity_workflow(window, cx) {
-                    this.close_popover_and_restore_focus(window, cx);
-                }
-            });
+            let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
                 .left_0()
                 .w_full()
                 .flex()
                 .justify_center()
-                .when(center_hook_workflow, |placement| {
+                .when(center_vertically, |placement| {
                     placement.top_0().h_full().items_center()
                 })
-                .when(!center_hook_workflow, |placement| placement.top(top_offset))
+                .when(!center_vertically, |placement| placement.top(top_offset))
                 .child(div().child(popover_container));
             div()
                 .absolute()

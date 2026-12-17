@@ -166,6 +166,8 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_details_delay_seq: u64,
 
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
+    /// The repository, commit and scroll position of the expanded ref list.
+    pub(in super::super) commit_refs_expanded: Option<(RepoId, CommitId, UniformListScrollHandle)>,
     /// Comparison cards memoized on the revs that feed them; they walked
     /// the whole log page and cloned every selected commit 2-3 times per frame.
     pub(in super::super) range_comparison_commits_cache:
@@ -353,6 +355,11 @@ impl DetailsPaneView {
                 history.indexed.rev.hash(&mut hasher);
                 repo.detached_head_commit.hash(&mut hasher);
                 repo.upstream_divergence_rev.hash(&mut hasher);
+                // The card lists remote branches and tags at this commit
+                // and gives remote defaults priority.
+                repo.remote_branches_rev.hash(&mut hasher);
+                repo.remotes_rev.hash(&mut hasher);
+                repo.tags_rev.hash(&mut hasher);
             }
             history.commit_details_rev.hash(&mut hasher);
             repo.stashes_rev.hash(&mut hasher);
@@ -397,6 +404,7 @@ impl DetailsPaneView {
 
         self.notify_fingerprint = next_fingerprint;
         self.apply_state_snapshot(next, cx);
+        self.request_selected_stash();
         self.answer_pending_diff_follow();
         cx.notify();
     }
@@ -644,6 +652,7 @@ impl DetailsPaneView {
             commit_details_delay: None,
             commit_details_delay_seq: 0,
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
+            commit_refs_expanded: None,
             range_comparison_commits_cache: std::cell::RefCell::new(None),
             comparison_order: None,
             comparison_order_pending: None,
@@ -664,12 +673,12 @@ impl DetailsPaneView {
             staged_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
             commit_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
             range_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(),
-            worktree_files_path_alignment_group: components::PathTruncationAlignmentGroup::default(
-            ),
+            worktree_files_path_alignment_group: Default::default(),
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
         };
         pane.sync_scaled_section_heights_from_design();
+        pane.request_selected_stash();
         pane
     }
 

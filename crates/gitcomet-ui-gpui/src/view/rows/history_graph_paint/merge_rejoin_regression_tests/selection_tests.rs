@@ -32,7 +32,8 @@ fn login_graph() -> TestGraph {
         [WAIT, DIAGNOSTICS],
         Some(LOGIN),
         &[],
-        &rustc_hash::FxHashMap::from_iter([(WAIT, 6), (DIAGNOSTICS, 7)]),
+        // Leave WAIT unseeded so that it takes a new colour at its tip.
+        &crate::view::lane_colors::TipColors::for_test(&[(DIAGNOSTICS, 7)]),
     )
 }
 
@@ -51,7 +52,8 @@ fn discovery_graph() -> TestGraph {
         [QUOTES, DISCOVERY, MIGRATIONS],
         Some(EXECUTOR),
         &[],
-        &rustc_hash::FxHashMap::from_iter([(QUOTES, 6), (MIGRATIONS, 7)]),
+        // The reused column deliberately keeps its colour across the merge.
+        &crate::view::lane_colors::TipColors::for_test(&[(QUOTES, 6), (MIGRATIONS, 6)]),
     )
 }
 
@@ -114,7 +116,7 @@ fn selecting_login_highlights_only_the_incoming_half_of_its_direct_parent(
     for (y, active) in [(1.0, true), (27.0, false)] {
         assert_eq!(
             vertical_at(&quads, x, y),
-            lane_wash_color(theme, 6, Some(active)).into(),
+            lane_wash_color(theme, parent.node_color_ix, Some(active)).into(),
             "y {y}"
         );
     }
@@ -126,8 +128,8 @@ fn a_direct_parent_highlight_excludes_its_uncommitted_worktree() {
     let theme = AppTheme::gitcomet_dark();
     let parent = &rows[1];
     let band = band_node_for(parent, true);
-    for (anchor, on_branch) in [(0, None), (1, None), (1, Some(true))] {
-        let selection = selected_lane_at(&rows, &routes, anchor, on_branch)
+    for (anchor, worktree_color) in [(0, None), (1, None), (1, Some(band.color_ix))] {
+        let selection = selected_lane_at(&rows, &routes, anchor, worktree_color)
             .unwrap()
             .relative_to(1);
         assert!(selection.covers(0, parent.node_col.into(), parent.node_color_ix));
@@ -160,10 +162,25 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let color = rows[5].node_color_ix;
-    for anchor in [1, 2] {
+    // As with 9b54aebe and a0ba5345, the main lane and both merges
+    // share a parent. Only selecting a merge should light its curve.
+    for anchor in [0, 1, 2, 5] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         for ix in [0, 5, 6] {
-            assert_eq!(selection.covers(ix, 0, color), ix == 5, "row {ix}");
+            assert_eq!(
+                selection.covers(ix, 0, color),
+                ix == 5 || !rows[anchor].is_merge,
+                "row {ix}"
+            );
+        }
+        for merge in [1, 2] {
+            let edge = rows[merge].shared_parent_edges().next().unwrap();
+            let segment = routes.row(merge).shared_parent(edge);
+            assert_eq!(
+                selection.contains_segment(segment, 0),
+                anchor == merge,
+                "selected row {anchor}, merge row {merge}"
+            );
         }
         for (width, gaps) in [(61.0, 0), (62.0, 1), (200.0, 2)] {
             let (quads, xs, _) = paint_row_with(
@@ -174,7 +191,11 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
                 (3, routes.row(3), Some(selection.clone())),
                 |_| px(width),
             );
-            let active = if anchor <= gaps { anchor } else { 0 };
+            let active = if rows[anchor].is_merge && anchor <= gaps {
+                anchor
+            } else {
+                0
+            };
             for lane in 0..=gaps {
                 let x = if lane == 0 {
                     xs[0]
@@ -191,7 +212,107 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
     }
 }
 
-fn merges_sharing_base(other_parents: [&str; 2]) -> TestGraph {
+#[gpui::test]
+fn the_top_connector_keeps_the_worktrees_colour_at_a_shared_tip(cx: &mut gpui::TestAppContext) {
+    let commits = [commit("shared", &["root"]), commit("root", &[])];
+    let mut tips = crate::view::lane_colors::TipColors::for_test(&[("shared", 1)]);
+    tips.worktree = Some(7);
+    let (rows, routes) =
+        history_graph::compute_graph_lanes_styled(&commits, ["shared"], Some("shared"), &[], &tips);
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    assert_eq!(rows[0].node_color_ix, 1);
+    for (worktree, bright) in [(Some(7), true), (None, false)] {
+        let selection = selected_lane_at(&rows, &routes, 0, worktree);
+        let (quads, xs, _) = paint_connected_row(
+            &view,
+            cx,
+            theme,
+            &rows[0],
+            (0, routes.row(0), selection),
+            Some(WorktreeConnector::summary(7)),
+            |_| px(240.0),
+        );
+        assert_eq!(
+            vertical_at(&quads, xs[0], 1.),
+            lane_wash_color(theme, 7, Some(bright)).into()
+        );
+        assert_eq!(
+            vertical_at(&quads, xs[0], 27.),
+            lane_wash_color(theme, 1, Some(!bright)).into()
+        );
+    }
+}
+
+fn worktree_on_an_earlier_branch_tip() -> TestGraph {
+    let commits = [
+        commit("head", &["root"]),
+        commit("topic", &["base"]),
+        commit("base", &["root"]),
+        commit("root", &[]),
+    ];
+    history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["head", "topic", "base"],
+        Some("head"),
+        &[],
+        &crate::view::lane_colors::TipColors::for_test(&[("head", 1), ("topic", 3), ("base", 7)]),
+    )
+}
+
+#[test]
+fn a_linked_worktree_sharing_a_fork_tip_keeps_its_own_badge_colour() {
+    let (rows, routes) = worktree_on_an_earlier_branch_tip();
+    let row = &rows[2];
+    let fork = band_node_for(row, true);
+    assert_ne!(fork.col, row.node_col);
+    // The branch that owns the tip is colour 7, the second worktree is 8.
+    let alias = BandNode {
+        color_ix: 8,
+        ..fork
+    };
+    let selection = selected_lane_at(&rows, &routes, 2, Some(8)).unwrap();
+    let theme = AppTheme::gitcomet_dark();
+    assert_eq!(
+        alias.lane_color(theme, row, 2, Some(&selection)).1,
+        Some(true)
+    );
+    assert_eq!(
+        fork.lane_color(theme, row, 2, Some(&selection)).1,
+        Some(false)
+    );
+}
+
+#[test]
+fn a_selected_worktrees_connector_to_its_fork_stays_bright() {
+    let (rows, routes) = worktree_on_an_earlier_branch_tip();
+    let row = &rows[2];
+    let fork = band_node_for(row, true);
+    let edge = row
+        .joins_in
+        .iter()
+        .find(|edge| edge.from_col == fork.col)
+        .unwrap();
+    let connector = incoming_segment(
+        &routes.row(2),
+        Some(WorktreeConnector::from_band(row, fork)),
+        usize::from(edge.from_col),
+        edge.color_ix,
+    );
+    for (anchor, bright) in [(0, false), (1, false), (2, true)] {
+        let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
+        assert_eq!(
+            selection.contains_segment(connector, 4),
+            bright,
+            "selected row {anchor}"
+        );
+    }
+}
+
+fn merges_sharing_base(
+    other_parents: [&str; 2],
+    tips: &crate::view::lane_colors::TipColors,
+) -> TestGraph {
     let commits = [
         commit("selected", &["base", "side"]),
         commit("other", &other_parents),
@@ -199,23 +320,17 @@ fn merges_sharing_base(other_parents: [&str; 2]) -> TestGraph {
         commit("other-parent", &[]),
         commit("base", &[]),
     ];
-    history_graph::compute_graph_lanes_styled(
-        &commits,
-        [],
-        Some("selected"),
-        &[],
-        &Default::default(),
-    )
+    history_graph::compute_graph_lanes_styled(&commits, [], Some("selected"), &[], tips)
 }
 
 #[test]
 fn another_merge_into_the_same_direct_parent_keeps_its_own_curve_dim() {
-    let (rows, routes) = merges_sharing_base(["other-parent", "base"]);
+    let (rows, routes) = merges_sharing_base(["other-parent", "base"], &Default::default());
     let layout = routes.row(1);
     let separate = layout.merge_lanes(8).next().unwrap().segment;
     let joined = layout.shared_parent(rows[1].shared_parent_edges().next().unwrap());
     let own = layout.incoming(0, rows[1].lanes_now[0].color_ix);
-    for (anchor, active) in [(0, false), (1, true), (4, true)] {
+    for (anchor, active) in [(0, false), (1, true), (4, false)] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         assert_eq!(selection.contains_segment(separate, 8), active);
         assert_eq!(selection.contains_segment(joined, 0), active);
@@ -224,8 +339,8 @@ fn another_merge_into_the_same_direct_parent_keeps_its_own_curve_dim() {
 }
 
 #[test]
-fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_parent() {
-    let (rows, routes) = merges_sharing_base(["base", "other-parent"]);
+fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge() {
+    let (rows, routes) = merges_sharing_base(["base", "other-parent"], &Default::default());
     let via = usize::from(rows[1].node_col);
     let layout = routes.row(2);
     let lanes = &rows[2].lanes_now;
@@ -233,7 +348,7 @@ fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_paren
     assert_eq!(segment.point.col, rows[4].node_col);
     assert_ne!(usize::from(segment.point.col), via);
     let columns = pinned_columns(via);
-    for (anchor, active) in [(0, false), (1, true), (4, true)] {
+    for (anchor, active) in [(0, false), (1, true), (4, false)] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         assert_eq!(
             selection.contains_segment(segment, columns.merge_gaps),
@@ -245,6 +360,22 @@ fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_paren
             active.then_some(via)
         );
     }
+}
+
+#[test]
+fn a_new_parent_colour_does_not_select_an_incoming_merge_curve() {
+    let tips = crate::view::lane_colors::TipColors::for_test(&[("base", 6)]);
+    let (rows, routes) = merges_sharing_base(["base", "other-parent"], &tips);
+    let via = usize::from(rows[1].node_col);
+    let layout = routes.row(2);
+    let lanes = &rows[2].lanes_now;
+    let selected = selected_lane_at(&rows, &routes, 4, None).unwrap();
+    assert_ne!(lanes[via].color_ix, selected.color_ix);
+    assert_eq!(
+        selected.column_in(&layout, pinned_columns(via), lanes, |col, color| layout
+            .incoming(col, color)),
+        None
+    );
 }
 
 #[gpui::test]
@@ -264,7 +395,7 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
         (1, routes.row(1), selected.clone()),
         |_| px(240.0),
     );
-    let color = history_graph::lane_color(theme, 6);
+    let color = history_graph::lane_color(theme, parent.node_color_ix);
     assert_full_lane(&quads, xs[col], color);
     let from_merge = routes
         .row(0)
@@ -276,7 +407,7 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
 }
 
 #[test]
-fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
+fn only_the_selected_merge_owns_the_shared_route_at_the_pinned_edge() {
     let commits = [
         commit("tip", &["merge"]),
         commit("parallel", &["shared"]),
@@ -293,7 +424,7 @@ fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
         ["last"],
         Some("tip"),
         &[],
-        &rustc_hash::FxHashMap::from_iter([("last", 6)]),
+        &crate::view::lane_colors::TipColors::for_test(&[("last", 6)]),
     );
     let selected = selected_lane_at(&rows, &routes, 4, None).unwrap();
     for (ix, row) in rows.iter().enumerate().skip(5) {
@@ -302,21 +433,26 @@ fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
             "parent {ix}"
         );
     }
-    let selected = selected_lane_at(&rows, &routes, 6, None).unwrap();
     let carried = usize::from(rows[2].node_col);
     let layout = routes.row(5);
     let lanes = &rows[5].lanes_now;
     assert!(usize::from(rows[6].node_col) < carried);
     let columns = pinned_columns(carried);
-    assert!(selected.contains_segment(
-        layout.incoming(carried, lanes[carried].color_ix),
-        columns.merge_gaps
-    ));
-    assert_eq!(
-        selected.column_in(&layout, columns, lanes, |col, color| layout
-            .incoming(col, color)),
-        Some(carried)
-    );
+    for anchor in [4, 6] {
+        let selected = selected_lane_at(&rows, &routes, anchor, None).unwrap();
+        assert_eq!(
+            selected.contains_segment(
+                layout.incoming(carried, lanes[carried].color_ix),
+                columns.merge_gaps
+            ),
+            anchor == 4
+        );
+        let pinned = selected.column_in(&layout, columns, lanes, |col, color| {
+            layout.incoming(col, color)
+        });
+        // Several of the merge's parents share the pinned column.
+        assert_eq!(pinned.is_some(), anchor == 4);
+    }
 }
 
 #[test]
@@ -377,6 +513,43 @@ fn selecting_quotes_stops_at_discovery_before_the_migrations_connection(
             assert_eq!(
                 lane_segment_color(theme, point, 8, selection.as_ref()),
                 color
+            );
+        }
+    }
+}
+
+#[test]
+fn disconnected_tip_does_not_inherit_the_lane_of_a_join_at_a_root() {
+    let commits = [
+        commit("first", &["root"]),
+        commit("winner", &["root"]),
+        commit("root", &[]),
+        commit("unrelated", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        [],
+        Some("first"),
+        &[],
+        &crate::view::lane_colors::TipColors::for_test(&[
+            ("first", 7),
+            ("winner", 6),
+            ("unrelated", 6),
+        ]),
+    );
+    let root = &rows[2];
+    let other = &rows[3];
+    assert_ne!(root.node_col, rows[1].node_col);
+    assert_eq!(root.node_col, other.node_col);
+    assert_eq!(root.node_color_ix, other.node_color_ix);
+    for anchor in [1, 2, 3] {
+        let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
+        for (ix, row) in rows.iter().enumerate().skip(1) {
+            let connected = anchor == 3 && ix == 3 || anchor < 3 && ix < 3;
+            assert_eq!(
+                selection.covers(ix, row.node_col.into(), row.node_color_ix),
+                connected,
+                "anchor={anchor}, row={ix}"
             );
         }
     }

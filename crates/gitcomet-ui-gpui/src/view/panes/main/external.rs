@@ -107,8 +107,12 @@ impl ExternalDiffView {
         diff.update(cx, |pane, cx| {
             pane.use_tooltip_host(tooltip.downgrade(), cx)
         });
-        cx.observe_window_activation(window, |view, window, cx| {
+        let main = root.read(cx).window_handle;
+        cx.observe_window_activation(window, move |view, window, cx| {
             if window.is_window_active() {
+                crate::app::mark_gitcomet_window_focused(cx, main.window_id());
+                #[cfg(target_os = "macos")]
+                cx.defer(crate::app::refresh_macos_app_menus);
                 if window.focused(cx).is_none() && !view.menu_open(cx) {
                     let focus = view.diff.read(cx).diff_panel_focus_handle.clone();
                     window.focus(&focus, cx);
@@ -143,7 +147,7 @@ impl ExternalDiffView {
         })
         .detach();
         if let Some(focus) = preview {
-            Self::watch_preview(root.read(cx).window_handle, focus, window, cx);
+            Self::watch_preview(main, focus, window, cx);
         }
         Self {
             diff,

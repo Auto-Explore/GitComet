@@ -2692,6 +2692,81 @@ fn hosted_raw_bytes_finish_across_metadata_updates_and_reject_replaced_content(
 }
 
 #[gpui::test]
+fn patch_snapshot_only_materializes_visible_pairs_and_split_pages(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::Diff;
+    use gitcomet_extension_api::DiffLayout;
+    use std::fmt::Write as _;
+
+    const LINES: usize = 4096;
+    let mut patch = format!("diff --git a/file b/file\n@@ -1,{LINES} +1,{LINES} @@\n");
+    for (prefix, word) in [('-', "old"), ('+', "new")] {
+        for line in 0..LINES {
+            writeln!(patch, "{prefix}line {line} = {word} value").unwrap();
+        }
+    }
+    let target = DiffTarget::working_tree("file".into(), DiffArea::Unstaged);
+    let snapshot = DiffSnapshot::from_patch("file", Diff::from_unified(target, &patch));
+    install_example(test_cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let pane = cx.update(|_, app| {
+        view.read(app)
+            .extension_window
+            .as_ref()
+            .unwrap()
+            .host()
+            .create_snapshot_pane(
+                snapshot,
+                DiffPaneOptions {
+                    layout: DiffLayout::Inline,
+                    ..Default::default()
+                },
+                app,
+            )
+            .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    crate::view::test_support::redraw(cx);
+    let renderer = hosted_renderer(cx, &pane);
+    cx.update(|_, app| {
+        renderer.update(app, |diff, _| {
+            let count = diff.diff_word_highlights.iter().flatten().count();
+            assert!(
+                count < LINES / 2,
+                "highlighted {count} of {} lines",
+                LINES * 2
+            );
+            // Jump into the added half before its removed counterpart is visible.
+            let old = 2 + LINES / 2;
+            let new = old + LINES;
+            assert!(diff.diff_word_highlights[old].is_none());
+            diff.ensure_patch_diff_word_highlight_for_src_ix(new);
+            for ix in [old, new] {
+                let highlights = diff.diff_word_highlights[ix].as_ref().unwrap();
+                assert_eq!(highlights.len(), 1);
+                assert_eq!(highlights[0], 12..15);
+            }
+        });
+        pane.set_layout(DiffLayout::Split, app);
+    });
+    crate::view::test_support::redraw(cx);
+    cx.update(|_, app| {
+        let diff = renderer.read(app);
+        let rows = diff.diff_split_row_provider.as_ref().unwrap();
+        assert!(rows.materialized_row_count() < LINES / 2);
+        assert!(diff.patch_diff_split_row(LINES - 1).is_some());
+        assert!(
+            rows.materialized_row_count() < LINES / 2,
+            "jumping to the end built {} split rows",
+            rows.materialized_row_count()
+        );
+    });
+}
+
+#[gpui::test]
 fn hosted_search_counts_raw_source_lines_without_changing_navigation(
     cx: &mut gpui::TestAppContext,
 ) {

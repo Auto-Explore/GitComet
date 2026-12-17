@@ -176,7 +176,7 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
         assert_eq!(context_menu_shortcut_entry_ix(&model, "T"), None);
         assert_eq!(
             model.entry_tooltips.get(&add_tag_ix).map(|t| t.as_ref()),
-            Some("Enable “Show tags in history view” in Settings > Git log to add tags.")
+            Some("Enable “Show tags in history view” in Global Settings > Git log to add tags.")
         );
     });
 }
@@ -1495,7 +1495,15 @@ fn file_browser_menu_model(
 
     let path = std::path::PathBuf::from(path);
     let kind = if is_dir {
-        PopoverKind::FileBrowserFolderMenu { repo_id, path }
+        let is_expanded = cx.update(|_, app| {
+            let browser = &view.read(app).state.repos[0].file_browser;
+            !browser.search_query.trim().is_empty() || browser.expanded_dirs.contains(&path)
+        });
+        PopoverKind::FileBrowserFolderMenu {
+            repo_id,
+            path,
+            is_expanded,
+        }
     } else {
         PopoverKind::FileBrowserFileMenu { repo_id, path }
     };
@@ -1813,16 +1821,15 @@ fn file_browser_folder_menu_toggle_label_follows_expanded_state(cx: &mut gpui::T
     );
 }
 
-/// With a search filtering the tree, every directory renders force-expanded and
-/// `expanded_dirs` is ignored — so a toggle would change state that nothing
-/// reads. The entries have to say they are unavailable rather than no-op.
 #[gpui::test]
-fn file_browser_folder_menu_disables_expand_entries_while_searching(cx: &mut gpui::TestAppContext) {
+fn file_browser_folder_menu_toggles_the_result_folder_without_recursive_changes(
+    cx: &mut gpui::TestAppContext,
+) {
     let model = file_browser_folder_menu_model(cx, |repo| {
         repo.file_browser.search_query = "a.rs".to_string();
     });
 
-    assert!(context_menu_entry_disabled(&model, "Expand"));
+    assert!(!context_menu_entry_disabled(&model, "Collapse"));
     assert!(context_menu_entry_disabled(&model, "Expand all under here"));
     assert!(context_menu_entry_disabled(
         &model,
@@ -2253,6 +2260,12 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
         view.update(app, |this, cx| {
             let mut repo = commit_menu_test_repo(repo_id, &commit_id);
             repo.head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature".into(),
+                    target: commit_id.clone(),
+                }]));
             repo.large_file_support = Loadable::Ready(Arc::new(annex_support(true)));
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });
@@ -2621,7 +2634,10 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
         annex_support(false),
         AnnexPopoverKind::SectionMenu,
     );
-    assert_eq!(fresh, ["Initialize git-annex in this clone"]);
+    assert_eq!(
+        fresh,
+        ["Initialize git-annex in this clone", "Hide git-annex"]
+    );
 
     let section = annex_menu_labels(
         cx,

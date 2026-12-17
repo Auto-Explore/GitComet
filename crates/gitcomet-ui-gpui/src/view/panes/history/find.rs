@@ -851,14 +851,14 @@ impl HistoryView {
             .as_ref()
             .is_some_and(|shown| shown.key.repo_id == repo_id)
         {
-            if self.select_indexed_commit_row(repo_id, visible_ix, true, cx) {
+            if self.select_indexed_commit_row(repo_id, visible_ix, RowScroll::CenterIfHidden, cx) {
                 self.dismiss_history_refs_hover(cx);
                 return true;
             }
             return false;
         }
         let plan = self.ensure_history_list_plan();
-        if self.select_paged_commit_row(repo_id, &plan, visible_ix, cx) {
+        if self.select_paged_commit_row(repo_id, &plan, visible_ix, RowScroll::Center, cx) {
             cx.notify();
             return true;
         }

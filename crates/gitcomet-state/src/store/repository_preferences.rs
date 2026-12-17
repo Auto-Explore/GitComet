@@ -19,6 +19,28 @@ struct State {
     rekeyed: HashMap<RepositoryKey, RepositoryKey>,
 }
 
+impl State {
+    fn publish(
+        &mut self,
+        key: &RepositoryKey,
+        preferences: Arc<SharedRepositoryPreferences>,
+        changed: bool,
+    ) {
+        if !changed {
+            return;
+        }
+        let current = self
+            .records
+            .get_mut(key)
+            .expect("initialized preference record");
+        current.preferences = preferences;
+        current.revision += 1;
+        let snapshot = current.clone();
+        self.subscribers
+            .retain(|_, subscriber| subscriber(snapshot.clone()));
+    }
+}
+
 pub(super) struct PreferenceHub {
     pub(super) session_path: Option<PathBuf>,
     state: Mutex<State>,
@@ -169,56 +191,57 @@ impl PreferenceHub {
             .persistence
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let (preferences, updates) =
-            {
-                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(current) = state.rekeyed.get(&key) {
-                    key = current.clone();
-                }
-                let current = state.records.entry(key.clone()).or_insert_with(|| {
-                    RepositoryPreferencesSnapshot {
-                        key: key.clone(),
-                        revision: 0,
-                        preferences: Arc::new(SharedRepositoryPreferences::default()),
-                    }
+        let explicit_save = matches!(update, RepositoryPreferenceUpdate::CustomName(_));
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if explicit_save && !state.records.contains_key(&key) {
+            return Err(std::io::Error::other(
+                "The repository has changed. Reopen Repository Settings.",
+            ));
+        }
+        if let Some(current) = state.rekeyed.get(&key) {
+            key = current.clone();
+        }
+        let current =
+            state
+                .records
+                .entry(key.clone())
+                .or_insert_with(|| RepositoryPreferencesSnapshot {
+                    key: key.clone(),
+                    revision: 0,
+                    preferences: Arc::new(SharedRepositoryPreferences::default()),
                 });
-                let mut next_preferences = (*current.preferences).clone();
-                next_preferences.apply(update);
-                let changed = next_preferences != *current.preferences || current.revision == 0;
-                if changed {
-                    current.preferences = Arc::new(next_preferences);
-                    current.revision += 1;
-                }
-                let preferences = Arc::clone(&current.preferences);
-                if changed {
-                    let snapshot = current.clone();
-                    state
-                        .subscribers
-                        .retain(|_, subscriber| subscriber(snapshot.clone()));
-                }
-                let updates = if self.session_path.is_some() {
-                    let pending = state.unpersisted_updates.entry(key.clone()).or_default();
-                    pending.push(update.clone());
-                    pending.clone()
-                } else {
-                    Vec::new()
-                };
-                (preferences, updates)
-            };
+        let mut next = (*current.preferences).clone();
+        next.apply(update);
+        let changed = next != *current.preferences || current.revision == 0;
+        let preferences = Arc::new(next);
         if let Some(path) = &self.session_path {
-            // Retain failed deltas until a write succeeds. Replaying them in
-            // order also preserves unrelated preferences already on disk.
-            crate::session::persist_repository_preference_updates(
+            let mut updates = state
+                .unpersisted_updates
+                .get(&key)
+                .cloned()
+                .unwrap_or_default();
+            updates.push(update.clone());
+            if !explicit_save {
+                state.publish(&key, preferences.clone(), changed);
+            }
+            drop(state);
+            let result = crate::session::persist_repository_preference_updates(
                 path,
                 &key,
                 &updates,
                 &preferences,
-            )?;
-            self.state
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .unpersisted_updates
-                .remove(&key);
+            );
+            state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(error) = result {
+                if !explicit_save {
+                    state.unpersisted_updates.insert(key, updates);
+                }
+                return Err(error);
+            }
+            state.unpersisted_updates.remove(&key);
+        }
+        if explicit_save || self.session_path.is_none() {
+            state.publish(&key, preferences, changed);
         }
         Ok(())
     }

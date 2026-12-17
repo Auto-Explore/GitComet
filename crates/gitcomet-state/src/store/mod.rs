@@ -28,6 +28,7 @@ mod repository_preferences;
 mod repository_registry;
 mod repository_requirement;
 mod repository_runtime;
+pub mod repository_settings;
 mod send_diagnostics;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;

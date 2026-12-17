@@ -5,6 +5,16 @@ pub(super) use std::path::Path;
 pub(super) use std::sync::Arc;
 pub(super) use std::time::SystemTime;
 
+fn drain_and_sync_store(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    crate::view::test_support::drain_store_worker(view, cx);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            crate::view::test_support::sync_store_snapshot(view, cx)
+        })
+    });
+    cx.run_until_parked();
+}
+
 pub(super) fn assert_window_focus(
     window: &gpui::Window,
     app: &gpui::App,
@@ -68,6 +78,7 @@ mod picker;
 mod refs;
 mod repository_switcher;
 mod section_menus;
+mod sidebar_details;
 mod stash;
 mod status;
 mod submodule;

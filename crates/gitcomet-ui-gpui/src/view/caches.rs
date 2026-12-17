@@ -8,7 +8,7 @@ use gitcomet_core::domain::{
 };
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -35,6 +35,7 @@ pub(super) struct HistoryBaseCache {
     /// called during layout, where a scan of a 50k-commit page is a scan too many.
     pub(super) visible_ix_by_commit: Arc<FxHashMap<CommitId, usize>>,
     pub(super) graph_rows: Arc<[history_graph::GraphRow]>,
+    pub(super) commit_lanes: Arc<lane_colors::CommitLanes>,
     pub(super) graph_routes: Arc<history_graph::MergeRoutes>,
     pub(super) row_vms: Vec<HistoryBaseRowVm>,
 }
@@ -42,31 +43,57 @@ pub(super) struct HistoryBaseCache {
 #[derive(Clone, Debug)]
 pub(super) struct HistoryDecorationCache {
     pub(super) request: HistoryDecorationCacheRequest,
+    /// The displayed owner of the run above HEAD, even mid-checkout.
+    pub(super) reserved_head: Option<String>,
     pub(super) row_vms: Arc<[HistoryDecorationRowVm]>,
     /// Branch names referenced by [`HistoryDecorationRowVm::lane_branch`].
     pub(super) branch_names: Arc<[SharedString]>,
 }
 
-#[derive(Default)]
-pub(in crate::view) struct HistoryRemoteRefs {
-    pub(in crate::view) tips: Arc<FxHashSet<CommitId>>,
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct HistoryGraphStyle {
+    pub(in crate::view) remote_tips: FxHashSet<CommitId>,
+    pub(in crate::view) tip_colors: lane_colors::TipColors,
 }
 
-impl HistoryRemoteRefs {
-    /// Only remote branches put a commit on a remote: a local branch's tip,
-    /// tracked or not, may hold commits it has not pushed.
-    pub(in crate::view) fn new(remotes: &[RemoteBranch]) -> Self {
+impl HistoryGraphStyle {
+    pub(in crate::view) fn for_repo(
+        repo: &RepoState,
+        colors: &lane_colors::BranchLaneColors,
+    ) -> Self {
+        let branches = repo
+            .branches
+            .ready()
+            .map_or(&[][..], |branches| branches.as_slice());
+        let remotes = repo
+            .remote_branches
+            .ready()
+            .map_or(&[][..], |remotes| remotes.as_slice());
+        let mut tips = colors.tip_colors(branches, repo.history_remote_branches_iter());
+        tips.worktree = colors.current_worktree(repo);
+        Self::new(remotes, tips)
+    }
+
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) fn for_branches(branches: &[Branch], remotes: &[RemoteBranch]) -> Self {
+        let colors = lane_colors::BranchLaneColors::new(branches, remotes);
+        Self::new(remotes, colors.tip_colors(branches, remotes))
+    }
+
+    fn new(remotes: &[RemoteBranch], tip_colors: lane_colors::TipColors) -> Self {
+        // Hidden remotes still tell us which commits are published.
         Self {
-            tips: Arc::new(remotes.iter().map(|remote| remote.target.clone()).collect()),
+            remote_tips: remotes.iter().map(|remote| remote.target.clone()).collect(),
+            tip_colors,
         }
     }
 
     pub(in crate::view) fn dotted_page(
-        tips: &FxHashSet<CommitId>,
+        &self,
         commits: &[Commit],
         visible_indices: &HistoryVisibleIndices,
     ) -> Vec<bool> {
-        if tips.is_empty() {
+        if self.remote_tips.is_empty() {
             return vec![true; visible_indices.len()];
         }
         let rows: FxHashMap<_, _> = commits
@@ -75,7 +102,7 @@ impl HistoryRemoteRefs {
             .map(|(row, commit)| (commit.id.as_ref(), row))
             .collect();
         let mut dotted = vec![true; commits.len()];
-        let mut pending: Vec<_> = tips.iter().map(AsRef::as_ref).collect();
+        let mut pending: Vec<_> = self.remote_tips.iter().map(AsRef::as_ref).collect();
         while let Some(id) = pending.pop() {
             if let Some(&row) = rows.get(id)
                 && std::mem::replace(&mut dotted[row], false)
@@ -100,7 +127,7 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) branches_rev: u64,
     pub(super) remote_branches: HistoryRemoteBranchesKey,
     pub(super) stashes_rev: u64,
-    pub(super) line_tips: Arc<FxHashSet<CommitId>>,
+    pub(super) graph_style: Arc<HistoryGraphStyle>,
 }
 
 /// The remote branches the graph shows: the loaded list's revision and the
@@ -122,6 +149,7 @@ impl HistoryRemoteBranchesKey {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HistoryDecorationCacheRequest {
+    pub(super) branch_colors: Arc<lane_colors::BranchLaneColors>,
     pub(super) base_request: HistoryBaseCacheRequest,
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,
@@ -222,13 +250,6 @@ impl HistoryVisibleIndices {
         match self {
             Self::All { len } => *len,
             Self::Filtered(indices) => indices.len(),
-        }
-    }
-
-    pub(in crate::view) fn first(&self) -> Option<usize> {
-        match self {
-            Self::All { len } => (*len > 0).then_some(0),
-            Self::Filtered(indices) => indices.first().copied(),
         }
     }
 
@@ -1770,13 +1791,44 @@ pub(super) struct HistoryListPlanCache {
     pub(super) plan: HistoryListPlan,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct HistoryWorktreeSummaryCache {
-    pub(super) repo_id: RepoId,
-    pub(super) worktree_status_rev: u64,
-    pub(super) staged_status_rev: u64,
-    pub(super) show_row: bool,
-    pub(super) counts: (usize, usize, usize),
+#[derive(Clone, Copy, Debug)]
+struct WorktreeSummary {
+    repo_id: RepoId,
+    status_rev: u64,
+    counts: (usize, usize, usize),
+}
+
+#[derive(Default)]
+pub(super) struct WorktreeSummaryCache(Cell<Option<WorktreeSummary>>);
+
+impl WorktreeSummaryCache {
+    pub(super) fn counts(&self, repo: &RepoState) -> Option<(usize, usize, usize)> {
+        let worktree = repo.worktree_status_entries();
+        let staged = repo.staged_status_entries();
+        if worktree.is_none() && staged.is_none() {
+            self.0.set(None);
+            return None;
+        }
+
+        let status_rev = repo.status_cache_rev();
+        if let Some(summary) = self.0.get()
+            && summary.repo_id == repo.id
+            && summary.status_rev == status_rev
+        {
+            return Some(summary.counts);
+        }
+
+        let count = gitcomet_core::domain::count_file_statuses;
+        let (added, modified, deleted) = worktree.map_or((0, 0, 0), count);
+        let (a, m, d) = staged.map_or((0, 0, 0), count);
+        let counts = (added + a, modified + m, deleted + d);
+        self.0.set(Some(WorktreeSummary {
+            repo_id: repo.id,
+            status_rev,
+            counts,
+        }));
+        Some(counts)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1792,6 +1844,20 @@ pub(in crate::view) struct HistoryWorktreeChip {
     pub(in crate::view) path: std::path::PathBuf,
     pub(in crate::view) branch: Option<String>,
     pub(in crate::view) label: SharedString,
+}
+
+impl HistoryWorktreeChip {
+    pub(in crate::view) fn new(
+        path: &std::path::Path,
+        branch: Option<&str>,
+        detached: bool,
+    ) -> Self {
+        Self {
+            path: path.to_owned(),
+            branch: branch.map(str::to_owned),
+            label: super::rows::sidebar::worktree_origin_label(branch, detached, path),
+        }
+    }
 }
 
 pub(in crate::view) type HistoryWorktreeChipsByHead =
@@ -1813,15 +1879,11 @@ pub(in crate::view) fn history_worktree_chips_by_head(
         chips
             .entry(head.clone())
             .or_default()
-            .push(HistoryWorktreeChip {
-                path: worktree.path.clone(),
-                branch: worktree.branch.clone(),
-                label: super::rows::sidebar::worktree_origin_label(
-                    worktree.branch.as_deref(),
-                    worktree.detached,
-                    &worktree.path,
-                ),
-            });
+            .push(HistoryWorktreeChip::new(
+                &worktree.path,
+                worktree.branch.as_deref(),
+                worktree.detached,
+            ));
     }
     chips
 }

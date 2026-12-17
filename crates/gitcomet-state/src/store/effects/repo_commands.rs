@@ -352,9 +352,16 @@ fn schedule_gated_repo_command<F>(
         context_override,
         move |repo, command| {
             let gate = gated.then(|| super::super::mutation_gate::for_repo(repo.as_ref()));
-            let _mutation = gate
-                .as_ref()
-                .map(|gate| gate.read().unwrap_or_else(|error| error.into_inner()));
+            let (_shared, _exclusive);
+            if let Some(gate) = &gate {
+                // A checkout or file save in a linked tab must not run between
+                // validating the worktree and removing or detaching it.
+                if command.may_clean_up_worktree() {
+                    _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
+                } else {
+                    _shared = gate.read().unwrap_or_else(|error| error.into_inner());
+                }
+            }
             let _operation = repo.acquire_operation_lease()?;
             super::super::repository_requirement::check(repo.as_ref(), requirement)?;
             run(repo, command)
@@ -869,41 +876,39 @@ fn schedule_remove_worktree(
     repo_id: RepoId,
     path: PathBuf,
     delete_branch: Option<String>,
+    force: bool,
 ) {
-    let command_path = path.clone();
-    schedule_repo_command(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoCommandKind::RemoveWorktree {
-            path: command_path,
-            delete_branch,
-        },
-        move |repo| repo.remove_worktree_with_output(&path),
-    );
-}
-
-fn schedule_force_remove_worktree(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    path: PathBuf,
-    delete_branch: Option<String>,
-) {
-    let command_path = path.clone();
-    schedule_repo_command(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
+    let command = if force {
         RepoCommandKind::ForceRemoveWorktree {
-            path: command_path,
-            delete_branch,
-        },
-        move |repo| repo.force_remove_worktree_with_output(&path),
-    );
+            path: path.clone(),
+            delete_branch: delete_branch.clone(),
+        }
+    } else {
+        RepoCommandKind::RemoveWorktree {
+            path: path.clone(),
+            delete_branch: delete_branch.clone(),
+        }
+    };
+    schedule_repo_command(executor, repos, msg_tx, repo_id, command, move |repo| {
+        // A checkout can change while the confirmation is open. Check the
+        // live registration again on each attempt, including a force retry.
+        if let Some(branch) = delete_branch {
+            let trees = repo.list_worktrees(&gitcomet_core::services::CancellationToken::new())?;
+            if !trees.iter().any(|tree| {
+                tree.path == path && !tree.detached && tree.branch.as_ref() == Some(&branch)
+            }) {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "the worktree at '{}' no longer has branch '{branch}' checked out",
+                    path.display()
+                ))));
+            }
+        }
+        if force {
+            repo.force_remove_worktree_with_output(&path)
+        } else {
+            repo.remove_worktree_with_output(&path)
+        }
+    });
 }
 
 fn schedule_add_submodule(
@@ -2537,14 +2542,14 @@ pub(super) fn schedule(
             path,
             delete_branch,
         } => {
-            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch);
+            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, false);
         }
         RepoCommandEffect::ForceRemoveWorktree {
             repo_id,
             path,
             delete_branch,
         } => {
-            schedule_force_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch);
+            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, true);
         }
         RepoCommandEffect::CheckSubmoduleAddTrust {
             repo_id,
@@ -2695,53 +2700,33 @@ pub(super) fn schedule(
                 command,
                 None,
                 move |repo, _command| {
-                    let gate = super::super::mutation_gate::for_repo(repo.as_ref());
-                    let _mutation = match gate.try_write() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => {
-                            return Err(Error::new(ErrorKind::Backend(
-                                "Another write is in progress. Prepare the patch again when it finishes."
-                                    .into(),
-                            )));
-                        }
-                    };
-                    let _operation = repo.acquire_operation_lease()?;
-                    super::super::repository_requirement::check(
+                    super::super::mutation_gate::with_exclusive_worktree(
                         repo.as_ref(),
-                        gitcomet_core::domain::RepositoryRequirement::WorkingTree,
-                    )?;
-                    let _filesystem = match filesystem.try_lock() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => {
-                            return Err(Error::new(ErrorKind::Backend(
-                                "A filesystem operation is in progress. Prepare the patch again when it finishes."
-                                    .into(),
-                            )));
-                        }
-                    };
-                    let current = thread_state
-                        .read()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .repos
-                        .iter()
-                        .find(|repo| repo.id == repo_id)
-                        .is_some_and(|repo| {
-                            repo.matches_diff_origin(
-                                lifetime,
-                                view,
-                                file_rev,
-                                generation,
-                                prepared.target(),
-                            )
-                        });
-                    if !current {
-                        return Err(Error::new(ErrorKind::Backend(
-                            PatchActionError::Stale.to_string(),
-                        )));
-                    }
-                    repo.apply_prepared_diff_patch(&prepared)
+                        filesystem,
+                        || {
+                            let current = thread_state
+                                .read()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .repos
+                                .iter()
+                                .find(|repo| repo.id == repo_id)
+                                .is_some_and(|repo| {
+                                    repo.matches_diff_origin(
+                                        lifetime,
+                                        view,
+                                        file_rev,
+                                        generation,
+                                        prepared.target(),
+                                    )
+                                });
+                            if !current {
+                                return Err(Error::new(ErrorKind::Backend(
+                                    PatchActionError::Stale.to_string(),
+                                )));
+                            }
+                            repo.apply_prepared_diff_patch(&prepared)
+                        },
+                    )
                 },
             );
         }

@@ -1268,6 +1268,7 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Activate", true),
+                ("Repository Settings…", false),
                 ("Open repository location", false),
                 ("Copy absolute path", false),
                 ("Close repository", false),
@@ -1282,6 +1283,7 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Open repository", false),
+                ("Repository Settings…", false),
                 ("Open repository location", false),
                 ("Copy absolute path", false),
                 ("Remove from recently closed", false),
@@ -1433,9 +1435,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
 
     activate(
         cx,
-        ContextMenuAction::OpenWorkspaceSettings {
-            workspace_id: work_id,
-        },
+        ContextMenuAction::OpenSettings(SettingsDestination::Workspace(work_id)),
     );
     assert!(
         cx.update(|_window, app| {
@@ -2320,6 +2320,169 @@ fn row_menu_labels(
         .collect()
 }
 
+#[gpui::test]
+fn repo_picker_selects_a_late_search_result_and_reveals_a_moved_pin(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
+    let (store, events, _repo, _workdir) = create_tracking_store("picker-late");
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_repo_picker(&view, cx);
+    let picker = cx.update(|_, app| view.read(app).popover_host.clone());
+    let path = std::path::PathBuf::from("/tmp/pinned-000");
+    let mut target = RepositorySettingsTarget {
+        key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
+        workdir: path.clone(),
+        linked: false,
+        custom_name: Some("Zulu".into()),
+    };
+    cx.update(|window, app| {
+        picker.update(app, |host, cx| {
+            host.repo_picker_sort = repo_picker::RepoPickerSort::Name;
+            host.cached_pinned_repos = (0..100)
+                .map(|ix| std::path::PathBuf::from(format!("/tmp/pinned-{ix:03}")))
+                .collect();
+            host.cached_workspaces.clear();
+            host.cached_recent_repos.clear();
+            host.cached_collapsed_picker_sections.clear();
+            host.repo_picker_selected_index = Some(0);
+            cx.notify();
+        });
+        let _ = window.draw(app);
+    });
+    assert!(cx.debug_bounds("picker_prompt_item_99").is_none());
+    cx.update(|_, app| crate::view::repository_names::saved(&target, app));
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        assert_eq!(picker.read(app).repo_picker_selected_index, Some(99));
+    });
+    assert!(cx.debug_bounds("picker_prompt_item_99").is_some());
+    cx.simulate_keystrokes("n e b u l a");
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(picker.read(app).repo_picker_selected_index, None);
+        target.custom_name = Some("Nebula".into());
+        crate::view::repository_names::saved(&target, app);
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let host = picker.read(app);
+        assert_eq!(host.repo_picker_selected_index, Some(0));
+        assert_eq!(
+            repo_picker::cached(host, "nebula").filtered_payload(0),
+            Some(&repo_picker::RepoPickerEntry::Closed(path))
+        );
+    });
+}
+
+#[gpui::test]
+fn repo_picker_reorders_names_without_changing_the_selected_checkout(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
+    use repo_picker::{RepoPickerEntry, RepoPickerSort};
+    let (store, events, _repo, workdir) = create_tracking_store("picker-rename");
+    let workdir = gitcomet_core::path_utils::canonicalize_or_original(workdir);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_repo_picker(&view, cx);
+    let picker = cx.update(|_, app| view.read(app).popover_host.clone());
+    let path = std::path::PathBuf::from("/work/zephyr");
+    let entry = RepoPickerEntry::Closed(path.clone());
+    let other_path = std::path::PathBuf::from("/work/beta");
+    let mut target = RepositorySettingsTarget {
+        key: gitcomet_state::model::RepositoryKey::Worktree(path.clone()),
+        workdir: path.clone(),
+        linked: true,
+        custom_name: Some("Apollo".into()),
+    };
+    cx.update(|_, app| {
+        picker.update(app, |host, _| {
+            host.repo_picker_sort = RepoPickerSort::Name;
+            host.cached_workspaces.clear();
+            host.cached_pinned_repos.clear();
+            host.cached_collapsed_picker_sections.clear();
+            host.cached_recent_repos = vec![path.clone(), other_path];
+            let rows = repo_picker::cached(host, "");
+            assert_eq!(rows.filtered_payload(2), Some(&entry));
+            host.repo_picker_selected_index = Some(2);
+        });
+        crate::view::repository_names::saved(&target, app);
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        picker.update(app, |host, cx| {
+            let rows = repo_picker::cached(host, "");
+            assert_eq!(host.repo_picker_selected_index, Some(1));
+            assert_eq!(rows.filtered_payload(1), Some(&entry));
+            assert_eq!(
+                rows.items[1].debug_display_text(),
+                "Apollo · zephyr - /work/zephyr"
+            );
+            for query in ["apollo", "zephyr", "/work/zephyr"] {
+                assert_eq!(
+                    repo_picker::cached(host, query).filtered_payloads(),
+                    [entry.clone()]
+                );
+            }
+            let model = host.repo_picker_row_menu_model(&entry);
+            assert!(model.items.iter().any(|item| {
+                let ContextMenuItem::Entry {
+                    action,
+                    disabled: false,
+                    ..
+                } = item
+                else {
+                    return false;
+                };
+                matches!(
+                    action.as_ref(),
+                    ContextMenuAction::OpenSettings(SettingsDestination::Repository(selected))
+                        if selected == &path
+                )
+            }));
+            picker_row_menu::open(
+                host,
+                picker_row_menu::PickerRowMenuTarget::Repo(entry.clone()),
+                1,
+                gpui::point(gpui::px(80.), gpui::px(90.)),
+                cx,
+            );
+        });
+        target.custom_name = None;
+        crate::view::repository_names::saved(&target, app);
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        picker.update(app, |host, cx| {
+            assert_eq!(host.picker_row_menu.as_ref().unwrap().display_index, 2);
+            picker_row_menu::close(host, cx);
+            assert_eq!(host.repo_picker_selected_index, Some(2));
+            assert_eq!(repo_picker::cached(host, "apollo").filtered_len(), 0);
+            host.cached_pinned_repos = vec![path.clone(), workdir.clone()];
+        });
+        target.custom_name = Some("Orbit".into());
+        crate::view::repository_names::saved(&target, app);
+        target.key = gitcomet_state::model::RepositoryKey::Worktree(workdir.clone());
+        target.workdir = workdir;
+        target.linked = false;
+        target.custom_name = Some("Atlas".into());
+        crate::view::repository_names::saved(&target, app);
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let host = picker.read(app);
+        assert!(matches!(
+            repo_picker::cached(host, "atlas").filtered_payload(0),
+            Some(RepoPickerEntry::Open(_))
+        ));
+        assert_eq!(
+            repo_picker::cached(host, "orbit").filtered_payload(0),
+            Some(&entry)
+        );
+    });
+}
+
 fn open_repo_picker(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
     cx.update(|window, _| window.activate());
     cx.run_until_parked();
@@ -2528,7 +2691,7 @@ fn rebase_onto_picker_excludes_current_branch_and_opens_confirm(cx: &mut gpui::T
         match &host.popover {
             Some(PopoverKind::RebaseOntoConfirm { repo_id: rid, onto }) => {
                 assert_eq!(*rid, repo_id);
-                assert_eq!(onto, "feature");
+                assert_eq!(onto, "refs/heads/feature");
             }
             other => panic!("expected RebaseOntoConfirm popover, got {other:?}"),
         }

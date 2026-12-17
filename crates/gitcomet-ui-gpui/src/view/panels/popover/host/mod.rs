@@ -4,11 +4,51 @@
 use super::*;
 
 mod branch_prompts;
+mod ref_menus;
 mod remote_prompts;
 mod repository_prompts;
 mod settings_sync;
 #[cfg(test)]
 pub(super) use remote_prompts::upstream_prompt_submission;
+
+fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&PopoverKind>) -> bool {
+    let Some(kind) = popover else {
+        return false;
+    };
+    let repo_id = match kind {
+        PopoverKind::StashMenu { repo_id, .. }
+        | PopoverKind::StashPickerPrompt { repo_id, .. }
+        | PopoverKind::StashDropConfirm { repo_id, .. }
+        | PopoverKind::StashBranchPrompt { repo_id, .. } => *repo_id,
+        _ => return false,
+    };
+    let Some(current) = after.repos.iter().find(|repo| repo.id == repo_id) else {
+        return true;
+    };
+    let Some(previous) = before.repos.iter().find(|repo| repo.id == repo_id) else {
+        return false;
+    };
+    if previous.stashes_rev == current.stashes_rev {
+        return false;
+    }
+    match kind {
+        // A picker cursor is an index into a filtered list. Once actionable
+        // rows change, Enter must not inherit the new occupant of that index.
+        PopoverKind::StashPickerPrompt { .. } => previous.stashes.ready().is_some_and(|rows| {
+            !rows.is_empty() && !previous.stash_targets().eq(current.stash_targets())
+        }),
+        PopoverKind::StashBranchPrompt { stash, .. } => current
+            .stashes
+            .ready()
+            .is_some_and(|_| current.resolve_stash(stash).is_none()),
+        PopoverKind::StashMenu { stash, .. } | PopoverKind::StashDropConfirm { stash, .. } => {
+            current
+                .resolve_stash(stash)
+                .is_none_or(|entry| entry.index != stash.index)
+        }
+        _ => false,
+    }
+}
 
 /// Why an open checkout prompt can no longer be satisfied.
 enum StaleCheckoutPrompt {
@@ -75,7 +115,6 @@ impl PopoverHost {
             reflog_pane: self.reflog_pane.clone(),
             sidebar_pane: self.sidebar_pane.clone(),
             pinned_branches_by_repo: self.pinned_branches_by_repo.clone(),
-            collapsed_items_by_repo: self.collapsed_items_by_repo.clone(),
         }
     }
 
@@ -187,6 +226,38 @@ impl PopoverHost {
         })
     }
 
+    fn prepare_repo_picker(
+        &mut self,
+        scope: RepoPickerScope,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ui_session = session::load();
+        self.repo_picker_sort = repo_picker::sort_from_session(&ui_session);
+        self.cached_recent_repos = ui_session.recent_repos;
+        self.cached_pinned_repos = ui_session.pinned_repos;
+        self.repository_names = crate::view::repository_names::RepositoryNames::snapshot(cx);
+        if matches!(scope, RepoPickerScope::All) {
+            let open: rustc_hash::FxHashSet<_> = self
+                .state
+                .repos
+                .iter()
+                .filter(|repo| repo.shared_preferences.is_some())
+                .map(|repo| &repo.spec.workdir)
+                .collect();
+            crate::view::repository_names::refresh_names(
+                self.cached_pinned_repos
+                    .iter()
+                    .chain(&self.cached_recent_repos)
+                    .filter(|path| !open.contains(*path)),
+                cx,
+            );
+        }
+        self.cached_collapsed_picker_sections = ui_session.repo_picker_collapsed_sections;
+        self.repo_picker_sort_menu_open = false;
+        let _ = self.ensure_repo_picker_search_input(window, cx);
+    }
+
     /// Takes the window's new state: follows hook output, closes prompts
     /// the state made stale, and repaints the open popover when its
     /// fingerprint changed.
@@ -214,7 +285,18 @@ impl PopoverHost {
             && scroll_is_near_bottom(&self.hook_activity_hooks_scroll, px(24.0));
 
         let next_state = Arc::clone(&model.read(cx).state);
-        if self.diff_menu_invalidated_by(&next_state) {
+        // These prompts use the active repository for their action or
+        // their list of refs. Don't carry a selection into another tab.
+        let changed_repository = self.state.active_repo != next_state.active_repo
+            && (self.inline_branch_picker_active()
+                || matches!(
+                    self.popover,
+                    Some(PopoverKind::StashPrompt(_) | PopoverKind::StashSectionMenu { .. })
+                ));
+        if changed_repository
+            || self.diff_menu_invalidated_by(&next_state)
+            || ref_menus::target_changed(&self.state, &next_state, self.popover.as_ref())
+        {
             self.close_popover(cx);
         }
         let shown_menu = self.open_menu_model(cx);
@@ -225,12 +307,23 @@ impl PopoverHost {
                 .find(|repo| repo.id == repo_id)
                 .map(|repo| repo.feedback.hook_activity_rev)
         });
+        let stale_stash = stale_stash_prompt(&self.state, &next_state, self.popover.as_ref());
         self.state = next_state;
+        if stale_stash {
+            self.close_popover(cx);
+            self.push_toast(
+                components::ToastKind::Warning,
+                "The stash list changed. Select the stash again.".to_owned(),
+                cx,
+            );
+        }
         self.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
         self.sync_bare_mode_confirmation(cx);
         self.close_working_tree_prompt_in_bare_mode(cx);
         self.follow_open_menu(shown_menu, cx);
+        self.follow_ref_selection(cx);
         self.sync_tag_push_previews(cx);
+        self.sync_stash_changes(cx);
         if matches!(
             self.popover,
             Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
@@ -299,16 +392,12 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
         } = init;
+        cx.observe_global::<crate::view::repository_names::RepositoryNames>(
+            repo_picker::names_changed,
+        )
+        .detach();
         let preferences = ui_model.read(cx).preferences.clone();
-        let theme_mode = preferences.appearance.theme_mode;
-        let date_time_format = preferences.appearance.date_time_format;
-        let timezone = preferences.appearance.timezone;
-        let show_timezone = preferences.appearance.show_timezone;
-        let history_relative_dates = preferences.history.relative_dates;
-        let git_activity_auto_open = preferences.activity.auto_open;
-        let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, Self::observe_model);
 
@@ -381,7 +470,7 @@ impl PopoverHost {
 
         let create_branch_input = single_line_input("branch-name", window, cx);
 
-        let stash_message_input = single_line_input("Stash message", window, cx);
+        let stash_message_input = stash_prompt::name_input(window, cx);
 
         // The subject input re-renders the host on every keystroke so the
         // Squash button's disabled state (driven by whether the message is
@@ -527,7 +616,7 @@ impl PopoverHost {
             &stash_message_input,
             window,
             cx,
-            |this| matches!(this.popover, Some(PopoverKind::StashPrompt)),
+            |this| matches!(this.popover, Some(PopoverKind::StashPrompt(_))),
             |this, window, cx| this.submit_stash(window, cx),
         ));
         prompt_input_subscriptions.push(Self::prompt_enter_subscription(
@@ -686,13 +775,13 @@ impl PopoverHost {
             extension_dialog: None,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
-            theme_mode,
-            date_time_format,
-            timezone,
-            show_timezone,
-            history_relative_dates,
-            git_activity_auto_open,
-            change_tracking_view,
+            theme_mode: preferences.appearance.theme_mode,
+            date_time_format: preferences.appearance.date_time_format,
+            timezone: preferences.appearance.timezone,
+            show_timezone: preferences.appearance.show_timezone,
+            history_relative_dates: preferences.history.relative_dates,
+            git_activity_auto_open: preferences.activity.auto_open,
+            change_tracking_view: preferences.change_tracking.view,
             menu_generation: 0,
             diff_settings_subscription: None,
             _ui_model_subscription: subscription,
@@ -718,7 +807,6 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
             branch_filter_query: String::new(),
             branch_search: crate::view::sidebar_search::SidebarSearch::new("", Default::default()),
             tag_push_preview_key: None,
@@ -760,6 +848,7 @@ impl PopoverHost {
             repo_picker_selected_index: None,
             repo_picker_search_query: String::new(),
             cached_recent_repos: Vec::new(),
+            repository_names: Default::default(),
             cached_pinned_repos: Vec::new(),
             cached_workspaces: Vec::new(),
             cached_workspace_id: None,
@@ -829,7 +918,7 @@ impl PopoverHost {
             create_branch_input,
             create_branch_checkout_enabled: true,
             create_branch_source_target: String::new(),
-            worktree_ref_source_target: String::new(),
+            worktree_ref_source_target: WorktreeSource::Revision(String::new()),
             suppress_worktree_submit_after_ref_enter: false,
             suppress_popover_close_after_action: false,
             create_branch_from_ref_checkout_focus_handle,
@@ -842,6 +931,7 @@ impl PopoverHost {
             worktree_remove_delete_branch_focus_handle,
             checkout_remote_branch_focus,
             stash_message_input,
+            stash_prompt: None,
             stash_focus,
             stash_picker_prompt_selected_index: None,
             file_history_file_picker_selected_index: None,
@@ -1026,6 +1116,7 @@ impl PopoverHost {
     fn sync_open_prompts(&mut self, cx: &mut gpui::Context<Self>) {
         self.sync_squash_prompt_prefill(cx);
         self.request_confirm_dialog_parents();
+        self.retry_unloaded_stashes();
         self.sync_git_flow_start(cx);
         self.sync_git_flow_finish(cx);
     }
@@ -1092,6 +1183,14 @@ impl PopoverHost {
         self.popover.clone()
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn popover_point_for_tests(&self) -> Option<Point<Pixels>> {
+        match self.popover_anchor {
+            Some(PopoverAnchor::Point(at)) => Some(at),
+            _ => None,
+        }
+    }
+
     /// The open menu's entry labels, extension entries included.
     #[cfg(test)]
     pub(in crate::view) fn open_menu_labels_for_test(
@@ -1138,11 +1237,6 @@ impl PopoverHost {
     #[cfg(test)]
     pub(in crate::view) fn worktree_path_input_text_for_tests(&self, app: &gpui::App) -> String {
         self.worktree_path_input.read(app).text().to_string()
-    }
-
-    #[cfg(test)]
-    pub(in crate::view) fn worktree_ref_source_target_for_tests(&self) -> &str {
-        &self.worktree_ref_source_target
     }
 
     /// Whether the unsaved-edits confirmation is the popover on screen.
@@ -1291,6 +1385,7 @@ impl PopoverHost {
     }
 
     fn close_popover_with_resolution(&mut self, resolved: bool, cx: &mut gpui::Context<Self>) {
+        self.stash_prompt = None;
         if !resolved {
             self.dismiss_open_force_prompt();
         }
@@ -1330,6 +1425,7 @@ impl PopoverHost {
         self.save_commit_prompt_draft(cx);
         self.sync_popover_overlays(None, cx);
         self.popover = None;
+        self.repository_names = Default::default();
         self.popover_anchor = None;
         if self.diff_renderer.entity_id() != self.primary_diff_renderer.entity_id() {
             let pane = cx.weak_entity();
@@ -1443,7 +1539,7 @@ impl PopoverHost {
                 | Some(PopoverKind::RenameBranchPrompt { .. })
                 | Some(PopoverKind::StashBranchPrompt { .. })
                 | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
-                | Some(PopoverKind::StashPrompt)
+                | Some(PopoverKind::StashPrompt(_))
                 | Some(PopoverKind::CommitPrompt { .. })
                 | Some(PopoverKind::CloneRepo)
                 | Some(PopoverKind::CreateTagPrompt { .. })
@@ -1494,6 +1590,17 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.stash_prompt.is_some() && self.picker_row_menu.is_some() {
+            picker_row_menu::close(self, cx);
+            return;
+        }
+        if self
+            .stash_prompt
+            .as_deref()
+            .is_some_and(|state| state.submitting)
+        {
+            return;
+        }
         if self.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel) {
             self.close_popover(cx);
             return;
@@ -1506,7 +1613,7 @@ impl PopoverHost {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
             | Some(PopoverKind::RenameBranchPrompt { .. })
             | Some(PopoverKind::StashBranchPrompt { .. })
-            | Some(PopoverKind::StashPrompt)
+            | Some(PopoverKind::StashPrompt(_))
             | Some(PopoverKind::CommitPrompt { .. })
             | Some(PopoverKind::StashPickerPrompt { .. })
             | Some(PopoverKind::FileHistoryFilePicker { .. })
@@ -1549,7 +1656,8 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.dismiss_hook_activity_workflow(window, cx) {
+        if self.dismiss_hook_activity_workflow(window, cx) || self.dismiss_stash_search(window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -1622,12 +1730,31 @@ impl PopoverHost {
         self.open_popover(kind, PopoverAnchor::Bounds(anchor_bounds), window, cx);
     }
 
+    /// Repository opens and cancelled background reads can leave a picker
+    /// or branch prompt with no list. A folded sidebar won't request one.
+    fn retry_unloaded_stashes(&self) {
+        let Some(
+            PopoverKind::StashPickerPrompt { repo_id, .. }
+            | PopoverKind::StashBranchPrompt { repo_id, .. },
+        ) = &self.popover
+        else {
+            return;
+        };
+        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
+            && matches!(repo.open, Loadable::Ready(()))
+            && matches!(repo.stashes, Loadable::NotLoaded)
+        {
+            self.store.dispatch(Msg::LoadStashes { repo_id: *repo_id });
+        }
+    }
+
     pub(super) fn request_lazy_popover_repo_data(&self, kind: &PopoverKind) {
         let repo_id = match kind {
             PopoverKind::CommitMenu { repo_id, .. } | PopoverKind::TagMenu { repo_id, .. } => {
                 Some(*repo_id)
             }
-            PopoverKind::PreviousCommitMessagesMenu { repo_id } => Some(*repo_id),
+            PopoverKind::PreviousCommitMessagesMenu { repo_id }
+            | PopoverKind::StashPickerPrompt { repo_id, .. } => Some(*repo_id),
             PopoverKind::BranchPicker { .. } => self.state.active_repo,
             PopoverKind::UpstreamPicker { repo_id, .. } => Some(*repo_id),
             _ => None,
@@ -1650,6 +1777,15 @@ impl PopoverHost {
             }
             // Remote branches arrive with the repo's normal refresh; the picker
             // just omits the Remote section until they do.
+            return;
+        }
+
+        if matches!(kind, PopoverKind::StashPickerPrompt { .. }) {
+            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_))
+                || repo.stashes.ready().is_some_and(|rows| rows.is_empty())
+            {
+                self.store.dispatch(Msg::LoadStashes { repo_id });
+            }
             return;
         }
 
@@ -1800,7 +1936,7 @@ impl PopoverHost {
                 PopoverKind::CreateBranchFromRefPrompt { .. }
                     | PopoverKind::RenameBranchPrompt { .. }
                     | PopoverKind::StashBranchPrompt { .. }
-                    | PopoverKind::StashPrompt
+                    | PopoverKind::StashPrompt(_)
                     | PopoverKind::CommitPrompt { .. }
                     | PopoverKind::StashPickerPrompt { .. }
                     | PopoverKind::FileHistoryFilePicker { .. }
@@ -1826,6 +1962,7 @@ impl PopoverHost {
         }
         self.publish_active_context_menu_invoker(cx);
 
+        self.stash_prompt = None;
         self.popover_anchor = Some(anchor);
         self.cancel_tag_push_previews();
         self.push_upstream_tag_mode = None;
@@ -1919,16 +2056,7 @@ impl PopoverHost {
                     self.hook_activity_output_scroll = ScrollHandle::new();
                     self.hook_activity_output_scroll.scroll_to_bottom();
                 }
-                PopoverKind::RepoPicker { .. } => {
-                    let ui_session = session::load();
-                    self.repo_picker_sort = repo_picker::sort_from_session(&ui_session);
-                    self.cached_recent_repos = ui_session.recent_repos;
-                    self.cached_pinned_repos = ui_session.pinned_repos;
-                    self.cached_collapsed_picker_sections =
-                        ui_session.repo_picker_collapsed_sections;
-                    self.repo_picker_sort_menu_open = false;
-                    let _ = self.ensure_repo_picker_search_input(window, cx);
-                }
+                PopoverKind::RepoPicker { scope } => self.prepare_repo_picker(*scope, window, cx),
                 PopoverKind::BranchPicker { .. } => {
                     let _ = self.ensure_branch_picker_search_input(window, cx);
                 }
@@ -1950,7 +2078,13 @@ impl PopoverHost {
                         .iter()
                         .find(|repo| repo.id == *repo_id)
                         .is_some_and(RepoState::is_bare);
-                    self.create_branch_source_target = target.clone();
+                    // The selectable field initially names the current branch.
+                    self.create_branch_source_target =
+                        if *source_selectable && !target.is_empty() && target != "HEAD" {
+                            format!("refs/heads/{target}")
+                        } else {
+                            target.clone()
+                        };
                     if *source_selectable {
                         let _ = self.ensure_branch_picker_search_input(window, cx);
                         if let Some(input) = &self.branch_picker_search_input {
@@ -1959,61 +2093,16 @@ impl PopoverHost {
                             });
                         }
                     }
-                    let name_prefix = name_prefix.clone();
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name_prefix, cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name(name_prefix, window, cx);
                 }
                 PopoverKind::StashBranchPrompt { .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name("", window, cx);
                 }
-                PopoverKind::RenameBranchPrompt { name, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
+                PopoverKind::RenameBranchPrompt { name, .. }
+                | PopoverKind::CheckoutRemoteBranchPrompt { branch: name, .. } => {
+                    self.focus_branch_name(name, window, cx);
                 }
-                PopoverKind::CheckoutRemoteBranchPrompt { branch, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(branch.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
-                }
-                PopoverKind::StashPrompt => {
-                    self.stash_message_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .stash_message_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
-                }
+                PopoverKind::StashPrompt(seed) => self.open_stash_prompt(seed.clone(), window, cx),
                 PopoverKind::CommitPrompt { repo_id } => {
                     let draft = self
                         .commit_prompt_message_drafts
@@ -2168,7 +2257,7 @@ impl PopoverHost {
                         WorktreeAddPrefill {
                             source: repo
                                 .map(worktree_add_prompt::default_worktree_source)
-                                .unwrap_or_default(),
+                                .unwrap_or_else(|| WorktreeSource::Revision(String::new())),
                             create_branch: true,
                             new_branch: String::new(),
                             open_after: false,
@@ -2184,18 +2273,16 @@ impl PopoverHost {
                     });
                     self.worktree_add_create_branch = prefill.create_branch;
                     self.worktree_add_open_after = prefill.open_after;
-                    self.worktree_ref_source_target = prefill.source.clone();
+                    self.worktree_ref_source_target = prefill.source;
                     self.suppress_worktree_submit_after_ref_enter = false;
                     let ref_input = self.ensure_branch_picker_search_input(window, cx);
                     // `ensure_*` blanks the input, so the prefilled ref has to be
                     // written back afterwards or the box would read empty while
                     // submit still used the reference.
-                    if !prefill.source.is_empty() {
-                        ref_input.update(cx, |input, cx| {
-                            input.set_text(prefill.source, cx);
-                            cx.notify();
-                        });
-                    }
+                    ref_input.update(cx, |input, cx| {
+                        input.set_text(self.worktree_ref_source_target.label(), cx);
+                        cx.notify();
+                    });
                     let focus = self
                         .worktree_path_input
                         .read_with(cx, |i, _| i.focus_handle());
@@ -2454,6 +2541,7 @@ impl PopoverHost {
     /// say so.
     pub(super) fn open_picker_selected_index(&mut self) -> Option<&mut Option<usize>> {
         match &self.popover {
+            Some(PopoverKind::StashPrompt(_)) => Some(&mut self.stash_prompt.as_mut()?.menu_index),
             Some(PopoverKind::RepoPicker { .. }) => Some(&mut self.repo_picker_selected_index),
             Some(PopoverKind::BranchPicker { .. }) => Some(&mut self.branch_picker_selected_index),
             Some(PopoverKind::Repo {
@@ -2466,6 +2554,7 @@ impl PopoverHost {
 
     pub(super) fn open_picker_selected_index_value(&self) -> Option<usize> {
         match &self.popover {
+            Some(PopoverKind::StashPrompt(_)) => self.stash_prompt.as_ref()?.menu_index,
             Some(PopoverKind::RepoPicker { .. }) => self.repo_picker_selected_index,
             Some(PopoverKind::BranchPicker { .. }) => self.branch_picker_selected_index,
             Some(PopoverKind::Repo {

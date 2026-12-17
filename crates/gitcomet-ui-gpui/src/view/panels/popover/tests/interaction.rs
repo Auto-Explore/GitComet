@@ -103,7 +103,7 @@ fn inline_prompt_dismissal_releases_tooltip_suppression(cx: &mut gpui::TestAppCo
         crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |view, cx| {
             view.open_popover_at(
-                PopoverKind::StashPrompt.invoked_by("stash".into()),
+                PopoverKind::StashPrompt(StashSeed::All).invoked_by("stash".into()),
                 point(px(72.0), px(72.0)),
                 window,
                 cx,

@@ -258,6 +258,38 @@ fn linked_finish() -> Msg {
 }
 
 #[test]
+fn linked_worktree_cleanup_needs_exclusive_access_even_when_resuming() {
+    let (options, mut plan) = finish_command();
+    let finish = |plan| {
+        kind(GitFlowCommandKind::Finish {
+            recorded: false,
+            options: Box::new(options.clone()),
+            plan,
+            finished_locally: None,
+        })
+    };
+    assert!(!finish(plan.clone()).may_clean_up_worktree());
+    for step in [
+        FlowStep::RemoveWorktree {
+            branch: options.branch.clone(),
+            path: "/tmp/repo".into(),
+        },
+        FlowStep::DetachWorktree {
+            branch: options.branch.clone(),
+            path: "/tmp/repo".into(),
+        },
+    ] {
+        plan.steps[0] = step;
+        assert!(finish(plan.clone()).may_clean_up_worktree());
+    }
+    let resume = kind(GitFlowCommandKind::Continue {
+        worktree_cleanup: None,
+        finished_locally: None,
+    });
+    assert!(resume.may_clean_up_worktree());
+}
+
+#[test]
 fn finish_uses_the_open_target_tab_and_closes_the_source_only_after_removal() {
     let mut state = state_with(None);
     let target = RepoId(2);

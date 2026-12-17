@@ -14,6 +14,10 @@ use crate::services::{
 };
 use std::path::{Path, PathBuf};
 
+fn local_branch_ref(branch: &str) -> String {
+    format!("refs/heads/{branch}")
+}
+
 impl Run<'_> {
     /// The local branch's tip; `None` when it does not exist.
     pub(super) fn tip(&self, branch: &str) -> Result<Option<CommitId>> {
@@ -271,7 +275,7 @@ impl Run<'_> {
             FlowStep::FastForward { branch, from, to } => {
                 self.repo.apply_branch_updates_with_output(&[BranchUpdate {
                     update: RefUpdate {
-                        reference: format!("refs/heads/{branch}"),
+                        reference: local_branch_ref(branch),
                         expected: Some(from.clone()),
                         new: to.clone(),
                     },
@@ -304,7 +308,7 @@ impl Run<'_> {
             }
             FlowStep::Rebase { branch, onto, .. } => {
                 self.repo.checkout_branch(branch)?;
-                self.repo.git_flow_rebase(onto)?
+                self.repo.git_flow_rebase(&local_branch_ref(onto))?
             }
             FlowStep::Merge {
                 branch,
@@ -319,7 +323,8 @@ impl Run<'_> {
                     message: Some(message.clone()),
                     hooks: *hooks,
                 };
-                self.repo.git_flow_merge(branch, &options)?
+                self.repo
+                    .git_flow_merge(&local_branch_ref(branch), &options)?
             }
             FlowStep::Squash {
                 branch,
@@ -331,7 +336,9 @@ impl Run<'_> {
                 self.record.squash_base = Some(self.required_tip(into)?);
                 self.record.pause = Some(FlowPause::Squash);
                 self.save()?;
-                let output = self.repo.squash_ref_with_output(branch)?;
+                let output = self
+                    .repo
+                    .squash_ref_with_output(&local_branch_ref(branch))?;
                 self.commit_squash(message.as_ref(), *hooks)?;
                 self.record.pause = None;
                 output
@@ -365,7 +372,7 @@ impl Run<'_> {
                 self.repo.checkout_branch(branch)?;
                 let reference = match source {
                     UpdateSource::Tag(tag) => format!("refs/tags/{tag}"),
-                    UpdateSource::Branch(branch) => branch.clone(),
+                    UpdateSource::Branch(branch) => local_branch_ref(branch),
                 };
                 let options = MergeOptions {
                     fast_forward: MergeFastForward::Never,
@@ -414,10 +421,8 @@ impl Run<'_> {
             let new = self.expected_tip(&pushed.branch);
             let actual = self.tip(&pushed.branch)?;
             let Some(new) = new.filter(|id| Some(*id) == actual.as_ref()) else {
-                return Err(refused(FlowRefusal::PublicationChanged(format!(
-                    "refs/heads/{}",
-                    pushed.branch
-                ))));
+                let reference = local_branch_ref(&pushed.branch);
+                return Err(refused(FlowRefusal::PublicationChanged(reference)));
             };
             if !pushed.allow_non_fast_forward
                 && let Some(remote_tip) = &pushed.expected

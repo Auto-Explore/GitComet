@@ -3,6 +3,10 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::lane_colors::{
+    BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
+};
+use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::RepoIncomingState;
 use rustc_hash::FxHasher;
@@ -13,6 +17,8 @@ use std::rc::Rc;
 pub(in super::super) struct RepoTabsBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
+    tab_colors: BranchLaneColorsCache,
+    selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     open_terminal_repo_ids: FxHashSet<RepoId>,
@@ -315,7 +321,67 @@ struct RepoTabSpinnerDelayState {
     show_spinner: bool,
 }
 
+struct RepoTabLabel {
+    name: SharedString,
+    checkout: Option<SharedString>,
+    incoming: Option<SharedString>,
+    status_width: Pixels,
+    natural_width: Pixels,
+}
+
 impl RepoTabsBarView {
+    fn measure_tab_label(
+        &self,
+        repo: &RepoState,
+        names: &repository_names::RepositoryNames,
+        padding: Pixels,
+        window: &mut Window,
+    ) -> RepoTabLabel {
+        let (name, checkout) = repository_names::tab_parts(repo, names);
+        let incoming = Self::repo_tab_incoming_text(repo);
+        let status_width = incoming
+            .as_ref()
+            .map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
+                components::repository_behind_box_width(
+                    label,
+                    crate::view::chrome::chrome_scale(),
+                    window,
+                )
+            });
+        let mut width = status_width
+            + px(REPO_TAB_LABEL_GAP_PX)
+            + repo_tab_text_width(name.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+        let checkout = checkout.map(|folder| {
+            let suffix: SharedString = format!("· {folder}").into();
+            width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
+                + repo_tab_text_width(suffix.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+            suffix
+        });
+        if self.open_terminal_repo_ids.contains(&repo.id) {
+            width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
+        }
+        RepoTabLabel {
+            name,
+            checkout,
+            incoming,
+            status_width,
+            natural_width: components::Tab::natural_width(width, padding),
+        }
+    }
+
+    fn lookup_restored_tabs(state: &AppState, cx: &mut App) {
+        repository_names::request_missing(
+            state
+                .repos
+                .iter()
+                .filter(|repo| {
+                    repo.shared_preferences.is_none() && !repo.is_provisional_external_drop_open()
+                })
+                .map(|repo| &repo.spec.workdir),
+            cx,
+        );
+    }
+
     fn notify_fingerprint(state: &AppState) -> u64 {
         let mut hasher = FxHasher::default();
         state.active_repo.hash(&mut hasher);
@@ -323,6 +389,14 @@ impl RepoTabsBarView {
         for repo in &state.repos {
             repo.id.hash(&mut hasher);
             repo.spec.workdir.hash(&mut hasher);
+            repository_names::custom_name(repo).hash(&mut hasher);
+            repo.is_linked_worktree.hash(&mut hasher);
+            repo.lifetime().hash(&mut hasher);
+            repo.head_branch_rev.hash(&mut hasher);
+            repo.worktrees_rev.hash(&mut hasher);
+            repo.branches_rev.hash(&mut hasher);
+            repo.remote_branches_rev.hash(&mut hasher);
+            detached_head(repo).hash(&mut hasher);
             repo.feedback.missing_on_disk.hash(&mut hasher);
             Self::repo_tab_tracking(repo)
                 .map(|tracking| (tracking, repo.incoming_is_stale()))
@@ -344,6 +418,36 @@ impl RepoTabsBarView {
         // Busy is left out: it flips on every background refresh, and only
         // the delayed spinner shows it (see `shows_spinner`).
         hasher.finish()
+    }
+
+    fn tab_initials(
+        cache: &BranchLaneColorsCache,
+        repo: &RepoState,
+        label: &str,
+        selected: Option<&SelectedLaneColors>,
+        cx: &App,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let lane = selected.map(|colors| colors.for_repo(repo.id));
+        let colors = lane
+            .as_ref()
+            .map_or_else(|| cache.get(repo), |lane| lane.colors(cache, repo));
+        let color = colors.current_worktree(repo).map(|index| {
+            if let Some(lane) = lane {
+                lane.worktree_color(theme, index)
+            } else {
+                lane_rgba(theme, index, LaneTone::Washed)
+            }
+        });
+        let repo_id = repo.id;
+        components::repository_initials_box_with_color(
+            theme,
+            crate::view::chrome::chrome_scale(),
+            components::repository_initials(label).into(),
+            selected.is_some(),
+            color,
+        )
+        .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0))
     }
 
     fn shows_spinner(&self, repo: &RepoState) -> bool {
@@ -516,6 +620,18 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
+        Self::lookup_restored_tabs(&state, cx);
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this
+                .state
+                .repos
+                .iter()
+                .any(|repo| repo.shared_preferences.is_none())
+            {
+                cx.notify();
+            }
+        })
+        .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint = Self::notify_fingerprint(&next);
@@ -540,6 +656,7 @@ impl RepoTabsBarView {
             if next_fingerprint != this.notify_fingerprint
                 || showed_spinner != this.active_tab_shows_spinner()
             {
+                Self::lookup_restored_tabs(&this.state, cx);
                 this.notify_fingerprint = next_fingerprint;
                 cx.notify();
             }
@@ -548,6 +665,8 @@ impl RepoTabsBarView {
         let mut this = Self {
             store,
             state,
+            tab_colors: ui_model.read(cx).branch_lane_colors.clone(),
+            selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
             open_terminal_repo_ids: FxHashSet::default(),
@@ -919,51 +1038,7 @@ impl Render for RepoTabsBarView {
         self.drive_repo_tab_drag_scroll(window);
 
         let tab_horizontal_padding = px(REPO_TAB_SIDE_PADDING_PX);
-        let repo_tab_labels = self
-            .state
-            .repos
-            .iter()
-            .map(|repo| path_display::repo_path_name(&repo.spec.workdir))
-            .collect::<Vec<_>>();
-        let incoming_labels = self
-            .state
-            .repos
-            .iter()
-            .map(Self::repo_tab_incoming_text)
-            .collect::<Vec<_>>();
-        // The count takes the repository mark's place, so it only widens the
-        // tab when it needs more room than the mark's square.
-        let status_slot_widths = incoming_labels
-            .iter()
-            .map(|label| {
-                label.as_ref().map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
-                    components::repository_behind_box_width(
-                        label,
-                        crate::view::chrome::chrome_scale(),
-                        window,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let natural_tab_widths = self
-            .state
-            .repos
-            .iter()
-            .zip(&repo_tab_labels)
-            .zip(&status_slot_widths)
-            .map(|((repo, label), status_width)| {
-                let text_width =
-                    repo_tab_text_width(label.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
-                let terminal_width = if self.open_terminal_repo_ids.contains(&repo.id) {
-                    px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX)
-                } else {
-                    px(0.0)
-                };
-                let content_width =
-                    *status_width + px(REPO_TAB_LABEL_GAP_PX) + text_width + terminal_width;
-                components::Tab::natural_width(content_width, tab_horizontal_padding)
-            })
-            .collect::<Vec<_>>();
+        let names = repository_names::RepositoryNames::snapshot(cx);
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, repo) in self.state.repos.iter().enumerate() {
             let repo_id = repo.id;
@@ -988,9 +1063,13 @@ impl Render for RepoTabsBarView {
             let context_menu_invoker_for_right_click = context_menu_invoker.clone();
             let is_hovered = self.hovered_repo_tab == Some(repo_id);
             let is_pressed = self.pressed_repo_tab == Some(repo_id);
-            let label = repo_tab_labels[ix].clone();
-            let incoming_label = incoming_labels[ix].clone();
-            let initials: SharedString = components::repository_initials(label.as_ref()).into();
+            let RepoTabLabel {
+                name: label,
+                checkout,
+                incoming: incoming_label,
+                status_width,
+                natural_width,
+            } = self.measure_tab_label(repo, &names, tab_horizontal_padding, window);
             let label_bg = controls::InteractionStyle::new(theme).resolved_background(
                 strip_bg,
                 controls::InteractionState::default().selected(
@@ -1054,7 +1133,7 @@ impl Render for RepoTabsBarView {
             let mut tab = components::Tab::new(("repo_tab", repo_id.0))
                 .selected(is_active || context_menu_active)
                 .horizontal_padding(tab_horizontal_padding)
-                .responsive_width(natural_tab_widths[ix]);
+                .responsive_width(natural_width);
             if is_hovered && self.show_close_button {
                 tab = tab.end_slot(close_overlay);
             }
@@ -1099,7 +1178,7 @@ impl Render for RepoTabsBarView {
                     div()
                         .flex_none()
                         .h(px(REPO_TAB_STATUS_SIZE_PX))
-                        .w(status_slot_widths[ix])
+                        .w(status_width)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1123,22 +1202,20 @@ impl Render for RepoTabsBarView {
                                     theme,
                                     crate::view::chrome::chrome_scale(),
                                     incoming,
-                                    status_slot_widths[ix],
+                                    status_width,
                                     repo.incoming_is_stale(),
                                 )
                                 .debug_selector(move || format!("repo_tab_incoming_{}", repo_id.0)),
                             )
                         })
                         .when(show_initials, |d| {
-                            d.child(
-                                components::repository_initials_box(
-                                    theme,
-                                    crate::view::chrome::chrome_scale(),
-                                    initials.clone(),
-                                    is_active,
-                                )
-                                .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
-                            )
+                            d.child(Self::tab_initials(
+                                &self.tab_colors,
+                                repo,
+                                &label,
+                                is_active.then(|| self.selected_lanes.read(cx)),
+                                cx,
+                            ))
                         }),
                 )
                 .child(
@@ -1156,6 +1233,20 @@ impl Render for RepoTabsBarView {
                     .debug_selector(move || format!("repo_tab_label_{}", repo_id.0))
                     .flex_1(),
                 )
+                .when_some(checkout, |d, checkout| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(0.65))
+                            .truncate()
+                            .text_ellipsis_start()
+                            .debug_selector(move || format!("repo_tab_checkout_{}", repo_id.0))
+                            .text_size(px(REPO_TAB_FONT_SIZE_PX))
+                            .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child(checkout),
+                    )
+                })
                 .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
                     d.child(
                         div()
@@ -1557,6 +1648,7 @@ mod tests {
         RepoTabsBarView, repo_tab_close_button_fill, repo_tab_drag_direction,
         repo_tab_insert_before_for_drag_cursor, repo_tab_insert_before_for_drop,
     };
+    use crate::view::repository_names;
     use gitcomet_core::domain::{HeadTracking, RepoSpec, Upstream, UpstreamDivergence};
     use gitcomet_state::model::{
         AppState, RepoId, RepoIncomingSnapshot, RepoIncomingState, RepoState,
@@ -1757,6 +1849,77 @@ mod tests {
             RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"),
             "the tooltip keeps the exact count"
         );
+    }
+
+    #[test]
+    fn custom_name_changes_inactive_tab_and_preserves_linked_checkout() {
+        let mut state = AppState::test_default();
+        let mut repo = repo_state("/tmp/feature");
+        repo.is_linked_worktree = true;
+        repo.shared_preferences = Some(gitcomet_state::model::RepositoryPreferencesSnapshot {
+            key: repo.repository_key(),
+            revision: 1,
+            preferences: Default::default(),
+        });
+        state.repos.push(repo);
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("feature".into(), None)
+        );
+        let snapshot = state.repos[0].shared_preferences.as_mut().unwrap();
+        std::sync::Arc::make_mut(&mut snapshot.preferences).custom_name = Some("Comet".into());
+        assert_ne!(before, RepoTabsBarView::notify_fingerprint(&state));
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("Comet".into(), Some("feature".into()))
+        );
+        assert_eq!(
+            repository_names::display_name(&state.repos[0]).as_ref(),
+            "Comet · feature"
+        );
+        state.repos[0].is_linked_worktree = false;
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0], &Default::default()),
+            ("Comet".into(), None)
+        );
+    }
+
+    #[gpui::test]
+    fn restored_tabs_show_the_shared_name_before_activation(cx: &mut gpui::TestAppContext) {
+        let repo = repo_state("/tmp/feature");
+        assert!(repo.shared_preferences.is_none());
+        let target = gitcomet_state::store::repository_settings::RepositorySettingsTarget {
+            key: repo.repository_key(),
+            workdir: repo.spec.workdir.clone(),
+            custom_name: Some("Comet".into()),
+            linked: true,
+        };
+        cx.update(|app| {
+            repository_names::saved(&target, app);
+            let names = repository_names::RepositoryNames::snapshot(app);
+            assert_eq!(
+                repository_names::tab_parts(&repo, &names),
+                ("Comet".into(), Some("feature".into()))
+            );
+        });
+    }
+
+    #[test]
+    fn repo_tab_repaints_when_an_inactive_worktrees_lane_changes() {
+        let mut state = AppState {
+            repos: vec![repo_state("/tmp/repo")],
+            ..AppState::test_default()
+        };
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        state.repos[0].head_branch_rev += 1;
+        let switched = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(before, switched);
+        state.repos[0].worktrees_rev += 1;
+        let listed = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(switched, listed);
+        state.repos[0].detached_head_commit = Some(gitcomet_core::domain::CommitId("new".into()));
+        assert_ne!(listed, RepoTabsBarView::notify_fingerprint(&state));
     }
 
     #[test]

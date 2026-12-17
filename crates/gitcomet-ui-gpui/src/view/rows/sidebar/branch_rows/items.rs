@@ -1,6 +1,47 @@
 //! Leaf rows of the tag and worktree sections.
 
 use super::*;
+use crate::view::branch_sidebar::worktree_change_kinds;
+
+impl crate::view::sidebar_presentation::SyncColumn {
+    pub(super) fn width_for(self, available: Pixels, scale: u32) -> Option<Pixels> {
+        let px = ui_scale::scaler(scale);
+        let mut width: f32 = if self.has_icon { 11.0 } else { 0.0 };
+        if self.single_digits > 0 {
+            width = width.max(14.0 + 7.5 * self.single_digits as f32);
+        }
+        if self.paired_digits > 0 {
+            width = width.max(2.0 * 14.0 + 9.0 + 7.5 * self.paired_digits as f32);
+        }
+        (width > 0.0 && available >= px(340.0 + width)).then(|| px(width))
+    }
+}
+
+impl SidebarRowContext {
+    fn change_mark(&self, icon: &'static str, color: gpui::Rgba, count: usize) -> gpui::Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(self.px(3.0))
+            .text_size(self.theme.ui_text(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .child(self.svg_icon(icon, color, 12.0))
+            .child(count.to_string())
+    }
+
+    pub(super) fn worktree_change_breakdown(&self, changes: (usize, usize, usize)) -> gpui::Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(self.px(6.0))
+            .children(
+                worktree_change_kinds(self.theme, changes)
+                    .map(|(icon, color, count, _)| self.change_mark(icon, color, count)),
+            )
+    }
+}
 
 impl SidebarPaneView {
     /// One tag; click reveals its commit, right-click opens the tag actions.
@@ -13,28 +54,28 @@ impl SidebarPaneView {
         created: Option<std::time::SystemTime>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let age = created.map(|at| {
-            let secs = at
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs() as i64);
-            date_time::format_age_or_date(secs, ctx.now, ctx.timezone)
+            date_time::format_age_or_date(date_time::unix_seconds(at), ctx.now, ctx.timezone)
         });
         let context_menu_invoker: SharedString = format!("tag_menu_{}_{}", repo_id.0, name).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_group: SharedString = format!("tag_row_{}_{}", repo_id.0, name).into();
-        let row_state = components::InteractiveRowState::default().open(context_menu_active);
+        let selected = this.item_selected(ctx, ix);
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let target_for_click = target.clone();
         let name_for_click = name.clone();
         let tooltip_name = name.clone();
         let in_history_focus = ctx.history_focus.covers_tag(&name);
         let label_color = if in_history_focus {
-            theme.colors.accent.foreground
+            theme.colors.sidebar.accent
+        } else if selected {
+            selected_branch_label_color(theme)
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
         let focus_eye = ctx.ref_focus_eye(
             ix,
@@ -44,62 +85,83 @@ impl SidebarPaneView {
         );
 
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string());
+        let tag_menu = this.item_menu(ctx, ix);
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
-        let row = div()
+        let toggle = ctx.details_toggle(slot);
+        let label = div()
+            .debug_selector(move || format!("tag_label_{ix}"))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .child(
+                ref_name_text(
+                    name.clone(),
+                    None,
+                    &ctx.filter_query,
+                    label_color,
+                    theme,
+                    false,
+                )
+                .render(cx),
+            );
+        // An extension's detail is a note after the name that gives way
+        // before it is cut; its spans are status before the age.
+        let note = patch
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("tag_extension_detail_{ix}"), cx)
+            });
+        let lead = ctx.name_and_note(label, note);
+        let line = match patch.and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("tag_extension_spans_{ix}"))
+        }) {
+            Some(spans) => {
+                ctx.status_line(ctx.label_floor(&name), lead, [spans.into_any_element()])
+            }
+            None => lead.flex_1().min_w(px(0.0)),
+        };
+        div()
             .id(("tag_sidebar_row", ix))
             .debug_selector(move || format!("tag_sidebar_row_{ix}"))
             .relative()
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
-            .h(ctx.item_height(patch))
+            .h(ctx.row_height())
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
-            .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(
-                components::FadingText::new(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .text_color(label_color)
-                        .child(filtered_label_element(
-                            name.clone(),
-                            None,
-                            &ctx.filter_query,
-                            label_color,
-                            theme.colors.accent.foreground,
-                            theme.ui_text(14.0).into(),
-                            FontWeight::NORMAL,
-                            cx,
-                        )),
-                    row_style.resolved_background(row_state),
-                )
-                .hover_bg(
-                    row_group.clone(),
-                    row_style.resolved_hover_background(row_state),
-                )
-                .render(ctx.ui_scale_percent)
-                .flex_1(),
-            )
-            .when_some(age, |row, age| {
-                row.child(
-                    div()
-                        .debug_selector(move || format!("tag_age_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(age),
-                )
-            })
+            .child(ctx.commit_icon(
+                "icons/tag.svg",
+                selected.then_some(&target),
+                selected,
+                toggle.as_ref(),
+                row_group.clone(),
+            ))
+            .child(line)
+            .child(ctx.time_or_actions(
+                format!("tag_age_{ix}"),
+                row_group.clone(),
+                age.map(SharedString::from),
+                context_menu_active,
+                ctx.entry_open(slot),
+                tag_menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
+                        return;
+                    }
+                    if toggle
+                        .as_ref()
+                        .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                    {
                         return;
                     }
                     this.reveal_tag_commit(
@@ -112,21 +174,11 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::TagMenu {
-                            repo_id,
-                            commit_id: target.clone(),
-                            name: Some(name.to_string()),
-                        })
-                        .invoked_by(context_menu_invoker.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(
+                    tag_menu.invoked_by(context_menu_invoker),
+                    Some(menu_key),
+                    cx,
+                ),
             )
             .when_some(
                 ctx.with_extension_tooltip(
@@ -134,63 +186,8 @@ impl SidebarPaneView {
                     patch.and_then(|patch| patch.tooltip.as_ref()),
                 ),
                 |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
-            );
-        ctx.decorate_item_row(row, patch, format!("tag_detail_{ix}"))
+            )
             .into_any_element()
-    }
-
-    /// The ↓/↑ counts and deleted-upstream mark of a worktree's branch.
-    fn worktree_sync_marks(
-        &self,
-        ctx: &SidebarRowContext,
-        ix: usize,
-        branch: Option<&str>,
-        detached: bool,
-    ) -> smallvec::SmallVec<[AnyElement; 3]> {
-        let Some(branch) = branch.filter(|_| !detached).and_then(|name| {
-            self.active_repo()?
-                .branches
-                .ready()?
-                .iter()
-                .find(|branch| branch.name == name)
-        }) else {
-            return smallvec::SmallVec::new();
-        };
-        let (ahead, behind, upstream) =
-            crate::view::branch_sidebar::branch_sidebar_sync_marks(branch);
-        ctx.sync_marks("worktree", ix, ahead, behind, upstream)
-    }
-
-    /// A worktree's uncommitted changes as (added, modified, deleted): the
-    /// repository's own status for the worktree this tab is in, the per-worktree
-    /// scan for a linked one. `None` while they are unknown.
-    pub(in crate::view) fn worktree_change_counts(
-        &self,
-        path: &std::path::Path,
-    ) -> Option<(usize, usize, usize)> {
-        let repo = self.active_repo()?;
-        if path == repo.spec.workdir {
-            let count = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
-                entries.map_or((0, 0, 0), gitcomet_core::domain::count_file_statuses)
-            };
-            if repo.worktree_status_entries().is_none() && repo.staged_status_entries().is_none() {
-                return None;
-            }
-            let (unstaged, staged) = (
-                count(repo.worktree_status_entries()),
-                count(repo.staged_status_entries()),
-            );
-            return Some((
-                unstaged.0 + staged.0,
-                unstaged.1 + staged.1,
-                unstaged.2 + staged.2,
-            ));
-        }
-        repo.worktree_dirty
-            .ready()?
-            .iter()
-            .find(|summary| summary.path == path)
-            .map(|summary| (summary.added, summary.modified, summary.deleted))
     }
 
     fn worktree_dirty_counts(
@@ -198,51 +195,63 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         ix: usize,
         path: &std::path::Path,
-    ) -> Option<AnyElement> {
-        let (added, modified, deleted) = self.worktree_change_counts(path)?;
-        let theme = ctx.theme;
-        let counts = [
-            (
-                "icons/pencil.svg",
-                theme.colors.status.warning.foreground,
-                modified,
-            ),
-            (
-                "icons/plus.svg",
-                theme.colors.status.success.foreground,
-                added,
-            ),
-            (
-                "icons/minus.svg",
-                theme.colors.status.danger.foreground,
-                deleted,
-            ),
-        ];
-        if counts.iter().all(|(_, _, count)| *count == 0) {
+    ) -> Option<WorktreeChanges> {
+        let changes = self.worktree_change_counts(path)?;
+        let kinds = worktree_change_kinds(ctx.theme, changes).count();
+        if kinds == 0 {
             return None;
         }
-        Some(
-            div()
-                .debug_selector(move || format!("worktree_dirty_counts_{ix}"))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(ctx.px(6.0))
-                .children(counts.into_iter().filter(|(_, _, count)| *count > 0).map(
-                    |(icon, color, count)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(ctx.px(2.0))
-                            .child(ctx.svg_icon(icon, color, 11.0))
-                            .child(count.to_string())
-                    },
-                ))
+        let breakdown = ctx
+            .worktree_change_breakdown(changes)
+            .debug_selector(move || format!("worktree_dirty_counts_{ix}"));
+        if kinds == 1 {
+            return Some(WorktreeChanges {
+                counts: breakdown.into_any_element(),
+                total: None,
+            });
+        }
+        // Several kinds fold to their total where the breakdown does not fit.
+        // The total's place is sized by its digits, with no text measured.
+        let (added, modified, deleted) = changes;
+        let total = added + modified + deleted;
+        let digits = total.checked_ilog10().unwrap_or(0) + 1;
+        let place_width = ctx.px(WORKTREE_CHANGE_TOTAL_MARK_PX + 7.0 * digits as f32);
+        let fold = components::FoldPlace::default();
+        let short = div().size_full().flex().items_center().child(
+            ctx.change_mark("icons/pencil.svg", ctx.theme.colors.sidebar.warning, total)
+                .debug_selector(move || format!("worktree_dirty_total_{ix}")),
+        );
+        Some(WorktreeChanges {
+            counts: fold
+                .fold(breakdown.ml(-(place_width + ctx.part_gap())), short)
                 .into_any_element(),
-        )
+            total: Some((
+                fold.mark(div().flex_none().w(place_width).h_full())
+                    .into_any_element(),
+                place_width,
+            )),
+        })
     }
 
-    /// One linked worktree with its branch pill; double-click opens it.
+    pub(super) fn worktree_row_selected(
+        &self,
+        ctx: &SidebarRowContext,
+        path: &std::path::Path,
+        head: Option<&CommitId>,
+        branch: Option<&str>,
+    ) -> bool {
+        if let Some(selected) = &ctx.selected_worktree {
+            return selected == path;
+        }
+        let Some(head) = head.filter(|head| ctx.selected_commit.as_ref() == Some(*head)) else {
+            return false;
+        };
+        ctx.selected_branch_commit_id.as_ref() != Some(head)
+            || self
+                .selected_branch()
+                .is_some_and(|selected| branch == Some(selected.target.branch_name()))
+    }
+
     pub(super) fn sidebar_worktree_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -253,253 +262,230 @@ impl SidebarPaneView {
         is_active: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let branch = branch.clone();
         let path_for_open = path.clone();
-        let path_for_menu = path.clone();
-        let branch_for_menu = branch.as_ref().map(|name| name.to_string());
-        let (name, path_label) = worktree_name_and_location(&path);
+        let worktree_menu = this.item_menu(ctx, ix);
+        let name = worktree_folder_name(&path);
         let listed = this.listed_worktree(&path);
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
-        let patch = ctx
-            .patch_for(gitcomet_extension_api::BuiltinRowKey::Worktree(
-                path.clone(),
-            ))
-            .cloned();
-        // Like a branch row, selected while the history's selected commit is
-        // this worktree's head, or its changes row is selected.
-        let selected = ctx.selected_worktree.as_ref() == Some(&path)
-            || listed
-                .and_then(|worktree| worktree.head.as_ref())
-                .is_some_and(|head| ctx.selected_commit.as_ref() == Some(head));
+        let patch = ctx.patch_for(menu_key.clone()).cloned();
+        let selected = this.item_selected(ctx, ix);
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
-            .map(|at| {
-                let secs = at
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |since| since.as_secs() as i64);
-                date_time::format_relative_time(secs, ctx.now).into()
-            })
+            .map(|at| ctx.short_time(at))
             .unwrap_or_default();
         let context_menu_invoker: SharedString =
             format!("worktree_menu_{}_{}", repo_id.0, path.display()).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let open_worktree_repo = this.open_repo_for_workdir(&path);
-        let worktree_tab_open = open_worktree_repo.is_some();
-        let branch_badge_label =
-            worktree_branch_badge_label(branch.as_ref(), detached, open_worktree_repo);
-        // The badge names a branch, so it opens that branch's menu.
-        let badge_branch = branch.clone().filter(|_| !detached);
-        let branch_menu_invoker: SharedString =
-            format!("worktree_branch_menu_{}_{}", repo_id.0, path.display()).into();
-        let branch_menu_active =
-            this.active_context_menu_invoker.as_ref() == Some(&branch_menu_invoker);
-        let branch_badge_colors = ctx.lane_badge_colors(
-            LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
-            selected,
-            worktree_badge_colors(
-                ctx.worktree_badge_palette,
-                worktree_tab_open,
-                context_menu_active || branch_menu_active,
-            ),
-        );
-        let context_menu_invoker_for_right_click = context_menu_invoker.clone();
+        let head = WorktreeHead::of(branch.as_ref(), detached, open_worktree_repo);
+        let attached = head.branch();
+        let detached = matches!(head, WorktreeHead::Detached);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        // The current worktree is marked by its checked icon, not a background.
-        let row_state = components::InteractiveRowState::default()
-            .selected(selected, selected_branch_row_bg(theme))
-            .open(context_menu_active);
-        // The checked-out branch's push and pull state, as on its branch row.
-        let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
-        // Uncommitted changes, counted as the log's worktree changes row counts them.
-        let dirty_counts = this.worktree_dirty_counts(ctx, ix, &path);
+        let removing = this.removing_worktree(&path);
+        let toggle = if removing {
+            None
+        } else {
+            ctx.details_toggle(slot)
+        };
+        let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
+        let details_open = ctx.entry_open(slot);
+        let dirty_counts = (!details_open)
+            .then(|| this.worktree_dirty_counts(ctx, ix, &path))
+            .flatten();
+        let mut worktree_sync_marks = attached
+            .filter(|_| !details_open)
+            .and_then(|branch| ctx.worktree_badges.sync_marks(branch))
+            .map(|(ahead, behind, upstream)| {
+                ctx.sync_marks("worktree", ix, ahead, behind, upstream)
+            })
+            .unwrap_or_default();
+        if dirty_counts.is_some()
+            && let Some(width) = ctx.sync_column_width
+            && patch.as_ref().is_none_or(|patch| patch.trailing.is_empty())
+        {
+            let column = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_end()
+                .min_w(width)
+                .ml(ctx.px(12.0) - ctx.part_gap())
+                .gap(ctx.px(9.0))
+                .children(worktree_sync_marks);
+            worktree_sync_marks = smallvec::smallvec![column.into_any_element()];
+        }
         let name_color = if selected {
             selected_branch_label_color(theme)
         } else {
-            theme.colors.foreground.primary
+            theme.colors.sidebar.foreground
         };
 
-        let name_line = div()
-            .min_w(px(0.0))
-            .text_size(theme.ui_text(14.0))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .gap(ctx.px(5.0))
-            .child(
-                div()
-                    .debug_selector(move || format!("worktree_path_label_{ix}"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
-                            .id(("worktree_path_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &name,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Set the color explicitly: TruncatedText
-                            // resolves an unset color from the ambient text
-                            // style inside a deferred measure closure, which
-                            // doesn't see ancestor `text_color` — so in the
-                            // collapsed popover it would render near-black.
-                            .text_color(name_color)
-                            .render(cx),
-                    ),
-            )
-            // Push and pull marks sit before the badge, as on a branch row.
-            .children(worktree_sync_marks)
-            .when_some(branch_badge_label.clone(), |row, badge_label| {
-                row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ctx.px(3.0))
-                        .px(ctx.px(6.0))
-                        .h(worktree_badge_height(
-                            ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
-                                .with_appearance(theme.metrics),
-                        ))
-                        // Same control radius as the branch
-                        // rows' worktree badge; the two are
-                        // the same chip in two lists.
-                        .rounded(px(theme.radii.control))
-                        .border_1()
-                        .border_color(branch_badge_colors.border)
-                        .bg(branch_badge_colors.bg)
-                        .text_size(theme.ui_text(11.0))
-                        .text_color(branch_badge_colors.text)
-                        .id(("worktree_branch_badge", ix))
-                        .debug_selector(move || format!("worktree_branch_badge_{ix}"))
-                        .max_w_1_2()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .child(ctx.svg_icon("icons/git_branch.svg", branch_badge_colors.icon, 9.0))
-                        .child(
-                            div()
-                                .debug_selector(move || format!("worktree_branch_badge_label_{ix}"))
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .child(
-                                    components::TruncatedText::new(
-                                        badge_label.clone(),
-                                        theme.ui_text(11.0),
-                                    )
-                                    .id(("worktree_branch_badge_text", ix))
-                                    .highlights(search_label_highlights(
-                                        &ctx.filter_query,
-                                        &badge_label,
-                                        theme.colors.accent.foreground,
-                                    ))
-                                    // Explicit color: TruncatedText resolves an
-                                    // unset color from the ambient text style in
-                                    // a deferred measure closure that misses the
-                                    // pill's `.text_color`, rendering near-black
-                                    // in the collapsed popover.
-                                    .text_color(branch_badge_colors.text)
-                                    .full_text_tooltip(this.tooltip_host.clone())
-                                    .render(cx),
-                                ),
-                        )
-                        .when_some(badge_branch, |badge, branch| {
-                            badge.on_pointer_click(
-                                MouseButton::Right,
-                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_popover_at(
-                                        (PopoverKind::BranchMenu {
-                                            repo_id,
-                                            target: BranchMenuTarget::local(branch.as_ref()),
-                                        })
-                                        .invoked_by(branch_menu_invoker.clone()),
-                                        e.position,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )
-                        }),
-                )
+        let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
+        let folder_note = attached
+            .filter(|branch| !folder_repeats_branch(&name, branch))
+            .map(|_| name.clone());
+        let state_selector = format!("worktree_state_note_{ix}");
+        let state_note = if missing {
+            Some(ctx.state_note(
+                state_selector,
+                "folder missing",
+                theme.colors.sidebar.warning,
+            ))
+        } else if detached {
+            Some(ctx.state_note(state_selector, "detached", theme.colors.sidebar.foreground))
+        } else {
+            None
+        };
+        let gap = ctx.part_gap();
+        let floor = || ctx.label_floor(&label);
+        let folder_note = folder_note.map(|folder| {
+            let text = components::TruncatedText::new(folder.clone(), theme.ui_text(12.5))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    &folder,
+                    theme.colors.sidebar.accent,
+                ));
+            ctx.text_note(format!("worktree_folder_note_{ix}"), text, cx)
+        });
+        let extension_note = patch
+            .as_ref()
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("worktree_extension_detail_{ix}"), cx)
             });
-        let name_line = match &patch {
-            Some(patch) => name_line.children(
-                ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}")),
-            ),
-            None => name_line,
-        };
-        // The row's extra height is this line's; the default line height overflows it.
-        let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let detail_line = div()
-            .id(("worktree_detail", ix))
-            .debug_selector(move || format!("worktree_detail_{ix}"))
-            .h(detail_height)
-            .line_height(detail_height)
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
-            .child(
-                div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                    components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
-                        .id(("worktree_path_detail_text", ix))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &path_label,
-                            theme.colors.accent.foreground,
-                        ))
-                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                        .text_color(theme.colors.foreground.secondary)
-                        .render(cx),
-                ),
-            )
-            .children(dirty_counts)
-            .child(
-                div()
-                    .debug_selector(move || format!("worktree_activity_{ix}"))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(activity.clone()),
-            )
-            // An extension's detail follows the host's time, e.g. a merge state.
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}")),
+        let mut middle = ctx.name_state_notes(
+            div()
+                .debug_selector(move || format!("worktree_path_label_{ix}"))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    ref_name_text(
+                        label.clone(),
+                        None,
+                        &ctx.filter_query,
+                        name_color,
+                        theme,
+                        is_active,
                     )
-                },
-            );
+                    .id(("worktree_path_text", ix))
+                    .render(cx),
+                ),
+            state_note,
+            ctx.notes(extension_note, folder_note),
+        );
+        let mut outer_floor = floor();
+        let mut lone_count = None;
+        match dirty_counts {
+            Some(WorktreeChanges {
+                counts,
+                total: Some((place, place_width)),
+            }) => {
+                middle = ctx
+                    .fitted_line(gap)
+                    .child(ctx.lead_box(floor(), middle))
+                    .child(place)
+                    .child(counts);
+                // The outer line keeps room for the total, so the arrows
+                // go before it does.
+                outer_floor = div()
+                    .flex_none()
+                    .flex()
+                    .child(outer_floor)
+                    .child(div().flex_none().w(place_width + gap));
+            }
+            Some(WorktreeChanges {
+                counts,
+                total: None,
+            }) => lone_count = Some(counts),
+            None => {}
+        }
+        let line = ctx
+            .fitted_line(gap)
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .text_size(theme.ui_text(12.5))
+            .text_color(theme.colors.sidebar.secondary)
+            .child(ctx.lead_box(outer_floor, middle))
+            .children(lone_count)
+            .children(worktree_sync_marks)
+            // An extension's spans follow the row's own status and give way
+            // before it.
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}"))
+            }));
+        let time = ctx.time_or_actions(
+            format!("worktree_activity_{ix}"),
+            row_group.clone(),
+            (!details_open).then(|| activity.clone()),
+            context_menu_active,
+            details_open,
+            worktree_menu
+                .clone()
+                .invoked_by(context_menu_invoker.clone()),
+            Some(menu_key.clone()),
+            cx,
+        );
+        // The current checkout keeps the worktree glyph even on a detached
+        // HEAD. Its marker stays visible while the log fades the lane.
+        let lane_color = if let Some(branch) = attached {
+            ctx.worktree_lane(&path, branch).0
+        } else {
+            ctx.lane_colors
+                .listed_worktree(listed, open_worktree_repo)
+                .map_or(ctx.icon_primary, |color| {
+                    ctx.worktree_color(&path, None, color).0
+                })
+        };
+        let lead = if removing {
+            ctx.icon_slot(
+                div()
+                    .debug_selector(move || format!("worktree_removal_spinner_{ix}"))
+                    .flex()
+                    .child(ctx.svg_spinner(
+                        ("worktree_removal", ix as u64),
+                        ctx.icon_primary,
+                        BRANCH_TREE_ICON_PX,
+                    )),
+            )
+        } else if missing && !is_active {
+            ctx.tree_icon_slot(
+                "icons/warning.svg",
+                theme.colors.sidebar.warning,
+                BRANCH_TREE_ICON_PX,
+            )
+        } else if detached && !is_active {
+            ctx.tree_icon_slot("icons/git_commit.svg", lane_color, BRANCH_TREE_ICON_PX)
+        } else {
+            ctx.tree_icon_slot(WORKTREE_ICON_PATH, lane_color, BRANCH_TREE_ICON_PX)
+        };
 
+        let row_group_for_hint = row_group.clone();
         div()
             .id(("worktree_item", ix))
             .debug_selector(move || row_debug_selector.clone())
             .relative()
+            .group(row_group)
             .size_full()
             .flex()
             .items_center()
-            .gap(ctx.gap())
-            .pl(ctx.leaf_indent_px())
+            .gap(ctx.part_gap())
+            .pl(ctx.leading_pad())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
-            .when(selected, |row| {
-                row.row_accent(theme.colors.accent.foreground)
-            })
             .gitcomet_rich_tooltip(theme, {
                 // Built when the tooltip opens, so the list pays only for the
                 // hovered row, from the state at that moment.
                 let sidebar = cx.weak_entity();
                 let name = name.clone();
                 let path = path.clone();
-                let branch = branch.clone();
+                let branch = attached.cloned();
                 let activity = activity.clone();
                 let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
                 move |cx: &mut App| {
@@ -507,13 +493,9 @@ impl SidebarPaneView {
                         return gitcomet_ui_kit::tooltip::RichTooltip::default();
                     };
                     let this = sidebar.read(cx);
-                    let local = branch.as_deref().and_then(|name| {
-                        this.active_repo()?
-                            .branches
-                            .ready()?
-                            .iter()
-                            .find(|branch| branch.name == name)
-                    });
+                    let local = branch
+                        .as_deref()
+                        .and_then(|name| this.active_repo()?.local_branch(name));
                     with_extension_tooltip_line(
                         worktree_row_tooltip(
                             theme,
@@ -521,8 +503,7 @@ impl SidebarPaneView {
                             &path,
                             branch.as_deref(),
                             local,
-                            this.listed_worktree(&path)
-                                .and_then(|worktree| worktree.head.as_ref()),
+                            this.worktree_head(&path).as_ref(),
                             &activity,
                             is_active,
                             detached,
@@ -533,35 +514,18 @@ impl SidebarPaneView {
                     )
                 }
             })
-            // One icon centred on both lines: a warning when the directory is
-            // gone, a checked folder for the worktree this tab is in.
+            .when(is_active, |row| row.child(ctx.worktree_marker(ix)))
             .child(
-                if missing {
-                    ctx.tree_icon_slot(
-                        "icons/warning.svg",
-                        theme.colors.status.warning.foreground,
-                        BRANCH_TREE_ICON_PX,
-                    )
-                } else if is_active {
-                    ctx.tree_icon_slot(
-                        CURRENT_WORKTREE_ICON_PATH,
-                        ctx.icon_current,
-                        BRANCH_TREE_ICON_PX,
-                    )
-                } else {
-                    ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
-                }
+                ctx.item_icon(
+                    lead,
+                    toggle.as_ref(),
+                    row_group_for_hint,
+                    (is_active || selected).then_some(lane_color),
+                )
                 .debug_selector(move || format!("worktree_icon_{ix}")),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(name_line)
-                    .child(detail_line),
-            )
+            .child(line)
+            .child(time)
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
@@ -571,6 +535,12 @@ impl SidebarPaneView {
                         // to this worktree and select its row, without
                         // leaving the tab.
                         Some(controls::RowClick::Single) => {
+                            if toggle
+                                .as_ref()
+                                .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                            {
+                                return;
+                            }
                             this.reveal_worktree_in_history(
                                 repo_id,
                                 path_for_open.clone(),
@@ -593,31 +563,29 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::Menu {
-                                path: path_for_menu.clone(),
-                                branch: branch_for_menu.clone(),
-                            },
-                        ))
-                        .invoked_by(context_menu_invoker_for_right_click.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(
+                    worktree_menu.invoked_by(context_menu_invoker),
+                    Some(menu_key),
+                    cx,
+                ),
             )
             .into_any_element()
     }
 }
 
-/// The worktree this tab is in: a folder with a check, in place of the plain
-/// worktree icon and the background it used to be marked with.
+/// The worktree this tab is in, in a tooltip: a folder with a check.
 const CURRENT_WORKTREE_ICON_PATH: &str = "icons/folder_check.svg";
+
+/// A worktree's uncommitted changes as its row draws them.
+struct WorktreeChanges {
+    /// One count, or the breakdown that folds to its total.
+    counts: AnyElement,
+    /// The place the total takes on the line, and its width.
+    total: Option<(AnyElement, Pixels)>,
+}
+
+/// A change total's icon and the gap before its digits.
+const WORKTREE_CHANGE_TOTAL_MARK_PX: f32 = 15.0;
 
 /// A worktree row's tooltip, styled like the log's branch hover: its name in
 /// bold, its full path, when it was last used, a warning when its directory is
@@ -643,7 +611,7 @@ fn worktree_row_tooltip(
         missing_worktree_tooltip_lines,
     };
     use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
-    let muted = theme.colors.foreground.secondary;
+    let muted = theme.colors.sidebar.secondary;
     let mut tooltip = RichTooltip::default()
         .icon(
             if missing {
@@ -654,9 +622,9 @@ fn worktree_row_tooltip(
                 WORKTREE_ICON_PATH
             },
             if missing {
-                theme.colors.status.warning.foreground
+                theme.colors.sidebar.warning
             } else if is_current {
-                theme.colors.accent.foreground
+                theme.colors.sidebar.accent
             } else {
                 muted
             },

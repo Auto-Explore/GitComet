@@ -1188,7 +1188,7 @@ fn stash_branch_clears_stale_force_push_lease_and_recent_messages() {
         Msg::StashBranch {
             repo_id,
             name: "from-stash".to_string(),
-            index: 0,
+            stash: stash_target(0),
         },
     );
 

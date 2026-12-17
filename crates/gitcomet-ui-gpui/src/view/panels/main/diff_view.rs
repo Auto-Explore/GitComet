@@ -484,16 +484,10 @@ impl DiffRenderer {
         }
 
         if key == "escape" && !mods.control && !mods.alt && !mods.platform && !mods.function {
-            if self.diff_search_active && self.diff_search_bar.dismiss_menu() {
-                cx.notify();
+            if self.dismiss_diff_search(window, cx) {
                 return true;
             }
-            if self.diff_search_active {
-                self.deactivate_diff_search(window, cx);
-                handled = true;
-            }
-            if !handled
-                && self.is_inline_submodule_diff_active()
+            if self.is_inline_submodule_diff_active()
                 && let Some(repo_id) = self.active_repo_id()
             {
                 self.store
@@ -776,10 +770,7 @@ impl DiffRenderer {
             match key {
                 "i" | "s" if !conflict_resolver_active => {
                     let conflict = self.active_conflict_target().is_some();
-                    if conflict
-                        || self.preview_has_diff_controls()
-                        || (!is_file_preview && !self.hosted_one_sided_diff())
-                    {
+                    if conflict || (!is_file_preview && !self.one_sided_layout()) {
                         let mode = if conflict || key == "s" {
                             DiffViewMode::Split
                         } else {
@@ -1675,6 +1666,21 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    pub(in crate::view) fn dismiss_diff_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.diff_search_active {
+            return false;
+        }
+        if !self.diff_search_bar.dismiss_menu() {
+            self.deactivate_diff_search(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn render_diff_search_overlay(
         &mut self,
         theme: AppTheme,
@@ -1786,6 +1792,25 @@ impl DiffRenderer {
             .into_any_element();
 
         Some(DiffSearchOverlayLayer { child: overlay }.into_any_element())
+    }
+
+    fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
+        self.prune_diff_text_layout_cache();
+        // Last chance to read the geometry the previous frame painted: a search
+        // jump can only be measured sideways once its row has been laid out at
+        // the position the vertical scroll put it in.
+        self.apply_pending_diff_search_horizontal_reveal(window);
+        self.diff_text_hitboxes.clear();
+        self.diff_text_motion_targets.clear();
+        self.conflict_text_hitboxes.clear();
+        // The map still holds last frame's buttons, so it is the one place that
+        // knows a hovered button has stopped being painted — the row itself
+        // clears its hover on the next mouse move, but a row that scrolled away
+        // or stopped being a change line paints no handler to do it, and a wheel
+        // scroll delivers no mouse move at all.
+        self.clear_diff_stage_gutter_hover_if_unpainted(cx);
+        self.diff_stage_gutter_cells.clear();
     }
 
     fn prepare_stream(
@@ -1946,6 +1971,7 @@ impl DiffRenderer {
         let repo_id = self.active_repo_id();
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         self.sync_display_tab_width(cx);
+        let show_window_actions = self.hosted_decor.is_none() || self.commands.dispatch.is_some();
         let tab_width = self.display_tab_width;
 
         // Intentionally no outer panel header; keep diff controls in the inner header.
@@ -2136,8 +2162,8 @@ impl DiffRenderer {
                 theme,
                 cx,
             );
-        } else if !is_file_preview && !is_file_editor && !self.hosted_one_sided_diff() {
-            if supports_diff_content_toggle {
+        } else if !is_file_preview && !is_file_editor && !self.one_sided_layout() {
+            if supports_diff_content_toggle && show_window_actions {
                 controls = controls.child(self.diff_content_mode_menu(scale, cx));
             }
 
@@ -2201,7 +2227,7 @@ impl DiffRenderer {
                         .when(compact, |toggle| toggle.ml_auto());
 
                     controls = controls
-                        .when(!surface.markdown_preview, |row| {
+                        .when(show_window_actions && !surface.markdown_preview, |row| {
                             self.diff_file_controls(row, is_file_editor, cx)
                         })
                         // Keep the view mode near the action menu so it stays
@@ -2215,18 +2241,11 @@ impl DiffRenderer {
             // under Inline/Split and hunk arrows that navigate a diff which is
             // not on screen.
             //
-            // An added or removed file, out of the editor, is a diff too: it
-            // keeps the mode menu, where the stream's toggle lives, and
-            // Inline/Split, which set the window's layout while the file
-            // itself stays one canvas.
-            let one_sided_diff = self.preview_has_diff_controls();
-            if one_sided_diff {
+            // Keep the stream toggle in the mode menu for single-file previews.
+            if self.preview_has_diff_controls() {
                 controls = controls.child(self.diff_content_mode_menu(scale, cx));
             }
             controls = self.diff_file_controls(controls, is_file_editor, cx);
-            if one_sided_diff {
-                controls = controls.child(self.diff_view_toggle(scale, cx));
-            }
         }
 
         if !is_conflict_resolver && let Some(preview_kind) = rendered_view_toggle_kind {
@@ -2285,7 +2304,7 @@ impl DiffRenderer {
             );
         }
 
-        {
+        if show_window_actions {
             // The full text resolver gets its own settings menu under the cog;
             // everything else keeps the diff actions menu.
             let resolver_settings_active =
@@ -2831,22 +2850,7 @@ impl DiffRenderer {
         } else {
             body
         };
-        self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
-        self.prune_diff_text_layout_cache();
-        // Last chance to read the geometry the previous frame painted: a search
-        // jump can only be measured sideways once its row has been laid out at
-        // the position the vertical scroll put it in.
-        self.apply_pending_diff_search_horizontal_reveal(window);
-        self.diff_text_hitboxes.clear();
-        self.diff_text_motion_targets.clear();
-        self.conflict_text_hitboxes.clear();
-        // The map still holds last frame's buttons, so it is the one place that
-        // knows a hovered button has stopped being painted — the row itself
-        // clears its hover on the next mouse move, but a row that scrolled away
-        // or stopped being a change line paints no handler to do it, and a wheel
-        // scroll delivers no mouse move at all.
-        self.clear_diff_stage_gutter_hover_if_unpainted(cx);
-        self.diff_stage_gutter_cells.clear();
+        self.prepare_diff_frame(window, cx);
         let diff_editor_menu_active = self
             .active_context_menu_invoker
             .as_ref()

@@ -157,6 +157,52 @@ impl DiffRenderer {
         }
     }
 
+    fn text_diff_list(
+        &self,
+        region: DiffTextRegion,
+        rows: usize,
+        bottom_gutter: gpui::Pixels,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::UniformList {
+        let (list, scroll) = match region {
+            DiffTextRegion::Inline => (
+                uniform_list("diff", rows, cx.processor(Self::render_projected_inline)),
+                &self.diff_scroll,
+            ),
+            DiffTextRegion::SplitLeft => (
+                uniform_list(
+                    "diff_split_left",
+                    rows,
+                    cx.processor(Self::render_projected_left),
+                ),
+                &self.diff_scroll,
+            ),
+            DiffTextRegion::SplitRight => (
+                uniform_list(
+                    "diff_split_right",
+                    rows,
+                    cx.processor(Self::render_projected_right),
+                ),
+                &self.diff_split_right_scroll,
+            ),
+        };
+        let list = list
+            .h_full()
+            .min_h(px(0.0))
+            .pb(bottom_gutter)
+            .track_scroll(scroll)
+            .with_decoration(DiffTextEmptySpaceDecoration {
+                view: cx.entity(),
+                region,
+            })
+            .when(!self.diff_word_wrap, |list| {
+                list.with_horizontal_sizing_behavior(
+                    gpui::ListHorizontalSizingBehavior::Unconstrained,
+                )
+            });
+        self.with_patch_controls(list, region, cx)
+    }
+
     pub(super) fn render_text_diff(
         &mut self,
         theme: AppTheme,
@@ -219,21 +265,7 @@ impl DiffRenderer {
                         self.diff_scroll.clone(),
                     );
                     let bottom_gutter = self.diff_horizontal_scrollbar_gutter(&[&self.diff_scroll]);
-                    let list =
-                        uniform_list("diff", rows, cx.processor(Self::render_projected_inline))
-                            .h_full()
-                            .min_h(px(0.0))
-                            .pb(bottom_gutter)
-                            .track_scroll(&self.diff_scroll)
-                            .with_decoration(DiffTextEmptySpaceDecoration {
-                                view: cx.entity(),
-                                region: DiffTextRegion::Inline,
-                            })
-                            .when(!self.diff_word_wrap, |list| {
-                                list.with_horizontal_sizing_behavior(
-                                    gpui::ListHorizontalSizingBehavior::Unconstrained,
-                                )
-                            });
+                    let list = self.text_diff_list(DiffTextRegion::Inline, rows, bottom_gutter, cx);
                     let over =
                         self.render_hosted_over_layer(None, scrollbar_gutter, bottom_gutter, cx);
                     div()
@@ -353,42 +385,10 @@ impl DiffRenderer {
                         &self.diff_scroll,
                         &self.diff_split_right_scroll,
                     ]);
-                    let left = uniform_list(
-                        "diff_split_left",
-                        rows,
-                        cx.processor(Self::render_projected_left),
-                    )
-                    .h_full()
-                    .min_h(px(0.0))
-                    .pb(bottom_gutter)
-                    .track_scroll(&self.diff_scroll)
-                    .with_decoration(DiffTextEmptySpaceDecoration {
-                        view: cx.entity(),
-                        region: DiffTextRegion::SplitLeft,
-                    })
-                    .when(!self.diff_word_wrap, |list| {
-                        list.with_horizontal_sizing_behavior(
-                            gpui::ListHorizontalSizingBehavior::Unconstrained,
-                        )
-                    });
-                    let right = uniform_list(
-                        "diff_split_right",
-                        rows,
-                        cx.processor(Self::render_projected_right),
-                    )
-                    .h_full()
-                    .min_h(px(0.0))
-                    .pb(bottom_gutter)
-                    .track_scroll(&self.diff_split_right_scroll)
-                    .with_decoration(DiffTextEmptySpaceDecoration {
-                        view: cx.entity(),
-                        region: DiffTextRegion::SplitRight,
-                    })
-                    .when(!self.diff_word_wrap, |list| {
-                        list.with_horizontal_sizing_behavior(
-                            gpui::ListHorizontalSizingBehavior::Unconstrained,
-                        )
-                    });
+                    let left =
+                        self.text_diff_list(DiffTextRegion::SplitLeft, rows, bottom_gutter, cx);
+                    let right =
+                        self.text_diff_list(DiffTextRegion::SplitRight, rows, bottom_gutter, cx);
                     // Over the columns' rows, short of their scrollbars.
                     let left_over = self.render_hosted_over_layer(
                         Some(gitcomet_extension_api::DiffLineSide::Old),

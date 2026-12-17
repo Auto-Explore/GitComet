@@ -45,8 +45,8 @@ impl PopoverKind {
             Self::BranchPicker {
                 purpose: BranchPickerPurpose::Checkout | BranchPickerPurpose::RebaseOnto,
             }
-            | Self::StashPrompt
             | Self::RebaseReword { .. } => active,
+            Self::StashPrompt(seed) => seed.repository(active),
             Self::ResetPrompt { repo_id, mode, .. } => match mode {
                 ResetMode::Soft => None,
                 ResetMode::Mixed | ResetMode::Hard => Some(*repo_id),
@@ -119,6 +119,7 @@ impl PopoverKind {
             | Self::BranchGroupMenu { .. }
             | Self::SidebarPinnedOverflow { .. }
             | Self::SidebarAncestorMenu { .. }
+            | Self::SidebarSectionMenu { .. }
             | Self::DeleteBranchesConfirm { .. }
             | Self::ChangeFileMenu { .. }
             | Self::WorktreeFileMenu { .. }
@@ -166,6 +167,34 @@ impl PopoverHost {
         if self.repository_is_bare(repo_id) {
             self.close_popover(cx);
             self.explain_working_tree_required(cx);
+        }
+    }
+
+    fn app_menu_working_tree_repository(&self, action: &AppMenuAction) -> Option<RepoId> {
+        match action {
+            AppMenuAction::ApplyPatch { repo_id } => *repo_id,
+            AppMenuAction::ExtensionCommand { id } => self
+                .extension_app_menu
+                .iter()
+                .find(|entry| entry.id == *id)
+                .filter(|entry| entry.repository_requirement.needs_working_tree())
+                .and(self.active_repo_id()),
+            AppMenuAction::CommandPalette
+            | AppMenuAction::LocateFileInExplorer
+            | AppMenuAction::OpenRemoteInBrowser
+            | AppMenuAction::Settings
+            | AppMenuAction::RepositorySettings { .. }
+            | AppMenuAction::OpenWorkspace
+            | AppMenuAction::ZoomIn
+            | AppMenuAction::ZoomOut
+            | AppMenuAction::ResetZoom
+            | AppMenuAction::OpenInCodeEditor { .. }
+            | AppMenuAction::CheckForUpdates
+            | AppMenuAction::ShowReflog { .. }
+            | AppMenuAction::Quit
+            | AppMenuAction::CloseWindow => None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            AppMenuAction::InstallDesktopIntegration => None,
         }
     }
 
@@ -235,13 +264,7 @@ impl PopoverHost {
             // An extension entry needs nothing of the working tree to run;
             // the extension checks what it goes on to do.
             ContextMenuAction::RunRefMenuItem { .. } => None,
-            ContextMenuAction::AppMenu(AppMenuAction::ApplyPatch { repo_id }) => *repo_id,
-            ContextMenuAction::AppMenu(AppMenuAction::ExtensionCommand { id }) => self
-                .extension_app_menu
-                .iter()
-                .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement.needs_working_tree())
-                .and(self.active_repo_id()),
+            ContextMenuAction::AppMenu(action) => self.app_menu_working_tree_repository(action),
             ContextMenuAction::AddGitattributesRule { .. }
             | ContextMenuAction::UseCommitMessage { .. }
             | ContextMenuAction::SetInteractiveRebaseAction { .. }
@@ -254,23 +277,6 @@ impl PopoverHost {
             | ContextMenuAction::ConflictResolverJoinRegions { .. }
             | ContextMenuAction::ConflictResolverOutputCut { .. }
             | ContextMenuAction::ConflictResolverOutputPaste => self.active_repo_id(),
-            ContextMenuAction::AppMenu(
-                AppMenuAction::CommandPalette
-                | AppMenuAction::LocateFileInExplorer
-                | AppMenuAction::OpenRemoteInBrowser
-                | AppMenuAction::Settings
-                | AppMenuAction::OpenWorkspace
-                | AppMenuAction::ZoomIn
-                | AppMenuAction::ZoomOut
-                | AppMenuAction::ResetZoom
-                | AppMenuAction::OpenInCodeEditor { .. }
-                | AppMenuAction::CheckForUpdates
-                | AppMenuAction::ShowReflog { .. }
-                | AppMenuAction::Quit
-                | AppMenuAction::CloseWindow,
-            ) => None,
-            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            ContextMenuAction::AppMenu(AppMenuAction::InstallDesktopIntegration) => None,
             ContextMenuAction::PreviewDisableBareMode { .. }
             | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
@@ -289,8 +295,8 @@ impl PopoverHost {
             | ContextMenuAction::OpenRepositoryLocation { .. }
             | ContextMenuAction::OpenInCodeEditor { .. }
             | ContextMenuAction::ToggleFileBrowserDir { .. }
-            | ContextMenuAction::ToggleSidebarCollapseKey { .. }
             | ContextMenuAction::SetSidebarCollapseKey { .. }
+            | ContextMenuAction::HideSidebarSection { .. }
             | ContextMenuAction::SetBranchGroupCollapsedRecursive { .. }
             | ContextMenuAction::UnpinAllBranches { .. }
             | ContextMenuAction::ConfirmDeleteBranchGroup { .. }
@@ -309,7 +315,7 @@ impl PopoverHost {
             | ContextMenuAction::MoveRepoToWorkspace { .. }
             | ContextMenuAction::ActivateWorkspace { .. }
             | ContextMenuAction::DeleteWorkspace { .. }
-            | ContextMenuAction::OpenWorkspaceSettings { .. }
+            | ContextMenuAction::OpenSettings(_)
             | ContextMenuAction::PinRepository { .. }
             | ContextMenuAction::UnpinRepository { .. }
             | ContextMenuAction::ForgetRecentRepository { .. }
@@ -322,8 +328,7 @@ impl PopoverHost {
             | ContextMenuAction::SetFileListFolderCollapsed { .. }
             | ContextMenuAction::SquashSelectedCommits { .. }
             | ContextMenuAction::DeleteBranch { .. }
-            | ContextMenuAction::ToggleBranchPin { .. }
-            | ContextMenuAction::ToggleBranchGroupPin { .. }
+            | ContextMenuAction::ToggleSidebarPin { .. }
             | ContextMenuAction::HistoryFilter(..)
             | ContextMenuAction::SetBranchGroupFocus { .. }
             | ContextMenuAction::SetRemoteHistoryVisibility { .. }

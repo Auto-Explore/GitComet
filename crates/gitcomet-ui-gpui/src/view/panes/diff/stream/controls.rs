@@ -148,8 +148,7 @@ impl StreamSection {
 
     fn file_tools(&self, cx: &App) -> Option<FileTools> {
         let pane = self.renderer()?.read(cx);
-        let pair =
-            !self.one_sided() && !pane.hosted_one_sided_diff() && !pane.is_file_preview_active();
+        let pair = !self.one_sided() && !pane.one_sided_layout() && !pane.is_file_preview_active();
         let media = self.display.uses_media_viewport();
         let mut groups = Vec::new();
         if pair && !media {

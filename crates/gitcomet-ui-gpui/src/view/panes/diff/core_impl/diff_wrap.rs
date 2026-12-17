@@ -4,28 +4,15 @@ pub(super) fn line_ranges_intersect(a: &Range<usize>, b: &Range<usize>) -> bool 
     a.start < b.end && b.start < a.end
 }
 
-/// The line-number cells a row keeps before its text: an inline diff row
-/// keeps both sides', a split column's or a file preview's row one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::view) enum LineNumberCells {
-    Both,
-    One,
-}
-
-impl LineNumberCells {
-    /// A diff row's in `region`.
-    pub(in crate::view) fn of(region: DiffTextRegion) -> Self {
-        match region {
-            DiffTextRegion::Inline => Self::Both,
-            DiffTextRegion::SplitLeft | DiffTextRegion::SplitRight => Self::One,
-        }
-    }
-
-    pub(super) fn text_start(self, numbers: bool, scale: ui_scale::UiScale) -> Pixels {
-        match (numbers, self) {
-            (false, _) => rows::diff_canvas_row_horizontal_padding(scale.percent()),
-            (true, Self::Both) => rows::diff_canvas_inline_text_start(scale),
-            (true, Self::One) => rows::diff_canvas_single_column_text_start(scale),
+impl DiffRenderer {
+    pub(in crate::view) fn line_number_cells(&self, region: DiffTextRegion) -> LineNumberCells {
+        if self.diff_show_line_numbers
+            && region == DiffTextRegion::Inline
+            && !self.one_sided_layout()
+        {
+            LineNumberCells::Both
+        } else {
+            LineNumberCells::single(self.diff_show_line_numbers)
         }
     }
 }
@@ -414,7 +401,9 @@ impl DiffRenderer {
         self.diff_wrap_visible_rows = wrapped_rows.into();
         self.diff_wrap_visible_cache_key = Some(key);
         self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
-        if self.diff_search_has_query() {
+        if self.diff_search_result_pending() {
+            self.diff_search_start_background(cx);
+        } else if self.diff_search_has_query() {
             self.diff_search_recompute_matches_for_current_view_preserving_current();
         }
         self.apply_diff_wrap_pending_scroll();
@@ -442,7 +431,7 @@ impl DiffRenderer {
         let scale = ui_scale::UiScale::current(cx);
         let percent = scale.percent();
         let metrics = ui_scale::UiScale::from_percent(percent).with_appearance(self.theme.metrics);
-        let gutters = cells.text_start(self.diff_show_line_numbers, metrics);
+        let gutters = cells.text_start(metrics);
         let annotation = match region {
             DiffTextRegion::Inline | DiffTextRegion::SplitLeft if self.annotation_active() => {
                 self.annotate_column_width_px(percent)
@@ -451,7 +440,7 @@ impl DiffRenderer {
                 px(0.0)
             }
         };
-        self.hosted_people_column_width(scale) + annotation + gutters
+        self.hosted_gutter_width(scale) + annotation + gutters
     }
 
     pub(in crate::view) fn diff_wrap_columns(
@@ -470,10 +459,9 @@ impl DiffRenderer {
         );
         let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
         let [inline_width, _] = self.diff_columns_for(DiffViewMode::Inline).row_widths();
+        let cells = self.line_number_cells(DiffTextRegion::Inline);
         let inline_columns = diff_wrap_columns_for_width(
-            inline_width
-                - self.diff_text_start(DiffTextRegion::Inline, LineNumberCells::Both, cx)
-                - pad,
+            inline_width - self.diff_text_start(DiffTextRegion::Inline, cells, cx) - pad,
             char_width,
         );
 
@@ -482,11 +470,12 @@ impl DiffRenderer {
         // narrower of the two. Annotation sits inside the left column only:
         // charging it to whichever column happens to be narrower can leave no
         // room at all and wrap every line to one character.
+        let cells = LineNumberCells::single(self.diff_show_line_numbers);
         let split_text_width = split_wrap_text_width(
             left_w,
             right_w,
-            self.diff_text_start(DiffTextRegion::SplitLeft, LineNumberCells::One, cx),
-            self.diff_text_start(DiffTextRegion::SplitRight, LineNumberCells::One, cx),
+            self.diff_text_start(DiffTextRegion::SplitLeft, cells, cx),
+            self.diff_text_start(DiffTextRegion::SplitRight, cells, cx),
             pad,
         );
         let split_columns = diff_wrap_columns_for_width(split_text_width, char_width);
@@ -494,11 +483,7 @@ impl DiffRenderer {
     }
 
     /// Columns a wrapped file preview row may use.
-    ///
-    /// Neither of the diff's two widths describes it: an inline diff row
-    /// reserves two gutter cells for the old and new line numbers, and a split
-    /// row only gets half the pane. A preview row is one column with one
-    /// gutter, so it measures its own.
+    /// A preview has its own change bar and a single line number column.
     pub(in crate::view) fn worktree_preview_wrap_columns(
         &self,
         window: &mut gpui::Window,
@@ -513,7 +498,11 @@ impl DiffRenderer {
         );
         let pad = rows::diff_canvas_row_horizontal_padding(ui_scale_percent);
         // One column of lines, past its one line number.
-        let text_start = self.diff_text_start(DiffTextRegion::Inline, LineNumberCells::One, cx);
+        let text_start = self.diff_text_start(
+            DiffTextRegion::Inline,
+            LineNumberCells::single(self.diff_show_line_numbers),
+            cx,
+        );
         // The change bar is only drawn for a wholly added or removed file, but
         // it is always subtracted: wrapping a few pixels early is invisible,
         // wrapping late runs the last character under the scrollbar.

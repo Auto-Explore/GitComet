@@ -90,6 +90,8 @@ pub(super) fn notify_fingerprint(
             for repo in &state.repos {
                 repo.id.hash(&mut hasher);
                 repo.spec.workdir.hash(&mut hasher);
+                crate::view::repository_names::custom_name(repo).hash(&mut hasher);
+                repo.is_linked_worktree.hash(&mut hasher);
                 view_fingerprint::hash_loadable_kind(&repo.open, &mut hasher);
             }
         }
@@ -184,7 +186,7 @@ fn repo_for_popover<'a>(
 
         // Popovers that implicitly use the currently active repo.
         PopoverKind::BranchPicker { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(StashSeed::All)
         | PopoverKind::PullPicker
         | PopoverKind::PushPicker
         | PopoverKind::AppMenu
@@ -203,6 +205,7 @@ fn repo_for_popover<'a>(
 
         // Popovers that carry an explicit repo id.
         PopoverKind::CommitPrompt { repo_id }
+        | PopoverKind::StashPrompt(StashSeed::Selected { repo_id, .. })
         | PopoverKind::StashPickerPrompt { repo_id, .. }
         | PopoverKind::FileHistoryFilePicker { repo_id }
         | PopoverKind::UpstreamPicker { repo_id, .. }
@@ -253,6 +256,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::BranchGroupMenu { repo_id, .. }
         | PopoverKind::SidebarPinnedOverflow { repo_id, .. }
         | PopoverKind::SidebarAncestorMenu { repo_id, .. }
+        | PopoverKind::SidebarSectionMenu { repo_id, .. }
         | PopoverKind::DeleteBranchesConfirm { repo_id, .. }
         | PopoverKind::ChangeFileMenu { repo_id, .. }
         | PopoverKind::WorktreeFileMenu { repo_id, .. }
@@ -284,6 +288,14 @@ fn hash_branch_refs(repo: &RepoState, hasher: &mut impl Hasher) {
     repo.branches_rev.hash(hasher);
     repo.remotes_rev.hash(hasher);
     repo.remote_branches_rev.hash(hasher);
+}
+
+fn hash_stash_prompt(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.ops_rev.hash(hasher);
+    repo.stashes_rev.hash(hasher);
+    repo.status_cache_rev().hash(hasher);
+    repo.staged_line_stats_rev.hash(hasher);
+    repo.unstaged_line_stats_rev.hash(hasher);
 }
 
 fn hash_repo_for_popover<H: Hasher>(
@@ -331,10 +343,7 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.head_branch_rev.hash(hasher);
         }
 
-        PopoverKind::StashPrompt => {
-            repo.stashes_rev.hash(hasher);
-            repo.status_cache_rev().hash(hasher);
-        }
+        PopoverKind::StashPrompt(_) => hash_stash_prompt(repo, hasher),
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::StashBranchPrompt { .. } => {
@@ -475,6 +484,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::FileBrowserFolderMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::StashMenu { .. }

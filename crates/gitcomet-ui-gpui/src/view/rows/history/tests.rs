@@ -149,7 +149,8 @@ fn the_message_text_falls_back_to_the_cell_padding_without_a_border() {
 
 #[test]
 fn history_worktree_node_color_falls_back_to_the_primary_lane() {
-    assert_eq!(history_worktree_node_color_ix(None), 0);
+    assert_eq!(history_worktree_node_color_ix(None, None), 0);
+    assert_eq!(history_worktree_node_color_ix(None, Some(41)), 41);
 }
 
 #[test]

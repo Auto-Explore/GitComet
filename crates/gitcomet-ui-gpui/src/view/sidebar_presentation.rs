@@ -4,7 +4,9 @@ use super::caches::{
     branch_sidebar_cache_lookup_by_cached_source, branch_sidebar_cache_lookup_by_source,
     branch_sidebar_cache_store,
 };
+use super::sidebar_details::{DetailLine, DetailsInput, WorktreeFacts, item_details};
 use super::sidebar_search::SidebarSearch;
+use super::worktree_checkouts::WorktreeCheckouts;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
 use gitcomet_extension_api::{
@@ -21,14 +23,15 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct WorktreeBadgeIndex {
-    listed_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
-    active_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
+    checkouts: Arc<WorktreeCheckouts>,
+    sync_by_branch: Arc<FxHashMap<String, branch_sidebar::SidebarSyncMarks>>,
     active_fingerprint: (usize, u64),
 }
 
 impl WorktreeBadgeIndex {
     fn for_state(repo: &RepoState, open_repos: &[RepoState]) -> Self {
-        let active_paths = crate::view::rows::active_worktree_paths_by_branch(repo, open_repos);
+        let checkouts = WorktreeCheckouts::new(repo, open_repos);
+        let active_paths = &checkouts.active;
         let mut badges = active_paths.iter().collect::<Vec<_>>();
         badges.sort_unstable();
         let mut hasher = FxHasher::default();
@@ -38,34 +41,57 @@ impl WorktreeBadgeIndex {
             path.hash(&mut hasher);
         }
         let active_fingerprint = (badges.len(), hasher.finish());
+        let listed_paths = &checkouts.elsewhere;
+        let mut sync_by_branch = FxHashMap::default();
+        if (!listed_paths.is_empty() || !active_paths.is_empty())
+            && let Some(branches) = repo.branches.ready()
+        {
+            for branch in branches.iter() {
+                if listed_paths.contains_key(&branch.name)
+                    || active_paths.contains_key(&branch.name)
+                {
+                    sync_by_branch.insert(
+                        branch.name.clone(),
+                        branch_sidebar::branch_sidebar_sync_marks(branch),
+                    );
+                }
+            }
+        }
         Self {
-            listed_paths_by_branch: Arc::new(crate::view::rows::listed_worktree_paths_by_branch(
-                repo,
-            )),
-            active_paths_by_branch: Arc::new(active_paths),
+            checkouts: Arc::new(checkouts),
+            sync_by_branch: Arc::new(sync_by_branch),
             active_fingerprint,
         }
     }
 
+    pub(in crate::view) fn sync_marks(
+        &self,
+        branch: &str,
+    ) -> Option<branch_sidebar::SidebarSyncMarks> {
+        self.sync_by_branch.get(branch).copied()
+    }
+
     pub(in crate::view) fn listed_path(&self, branch: &str) -> Option<&PathBuf> {
-        self.listed_paths_by_branch.get(branch)
+        self.checkouts.elsewhere.get(branch)
     }
 
     pub(in crate::view) fn active_path(&self, branch: &str) -> Option<&PathBuf> {
-        self.active_paths_by_branch.get(branch)
+        self.checkouts.active.get(branch)
     }
 }
 
 #[derive(Clone)]
 pub(in crate::view) struct SidebarPresentation {
-    pub(in crate::view) rows: Rc<[BranchSidebarRow]>,
+    /// The flattened list already has a vector buffer. Share it directly
+    /// so opening an item never copies the entire buffer into a boxed slice.
+    pub(in crate::view) rows: Rc<Vec<BranchSidebarRow>>,
     pub(in crate::view) worktree_badges: WorktreeBadgeIndex,
+    pub(in crate::view) sync_column: SyncColumn,
     pub(in crate::view) pins: Rc<[BranchSidebarRow]>,
     pub(in crate::view) structure: Rc<super::sidebar_sticky::SidebarStructure>,
     pub(in crate::view) search: Rc<SidebarSearch>,
     pub(in crate::view) match_count: usize,
     pub(in crate::view) row_keys: Rc<[SharedString]>,
-    /// Each row's height, with extension changes that add a line.
     pub(in crate::view) heights: Rc<[branch_sidebar::RowHeight]>,
 }
 
@@ -75,10 +101,49 @@ pub(in crate::view) struct SidebarPresentationCache {
     tag_rows: branch_sidebar::SortedTagRows,
     worktree_badges: Option<WorktreeBadgeCache>,
     search: Option<Rc<SidebarSearch>>,
+    search_folds: BTreeSet<String>,
     // Pin/collapse mutations explicitly invalidate this view-owned cache.
     // Comparing entire pin sets here would make every scroll frame O(pins).
     projection: Option<SidebarProjection>,
     contributed: Option<ContributedSplice>,
+    /// Whether `branch_rows` was built for the rail's flyout, which ignores
+    /// section folds.
+    flyout_tree: bool,
+    /// The hidden sections `branch_rows` was built without.
+    hidden_sections: Arc<BTreeSet<String>>,
+    /// `projection`'s rows with the open details put in.
+    detailed: Option<DetailedRows>,
+}
+
+/// A presentation with item details inserted, and what it was built from.
+struct DetailedRows {
+    base_rows: Rc<Vec<BranchSidebarRow>>,
+    /// The open set's revision.
+    revision: u64,
+    status_revs: (u64, u64),
+    worktrees: Vec<(usize, WorktreeFacts)>,
+    presentation: SidebarPresentation,
+}
+
+impl DetailedRows {
+    fn worktrees_match(
+        &self,
+        checkouts: &WorktreeCheckouts,
+        status_revs: (u64, u64),
+        facts: impl Fn(usize) -> Option<WorktreeFacts>,
+    ) -> bool {
+        let previous = self.presentation.worktree_badges.checkouts.as_ref();
+        if std::ptr::eq(previous, checkouts) && self.status_revs == status_revs {
+            return true;
+        }
+        // Branch actions depend on checkouts elsewhere. Worktree details
+        // also depend on activity and dirty state, but only for open rows.
+        previous.elsewhere == checkouts.elsewhere
+            && self
+                .worktrees
+                .iter()
+                .all(|(ix, previous)| facts(*ix).as_ref() == Some(previous))
+    }
 }
 
 /// Extension sections and changes for the active repository. `revision`
@@ -128,7 +193,7 @@ struct ContributedSplice {
 pub(in crate::view) fn builtin_row_key(row: &BranchSidebarRow) -> Option<BuiltinRowKey> {
     Some(match row {
         BranchSidebarRow::WorktreeItem { path, .. } => BuiltinRowKey::Worktree(path.clone()),
-        BranchSidebarRow::StashItem { id, .. } => BuiltinRowKey::Stash(id.clone()),
+        BranchSidebarRow::StashItem { stash, .. } => BuiltinRowKey::Stash(stash.key.id.clone()),
         BranchSidebarRow::TagItem { name, .. } => BuiltinRowKey::Tag(name.to_string()),
         BranchSidebarRow::SubmoduleItem { path, .. } => BuiltinRowKey::Submodule(path.clone()),
         BranchSidebarRow::AnnexRepositoryItem { uuid, .. } => {
@@ -140,32 +205,29 @@ pub(in crate::view) fn builtin_row_key(row: &BranchSidebarRow) -> Option<Builtin
 
 pub(in crate::view) fn branch_row_key(target: &branch_sidebar::BranchMenuTarget) -> BranchRowKey {
     match target {
-        branch_sidebar::BranchMenuTarget::Local { name } => BranchRowKey::Local(name.clone()),
+        branch_sidebar::BranchMenuTarget::Local { name } => BranchRowKey::Local(name.to_string()),
         branch_sidebar::BranchMenuTarget::Remote { remote, branch } => BranchRowKey::Remote {
-            remote: remote.clone(),
-            branch: branch.clone(),
+            remote: remote.to_string(),
+            branch: branch.to_string(),
         },
     }
 }
 
-/// A row's height once extension changes that add or drop a line apply.
-fn row_height(
+pub(super) fn row_replacement(
+    overrides: &SidebarOverrides,
     row: &BranchSidebarRow,
-    overrides: Option<&SidebarOverrides>,
-) -> branch_sidebar::RowHeight {
-    use branch_sidebar::RowHeight;
-    // The key allocates, so it is built only for an extension to look up.
-    let change = overrides.and_then(|overrides| overrides.rows.get(&builtin_row_key(row)?));
-    match change {
-        Some(SidebarRowOverride::Replace(replacement)) => {
-            if replacement.detail.is_some() {
-                RowHeight::TwoLine
-            } else {
-                RowHeight::Line
+) -> Option<SidebarRow> {
+    match row {
+        BranchSidebarRow::Branch { target, .. } => {
+            match overrides.branches.get(&branch_row_key(target))? {
+                BranchRowOverride::Replace(line) => Some(SidebarRow::from((**line).clone())),
+                _ => None,
             }
         }
-        Some(SidebarRowOverride::Decorate(patch)) if patch.detail.is_some() => RowHeight::TwoLine,
-        _ => row.height(),
+        _ => match overrides.rows.get(&builtin_row_key(row)?)? {
+            SidebarRowOverride::Replace(replacement) => Some((**replacement).clone()),
+            _ => None,
+        },
     }
 }
 
@@ -177,6 +239,27 @@ struct SidebarProjection {
 }
 
 impl SidebarPresentationCache {
+    pub(in crate::view) fn invalidate_tree(&mut self) {
+        self.branch_rows = None;
+        self.projection = None;
+        self.contributed = None;
+        self.detailed = None;
+    }
+
+    pub(in crate::view) fn change_search_folds(
+        &mut self,
+        change: impl FnOnce(&mut BTreeSet<String>),
+    ) {
+        change(&mut self.search_folds);
+        self.projection = None;
+    }
+
+    pub(in crate::view) fn clear_search_folds(&mut self) {
+        if !self.search_folds.is_empty() {
+            self.change_search_folds(BTreeSet::clear);
+        }
+    }
+
     pub(in crate::view) fn active_worktree_badges_fingerprint(
         &mut self,
         repo: Option<&RepoState>,
@@ -191,6 +274,7 @@ impl SidebarPresentationCache {
 
 struct OpenWorktreeSource {
     path: PathBuf,
+    parked: bool,
     repository_mode: Option<gitcomet_core::domain::RepositoryMode>,
     head: Loadable<String>,
     detached: Option<CommitId>,
@@ -198,6 +282,7 @@ struct OpenWorktreeSource {
 
 struct WorktreeBadgeCache {
     repo_id: RepoId,
+    branches_rev: u64,
     worktrees: Option<Arc<Vec<gitcomet_core::domain::Worktree>>>,
     open_repos: Vec<OpenWorktreeSource>,
     index: WorktreeBadgeIndex,
@@ -211,6 +296,7 @@ impl WorktreeBadgeCache {
             _ => false,
         };
         self.repo_id == repo.id
+            && self.branches_rev == repo.branches_rev
             && same_worktrees
             && self.open_repos.len() == open_repos.len()
             && self
@@ -219,6 +305,7 @@ impl WorktreeBadgeCache {
                 .zip(open_repos)
                 .all(|(cached, current)| {
                     cached.path == current.spec.workdir
+                        && cached.parked == current.is_backend_parked()
                         && cached.repository_mode == current.repository_mode
                         && cached.head == current.head_branch
                         && cached.detached == current.detached_head_commit
@@ -240,6 +327,7 @@ fn worktree_badges_cached(
     let index = WorktreeBadgeIndex::for_state(repo, open_repos);
     *cache = Some(WorktreeBadgeCache {
         repo_id: repo.id,
+        branches_rev: repo.branches_rev,
         worktrees: match &repo.worktrees {
             Loadable::Ready(worktrees) => Some(Arc::clone(worktrees)),
             _ => None,
@@ -247,6 +335,7 @@ fn worktree_badges_cached(
         open_repos: open_repos
             .iter()
             .map(|repo| OpenWorktreeSource {
+                parked: repo.is_backend_parked(),
                 path: repo.spec.workdir.clone(),
                 repository_mode: repo.repository_mode,
                 head: repo.head_branch.clone(),
@@ -258,59 +347,53 @@ fn worktree_badges_cached(
     index
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::view) struct SidebarRequestFingerprint {
-    active_repo_id: Option<RepoId>,
-    request: Option<SidebarDataRequest>,
+/// The folds the list honours under `query`: none while a search is live,
+/// which looks inside every folder and section without changing what is saved.
+pub(in crate::view) fn effective_folds<'a>(
+    collapsed_items: &'a BTreeSet<String>,
+    query: &str,
+) -> &'a BTreeSet<String> {
+    static NONE: BTreeSet<String> = BTreeSet::new();
+    if query.trim().is_empty() {
+        collapsed_items
+    } else {
+        &NONE
+    }
 }
 
-pub(in crate::view) fn active_sidebar_data_request(
-    state: &AppState,
-    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    expanded_visible: bool,
-) -> Option<(RepoId, SidebarDataRequest)> {
-    let repo_id = state.active_repo?;
-    let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
-    let empty = BTreeSet::new();
-    let collapsed_items = collapsed_items_by_repo
-        .get(&repo.spec.workdir)
-        .unwrap_or(&empty);
-    Some((
-        repo_id,
-        SidebarDataRequest {
-            worktrees: true,
-            submodules: expanded_visible
-                || !branch_sidebar::is_collapsed(
-                    collapsed_items,
-                    branch_sidebar::submodules_section_storage_key(),
-                ),
-            stashes: expanded_visible
-                || !branch_sidebar::is_collapsed(
-                    collapsed_items,
-                    branch_sidebar::stash_section_storage_key(),
-                ),
-            tags: expanded_visible
-                || !branch_sidebar::is_collapsed(
-                    collapsed_items,
-                    branch_sidebar::tags_section_storage_key(),
-                ),
-        },
-    ))
-}
-
-pub(in crate::view) fn sidebar_request_fingerprint(
-    state: &AppState,
-    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
-    expanded_visible: bool,
-) -> SidebarRequestFingerprint {
-    let (active_repo_id, request) =
-        active_sidebar_data_request(state, collapsed_items_by_repo, expanded_visible)
-            .map_or((state.active_repo, None), |(repo_id, request)| {
-                (Some(repo_id), Some(request))
-            });
-    SidebarRequestFingerprint {
-        active_repo_id,
-        request,
+/// Data needed by the expanded tree and any open rail section. Hidden and
+/// replaced sections have no built-in rows, even during a live search.
+pub(in crate::view) fn sidebar_data_request(
+    collapsed: &BTreeSet<String>,
+    expanded: bool,
+    query: &str,
+    flyout: Option<&str>,
+    visible: impl Fn(BuiltinSection, &str) -> bool,
+) -> SidebarDataRequest {
+    let shown = |section, key: &str| {
+        visible(section, key)
+            && (flyout == Some(key)
+                || if expanded {
+                    !branch_sidebar::is_section_folded(effective_folds(collapsed, query), key)
+                } else {
+                    !branch_sidebar::is_collapsed(collapsed, key)
+                })
+    };
+    SidebarDataRequest {
+        // Branch rows badge their worktrees whether or not the section shows.
+        worktrees: true,
+        submodules: shown(
+            BuiltinSection::Submodules,
+            branch_sidebar::submodules_section_storage_key(),
+        ),
+        stashes: shown(
+            BuiltinSection::Stashes,
+            branch_sidebar::stash_section_storage_key(),
+        ),
+        tags: shown(
+            BuiltinSection::Tags,
+            branch_sidebar::tags_section_storage_key(),
+        ),
     }
 }
 
@@ -327,6 +410,7 @@ pub(in crate::view) fn build_sidebar_presentation(
         state,
         collapsed_items_by_repo,
         pinned_branches_by_repo,
+        &Arc::default(),
         branch_filter,
         TextSearchOptions::default(),
         None,
@@ -334,19 +418,56 @@ pub(in crate::view) fn build_sidebar_presentation(
     )
 }
 
+/// The list without item details.
+#[cfg(test)]
 pub(in crate::view) fn build_sidebar_presentation_scoped(
     cache: &mut SidebarPresentationCache,
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
     pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &Arc<BTreeSet<String>>,
     branch_filter: &str,
     options: TextSearchOptions,
     scope: Option<&str>,
     contributed: Option<ContributedSections<'_>>,
 ) -> Option<SidebarPresentation> {
+    build_sidebar_presentation_with_details(
+        cache,
+        state,
+        collapsed_items_by_repo,
+        pinned_branches_by_repo,
+        hidden_sections,
+        branch_filter,
+        options,
+        scope,
+        contributed,
+        None,
+    )
+}
+
+/// The list, with `details` inserted under their open items.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::view) fn build_sidebar_presentation_with_details(
+    cache: &mut SidebarPresentationCache,
+    state: &AppState,
+    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &Arc<BTreeSet<String>>,
+    branch_filter: &str,
+    options: TextSearchOptions,
+    scope: Option<&str>,
+    contributed: Option<ContributedSections<'_>>,
+    details: Option<DetailsInput<'_>>,
+) -> Option<SidebarPresentation> {
+    // Every cached list below was built without the sections hidden then.
+    if cache.hidden_sections != *hidden_sections {
+        cache.branch_rows = None;
+        cache.hidden_sections = Arc::clone(hidden_sections);
+    }
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
     }) {
+        cache.clear_search_folds();
         let search = Rc::new(SidebarSearch::new(branch_filter, options));
         if cache
             .search
@@ -362,23 +483,27 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
     let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
     let empty = BTreeSet::new();
     let collapsed_items = collapsed_items_by_repo
-        .get(&repo.spec.workdir)
+        .get(branch_sidebar::layout_path(repo))
         .unwrap_or(&empty);
     let pinned_branches = pinned_branches_by_repo
         .get(&repo.spec.workdir)
         .unwrap_or(&empty);
 
-    // Search temporarily reveals ancestors without changing saved collapse state.
-    let collapsed_items = if search.matcher.is_empty() {
-        collapsed_items
-    } else {
-        &empty
-    };
+    let collapsed_items = effective_folds(collapsed_items, &search.query);
+    // The flyout shows a section's rows even when the sidebar has it folded.
+    // With nothing folded both trees are the same, and one cached tree serves.
+    let flyout = scope.is_some() && branch_sidebar::any_section_folded(collapsed_items);
+    if cache.flyout_tree != flyout {
+        cache.flyout_tree = flyout;
+        cache.branch_rows = None;
+    }
     let tree = branch_sidebar_rows_cached(
         &mut cache.branch_rows,
         &mut cache.tag_rows,
         repo,
         collapsed_items,
+        hidden_sections,
+        flyout,
     );
     let contributed = contributed.filter(|contributed| !contributed.is_empty());
     // The base tree already tracks content, including identical repo refreshes.
@@ -405,24 +530,200 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             raw_pins,
             contributed,
             collapsed_items,
+            hidden_sections,
             !search.matcher.is_empty(),
+            flyout,
         ),
         None => (tree, raw_pins),
     };
     let badges = worktree_badges_cached(&mut cache.worktree_badges, repo, state.repos.as_slice());
-    if let Some(cached) = &cache.projection
-        && Rc::ptr_eq(&tree, &cached.tree)
-        && Rc::ptr_eq(&raw_pins, &cached.pins)
-        && Rc::ptr_eq(&search, &cached.presentation.search)
-        && cached.scope.as_deref() == scope
-    {
-        return Some(SidebarPresentation {
-            worktree_badges: badges,
-            ..cached.presentation.clone()
-        });
+    let base = match &mut cache.projection {
+        Some(cached)
+            if Rc::ptr_eq(&tree, &cached.tree)
+                && Rc::ptr_eq(&raw_pins, &cached.pins)
+                && Rc::ptr_eq(&search, &cached.presentation.search)
+                && cached.scope.as_deref() == scope
+                && search.same_worktree_matches(
+                    &cached.presentation.worktree_badges.checkouts,
+                    &badges.checkouts,
+                ) =>
+        {
+            if !Arc::ptr_eq(
+                &cached.presentation.worktree_badges.checkouts,
+                &badges.checkouts,
+            ) {
+                cached.presentation.worktree_badges = badges;
+            }
+            cached.presentation.clone()
+        }
+        _ => {
+            let presentation = project_rows(
+                &tree,
+                &raw_pins,
+                search,
+                &cache.search_folds,
+                scope,
+                hidden_sections,
+                badges,
+            );
+            cache.projection = Some(SidebarProjection {
+                tree,
+                pins: raw_pins,
+                scope: scope.map(str::to_owned),
+                presentation: presentation.clone(),
+            });
+            presentation
+        }
+    };
+    if scope.is_some() {
+        return Some(base);
     }
-    let mut pins = search.project(&raw_pins);
-    let mut rows = search.project(&tree);
+    let Some(open) = details else {
+        cache.detailed = None;
+        return Some(base);
+    };
+    Some(with_open_details(
+        &mut cache.detailed,
+        base,
+        repo,
+        open,
+        contributed.map(|sections| sections.overrides),
+    ))
+}
+
+fn with_open_details(
+    cache: &mut Option<DetailedRows>,
+    base: SidebarPresentation,
+    repo: &RepoState,
+    open: DetailsInput<'_>,
+    overrides: Option<&SidebarOverrides>,
+) -> SidebarPresentation {
+    let status_revs = (repo.status_cache_rev(), repo.worktree_dirty_rev);
+    let checkouts = &base.worktree_badges.checkouts;
+    let facts = |ix| WorktreeFacts::for_row(repo, checkouts, &base.rows[ix]);
+    if let Some(cached) = cache
+        && cached.revision == open.revision
+        && Rc::ptr_eq(&cached.base_rows, &base.rows)
+        && cached.worktrees_match(checkouts, status_revs, facts)
+    {
+        cached.status_revs = status_revs;
+        cached.presentation.worktree_badges = base.worktree_badges;
+        return cached.presentation.clone();
+    }
+
+    let mut worktrees = Vec::new();
+    let opened = base
+        .row_keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| open.rows.contains_key(*key))
+        .filter_map(|(ix, _)| {
+            let item = &base.rows[ix];
+            if overrides.is_some_and(|overrides| row_replacement(overrides, item).is_some()) {
+                return None;
+            }
+            let worktree = facts(ix);
+            let lines = item_details(repo, item, worktree.as_ref(), checkouts)?;
+            if let Some(worktree) = worktree {
+                worktrees.push((ix, worktree));
+            }
+            Some((ix, lines))
+        })
+        .collect();
+    let presentation = insert_details(&base, opened);
+    *cache = Some(DetailedRows {
+        base_rows: Rc::clone(&base.rows),
+        revision: open.revision,
+        status_revs,
+        worktrees,
+        presentation: presentation.clone(),
+    });
+    presentation
+}
+
+fn insert_details(
+    base: &SidebarPresentation,
+    opened: Vec<(usize, Rc<[DetailLine]>)>,
+) -> SidebarPresentation {
+    if opened.is_empty() {
+        return base.clone();
+    }
+    let len = base.rows.len() + opened.len();
+    let mut rows = Vec::with_capacity(len);
+    let mut row_keys = Vec::with_capacity(len);
+    let mut heights = Vec::with_capacity(len);
+    let mut pin_count = base.pins.len();
+    let mut start = 0;
+    for (ix, lines) in opened {
+        rows.extend_from_slice(&base.rows[start..=ix]);
+        row_keys.extend_from_slice(&base.row_keys[start..=ix]);
+        heights.extend_from_slice(&base.heights[start..=ix]);
+        let row = BranchSidebarRow::ItemDetails { lines };
+        heights.push(row.height());
+        rows.push(row);
+        row_keys.push(format!("details:{}", base.row_keys[ix]).into());
+        if ix < base.pins.len() {
+            pin_count += 1;
+        }
+        start = ix + 1;
+    }
+    rows.extend_from_slice(&base.rows[start..]);
+    row_keys.extend_from_slice(&base.row_keys[start..]);
+    heights.extend_from_slice(&base.heights[start..]);
+    let rows = Rc::new(rows);
+    SidebarPresentation {
+        pins: if pin_count == base.pins.len() {
+            Rc::clone(&base.pins)
+        } else {
+            rows[..pin_count].into()
+        },
+        structure: Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(
+            &rows, pin_count,
+        )),
+        rows,
+        row_keys: row_keys.into(),
+        heights: heights.into(),
+        ..base.clone()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::view) struct SyncColumn {
+    pub(in crate::view) single_digits: u32,
+    pub(in crate::view) paired_digits: u32,
+    pub(in crate::view) has_icon: bool,
+}
+
+impl SyncColumn {
+    fn include(&mut self, marks: branch_sidebar::SidebarSyncMarks) {
+        use branch_sidebar::SidebarUpstream;
+        match marks {
+            (Some(ahead), Some(behind), _) => {
+                let digits = ahead.ilog10() + behind.ilog10() + 2;
+                self.paired_digits = self.paired_digits.max(digits);
+            }
+            (Some(count), None, _) | (None, Some(count), _) => {
+                self.single_digits = self.single_digits.max(count.ilog10() + 1);
+            }
+            (None, None, SidebarUpstream::Gone | SidebarUpstream::Unlinked) => self.has_icon = true,
+            _ => {}
+        }
+    }
+}
+
+/// The searched tree and pins as the list's rows: pins first, a gap before
+/// each section, a key and a height for every row.
+fn project_rows(
+    tree: &Rc<[BranchSidebarRow]>,
+    raw_pins: &Rc<[BranchSidebarRow]>,
+    search: Rc<SidebarSearch>,
+    search_folds: &BTreeSet<String>,
+    scope: Option<&str>,
+    hidden_sections: &BTreeSet<String>,
+    badges: WorktreeBadgeIndex,
+) -> SidebarPresentation {
+    let mut pins = search.project(raw_pins);
+    let mut rows = search.project_tree(tree, &badges.checkouts);
     if let Some(scope) = scope {
         pins.retain(|row| match row {
             BranchSidebarRow::Branch { section, .. }
@@ -451,27 +752,67 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             })
             .unwrap_or_default();
     }
+    let match_count = pins
+        .iter()
+        .chain(&rows)
+        .filter(|row| row.searchable())
+        .count();
+    if !search_folds.is_empty() {
+        SidebarSearch::fold_results(&mut pins, search_folds);
+        SidebarSearch::fold_results(&mut rows, search_folds);
+    }
     let pins: Rc<[BranchSidebarRow]> = pins.into();
-    let mut combined = pins.to_vec();
+    let is_section = |row: &BranchSidebarRow| {
+        super::sidebar_sticky::header_key(row)
+            .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+    };
+    let spacers = rows.iter().filter(|row| is_section(row)).count();
+    let mut combined = Vec::with_capacity(pins.len() + rows.len() + spacers);
+    combined.extend_from_slice(&pins);
     for row in rows {
-        // One blank slot before each section. Stuck headers stack over it.
         if scope.is_none()
-            && !combined.is_empty()
-            && super::sidebar_sticky::header_key(&row)
-                .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+            && is_section(&row)
+            && combined.last().is_some_and(|last| !is_section(last))
         {
             combined.push(BranchSidebarRow::SectionSpacer);
         }
         combined.push(row);
     }
-    let rows: Rc<[BranchSidebarRow]> = combined.into();
+    // With every section hidden the list says so and offers the way back.
+    if scope.is_none() && !hidden_sections.is_empty() && !tree.iter().any(is_section) {
+        combined.push(BranchSidebarRow::EmptyCard {
+            section: branch_sidebar::EmptySection::AllHidden,
+        });
+    }
+    let rows = Rc::new(combined);
     let structure = Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(
         &rows,
         pins.len(),
     ));
     let mut pin_root = String::new();
     let mut row_keys = Vec::<SharedString>::with_capacity(rows.len());
+    let mut sync_column = SyncColumn::default();
     for (ix, row) in rows.iter().enumerate() {
+        match row {
+            BranchSidebarRow::Branch {
+                divergence_ahead,
+                divergence_behind,
+                upstream,
+                ..
+            } => {
+                sync_column.include((*divergence_ahead, *divergence_behind, *upstream));
+            }
+            BranchSidebarRow::WorktreeItem {
+                branch: Some(name),
+                detached: false,
+                ..
+            } => {
+                if let Some(marks) = badges.sync_marks(name) {
+                    sync_column.include(marks);
+                }
+            }
+            _ => {}
+        }
         let key = match row {
             BranchSidebarRow::SectionSpacer => {
                 let next = rows.get(ix + 1).map(super::sidebar_sticky::row_key);
@@ -496,24 +837,10 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         row_keys.push(key);
     }
     let row_keys: Rc<[SharedString]> = row_keys.into();
-    let match_count = rows
-        .iter()
-        .filter(|row| {
-            matches!(
-                row,
-                BranchSidebarRow::Branch { .. }
-                    | BranchSidebarRow::ContributionItem { .. }
-                    | BranchSidebarRow::WorktreeItem { .. }
-                    | BranchSidebarRow::SubmoduleItem { .. }
-                    | BranchSidebarRow::AnnexRepositoryItem { .. }
-                    | BranchSidebarRow::StashItem { .. }
-                    | BranchSidebarRow::TagItem { .. }
-            )
-        })
-        .count();
-    let overrides = contributed.map(|contributed| contributed.overrides);
-    let heights = rows.iter().map(|row| row_height(row, overrides)).collect();
-    let presentation = SidebarPresentation {
+    // Extensions' rows and decorations stay one line, so no override
+    // changes a height.
+    let heights = rows.iter().map(BranchSidebarRow::height).collect();
+    SidebarPresentation {
         rows,
         pins,
         structure,
@@ -521,15 +848,9 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         search,
         match_count,
         worktree_badges: badges,
+        sync_column,
         heights,
-    };
-    cache.projection = Some(SidebarProjection {
-        tree,
-        pins: raw_pins,
-        scope: scope.map(str::to_owned),
-        presentation: presentation.clone(),
-    });
-    Some(presentation)
+    }
 }
 
 /// The tree and pins with extension sections placed and hidden rows gone.
@@ -539,7 +860,9 @@ fn spliced_tree_cached(
     pins: Rc<[BranchSidebarRow]>,
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     searching: bool,
+    flyout: bool,
 ) -> (Rc<[BranchSidebarRow]>, Rc<[BranchSidebarRow]>) {
     if let Some(cached) = cache
         && Rc::ptr_eq(&cached.tree, &tree)
@@ -549,8 +872,15 @@ fn spliced_tree_cached(
     {
         return (Rc::clone(&cached.rows), Rc::clone(&cached.shown_pins));
     }
-    let rows: Rc<[BranchSidebarRow]> =
-        splice_contributed(&tree, contributed, collapsed_items, searching).into();
+    let rows: Rc<[BranchSidebarRow]> = splice_contributed(
+        &tree,
+        contributed,
+        collapsed_items,
+        hidden_sections,
+        searching,
+        flyout,
+    )
+    .into();
     let shown_pins: Rc<[BranchSidebarRow]> = if contributed.overrides.is_empty() {
         Rc::clone(&pins)
     } else {
@@ -635,7 +965,9 @@ fn splice_contributed(
     tree: &[BranchSidebarRow],
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     searching: bool,
+    flyout: bool,
 ) -> Vec<BranchSidebarRow> {
     let sections = contributed.sections;
     let is_section_header = |row: &BranchSidebarRow| {
@@ -656,17 +988,24 @@ fn splice_contributed(
                 label: item.line.label.clone(),
                 search_text: contributed_search_text(item),
                 key: format!("{prefix}/{}", item.line.id).into(),
-                two_line: item.detail.is_some(),
             })
             .collect::<Vec<_>>()
     };
     let section_rows = |section: usize, data: &SidebarSectionRows| {
-        // A section stays open like the built-in ones; only its groups fold.
+        // Folds like a built-in section; the flyout shows it all. A search
+        // already cleared `collapsed_items`.
+        let collapsed = !flyout && branch_sidebar::is_section_folded(collapsed_items, &data.id);
+        let count = data.rows.len() + data.groups.iter().map(|g| g.rows.len()).sum::<usize>();
         let mut rows = vec![BranchSidebarRow::ContributionHeader {
             section,
             title: data.title.clone(),
+            collapsed,
             collapse_key: data.id.clone(),
+            count: Some(count),
         }];
+        if collapsed {
+            return rows;
+        }
         rows.extend(items(section, None, &data.id, &data.rows));
         for (group, data_group) in data.groups.iter().enumerate() {
             // Not a section key, so a group never stacks as a section does.
@@ -698,7 +1037,10 @@ fn splice_contributed(
         }
         rows
     };
-    let shows = section_shows;
+    // A section the user hid is not drawn, like one with nothing to show.
+    let shows = |data: &SidebarSectionRows| {
+        section_shows(data) && !hidden_sections.contains(data.id.as_ref())
+    };
     // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
     let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
     for (section, data) in sections.iter().enumerate() {
@@ -731,6 +1073,9 @@ fn splice_contributed(
         keep.push(!skipping && !contributed.hides(row));
     }
     drop_emptied_groups(tree, &mut keep);
+    // A header cannot count what is hidden in a folded section, so a section
+    // an extension hides rows in shows no count.
+    let hiding = sections_hiding_rows(contributed.overrides);
     let mut spliced = Vec::with_capacity(tree.len() + inserts.iter().map(Vec::len).sum::<usize>());
     for ((row, before), keep) in tree.iter().zip(&mut inserts).zip(keep) {
         spliced.append(before);
@@ -744,11 +1089,51 @@ fn splice_contributed(
             spliced.extend(section_rows(*replacement, &sections[*replacement]));
         }
         if keep {
-            spliced.push(row.clone());
+            let uncounted = builtin_section(row).is_some_and(|section| hiding.contains(&section));
+            spliced.push(if uncounted {
+                row.clone().without_count()
+            } else {
+                row.clone()
+            });
         }
     }
     spliced.append(inserts.last_mut().expect("one more insert slot than rows"));
     spliced
+}
+
+/// The built-in sections some override hides a row of. One pass over the
+/// overrides, made when the splice is rebuilt.
+fn sections_hiding_rows(overrides: &SidebarOverrides) -> Vec<BuiltinSection> {
+    let rows = overrides.rows.iter().filter_map(|(key, change)| {
+        if !matches!(change, SidebarRowOverride::Hide) {
+            return None;
+        }
+        Some(match key {
+            BuiltinRowKey::Worktree(_) => BuiltinSection::Worktrees,
+            BuiltinRowKey::Stash(_) => BuiltinSection::Stashes,
+            BuiltinRowKey::Tag(_) => BuiltinSection::Tags,
+            BuiltinRowKey::Submodule(_) => BuiltinSection::Submodules,
+            BuiltinRowKey::Annex(_) => BuiltinSection::Annex,
+            _ => return None,
+        })
+    });
+    let branches = overrides.branches.iter().filter_map(|(key, change)| {
+        if !matches!(change, BranchRowOverride::Hide) {
+            return None;
+        }
+        Some(match key {
+            BranchRowKey::Local(_) => BuiltinSection::LocalBranches,
+            BranchRowKey::Remote { .. } => BuiltinSection::RemoteBranches,
+            _ => return None,
+        })
+    });
+    let mut hiding = Vec::new();
+    for section in rows.chain(branches) {
+        if !hiding.contains(&section) {
+            hiding.push(section);
+        }
+    }
+    hiding
 }
 
 /// The pins once hidden branches, and branches of a hidden or replaced
@@ -815,7 +1200,7 @@ fn drop_emptied_groups(rows: &[BranchSidebarRow], keep: &mut [bool]) {
 }
 
 /// What search matches on a contributed row: its label and the text of its
-/// trailing spans and second line, e.g. a session's agent and place.
+/// trailing spans and detail, e.g. a session's agent and place.
 fn contributed_search_text(row: &SidebarRow) -> SharedString {
     let spans = row
         .line
@@ -852,6 +1237,8 @@ fn branch_sidebar_rows_cached(
     tag_rows: &mut branch_sidebar::SortedTagRows,
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
+    flyout: bool,
 ) -> Rc<[BranchSidebarRow]> {
     let fingerprint = BranchSidebarFingerprint::from_repo(repo);
     if let Some(rows) = branch_sidebar_cache_lookup(cache, repo.id, fingerprint) {
@@ -880,8 +1267,12 @@ fn branch_sidebar_rows_cached(
         return rows;
     }
 
-    let rows: Rc<[BranchSidebarRow]> =
-        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, "", tag_rows).into();
+    let rows: Rc<[BranchSidebarRow]> = if flyout {
+        branch_sidebar::flyout_sidebar_rows(repo, collapsed_items, hidden_sections, tag_rows)
+    } else {
+        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, hidden_sections, "", tag_rows)
+    }
+    .into();
 
     branch_sidebar_cache_store(
         cache,

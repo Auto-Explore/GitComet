@@ -34,14 +34,66 @@ fn a_commit_patch_only_highlights_changed_lines_in_existing_files(
         cx.update(|_, app| !pane.is_loading(app))
     });
     let renderer = hosted_renderer(cx, &pane);
-    for layout in [DiffLayout::Inline, DiffLayout::Split] {
-        cx.update(|_, app| pane.set_layout(layout, app));
+    for (layout, wrap) in [
+        (DiffLayout::Inline, false),
+        (DiffLayout::Split, false),
+        (DiffLayout::Split, true),
+        (DiffLayout::Inline, true),
+    ] {
+        cx.update(|_, app| {
+            pane.set_layout(layout, app);
+            renderer.update(app, |diff, cx| diff.set_diff_word_wrap(wrap, cx));
+        });
         crate::view::test_support::redraw(cx);
+        let header = if layout == DiffLayout::Split {
+            "collapsed_diff_split_left_hunk_shell"
+        } else {
+            "collapsed_diff_inline_hunk_shell"
+        };
+        assert!(
+            cx.debug_bounds(header).is_some(),
+            "{layout:?} uses the shared hunk header"
+        );
         cx.update(|window, app| {
-            let colors = renderer.read(app).theme.colors;
+            let diff = renderer.read(app);
+            let colors = diff.theme.colors;
+            let markers = &diff.diff_scrollbar_markers_cache;
+            assert_eq!(markers.len(), 1, "{layout:?} {markers:?}");
+            assert_eq!(markers[0].kind, components::ScrollbarMarkerKind::Add);
+            assert_eq!(markers, &diff.compute_diff_scrollbar_markers());
+            assert_eq!(diff.diff_nav_entries().len(), 3, "{layout:?} wrap={wrap}");
+            let region = if layout == DiffLayout::Split {
+                crate::view::DiffTextRegion::SplitRight
+            } else {
+                crate::view::DiffTextRegion::Inline
+            };
+            let text_left = |prefix: &str| {
+                diff.diff_text_hitboxes
+                    .iter()
+                    .find(|((_, side), row)| {
+                        *side == region && row.painted_text.starts_with(prefix)
+                    })
+                    .unwrap_or_else(|| panic!("missing {prefix:?} in {layout:?}"))
+                    .1
+                    .bounds
+                    .left()
+            };
+            assert_eq!(
+                text_left("new file mode "),
+                text_left("extra line"),
+                "Git metadata shares the text gutter in {layout:?} wrap={wrap}"
+            );
             rows::clear_diff_paint_log_for_tests();
             let _ = window.draw(app);
             let painted = rows::diff_paint_log_for_tests();
+            let inserted = painted
+                .iter()
+                .find(|row| row.text.as_ref() == "extra line")
+                .unwrap();
+            assert!(
+                inserted.highlights.iter().all(|(_, _, bg)| bg.is_none()),
+                "an unpaired addition gets just the line tint"
+            );
             let background = |text| {
                 let row = painted
                     .iter()
@@ -199,6 +251,16 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
                 "{path} {layout:?}"
             );
             if let Some(side) = expected {
+                let renderer = hosted_renderer(pane_cx, &pane);
+                pane_cx.update(|_, app| {
+                    let diff = renderer.read(app);
+                    assert!(diff.diff_visible_len() > 0);
+                    assert!(
+                        diff.diff_scrollbar_markers_cache.is_empty(),
+                        "{path} {layout:?}"
+                    );
+                    assert!(diff.compute_diff_scrollbar_markers().is_empty());
+                });
                 let bounds = pane_cx
                     .debug_bounds(selector(format!("hosted_diff_{id}_row_0")))
                     .expect("commentable row");
@@ -242,5 +304,91 @@ fn one_sided_hosted_comparisons_fill_the_pane_and_keep_line_actions(
         });
         assert!(pane_cx.debug_bounds("diff_diagram_left").is_none());
         assert!(pane_cx.debug_bounds("diff_split").is_none());
+        if path == "added.md" {
+            pane_cx.update(|window, app| {
+                renderer.update(app, |diff, cx| {
+                    let preview = diff.diff_markdown.preview.ready().unwrap().clone();
+                    let scroll = diff.diff_scroll.0.borrow().base_handle.clone();
+                    assert!(
+                        diff.markdown_diff_scrollbar_markers(&preview, &scroll, window, cx)
+                            .is_empty()
+                    );
+                });
+            });
+        }
+    }
+}
+
+#[gpui::test]
+fn patch_snapshots_only_offer_split_when_there_are_two_sides(test_cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::Diff;
+    use gitcomet_extension_api::DiffLayout;
+
+    install_example(test_cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (root, cx) =
+        test_cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let added = "diff --git a/new b/new\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+hello\n";
+    let removed = "diff --git a/old b/old\n--- a/old\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n";
+    let snapshot = |path: &str, patch: &str| {
+        let target = DiffTarget::working_tree(path.into(), DiffArea::Unstaged);
+        DiffSnapshot::from_patch(path, Diff::from_unified(target, patch))
+    };
+    let pane = cx.update(|_, app| {
+        root.read(app)
+            .extension_window
+            .as_ref()
+            .unwrap()
+            .host()
+            .create_snapshot_pane(
+                snapshot("new", added),
+                DiffPaneOptions {
+                    layout: DiffLayout::Split,
+                    ..Default::default()
+                },
+                app,
+            )
+            .unwrap()
+    });
+    let (_, cx) = test_cx.add_window_view(|_, _| PaneHolder(pane.view()));
+    crate::view::test_support::redraw(cx);
+    let renderer = hosted_renderer(cx, &pane);
+    let range =
+        DiffTarget::commit_range(CommitId("base".into()), Some(CommitId("tip".into())), None);
+    let all = DiffSnapshot::from_patch(
+        "changes",
+        Diff::from_unified(range, &format!("{removed}{added}")),
+    );
+    for (next, single) in [
+        (None, true),
+        (Some(snapshot("old", removed)), true),
+        (Some(all), true),
+        (Some(DiffSnapshot::new("old", "", "existing file\n")), false),
+    ] {
+        if let Some(next) = next {
+            cx.update(|_, app| pane.set_snapshot(next, app));
+        }
+        crate::view::test_support::redraw(cx);
+        cx.update(|_, app| {
+            let diff = renderer.read(app);
+            assert_eq!(
+                diff.diff_view == DiffViewMode::Inline,
+                single,
+                "{:?}",
+                diff.rendered_diff_target()
+            );
+            assert_eq!(diff.requested_diff_view_mode(), DiffViewMode::Split);
+            if single {
+                assert!(diff.diff_visible_len() > 0);
+                assert!(
+                    diff.diff_text_hitboxes
+                        .values()
+                        .any(|row| matches!(row.painted_text.as_ref(), "hello" | "bye")),
+                    "the snapshot must paint its patch even without separate file contents"
+                );
+                assert!(diff.diff_scrollbar_markers_cache.is_empty());
+            }
+        });
+        assert_eq!(cx.debug_bounds("diff_view_toggle").is_none(), single);
     }
 }

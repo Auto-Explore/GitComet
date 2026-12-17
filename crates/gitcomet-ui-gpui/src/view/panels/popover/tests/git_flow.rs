@@ -651,6 +651,7 @@ fn a_type_folder_menu_offers_to_start_that_type(cx: &mut gpui::TestAppContext) {
     let folder = |path: &str| PopoverKind::BranchGroupMenu {
         repo_id: REPO,
         section: BranchSection::Local,
+        collapsed: false,
         remote: None,
         path: path.to_owned(),
     };

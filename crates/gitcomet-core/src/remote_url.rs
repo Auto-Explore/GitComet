@@ -157,7 +157,7 @@ pub fn validate_remote_url_with_policy(url: &str, policy: RemoteUrlPolicy) -> Re
     };
     if !policy.allows(protocol) {
         return Err(invalid(format!(
-            "remote URL scheme `{scheme}` is blocked by Settings > Security / Privacy > Allowed remote protocols (allowed: {})",
+            "remote URL scheme `{scheme}` is blocked by Global Settings > Security / Privacy > Allowed remote protocols (allowed: {})",
             allowed_scheme_list(policy)
         )));
     }

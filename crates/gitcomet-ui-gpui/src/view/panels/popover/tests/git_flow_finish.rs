@@ -696,9 +696,7 @@ fn the_branch_menu_offers_finish_only_for_a_finishable_branch(cx: &mut gpui::Tes
     let (view, cx) = window_with(cx, repo, tracking);
     let menu = |name: &str| PopoverKind::BranchMenu {
         repo_id: REPO,
-        target: BranchMenuTarget::Local {
-            name: name.to_owned(),
-        },
+        target: BranchMenuTarget::local(name.to_owned()),
     };
 
     let labels = menu_labels(&view, menu(FEATURE), cx);
@@ -908,9 +906,7 @@ fn no_new_finish_runs_or_opens_while_one_is_paused(cx: &mut gpui::TestAppContext
         &view,
         PopoverKind::BranchMenu {
             repo_id: REPO,
-            target: BranchMenuTarget::Local {
-                name: FEATURE.to_owned(),
-            },
+            target: BranchMenuTarget::local(FEATURE),
         },
         cx,
     );

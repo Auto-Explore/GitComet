@@ -1,12 +1,86 @@
 //! The dashed card an empty Worktrees / Submodules / Stashes section shows,
 //! with a short pitch and, but for Stashes, a quick action: one row, three
-//! lines tall (two without the action), under a single outline.
+//! lines tall (two without the action), under a single outline. The list
+//! shows the same card when every section is hidden.
 
 use super::*;
 use crate::view::branch_sidebar::EmptySection;
 use crate::view::commands::Command;
 
 const EMPTY_CARD_TOP_GAP_PX: f32 = 8.0;
+
+/// What a card's button does.
+#[derive(Clone, Copy)]
+enum CardAction {
+    Run(Command),
+    AddWorktree,
+    AddSubmodule,
+    /// Settings on the Sidebar page, where hidden sections come back.
+    SidebarSettings,
+}
+
+/// One card: its icon and two lines, and its button's label, icon and action.
+struct Card {
+    icon: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    action: Option<(&'static str, &'static str, CardAction)>,
+}
+
+impl Card {
+    fn of(section: EmptySection) -> Self {
+        const PLUS: &str = "icons/plus.svg";
+        let (icon, title, detail, action) = match section {
+            EmptySection::Branches => (
+                "icons/git_branch.svg",
+                "No branches yet",
+                "Create one to start working.",
+                Some(("New branch", PLUS, CardAction::Run(Command::CreateBranch))),
+            ),
+            EmptySection::Remotes => (
+                "icons/cloud.svg",
+                "Nothing to sync with",
+                "Add a remote to push and pull.",
+                Some(("Add remote", PLUS, CardAction::Run(Command::AddRemote))),
+            ),
+            EmptySection::Worktrees => (
+                WORKTREE_ICON_PATH,
+                "Two branches, two folders",
+                "Fix a bug beside your work.",
+                Some(("New worktree", PLUS, CardAction::AddWorktree)),
+            ),
+            EmptySection::Submodules => (
+                "icons/box.svg",
+                "Repositories inside repositories",
+                "Track another repo in this one.",
+                Some(("Add submodule", PLUS, CardAction::AddSubmodule)),
+            ),
+            // Stashing is offered from the header's menu and the toolbar.
+            EmptySection::Stashes => (
+                STASH_ICON_PATH,
+                "Set changes aside",
+                "Come back to them later.",
+                None,
+            ),
+            EmptySection::AllHidden => (
+                "icons/eye_off.svg",
+                "Every section is hidden",
+                "Show them again in Settings.",
+                Some((
+                    "Sidebar settings",
+                    "icons/cog.svg",
+                    CardAction::SidebarSettings,
+                )),
+            ),
+        };
+        Self {
+            icon,
+            title,
+            detail,
+            action,
+        }
+    }
+}
 
 impl SidebarPaneView {
     pub(super) fn sidebar_empty_card_row(
@@ -19,38 +93,14 @@ impl SidebarPaneView {
         let _ = this;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let (icon, title, detail, action) = match section {
-            EmptySection::Branches => (
-                "icons/git_branch.svg",
-                "No branches yet",
-                "Create one to start working.",
-                "New branch",
-            ),
-            EmptySection::Remotes => (
-                "icons/cloud.svg",
-                "Nothing to sync with",
-                "Add a remote to push and pull.",
-                "Add remote",
-            ),
-            EmptySection::Worktrees => (
-                WORKTREE_ICON_PATH,
-                "Two branches, two folders",
-                "Fix a bug beside your work.",
-                "New worktree",
-            ),
-            EmptySection::Submodules => (
-                "icons/box.svg",
-                "Repositories inside repositories",
-                "Track another repo in this one.",
-                "Add submodule",
-            ),
-            EmptySection::Stashes => (
-                STASH_ICON_PATH,
-                "Set changes aside",
-                "Come back to them later.",
-                "",
-            ),
-        };
+        let Card {
+            icon,
+            title,
+            detail,
+            action,
+        } = Card::of(section);
+        // The row's height was chosen by whether the card has a button.
+        debug_assert_eq!(action.is_some(), section.has_action());
         let row_height = ctx.row_height();
         let line = || div().w_full().flex().items_center();
 
@@ -69,41 +119,41 @@ impl SidebarPaneView {
                     .child(title),
             );
         // The outline's bottom edge sits inside the last slot.
-        let has_action = section.has_action();
         let detail_line = line()
-            .h(if has_action {
+            .h(if action.is_some() {
                 row_height
             } else {
                 row_height - px(1.0)
             })
             .child(div().line_clamp(1).whitespace_nowrap().child(detail));
-        let action_line = line().h(row_height - px(1.0)).child(
-            components::Button::new(format!("empty_card_action_{}", ix), action)
-                .start_slot(ctx.svg_icon("icons/plus.svg", theme.colors.foreground.primary, 12.0))
-                .on_click(theme, cx, move |this, e, window, cx| {
-                    let command = match section {
-                        EmptySection::Branches => Some(Command::CreateBranch),
-                        EmptySection::Remotes => Some(Command::AddRemote),
-                        _ => None,
-                    };
-                    if let Some(command) = command {
-                        this.run_command(command.id(), window, cx);
-                        return;
-                    }
-                    let kind = match section {
-                        EmptySection::Branches | EmptySection::Remotes => return,
-                        EmptySection::Worktrees => {
-                            PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt)
-                        }
-                        EmptySection::Submodules => {
-                            PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt)
-                        }
-                        EmptySection::Stashes => PopoverKind::StashPrompt,
-                    };
-                    this.open_popover_at(kind, e.position(), window, cx);
-                })
-                .w_full(),
-        );
+        let action_line = action.map(|(label, button_icon, action)| {
+            line().h(row_height - px(1.0)).child(
+                components::Button::new(format!("empty_card_action_{}", ix), label)
+                    .start_slot(ctx.svg_icon(button_icon, theme.colors.foreground.primary, 12.0))
+                    .on_click(theme, cx, move |this, e, window, cx| {
+                        let kind = match action {
+                            CardAction::Run(command) => {
+                                this.run_command(command.id(), window, cx);
+                                return;
+                            }
+                            CardAction::SidebarSettings => {
+                                cx.defer(
+                                    crate::view::settings_window::open_settings_window_to_sidebar,
+                                );
+                                return;
+                            }
+                            CardAction::AddWorktree => {
+                                PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt)
+                            }
+                            CardAction::AddSubmodule => {
+                                PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt)
+                            }
+                        };
+                        this.open_popover_at(kind, e.position(), window, cx);
+                    })
+                    .w_full(),
+            )
+        });
 
         div()
             .id(("empty_section_card", ix))
@@ -126,7 +176,7 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.secondary)
                     .child(title_line)
                     .child(detail_line)
-                    .when(has_action, |card| card.child(action_line)),
+                    .children(action_line),
             )
             .into_any_element()
     }

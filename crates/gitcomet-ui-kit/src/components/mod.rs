@@ -7,6 +7,7 @@ mod button;
 mod containers;
 mod context_menu;
 mod diff_stat;
+mod folding;
 mod interactive_row;
 mod interstitial;
 mod list_layout;
@@ -56,12 +57,15 @@ pub use context_menu::{
     context_menu_separator,
 };
 pub use diff_stat::{diff_stat, diff_stat_optional};
+pub use folding::{FoldPlace, Folded};
 pub use interactive_row::{InteractiveRowExt, InteractiveRowState, InteractiveRowStyle};
 pub use interstitial::{INTERSTITIAL_CARD_MAX_WIDTH_PX, interstitial, interstitial_cta_button};
 pub use list_layout::{ListLayout, list_layout_button};
 pub use modal::{modal_scrim, modal_surface, popover_surface};
 pub use navigation::{BarTab, selectable_field};
-pub use painted_when::{PaintedWhen, painted_when};
+pub use painted_when::{
+    PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds, painted_when_in_view,
+};
 pub use panel_header::{PanelHeader, PanelHeaderMeasure};
 pub use panel_tab::{on_nested_control_click, panel_tab, panel_tab_close, panel_tab_text_color};
 /// Public field type of [`PickerPromptLayout::headers`], carried out of the
@@ -86,16 +90,17 @@ pub use quick_search_bar::{
 };
 pub use repository_badge::{
     REPOSITORY_BADGE_SIZE_PX, repository_behind_box, repository_behind_box_width,
-    repository_initials, repository_initials_box,
+    repository_initials, repository_initials_box, repository_initials_box_with_color,
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};
 pub use segmented_control::{Segment, SegmentedControl};
 pub use settings_rows::{
-    SETTINGS_NAV_COLUMN_WIDTH_PX, settings_card, settings_card_with_action,
-    settings_detail_container, settings_disabled_toggle_row, settings_dropdown_background,
-    settings_dropdown_border_color, settings_info_row, settings_link_row, settings_nav_item,
-    settings_option_row, settings_row_separator_color, settings_subsection_heading,
-    settings_summary_row, settings_summary_row_with_value_prefix, settings_toggle_row,
+    SETTINGS_NAV_COLUMN_WIDTH_PX, SettingsOptionDetail, SettingsOptionLayout, settings_card,
+    settings_card_with_action, settings_checkbox_row, settings_detail_container,
+    settings_disabled_toggle_row, settings_dropdown_background, settings_dropdown_border_color,
+    settings_info_row, settings_link_row, settings_nav_item, settings_option_row,
+    settings_row_separator_color, settings_subsection_heading, settings_summary_row,
+    settings_summary_row_with_value_prefix, settings_toggle_row,
 };
 pub use shortcut_keys::{
     Shortcut, alt_shortcut, keystrokes_display, keystrokes_label_for, ordered_shortcut_label,

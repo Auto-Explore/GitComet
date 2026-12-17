@@ -1407,7 +1407,7 @@ fn reload_repo_reloads_requested_sidebar_data() {
         tags: false,
     });
     state.repos[0].set_worktrees(Loadable::Ready(Vec::new()));
-    state.repos[0].set_stashes(Loadable::Ready(Vec::new()));
+    state.repos[0].set_stashes(Loadable::Ready(Default::default()));
     state.active_repo = Some(repo_id);
 
     let effects = reduce(
@@ -2927,6 +2927,7 @@ fn external_worktree_change_bumps_worktree_change_rev() {
     let (mut repos, id_alloc, mut state) = open_repo_showing_working_tree_file();
     let rev = |state: &AppState| state.repos[0].worktree_change_rev;
     let before = rev(&state);
+    let checkout = state.repos[0].external_checkout_rev;
 
     for change in [
         crate::msg::RepoExternalChange::Index,
@@ -2970,6 +2971,7 @@ fn external_worktree_change_bumps_worktree_change_rev() {
         },
     );
     assert_eq!(rev(&state), before + 2);
+    assert_eq!(state.repos[0].external_checkout_rev, checkout + 4);
     assert_eq!(
         state.repos[0].local_worktree_write_rev, 0,
         "an external change is not a GitComet command"

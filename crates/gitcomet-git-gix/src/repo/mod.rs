@@ -88,6 +88,7 @@ mod remotes_push;
 mod shared;
 mod shared_ranges;
 mod signatures;
+mod stash;
 mod status;
 mod submodules;
 mod tags;
@@ -873,6 +874,15 @@ impl GitRepository for GixRepo {
         Some(self.common_dir_impl())
     }
 
+    fn is_linked_worktree(&self) -> bool {
+        let store = self.store.read().expect("repo store");
+        store
+            .repo
+            .common_dir
+            .as_deref()
+            .is_some_and(|common| common != store.repo.git_dir())
+    }
+
     fn maintenance_needed(&self) -> Result<bool> {
         let _operation = self.operation_lease()?;
         self.maintenance_needed_impl()
@@ -1427,9 +1437,9 @@ impl GitRepository for GixRepo {
 
     fn diff_unified(&self, target: &DiffTarget) -> Result<String> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
+        let target = self.checked_diff_target(target)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
-        self.diff_unified_impl(target)
+        self.diff_unified_impl(&target)
     }
 
     fn unstaged_patches(
@@ -1450,9 +1460,13 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Diff> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
+        let source = self.checked_diff_target(target)?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::Diff);
-        self.diff_parsed_with_encoding_impl(target, encoding, cancellation)
+        let mut diff = self.diff_parsed_with_encoding_impl(&source, encoding, cancellation)?;
+        if matches!(source, std::borrow::Cow::Owned(_)) {
+            diff.target = target.clone();
+        }
+        Ok(diff)
     }
 
     fn diff_file_text(
@@ -1462,8 +1476,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
-        let result = self.diff_file_text_decoded_impl(target, encoding, cancellation);
+        let target = self.checked_diff_target(target)?;
+        let result = self.diff_file_text_decoded_impl(&target, encoding, cancellation);
         cancellation.check_cancelled()?;
         result
     }
@@ -1480,7 +1494,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
         let _operation = self.operation_lease()?;
-        self.prefetch_file_text_impl(target, max_blob_bytes, cancellation)
+        let target = self.checked_diff_target(target)?;
+        self.prefetch_file_text_impl(&target, max_blob_bytes, cancellation)
     }
 
     fn diff_file_image(
@@ -1489,8 +1504,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffImage>> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
-        let result = self.diff_file_image_impl_cancellable(target, cancellation);
+        let target = self.checked_diff_target(target)?;
+        let result = self.diff_file_image_impl_cancellable(&target, cancellation);
         cancellation.check_cancelled()?;
         result
     }
@@ -1503,8 +1518,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<ExternalDiffFiles> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
-        let files = self.write_external_diff_impl(target, kind, directory, cancellation)?;
+        let target = self.checked_diff_target(target)?;
+        let files = self.write_external_diff_impl(&target, kind, directory, cancellation)?;
         cancellation.check_cancelled()?;
         Ok(files)
     }
@@ -1518,11 +1533,11 @@ impl GitRepository for GixRepo {
     ) -> Result<DifftoolOutcome> {
         let operation = self.operation_lease()?;
         cancellation.check_cancelled()?;
-        self.require_diff_target(target)?;
+        let source = self.checked_diff_target(target)?;
         let Some(tool) = difftool::resolve(&self.repo_with_current_config()?)? else {
             return Ok(DifftoolOutcome::NotConfigured);
         };
-        let files = self.write_external_diff_impl(target, kind, directory, cancellation)?;
+        let files = self.write_external_diff_impl(&source, kind, directory, cancellation)?;
         drop(operation);
         tool.run(self.git_workdir_cmd(), target, files, cancellation)?;
         Ok(DifftoolOutcome::Launched)
@@ -1535,8 +1550,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<Option<DiffPreviewTextFile>> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
-        let result = self.diff_preview_text_file_impl_cancellable(target, side, cancellation);
+        let target = self.checked_diff_target(target)?;
+        let result = self.diff_preview_text_file_impl_cancellable(&target, side, cancellation);
         cancellation.check_cancelled()?;
         result
     }
@@ -1669,6 +1684,24 @@ impl GitRepository for GixRepo {
         self.stash_create_impl(message, include_untracked)
     }
 
+    fn stash_snapshot(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::stash::StashSnapshot> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_snapshot_impl(cancellation, None)
+    }
+
+    fn stash_create_selected(
+        &self,
+        request: &gitcomet_core::stash::StashRequest,
+    ) -> Result<gitcomet_core::stash::StashOutcome> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_create_selected_impl(request)
+    }
+
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
         let _operation = self.operation_lease()?;
         cancellation.check_cancelled()?;
@@ -1677,10 +1710,10 @@ impl GitRepository for GixRepo {
         Ok(stashes)
     }
 
-    fn stash_apply(&self, index: usize) -> Result<()> {
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.stash_apply_impl(index)
+        self.stash_apply_impl(commit)
     }
 
     fn stash_drop(&self, index: usize) -> Result<()> {
@@ -1689,10 +1722,10 @@ impl GitRepository for GixRepo {
         self.stash_drop_impl(index)
     }
 
-    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
+    fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.stash_branch_impl(name, index)
+        self.stash_apply_on_new_branch_impl(name, commit)
     }
 
     fn stage(&self, paths: &[&Path]) -> Result<()> {
@@ -2292,8 +2325,8 @@ impl GitRepository for GixRepo {
         cancellation: &CancellationToken,
     ) -> Result<SubmoduleDiffSummary> {
         let _operation = self.operation_lease()?;
-        self.require_diff_target(target)?;
-        self.submodule_diff_summary_cancellable_impl(target, cancellation)
+        let target = self.checked_diff_target(target)?;
+        self.submodule_diff_summary_cancellable_impl(&target, cancellation)
     }
 
     fn check_submodule_add_trust(

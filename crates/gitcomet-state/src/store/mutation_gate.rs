@@ -1,4 +1,5 @@
-use gitcomet_core::services::GitRepository;
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::services::{GitRepository, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
@@ -19,4 +20,36 @@ pub(super) fn for_repo(repo: &dyn GitRepository) -> Arc<RwLock<()>> {
     let gate = Arc::new(RwLock::new(()));
     gates.insert(path, Arc::downgrade(&gate));
     gate
+}
+
+pub(super) fn with_exclusive_worktree<T>(
+    repo: &dyn GitRepository,
+    filesystem: &Mutex<gitcomet_core::filesystem::Filesystem>,
+    apply: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let gate = for_repo(repo);
+    let _mutation = match gate.try_write() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err(Error::new(ErrorKind::Backend(
+                "Another write is in progress. Try again when it finishes.".into(),
+            )));
+        }
+    };
+    let _operation = repo.acquire_operation_lease()?;
+    super::repository_requirement::check(
+        repo,
+        gitcomet_core::domain::RepositoryRequirement::WorkingTree,
+    )?;
+    let _filesystem = match filesystem.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err(Error::new(ErrorKind::Backend(
+                "A filesystem operation is in progress. Try again when it finishes.".into(),
+            )));
+        }
+    };
+    apply()
 }

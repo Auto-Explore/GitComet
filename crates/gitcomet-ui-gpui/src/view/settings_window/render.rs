@@ -18,11 +18,6 @@ impl Render for SettingsWindowView {
         self.theme = self.theme.with_appearance(metrics);
         let theme = self.theme;
         crate::theme::set_window_theme(cx, window.window_handle().window_id(), theme);
-        let decorations = window.window_decorations();
-        let show_custom_window_chrome =
-            !crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window);
-        let frame_rounding = crate::kit::window_chrome::client_frame_corner_rounding(theme, window);
-
         #[cfg(test)]
         let show_overflow_probe =
             self.overflow_probe && matches!(self.current_view, SettingsView::Root);
@@ -48,49 +43,15 @@ impl Render for SettingsWindowView {
             .into_any_element()
         };
 
-        let body = div()
-            .id("settings_window_content")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.surface.canvas)
-            .when_some(frame_rounding, |d, rounding| {
-                d.when(rounding.bottom_left, |d| d.rounded_bl(rounding.radius))
-                    .when(rounding.bottom_right, |d| d.rounded_br(rounding.radius))
-            })
-            .text_size(theme.ui_text(16.0))
-            .font(crate::font_preferences::current_ui_font(cx))
-            .text_color(theme.colors.foreground.primary);
-
-        let body = if show_custom_window_chrome {
-            body.child(crate::kit::window_chrome::title_bar(
-                settings_window_title(),
-                theme,
-                window,
-                cx,
-            ))
-            .child(content)
-        } else {
-            body.child(content)
-        };
-
-        let root = div()
-            .size_full()
-            .text_color(theme.colors.foreground.primary)
-            .relative()
-            // Any click anywhere hides visible tooltips.
-            .capture_any_mouse_down(cx.listener(|_this, _e: &MouseDownEvent, _window, cx| {
-                crate::view::tooltip::dismiss_tooltips_on_mouse_down(cx);
-            }));
-        let inset = settings_window_client_inset_for_scale(self.ui_scale_percent);
-        let root = crate::kit::window_chrome::resizable_frame(self, root, inset, window, cx);
-
-        let root = root.child(settings_window_frame(
+        let root = layout::frame(
+            self,
+            settings_window_title(),
+            content,
             theme,
-            decorations,
-            body.into_any_element(),
             self.ui_scale_percent,
-        ));
+            window,
+            cx,
+        );
         let ui_scale = crate::ui_scale::UiScale::from_percent(self.ui_scale_percent);
         let root = root.when_some(
             self.extension_notice.clone(),
@@ -280,70 +241,12 @@ impl SettingsWindowView {
             None => self.category_card(active_category, theme, cx),
         };
 
-        let scroll_surface = restrict_scroll_to_vertical_axis(
-            div()
-                .id("settings_window_scroll")
-                .debug_selector(|| "settings_window_scroll".to_string())
-                .w_full()
-                .h_full()
-                .min_w(px(0.0))
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .track_scroll(&self.settings_window_scroll),
+        layout::page(
+            self.render_settings_nav(active_category, theme, cx),
+            active_card,
+            &self.settings_window_scroll,
+            theme,
         )
-        .flex()
-        .flex_col()
-        .gap_3()
-        .p_3()
-        .child(active_card);
-
-        let content_pane = div()
-            .id("settings_window_content_pane")
-            .debug_selector(|| "settings_window_content_pane".to_string())
-            .relative()
-            .flex_1()
-            .h_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .bg(theme.colors.surface.canvas)
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .h_full()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .pr(components::Scrollbar::visible_gutter(
-                        self.settings_window_scroll.clone(),
-                        components::ScrollbarAxis::Vertical,
-                    ))
-                    .child(scroll_surface),
-            )
-            .child(
-                {
-                    let scrollbar = components::Scrollbar::new(
-                        "settings_window_scrollbar",
-                        self.settings_window_scroll.clone(),
-                    )
-                    .always_visible();
-                    #[cfg(test)]
-                    let scrollbar = scrollbar.debug_selector("settings_window_scrollbar");
-                    scrollbar
-                }
-                .render(theme),
-            );
-
-        div()
-            .id("settings_window_root_view")
-            .debug_selector(|| "settings_window_root_view".to_string())
-            .w_full()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .flex()
-            .flex_row()
-            .child(self.render_settings_nav(active_category, theme, cx))
-            .child(content_pane)
     }
 
     fn open_source_licenses_page(
@@ -373,7 +276,7 @@ impl SettingsWindowView {
                     )
                     .text_size(theme.ui_text(14.0))
                     .text_color(theme.colors.accent.foreground)
-                    .child("< Settings")
+                    .child("< Global Settings")
                     .on_activate(
                         false,
                         controls::ControlActivation::Action,
@@ -433,8 +336,7 @@ impl SettingsWindowView {
                     .h_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .pr(components::Scrollbar::visible_gutter(
-                        self.open_source_licenses_scroll.clone(),
+                    .pr(components::Scrollbar::gutter(
                         components::ScrollbarAxis::Vertical,
                     ))
                     .child(list),

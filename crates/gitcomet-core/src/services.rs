@@ -1649,13 +1649,26 @@ pub trait GitRepository: Send + Sync {
     }
 
     fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()>;
+    fn stash_snapshot(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::stash::StashSnapshot> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
+    fn stash_create_selected(
+        &self,
+        _request: &crate::stash::StashRequest,
+    ) -> Result<crate::stash::StashOutcome> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
 
-    fn stash_apply(&self, index: usize) -> Result<()>;
+    /// Apply the captured stash commit even if the reflog changes during the operation.
+    fn stash_apply(&self, commit: &CommitId) -> Result<()>;
     fn stash_drop(&self, index: usize) -> Result<()>;
-    /// Creates branch `name` at the commit stash `index` was made on, checks
-    /// it out, applies the stash there and drops it (`git stash branch`).
-    fn stash_branch(&self, _name: &str, _index: usize) -> Result<()> {
+    /// Check out a new branch at the stash's base and apply it there.
+    /// Keep the reflog entry so the caller can verify its slot before dropping it.
+    fn stash_apply_on_new_branch(&self, _name: &str, _commit: &CommitId) -> Result<()> {
         Err(Error::new(ErrorKind::Unsupported(
             "creating a branch from a stash is not implemented for this backend",
         )))
@@ -1875,6 +1888,9 @@ pub trait GitRepository: Send + Sync {
     /// canonicalized; worktrees of one repository share its maintenance.
     fn common_dir(&self) -> Option<std::path::PathBuf> {
         None
+    }
+    fn is_linked_worktree(&self) -> bool {
+        false
     }
     /// Whether the repository needs substantial maintenance: git's gc
     /// thresholds (`gc.auto` loose objects, `gc.autoPackLimit` packs), or
@@ -2789,8 +2805,27 @@ fn unsupported_repository_options() -> Error {
     ))
 }
 
+pub struct RepositoryLocation {
+    pub common_dir: Option<PathBuf>,
+    pub linked: bool,
+}
+
 pub trait GitBackend: Send + Sync {
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>>;
+
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        let repo = self.open_for_settings(workdir)?;
+        Ok(RepositoryLocation {
+            common_dir: repo.common_dir(),
+            linked: repo.is_linked_worktree(),
+        })
+    }
+
+    fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Repository settings are unavailable for this backend",
+        )))
+    }
 
     /// Releases the object stores of every repository this backend opened on
     /// `common_dir`, in every window, so git can delete the packs they map.
@@ -2865,6 +2900,14 @@ impl ConfiguredBackend {
 }
 
 impl GitBackend for ConfiguredBackend {
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        self.inner.repository_location(workdir)
+    }
+
+    fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        self.inner.open_for_settings(workdir)
+    }
+
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         self.inner.open_with_options(workdir, &self.options)
     }

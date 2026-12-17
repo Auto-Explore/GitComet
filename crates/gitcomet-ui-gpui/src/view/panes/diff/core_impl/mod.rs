@@ -12,7 +12,6 @@ use std::time::Instant;
 mod engine;
 mod init;
 
-pub(in crate::view) use diff_wrap::LineNumberCells;
 pub(in crate::view) use engine::EngineNotice;
 pub(in crate::view) use init::DiffRendererInit;
 pub(in crate::view) use zero_row_notice::ZeroRowNotice;
@@ -1006,15 +1005,39 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    pub(in crate::view) fn one_sided_layout(&self) -> bool {
+        self.layout_before_one_sided.is_some()
+    }
+
+    pub(in crate::view) fn requested_diff_view_mode(&self) -> DiffViewMode {
+        self.layout_before_one_sided.unwrap_or(self.diff_view)
+    }
+
+    fn sync_diff_layout(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_diff_view_mode(self.requested_diff_view_mode(), cx);
+    }
+
     pub(in crate::view) fn set_diff_view_mode(
         &mut self,
-        next: DiffViewMode,
+        requested: DiffViewMode,
         cx: &mut gpui::Context<Self>,
     ) {
+        let single = self.one_sided_diff_rows();
+        if single != self.one_sided_layout() {
+            self.invalidate_diff_surface();
+            self.diff_visible_cache_len = 0;
+        }
+        self.layout_before_one_sided = single.then_some(requested);
+        let next = if single {
+            DiffViewMode::Inline
+        } else {
+            requested
+        };
         if self.diff_view == next {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_view = next;
         self.clear_diff_selection_state();
         self.reset_collapsed_diff_projection(false);
@@ -1025,9 +1048,7 @@ impl DiffRenderer {
         // alias. Clear on every mode change, not just the toolbar/hotkey ones.
         self.clear_diff_text_style_caches();
         self.clear_diff_text_projected_highlights();
-        if self.diff_search_has_query() {
-            self.diff_search_recompute_matches_preserving_current();
-        }
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
     }
 
@@ -1106,15 +1127,14 @@ impl DiffRenderer {
             self.diff_view
         };
         let available = (self.diff_columns_for(mode).row_widths()[0]
-            - self.hosted_people_column_width(scale))
+            - self.hosted_gutter_width(scale))
         .max(px(0.0));
         let cells = if single || mode == DiffViewMode::Split {
-            LineNumberCells::One
+            LineNumberCells::single(self.diff_show_line_numbers)
         } else {
-            LineNumberCells::Both
+            self.line_number_cells(DiffTextRegion::Inline)
         };
-        let text = cells.text_start(self.diff_show_line_numbers, scale)
-            + self.theme.editor_font_size(ui_scale_percent) * 2.0;
+        let text = cells.text_start(scale) + self.theme.editor_font_size(ui_scale_percent) * 2.0;
         let maximum = (available - text).max(available * 0.5);
         let unit = scale.scale_f32(1.0);
         (
@@ -1214,6 +1234,7 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_content_mode = next;
         self.viewport_syntax.file = Default::default();
         self.clear_diff_selection_state();
@@ -1225,15 +1246,13 @@ impl DiffRenderer {
         self.clear_worktree_preview_segments_cache();
         self.reset_collapsed_diff_projection(false);
         self.ensure_rendered_patch_diff_cache(cx);
-        if self.current_main_diff_supports_diff_content_toggle() {
+        if self.needs_file_diff_rows() {
             self.ensure_file_diff_cache(cx);
         }
         if self.current_main_diff_wants_file_diff() {
             self.ensure_file_image_diff_cache(cx);
         }
-        if self.diff_search_has_query() {
-            self.diff_search_recompute_matches_preserving_current();
-        }
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
     }
 
@@ -1289,7 +1308,7 @@ impl DiffRenderer {
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
         self.diff_scrollbar_markers_cache.clear();
-        if self.current_main_diff_supports_diff_content_toggle() {
+        if self.needs_file_diff_rows() {
             self.reset_file_diff_cache_data();
             self.ensure_file_diff_cache(cx);
         }
@@ -1308,6 +1327,7 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.reveal_whitespace_chars = next;
         self.clear_diff_text_style_caches();
         self.clear_conflict_diff_style_caches();
@@ -1315,6 +1335,9 @@ impl DiffRenderer {
         self.conflict_three_way_query_segments_cache.clear();
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
+        if self.diff_word_wrap {
+            self.diff_search_after_layout_change(search_anchor, cx);
+        }
         cx.notify();
     }
 
@@ -1323,10 +1346,12 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
         self.reset_diff_horizontal_scroll_state();
+        self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();
     }
 
@@ -1339,9 +1364,13 @@ impl DiffRenderer {
             return;
         }
 
+        let search_anchor = self.diff_search_layout_anchor();
         self.diff_show_line_numbers = next;
         self.diff_wrap_visible_cache_key = None;
         self.reset_diff_horizontal_scroll_state();
+        if self.diff_word_wrap {
+            self.diff_search_after_layout_change(search_anchor, cx);
+        }
         cx.notify();
     }
 
@@ -2172,7 +2201,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_target = Some(target);
-        self.diff_surface_memo.borrow_mut().take();
+        self.invalidate_diff_surface();
         self.clear_diff_selection_state();
         self.diff_stage_advance = None;
         self.diff_autoscroll_pending = true;
@@ -2265,15 +2294,13 @@ impl DiffRenderer {
         );
 
         self.sync_conflict_resolver(cx);
-        if self.is_stream_section() {
-            self.sync_hosted_layout(None, cx);
-        }
+        self.ensure_rendered_patch_diff_cache(cx);
+        self.sync_diff_layout(cx);
         self.ensure_file_image_diff_cache(cx);
-        if self.current_main_diff_supports_diff_content_toggle() {
+        if self.needs_file_diff_rows() {
             self.ensure_file_diff_cache(cx);
         }
 
-        self.ensure_rendered_patch_diff_cache(cx);
         self.resolve_next_file_advance(cx);
 
         cx.notify();

@@ -389,7 +389,7 @@ impl DiffStreamView {
     ) {
         pane.set_remote_markdown_image_policy(preferences.security.remote_markdown_images, cx);
         let preferences = &preferences.diff;
-        pane.sync_hosted_layout(Some(display.layout.unwrap_or(preferences.view_mode)), cx);
+        pane.set_diff_view_mode(display.layout.unwrap_or(preferences.view_mode), cx);
         pane.set_diff_scroll_sync(preferences.scroll_sync, cx);
         pane.set_diff_content_mode(display.content.unwrap_or(preferences.content_mode), cx);
         pane.set_diff_word_wrap(preferences.word_wrap, cx);

@@ -13,6 +13,7 @@ pub type InteractiveRowState = InteractionState;
 pub struct InteractiveRowStyle {
     surface: Rgba,
     theme: AppTheme,
+    sidebar: bool,
     hover_enabled: bool,
     radius: f32,
     tint: Option<Rgba>,
@@ -23,9 +24,18 @@ impl InteractiveRowStyle {
         Self {
             surface,
             theme,
+            sidebar: false,
             hover_enabled: true,
             radius: theme.radii.row,
             tint: None,
+        }
+    }
+
+    pub fn sidebar(theme: AppTheme, surface: Rgba) -> Self {
+        Self {
+            sidebar: true,
+            radius: 0.0,
+            ..Self::new(theme, surface)
         }
     }
 
@@ -58,7 +68,13 @@ impl InteractiveRowStyle {
     }
 
     fn interaction(&self) -> InteractionStyle {
-        let style = InteractionStyle::new(self.theme);
+        let mut style = InteractionStyle::new(self.theme);
+        if self.sidebar {
+            let hover = self.theme.colors.interaction.hover_background;
+            style = style
+                .selection_outline(false)
+                .hover(StyleRefinement::default().bg(hover));
+        }
         let Some(tint) = self.tint else {
             return style;
         };

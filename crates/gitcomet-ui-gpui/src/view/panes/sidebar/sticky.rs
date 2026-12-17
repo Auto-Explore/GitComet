@@ -2,8 +2,7 @@ use super::*;
 use crate::view::rows::sidebar::branch_commit_id;
 use crate::view::sidebar_sticky::{self, RowMetrics, RowTops, SidebarRowSurface};
 
-type StickyLayoutCache =
-    std::cell::RefCell<Option<((f32, f32, f32, f32), sidebar_sticky::StickyLayout)>>;
+type StickyLayoutCache = std::cell::RefCell<Option<((f32, f32), sidebar_sticky::StickyLayout)>>;
 
 pub(super) struct SelectionCache {
     repo_id: RepoId,
@@ -13,7 +12,7 @@ pub(super) struct SelectionCache {
 }
 
 pub(super) struct StickyContext {
-    rows: Rc<[BranchSidebarRow]>,
+    rows: Rc<Vec<BranchSidebarRow>>,
     heights: Rc<[branch_sidebar::RowHeight]>,
     head: Option<String>,
     selected: Option<BranchMenuTarget>,
@@ -66,15 +65,16 @@ impl StickyContext {
             self.anchor = self.capture_anchor(scroll_handle);
         }
         self.metrics = Some(metrics);
+        *self.layout_cache.get_mut() = None;
     }
 
-    fn fitted_rows(&self, height: f32, row_height: f32) -> Option<&Rc<[usize]>> {
+    fn fitted_rows(&self, height: f32, tops: &RowTops) -> Option<&Rc<[usize]>> {
         let fitted = sidebar_sticky::fitted_rows(
             &self.eligible_rows,
             &self.priority_rows,
             &self.sections,
             height,
-            row_height,
+            tops,
         );
         if fitted.is_empty() {
             None
@@ -91,14 +91,14 @@ impl StickyContext {
         let Some(tops) = self.tops() else {
             return sidebar_sticky::StickyLayout::default();
         };
-        let key = (height, tops.line(), tops.total(), scroll);
+        let key = (height, scroll);
         if let Some((cached, layout)) = self.layout_cache.borrow().as_ref()
             && *cached == key
         {
             return layout.clone();
         }
         let base = self
-            .fitted_rows(height, tops.line())
+            .fitted_rows(height, &tops)
             .map_or(&[][..], |rows| rows.as_ref());
         let layout = sidebar_sticky::fit_pins(
             base,
@@ -135,13 +135,8 @@ impl StickyContext {
             return None;
         }
         let layout = self.layout(f32::from(size.item.height), scroll);
-        let stacked = layout
-            .slots
-            .iter()
-            .enumerate()
-            .take_while(|(rank, slot)| tops.top(slot.row()) - scroll <= *rank as f32 * row_height)
-            .count();
-        let start = tops.first_at(scroll) + stacked;
+        let stacked = tops.stacked_above(layout.slots.iter().map(|slot| slot.row()), scroll);
+        let start = tops.first_at(scroll + stacked);
         self.rows
             .iter()
             .enumerate()
@@ -156,18 +151,168 @@ impl StickyContext {
     }
 }
 
+/// Whether `presentation` keeps `context`'s rows up to and including `row`,
+/// so `row` and every row above it are where they were.
+fn only_rows_below_changed(
+    context: &StickyContext,
+    presentation: &SidebarPresentation,
+    row: usize,
+) -> bool {
+    context.row_keys.get(..=row) == presentation.row_keys.get(..=row)
+        && context.heights.get(..=row) == presentation.heights.get(..=row)
+}
+
+/// What a sticky context is built from besides the list's rows.
+struct StickyInputs {
+    head: Option<String>,
+    current: Option<BranchMenuTarget>,
+    selected: Option<BranchMenuTarget>,
+    selected_pin_key: Option<SharedString>,
+    anchor: Option<(SharedString, f32)>,
+    metrics: Option<RowMetrics>,
+    click_guard: Option<StickyClickGuard>,
+}
+
+/// The rows that may stick in `presentation` with these inputs. Resolved once
+/// per model or selection change, never while scrolling.
+fn sticky_context_for(presentation: &SidebarPresentation, inputs: StickyInputs) -> StickyContext {
+    let StickyInputs {
+        head,
+        current,
+        selected,
+        selected_pin_key,
+        anchor,
+        metrics,
+        click_guard,
+    } = inputs;
+    // Only visible branch rows qualify: filtering or a closed ancestor
+    // removes the leaf as well as its sticky path. Pinned copies of the
+    // same branch are distinguished by their root-specific row keys.
+    let selected_row = selected.as_ref().and_then(|selected| {
+        presentation
+            .rows
+            .iter()
+            .enumerate()
+            .position(|(ix, row)| {
+                let pin_key = (ix < presentation.pins.len()).then(|| &presentation.row_keys[ix]);
+                pin_key == selected_pin_key.as_ref()
+                    && matches!(row, BranchSidebarRow::Branch { target, .. } if target == selected)
+            })
+            .map(|ix| (ix, presentation.row_keys[ix].clone()))
+    });
+    let mut priority_rows = presentation.structure.sections.clone();
+    if let Some((ix, _)) = &selected_row
+        && presentation.structure.pin_roots.binary_search(ix).is_err()
+    {
+        priority_rows.push(*ix);
+        priority_rows.sort_unstable();
+    }
+    let mut eligible_rows = priority_rows.clone();
+    for target in current
+        .iter()
+        .chain(selected.iter().filter(|_| selected_pin_key.is_none()))
+    {
+        eligible_rows.extend(presentation.structure.active_path(
+            &presentation.rows,
+            target,
+            &presentation.search,
+        ));
+    }
+    eligible_rows.sort_unstable();
+    eligible_rows.dedup();
+    eligible_rows.retain(|ix| {
+        matches!(
+            presentation.heights[*ix],
+            branch_sidebar::RowHeight::Line | branch_sidebar::RowHeight::Section
+        )
+    });
+    StickyContext {
+        rows: Rc::clone(&presentation.rows),
+        heights: Rc::clone(&presentation.heights),
+        head,
+        selected,
+        selected_pin_key,
+        pin_roots: presentation.structure.pin_roots.clone().into(),
+        row_keys: Rc::clone(&presentation.row_keys),
+        layout_cache: Default::default(),
+        eligible_rows: eligible_rows.into(),
+        priority_rows: priority_rows.into(),
+        sections: presentation.structure.sections.clone().into(),
+        selected_row,
+        anchor,
+        metrics,
+        tops: Default::default(),
+        click_guard,
+    }
+}
+
+/// Whether `next` would draw the clicked row away from where it was clicked.
+fn guard_row_moves(next: &StickyContext, guard: StickyClickGuard) -> bool {
+    if next
+        .selected_row
+        .as_ref()
+        .is_none_or(|(ix, _)| *ix != guard.row)
+        || next.metrics != Some(guard.metrics)
+    {
+        return false;
+    }
+    let layout = next.layout(
+        f32::from(guard.viewport.size.height),
+        -f32::from(guard.scroll_offset.y),
+    );
+    let Some(rank) = layout
+        .slots
+        .iter()
+        .position(|slot| matches!(slot, sidebar_sticky::StickySlot::Row(ix) if *ix == guard.row))
+    else {
+        return false;
+    };
+    let y = layout.positions[rank];
+    (px(y) + guard.viewport.top() - guard.bounds.top()).abs() > px(0.5)
+}
+
 const HEADER_SCROLL_DURATION: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub(super) struct ScrollAnimation {
     repo_id: RepoId,
-    key: SharedString,
+    row: usize,
     row_keys: Rc<[SharedString]>,
     start: f32,
     target: f32,
     last_offset: f32,
-    started: std::time::Instant,
+    started: Option<std::time::Instant>,
     bounds: Bounds<Pixels>,
     metrics: RowMetrics,
+}
+
+fn waiting_for_section_rows(repo: &RepoState, row: &BranchSidebarRow) -> bool {
+    fn pending<T>(items: &Loadable<T>) -> bool {
+        matches!(items, Loadable::Loading | Loadable::NotLoaded)
+    }
+    use BranchSidebarRow::*;
+    match row {
+        SectionHeader {
+            section,
+            collapsed: false,
+            ..
+        } => match section {
+            BranchSection::Local => pending(&repo.branches),
+            BranchSection::Remote => pending(&repo.remote_branches),
+        },
+        WorktreesHeader {
+            collapsed: false, ..
+        } => pending(&repo.worktrees),
+        SubmodulesHeader {
+            collapsed: false, ..
+        } => pending(&repo.submodules),
+        StashHeader {
+            collapsed: false, ..
+        } => pending(&repo.stashes),
+        TagsHeader {
+            collapsed: false, ..
+        } => pending(&repo.tags),
+        _ => false,
+    }
 }
 
 fn animated_scroll_offset(start: f32, target: f32, elapsed: std::time::Duration) -> f32 {
@@ -195,9 +340,47 @@ fn navigation_destination(
     offset
 }
 
+fn keyboard_destination(
+    context: &StickyContext,
+    tops: &RowTops,
+    ix: usize,
+    height: f32,
+    current: f32,
+    center_if_hidden: bool,
+) -> f32 {
+    let details = matches!(
+        context.rows.get(ix + 1),
+        Some(BranchSidebarRow::ItemDetails { .. })
+    );
+    let bottom = tops.bottom(ix + usize::from(details));
+    let max_scroll = (tops.total() - height).max(0.0);
+    let mut scroll = current.clamp(0.0, max_scroll);
+    for _ in 0..3 {
+        let layout = context.layout(height, scroll);
+        let rows = layout.slots.iter().map(sidebar_sticky::StickySlot::row);
+        let before = tops.stack_height(rows.clone().take_while(|row| *row < ix));
+        let after = tops.stack_height(rows.filter(|row| *row > ix));
+        let latest = tops.top(ix) - before;
+        let earliest = (bottom + after - height).min(latest);
+        if (earliest..=latest).contains(&scroll) {
+            break;
+        }
+        // Center the row and its open details in the space between the
+        // sticky headers. If they cannot fit, keep the row itself visible.
+        scroll = if center_if_hidden {
+            (earliest + latest) * 0.5
+        } else {
+            scroll.clamp(earliest, latest)
+        }
+        .clamp(0.0, max_scroll);
+    }
+    scroll
+}
+
 #[derive(Clone)]
 pub(super) enum NavigationTarget {
-    #[cfg(test)]
+    Keyboard { center_if_hidden: bool },
+    SearchMatch(usize),
     Header(SharedString),
     Branch(BranchMenuTarget),
     RowKey(SharedString),
@@ -312,17 +495,31 @@ impl SidebarPaneView {
                     && tip == repo.history_state.selected_commit
             })
             .map(|selected| &selected.target);
+        let same_rows = self
+            .sticky_context
+            .as_ref()
+            .is_some_and(|context| Rc::ptr_eq(&context.rows, &presentation.rows));
         let click_guard = self.sticky_context.as_ref().and_then(|context| {
             context.click_guard.filter(|guard| {
                 let handle = self.branches_scroll.0.borrow();
-                Rc::ptr_eq(&context.rows, &presentation.rows)
+                (same_rows || only_rows_below_changed(context, presentation, guard.row))
                     && context.head.as_deref() == head
                     && self.pending_sidebar_navigation.is_none()
                     && guard.viewport == handle.base_handle.bounds()
                     && guard.scroll_offset == handle.base_handle.offset()
             })
         });
-        if click_guard.is_some_and(|guard| guard.held) {
+        // Rows that changed below the clicked one, as its details opening,
+        // move nothing up to it: the guard moves to the new rows as it is.
+        let click_guard = if same_rows {
+            click_guard
+        } else {
+            click_guard.map(|guard| StickyClickGuard {
+                held: false,
+                ..guard
+            })
+        };
+        if same_rows && click_guard.is_some_and(|guard| guard.held) {
             return;
         }
         // A clicked branch counts as selected only once the history selects
@@ -332,7 +529,7 @@ impl SidebarPaneView {
             .is_some_and(|selected| selected.repo_id == repo.id)
             && tip.is_some()
             && tip != repo.history_state.selected_commit;
-        if click_guard.is_some() && selection_pending {
+        if same_rows && click_guard.is_some() && selection_pending {
             return;
         }
         if let Some(context) = &self.sticky_context
@@ -352,47 +549,6 @@ impl SidebarPaneView {
             })
             .map(BranchMenuTarget::local);
         let head = head.map(str::to_owned);
-        let selected = selected.cloned();
-        // Only visible branch rows qualify: filtering or a closed ancestor
-        // removes the leaf as well as its sticky path. Pinned copies of the
-        // same branch are distinguished by their root-specific row keys.
-        // Resolve once per model/selection change, never while scrolling.
-        let selected_row = selected.as_ref().and_then(|selected| {
-            presentation
-                .rows
-                .iter()
-                .enumerate()
-                .position(|(ix, row)| {
-                    let pin_key =
-                        (ix < presentation.pins.len()).then(|| &presentation.row_keys[ix]);
-                    pin_key == self.selected_branch_pin_key.as_ref()
-                        && matches!(row, BranchSidebarRow::Branch { target, .. } if target == selected)
-                })
-                .map(|ix| (ix, presentation.row_keys[ix].clone()))
-        });
-        let mut priority_rows = presentation.structure.sections.clone();
-        if let Some((ix, _)) = &selected_row
-            && presentation.structure.pin_roots.binary_search(ix).is_err()
-        {
-            priority_rows.push(*ix);
-            priority_rows.sort_unstable();
-        }
-        let mut eligible_rows = priority_rows.clone();
-        for target in current.iter().chain(
-            selected
-                .iter()
-                .filter(|_| self.selected_branch_pin_key.is_none()),
-        ) {
-            eligible_rows.extend(presentation.structure.active_path(
-                &presentation.rows,
-                target,
-                &presentation.search,
-            ));
-        }
-        eligible_rows.sort_unstable();
-        eligible_rows.dedup();
-        // Stuck rows are drawn one line tall and stack line by line.
-        eligible_rows.retain(|ix| presentation.heights[*ix] == branch_sidebar::RowHeight::Line);
         let anchor = self.sticky_context.as_ref().and_then(|old| {
             if old.anchor.is_some() || Rc::ptr_eq(&old.rows, &presentation.rows) {
                 return old.anchor.clone();
@@ -400,61 +556,78 @@ impl SidebarPaneView {
             old.capture_anchor(&self.branches_scroll)
         });
         let metrics = self.sticky_context.as_ref().and_then(|old| old.metrics);
-        let next = StickyContext {
-            rows: Rc::clone(&presentation.rows),
-            heights: Rc::clone(&presentation.heights),
-            head,
-            selected,
-            selected_pin_key: self.selected_branch_pin_key.clone(),
-            pin_roots: presentation.structure.pin_roots.clone().into(),
-            row_keys: Rc::clone(&presentation.row_keys),
-            layout_cache: Default::default(),
-            eligible_rows: eligible_rows.into(),
-            priority_rows: priority_rows.into(),
-            sections: presentation.structure.sections.clone().into(),
-            selected_row,
-            anchor,
-            metrics,
-            tops: Default::default(),
-            click_guard,
+        // New rows under a pending click keep the old paths, as unchanged
+        // rows do above.
+        let (selected, selected_pin_key) = match &self.sticky_context {
+            Some(old) if click_guard.is_some() && selection_pending => {
+                (old.selected.clone(), old.selected_pin_key.clone())
+            }
+            _ => (selected.cloned(), self.selected_branch_pin_key.clone()),
         };
+        let next = sticky_context_for(
+            presentation,
+            StickyInputs {
+                head: head.clone(),
+                current: current.clone(),
+                selected,
+                selected_pin_key,
+                anchor: anchor.clone(),
+                metrics,
+                click_guard,
+            },
+        );
+        // A guard comes from the old context, so there is one to hold.
         if let Some(guard) = click_guard
-            && next
-                .selected_row
-                .as_ref()
-                .is_some_and(|(ix, _)| *ix == guard.row)
-            && next.metrics == Some(guard.metrics)
-            && let Some(tops) = next.tops()
-            && let layout = next.layout(
-                f32::from(guard.viewport.size.height),
-                -f32::from(guard.scroll_offset.y),
-            )
-            && let Some(rank) = layout.slots.iter().position(
-                |slot| matches!(slot, sidebar_sticky::StickySlot::Row(ix) if *ix == guard.row),
-            )
+            && guard_row_moves(&next, guard)
+            && let Some(old) = self.sticky_context.as_mut()
         {
-            let y = sidebar_sticky::row_y(
-                &tops,
-                guard.row,
-                rank,
-                layout.slots.len(),
-                -f32::from(guard.scroll_offset.y),
-                f32::from(guard.viewport.size.height),
-            );
-            if (px(y) + guard.viewport.top() - guard.bounds.top()).abs() > px(0.5) {
+            let guard = StickyClickGuard {
+                held: true,
+                ..guard
+            };
+            if same_rows {
                 // Cache this decision: waiting for another input must not
                 // rebuild the branch paths on each hover/redraw frame.
-                self.sticky_context
-                    .as_mut()
-                    .unwrap()
-                    .click_guard
-                    .as_mut()
-                    .unwrap()
-                    .held = true;
+                old.click_guard = Some(guard);
                 return;
             }
+            // New rows, such as the clicked row's details: lay them out with
+            // the paths that were stuck before, until the pointer leaves.
+            let held = sticky_context_for(
+                presentation,
+                StickyInputs {
+                    head,
+                    current,
+                    selected: old.selected.clone(),
+                    selected_pin_key: old.selected_pin_key.clone(),
+                    anchor,
+                    metrics,
+                    click_guard: Some(guard),
+                },
+            );
+            *old = held;
+            return;
         }
         self.sticky_context = Some(next);
+    }
+
+    /// Keeps row `ix` where it is drawn when the rows next change, such as
+    /// its details opening or folding under it.
+    pub(super) fn keep_sidebar_row_in_place(&mut self, ix: usize) {
+        let scroll = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+        let Some(context) = &mut self.sticky_context else {
+            return;
+        };
+        let Some(tops) = context.tops() else {
+            return;
+        };
+        // At the top nothing above can move it; the list stays put.
+        if scroll <= 0.0 || tops.line() <= 0.0 {
+            return;
+        }
+        if let Some(key) = context.row_keys.get(ix).cloned() {
+            context.anchor = Some((key, (tops.top(ix) - scroll) / tops.line()));
+        }
     }
 
     #[cfg(test)]
@@ -463,6 +636,23 @@ impl SidebarPaneView {
             .as_ref()
             .and_then(StickyContext::tops)
             .expect("the sidebar has drawn its rows")
+    }
+
+    pub(super) fn sidebar_row_stuck(&self, ix: usize) -> bool {
+        let Some(context) = &self.sticky_context else {
+            return false;
+        };
+        let Some(tops) = context.tops() else {
+            return false;
+        };
+        let handle = self.branches_scroll.0.borrow();
+        let height = f32::from(handle.base_handle.bounds().size.height);
+        let scroll = -f32::from(handle.base_handle.offset().y);
+        let layout = context.layout(height, scroll);
+        let Some(rank) = layout.slots.iter().position(|slot| slot.row() == ix) else {
+            return false;
+        };
+        layout.positions[rank] != tops.top(ix) - scroll
     }
 
     pub(in crate::view) fn decorated_sidebar_rows(&self) -> Rc<[usize]> {
@@ -506,13 +696,13 @@ impl SidebarPaneView {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(in crate::view) fn navigate_sidebar_header(
         &mut self,
         key: SharedString,
         cx: &mut gpui::Context<Self>,
     ) {
         self.pending_sidebar_navigation = Some(NavigationTarget::Header(key));
+        self.clear_sidebar_click_target();
         cx.notify();
     }
 
@@ -550,6 +740,7 @@ impl SidebarPaneView {
         let Some(presentation) = self.branch_sidebar_presentation_cached() else {
             return;
         };
+        let stepped = self.stepped_search_row(window, cx);
         let Some(context) = self.sticky_context.as_mut() else {
             return;
         };
@@ -558,9 +749,16 @@ impl SidebarPaneView {
         };
         let height = f32::from(bounds.size.height);
         let row_height = tops.line();
-        let navigation = self.pending_sidebar_navigation.take();
+        let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+        let search = self.branch_search_cursor.as_mut().and_then(|cursor| {
+            let follow = cursor.follow_after_layout(&tops, current..current + height);
+            (follow && stepped == Some(cursor.index))
+                .then_some(NavigationTarget::SearchMatch(cursor.index))
+        });
+        let navigation = self.pending_sidebar_navigation.take().or(search);
         let target = navigation.as_ref().and_then(|target| match target {
-            #[cfg(test)]
+            NavigationTarget::SearchMatch(ix) => Some((*ix, false)),
+            NavigationTarget::Keyboard { center_if_hidden } => self.keyboard_row.as_ref().map(|cursor| (cursor.index, *center_if_hidden)),
             NavigationTarget::Header(key) => presentation
                 .structure
                 .headers
@@ -576,24 +774,33 @@ impl SidebarPaneView {
         });
         let offset = if let Some((ix, center)) = target {
             context.anchor = None;
-            let offset = navigation_destination(context, &tops, ix, center, height);
-            let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+            let keyboard = matches!(
+                navigation,
+                Some(NavigationTarget::Keyboard { .. } | NavigationTarget::SearchMatch(_))
+            );
+            let offset = if keyboard {
+                keyboard_destination(context, &tops, ix, height, current, center)
+            } else {
+                navigation_destination(context, &tops, ix, center, height)
+            };
             self.sidebar_scroll_animation = None;
-            if !center
+            let animate = !keyboard
+                && !center
                 && crate::ui_runtime::current().uses_pane_animations()
                 && !cx.reduce_motion()
                 && self.collapsed_popover_section.is_none()
-                && (current - offset).abs() > 0.5
+                && (current - offset).abs() > 0.5;
+            if (animate || matches!(navigation, Some(NavigationTarget::Header(_))))
                 && let Some(repo_id) = self.state.active_repo
             {
                 self.sidebar_scroll_animation = Some(ScrollAnimation {
                     repo_id,
-                    key: presentation.row_keys[ix].clone(),
+                    row: ix,
                     row_keys: Rc::clone(&presentation.row_keys),
                     start: current,
                     target: offset,
                     last_offset: current,
-                    started: std::time::Instant::now(),
+                    started: animate.then(std::time::Instant::now),
                     bounds,
                     metrics,
                 });
@@ -615,7 +822,6 @@ impl SidebarPaneView {
         };
         let mut offset = offset;
         if let Some(mut animation) = self.sidebar_scroll_animation.take() {
-            let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
             let valid = self.state.active_repo == Some(animation.repo_id)
                 && self.state.sidebar_mode == SidebarMode::Branches
                 && bounds == animation.bounds
@@ -627,8 +833,9 @@ impl SidebarPaneView {
                     if let Some(ix) = presentation
                         .row_keys
                         .iter()
-                        .position(|key| *key == animation.key)
+                        .position(|key| *key == animation.row_keys[animation.row])
                     {
+                        animation.row = ix;
                         animation.target =
                             navigation_destination(context, &tops, ix, false, height);
                         animation.row_keys = Rc::clone(&presentation.row_keys);
@@ -637,14 +844,23 @@ impl SidebarPaneView {
                     }
                 }
                 if target_exists {
-                    let elapsed = animation.started.elapsed();
+                    let elapsed = animation
+                        .started
+                        .map_or(HEADER_SCROLL_DURATION, |start| start.elapsed());
                     let next = animated_scroll_offset(animation.start, animation.target, elapsed)
                         .clamp(0.0, (tops.total() - height).max(0.0));
                     offset = Some(next);
                     animation.last_offset = next;
-                    if elapsed < HEADER_SCROLL_DURATION {
-                        self.sidebar_scroll_animation = Some(animation);
+                    let moving = elapsed < HEADER_SCROLL_DURATION;
+                    if moving {
                         cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                    if moving
+                        || self.active_repo().is_some_and(|repo| {
+                            waiting_for_section_rows(repo, &presentation.rows[animation.row])
+                        })
+                    {
+                        self.sidebar_scroll_animation = Some(animation);
                     }
                 }
             }
@@ -747,7 +963,7 @@ impl VariableHeightListDecoration for StickyRows {
             };
             let layout = context.layout(f32::from(bounds.size.height), -f32::from(scroll_offset.y));
             let compact = context
-                .fitted_rows(f32::from(bounds.size.height), tops.line())
+                .fitted_rows(f32::from(bounds.size.height), &tops)
                 .is_some_and(|rows| rows.len() < context.eligible_rows.len());
             let elements = Self::render_rows(
                 this,
@@ -786,19 +1002,6 @@ impl StickyRows {
             components::ROW_HIGHLIGHT_INSET_PX,
             ui_scale::current(cx).percent,
         );
-        let row_height = px(tops.line());
-        let position = |rank, ix| {
-            let natural_y = tops.top(ix) + f32::from(scroll_offset.y);
-            let y = sidebar_sticky::row_y(
-                tops,
-                ix,
-                rank,
-                layout.slots.len(),
-                -f32::from(scroll_offset.y),
-                f32::from(bounds.size.height),
-            );
-            (y, y != natural_y)
-        };
         let rendered = SidebarPaneView::render_sidebar_rows(
             this,
             layout
@@ -806,7 +1009,10 @@ impl StickyRows {
                 .iter()
                 .enumerate()
                 .filter_map(|(rank, slot)| match slot {
-                    sidebar_sticky::StickySlot::Row(ix) => Some((*ix, position(rank, *ix).1)),
+                    sidebar_sticky::StickySlot::Row(ix) => Some((
+                        *ix,
+                        layout.positions[rank] != tops.top(*ix) + f32::from(scroll_offset.y),
+                    )),
                     _ => None,
                 }),
             SidebarRowSurface::Sticky { compact },
@@ -815,13 +1021,21 @@ impl StickyRows {
             cx,
         );
         let mut rendered = rendered.into_iter();
+        let background = AppTheme::current(cx).colors.sidebar.background;
+        let sticky_surface = |row: gpui::Stateful<gpui::Div>| {
+            GitCometView::with_mouse_navigation(
+                row.block_mouse_except_scroll(),
+                this.root_view.clone(),
+            )
+        };
         layout
             .slots
             .iter()
             .enumerate()
             .map(|(rank, slot)| {
                 let ix = slot.row();
-                let (y, stuck) = position(rank, ix);
+                let y = layout.positions[rank];
+                let row_height = px(tops.height(ix));
                 if let sidebar_sticky::StickySlot::Overflow { bottom, roots, .. } = slot {
                     let bottom = *bottom;
                     let count = roots.len()
@@ -853,8 +1067,8 @@ impl StickyRows {
                         .top(px(y) - scroll_offset.y)
                         .w(bounds.size.width)
                         .h(row_height)
-                        .bg(AppTheme::current(cx).colors.surface.panel)
-                        .block_mouse_except_scroll()
+                        .bg(background)
+                        .map(sticky_surface)
                         .flex()
                         .items_center()
                         .px(content_inset)
@@ -895,16 +1109,6 @@ impl StickyRows {
                     .as_ref()
                     .and_then(|context| context.selected_row.as_ref())
                     .is_some_and(|(row, _)| *row == ix);
-                let background = crate::view::rows::sidebar::sidebar_row_background(
-                    AppTheme::current(cx),
-                    if ix < presentation.pins.len() {
-                        SidebarRowSurface::Pins
-                    } else {
-                        SidebarRowSurface::Sticky { compact }
-                    },
-                    &presentation.rows[ix],
-                    stuck,
-                );
                 let mut row = div()
                     .id(key)
                     .absolute()
@@ -922,7 +1126,7 @@ impl StickyRows {
                     .w(bounds.size.width)
                     .h(row_height)
                     .bg(background)
-                    .block_mouse_except_scroll()
+                    .map(sticky_surface)
                     .child(element);
                 if compact
                     && let BranchSidebarRow::SectionHeader { section, .. } = &presentation.rows[ix]
@@ -973,20 +1177,6 @@ impl StickyRows {
                                     });
                                 }),
                             ),
-                    );
-                }
-                if is_header && stuck && !AppTheme::current(cx).is_dark {
-                    let natural_y = tops.top(ix) + f32::from(scroll_offset.y);
-                    row = row.child(
-                        div()
-                            .debug_selector(move || format!("sidebar_sticky_divider_{ix}"))
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.0))
-                            .when(y > natural_y, |line| line.bottom_0())
-                            .when(y < natural_y, |line| line.top_0())
-                            .bg(AppTheme::current(cx).colors.stroke.subtle),
                     );
                 }
                 row.into_any_element()
@@ -1071,7 +1261,7 @@ mod animation_tests {
                         .expect("live header navigation animates");
                     assert!(animation.target > animation.start + 10_000.0);
                     animation.started =
-                        std::time::Instant::now() - std::time::Duration::from_millis(50);
+                        Some(std::time::Instant::now() - std::time::Duration::from_millis(50));
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     let offset = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
                     let animation = pane.sidebar_scroll_animation.as_ref().unwrap();
@@ -1109,7 +1299,7 @@ mod animation_tests {
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     let target = pane.sidebar_scroll_animation.as_ref().unwrap().target;
                     pane.sidebar_scroll_animation.as_mut().unwrap().started =
-                        std::time::Instant::now() - std::time::Duration::from_millis(150);
+                        Some(std::time::Instant::now() - std::time::Duration::from_millis(150));
                     pane.prepare_sidebar_scroll(bounds, window, cx);
                     assert!(pane.sidebar_scroll_animation.is_none());
                     assert_eq!(

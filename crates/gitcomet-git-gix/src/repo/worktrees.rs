@@ -55,7 +55,13 @@ impl GixRepo {
         )?;
         let mut worktrees = parse_git_worktree_list_porcelain_z(&output)?;
         cancellation.check_cancelled()?;
-        fill_last_activity(&self.repo(), &mut worktrees);
+        let repo = self.repo();
+        if let Some(primary) = worktrees.first_mut()
+            && let Some(checkout) = configured_primary_checkout(&repo, primary)
+        {
+            primary.path = checkout;
+        }
+        fill_last_activity(&repo, &mut worktrees);
         Ok(worktrees)
     }
 
@@ -230,6 +236,31 @@ fn remove_directory_husk(root: &Path) -> bool {
         .iter()
         .rev()
         .all(|directory| std::fs::remove_dir(directory).is_ok())
+}
+
+fn configured_primary_checkout(
+    repo: &gix::Repository,
+    primary: &Worktree,
+) -> Option<std::path::PathBuf> {
+    let configured = repo
+        .config_snapshot()
+        .plumbing()
+        .string_filter("core.worktree", |meta| {
+            meta.source == gix::config::Source::Local && meta.level == 0
+        })?;
+    if primary.bare
+        || configured.is_empty()
+        || !same_file::is_same_file(&primary.path, repo.common_dir()).ok()?
+    {
+        return None;
+    }
+    let checkout = primary
+        .path
+        .join(path_buf_from_git_bytes(&configured, "core.worktree").ok()?);
+    let git_dir = gix::discover::path::from_gitdir_file(&checkout.join(".git")).ok()?;
+    same_file::is_same_file(git_dir, &primary.path)
+        .ok()?
+        .then(|| canonicalize_or_original(checkout))
 }
 
 fn worktree_environment_overridden() -> bool {

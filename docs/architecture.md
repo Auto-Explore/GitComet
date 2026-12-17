@@ -218,9 +218,13 @@ The reusable [`DiffRenderer`](../crates/gitcomet-ui-gpui/src/view/panes/diff.rs)
 
 Repository editor saves capture their repository lifetime and require a working tree both when obtaining the save origin and when submitting the write. `DocumentOwner` submits `FilesystemRequest` to state; it does not write directly. The filesystem executor retains the backend operation lease through the actual write and checks affected repository roots across windows. Detached documents outside those roots retain their normal save behavior.
 
-The [row dispatcher](../crates/gitcomet-ui-gpui/src/view/rows/diff.rs) prepares shared render-pass inputs and delegates to [file rows](../crates/gitcomet-ui-gpui/src/view/rows/diff/file_rows.rs), [patch rows](../crates/gitcomet-ui-gpui/src/view/rows/diff/patch_rows.rs) and [blame presentation](../crates/gitcomet-ui-gpui/src/view/rows/diff/blame_presentation.rs). Branch helpers receive the renderer, visible range and GPUI context explicitly. The [canvas element](../crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs) owns row layout and painting; its private modules own annotations, stage gutters, streamed text and pointer interaction around the shared geometry.
+The [row dispatcher](../crates/gitcomet-ui-gpui/src/view/rows/diff.rs) reads the visible range from [file comparisons](../crates/gitcomet-ui-gpui/src/view/rows/diff/file_rows.rs) or [Git patches](../crates/gitcomet-ui-gpui/src/view/rows/diff/patch_rows.rs). Inline and Split use one [line renderer](../crates/gitcomet-ui-gpui/src/view/rows/diff/lines.rs) for colors, line numbers, [blame](../crates/gitcomet-ui-gpui/src/view/rows/diff/blame_presentation.rs) and stage controls. The [canvas](../crates/gitcomet-ui-gpui/src/view/rows/diff_canvas.rs) uses the same layout for painting and pointer interaction.
 
-An added or deleted file keeps the editor background and marks its margin in green or red. The renderer uses the file status, the presence of each side and the file headers in a multi-file patch. An empty side still counts as a file, so an edit that adds only lines to an existing file keeps its normal highlights. Rendered Markdown uses the same rule for paragraphs and tables.
+Full and Collapsed draw the same file rows. Collapsed chooses which rows to show and inserts [hunk separators](../crates/gitcomet-ui-gpui/src/view/rows/diff/headers.rs) where context is hidden. These stay in place during horizontal scrolling. A patch without file contents uses the same separators but has no additional context to reveal.
+
+The [stash preview](../crates/gitcomet-ui-gpui/src/view/panels/popover/stash_prompt/preview.rs) supplies both sides of the selected comparison to the shared renderer. Its selection gutter maps visible lines to the original Git patch by side and line number. In a collapsed line-by-line comparison the hunk checkbox sits alongside the separator or, when there is no separator, beside the first edit. Switching views and expanding context leave the draft selection intact.
+
+An added, untracked or deleted file fills the pane without an Inline/Split selector. The renderer remembers the preferred layout for the next comparison. A green or red margin marks the change while the editor background and scrollbar stay clear. The renderer uses the file status, the presence of each side and the file headers in a multi-file patch. An empty side still counts as a file, so an edit that adds only lines to an existing file keeps its normal highlights. Rendered Markdown uses the same rule for paragraphs and tables.
 
 Blame follows the newer side except for a deletion, where it reads the file shown on the old side. An unstaged deletion reads the index, a staged deletion reads HEAD, and a commit or comparison reads its first parent or base. Each contiguous blame block shares a label. The first visible rows position the label and its click targets at the top of the visible block until the next block takes its place.
 
@@ -292,16 +296,25 @@ Edit selects the file and opens the editor. The stream closes its live diff sess
 
 ## Branch sidebar list
 
-The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, two lines (worktrees, stashes, submodules, and any row an extension gives a detail line) or a three-line empty-section card.
+The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and empty-section cards can exceed one line. The list knows every height before layout and renders only the rows in view.
+
+Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts and activity time when it draws them. Refreshing those values changes the layout only when a line appears or disappears in an open worktree.
+
+Extension rows also stay on one line.
+
+- A detail appears as a **·** note after the name and any state label. As space shrinks, the built-in folder and branch notes disappear first, then the extension note, then the state label.
+- Trailing spans are one status part, left out before the row's own status.
+- A contributed row's first time span ends the row in the built-in rows' short form, and the menu's "⋮" takes its place on hover.
 
 Extensions add to it from data, never views:
 
 | Extension point | What it does |
 |---|---|
-| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, scrolls to the section when clicked; the section does not fold. `with_header_action` gives the click something else to do where the section starts, and a header stuck to an edge still scrolls. Rows can carry a second line, buttons and a right-click menu, and sit in collapsible groups; an empty section can show a caption. |
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. The minimized rail uses the section’s icon, defaulting to `icons/box.svg`. The expanded header shows the title, row count and fold chevron. A click folds or unfolds the section. Clicking a folded or stuck header reveals its rows. `with_header_action` runs when the open header is at the start of its rows. The chevron still folds it. Rows can carry a detail, shown as a note on their line, buttons and a menu, and sit in collapsible groups; an empty section can show a caption. |
 | `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections, and adds entries to built-in rows' menus; where two decorate the same row or branch, both decorations show in registration order, and for hiding, replacing and sections the later decorator wins. |
 
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
-- The collapsed rail lists the same sections in the same order: a contributed section has its icon there and opens in the rail's popover, a hidden section has none, and a replaced one shows its replacement's. While the sidebar is collapsed the rail asks the providers itself, on the same signals.
-- Branch rows stay one line, since they stick to the top. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.
+- The collapsed rail lists the same sections in the same order: a contributed section has its icon there and opens in the rail's popover, a section an extension hides has none, and a replaced one shows its replacement's. While the sidebar is collapsed the rail asks the providers itself, on the same signals.
+- Apart from what extensions hide, the user hides whole sections, built-in or contributed, by their header keys. [The user-hidden set](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/hidden_sections.rs) is one global preference saved in the session file; a change is sent as one `PreferenceChange` to every main window and the settings window. The row builder leaves a user-hidden section out before search, so it has no rows, rail icon or data request; the worktree list still loads for branch badges.
+- A branch decoration's spans sit after the push and pull marks and before the worktree badge. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.

@@ -1,6 +1,7 @@
-use crate::model::{BranchExistsPromptOperation, BranchExistsPromptState};
+use crate::model::{BranchExistsPromptOperation, BranchExistsPromptState, StashTarget};
 use crate::msg::{
     InternalMsg, Msg, RepoActionKind, RepoPathList, StageGuard, StageRequest, StageSelection,
+    StashSubmission,
 };
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
@@ -40,7 +41,19 @@ fn spawn_repo_action(
         msg_tx,
         move |repo, msg_tx| {
             let gate = super::super::mutation_gate::for_repo(repo.as_ref());
-            let _mutation = gate.read().unwrap_or_else(|error| error.into_inner());
+            // All linked worktrees share one stash reflog. Keep validation,
+            // apply and drop together, including across stores and windows.
+            let (_shared, _exclusive);
+            match action {
+                RepoActionKind::Stash
+                | RepoActionKind::ApplyStash
+                | RepoActionKind::PopStash
+                | RepoActionKind::DropStash
+                | RepoActionKind::StashBranch => {
+                    _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
+                }
+                _ => _shared = gate.read().unwrap_or_else(|error| error.into_inner()),
+            }
             if let Err(error) = super::super::repository_requirement::check(
                 repo.as_ref(),
                 action.repository_requirement(),
@@ -1045,6 +1058,99 @@ pub(super) fn schedule_stash(
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
+    submission: StashSubmission,
+    state: Arc<std::sync::RwLock<Arc<crate::model::AppState>>>,
+) {
+    use gitcomet_core::stash::StashOutcome;
+    let (lifetime, request, completion) = match submission {
+        StashSubmission::All {
+            message,
+            include_untracked,
+        } => {
+            return schedule_stash_all(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                message,
+                include_untracked,
+            );
+        }
+        StashSubmission::Selected {
+            lifetime,
+            request,
+            completion,
+        } => (lifetime, request, completion),
+    };
+    let missing = completion.clone();
+    spawn_with_repo_or_else(
+        executor,
+        repos,
+        repo_id,
+        msg_tx,
+        move |repo, tx| {
+            let operation = GitOperationTask::start(
+                repo_id,
+                RepoActionKind::Stash.hook_activity_label(),
+                message_subject(&request.message),
+                &tx,
+            );
+            let outcome = {
+                let _scope = operation.attach();
+                super::super::mutation_gate::with_exclusive_worktree(
+                    repo.as_ref(),
+                    tx.filesystem,
+                    || {
+                        if !state
+                            .read()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .repos
+                            .iter()
+                            .any(|r| r.id == repo_id && r.lifetime() == lifetime)
+                        {
+                            return Err(Error::new(ErrorKind::RepositoryChanged));
+                        }
+                        repo.stash_create_selected(&request)
+                    },
+                )
+            };
+            if outcome.is_ok() {
+                send_or_log(&tx, Msg::LoadStashes { repo_id });
+            }
+            let _ = completion.try_send(outcome.clone());
+            let result = outcome.and_then(|outcome| match outcome {
+                StashOutcome::Created => Ok(()),
+                StashOutcome::CleanupIncomplete { stash, detail } => {
+                    Err(Error::new(ErrorKind::Backend(format!(
+                        "Stash {} was saved, but cleanup failed. {detail}",
+                        stash.short()
+                    ))))
+                }
+            });
+            operation.finish(
+                GitOperationTask::outcome(&result),
+                repo_action_finished(RepoActionKind::Stash)(repo_id, result),
+            );
+        },
+        move |tx| {
+            let error = missing_repo_error(repo_id);
+            let _ = missing.try_send(Err(error.clone()));
+            send_or_log(
+                &tx,
+                Msg::Internal(repo_action_finished(RepoActionKind::Stash)(
+                    repo_id,
+                    Err(error),
+                )),
+            );
+        },
+    );
+}
+
+fn schedule_stash_all(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
     message: String,
     include_untracked: bool,
 ) {
@@ -1071,114 +1177,91 @@ pub(super) fn schedule_stash(
     );
 }
 
-pub(super) fn schedule_apply_stash(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    index: usize,
-) {
-    schedule_repo_action(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoActionKind::ApplyStash,
-        Some(format!("stash@{{{index}}}")),
-        move |repo| repo.stash_apply(index),
-    );
+pub(super) enum StashAction {
+    Apply,
+    Pop,
+    Drop,
+    Branch(String),
 }
 
-pub(super) fn schedule_pop_stash(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    index: usize,
-) {
-    let context = Some(format!("stash@{{{index}}}"));
-    spawn_repo_action(
-        executor,
-        repos,
-        repo_id,
-        msg_tx,
-        RepoActionKind::PopStash,
-        move |repo, msg_tx| {
-            let operation = GitOperationTask::start(
-                repo_id,
-                RepoActionKind::PopStash.hook_activity_label(),
-                context,
-                &msg_tx,
-            );
-            let (applied, result) = {
-                let _scope = operation.attach();
-                let apply_result = repo.stash_apply(index);
-                let applied = apply_result.is_ok();
-                let result = apply_result.and_then(|()| repo.stash_drop(index));
-                (applied, result)
-            };
-            if applied {
-                send_or_log(&msg_tx, Msg::LoadStashes { repo_id });
-            }
-            let outcome = GitOperationTask::outcome(&result);
-            operation.finish(
-                outcome,
-                InternalMsg::RepoActionFinished {
-                    repo_id,
-                    action: RepoActionKind::PopStash,
-                    result,
-                },
-            );
-        },
-    );
+fn resolve_stash_index(
+    repo: &dyn GitRepository,
+    stash: &StashTarget,
+    expected: Option<usize>,
+) -> Result<usize, Error> {
+    let entries = repo.stash_list(&gitcomet_core::services::CancellationToken::new())?;
+    stash
+        .resolve(&entries)
+        .map(|entry| entry.index)
+        .filter(|&index| expected.is_none_or(|slot| index == slot))
+        .ok_or_else(|| {
+            Error::new(ErrorKind::Backend(
+                "The stash list changed. Select the stash again.".to_owned(),
+            ))
+        })
 }
 
-pub(super) fn schedule_drop_stash(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    index: usize,
-) {
-    schedule_repo_action_with_hook(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoActionKind::DropStash,
-        Some(format!("stash@{{{index}}}")),
-        move |repo, _cancellation| repo.stash_drop(index),
-        |msg_tx, repo_id, _result| {
-            send_or_log(msg_tx, Msg::LoadStashes { repo_id });
-        },
-        repo_action_finished(RepoActionKind::DropStash),
-    );
-}
-
-pub(super) fn schedule_stash_branch(
-    executor: &TaskExecutor,
-    repos: &RepositoryRuntimes,
-    msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    name: String,
-    index: usize,
-) {
-    let context = single_line_context(format!("{name} from stash@{{{index}}}"));
-    schedule_repo_action_with_hook(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        RepoActionKind::StashBranch,
-        context,
-        move |repo, _cancellation| repo.stash_branch(&name, index),
-        // Success drops the stash; a conflicted apply after the branch was
-        // made keeps it, so the list reloads either way.
-        |msg_tx, repo_id, _result| {
-            send_or_log(msg_tx, Msg::LoadStashes { repo_id });
-        },
-        repo_action_finished(RepoActionKind::StashBranch),
-    );
+impl StashAction {
+    pub(super) fn schedule(
+        self,
+        executor: &TaskExecutor,
+        repos: &RepositoryRuntimes,
+        msg_tx: StoreWorkerSender,
+        repo_id: RepoId,
+        stash: StashTarget,
+    ) {
+        let index = stash.index;
+        let reference = format!("stash@{{{index}}}");
+        let (kind, context) = match &self {
+            StashAction::Apply => (RepoActionKind::ApplyStash, Some(reference)),
+            StashAction::Pop => (RepoActionKind::PopStash, Some(reference)),
+            StashAction::Drop => (RepoActionKind::DropStash, Some(reference)),
+            StashAction::Branch(name) => (
+                RepoActionKind::StashBranch,
+                single_line_context(format!("{name} from {reference}")),
+            ),
+        };
+        let refresh = msg_tx.clone();
+        schedule_repo_action(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            kind,
+            context,
+            move |repo| {
+                let reload = || send_or_log(&refresh, Msg::LoadStashes { repo_id });
+                // The branch prompt follows its entry while the user names
+                // the branch. Immediate actions require the original slot.
+                let expected = (!matches!(self, Self::Branch(_))).then_some(index);
+                let index = resolve_stash_index(repo.as_ref(), &stash, expected)
+                    .inspect_err(|_| reload())?;
+                let drop_applied = || {
+                    // A checkout hook or another Git client can move the
+                    // entry during apply. Only drop the slot we verified.
+                    resolve_stash_index(repo.as_ref(), &stash, Some(index)).map_err(|error| {
+                        Error::new(ErrorKind::Backend(format!(
+                            "Stash applied but not dropped. {error}"
+                        )))
+                    })?;
+                    repo.stash_drop(index)
+                };
+                let result = match self {
+                    StashAction::Apply => return repo.stash_apply(&stash.key.id),
+                    StashAction::Pop => {
+                        repo.stash_apply(&stash.key.id)?;
+                        drop_applied()
+                    }
+                    StashAction::Drop => repo.stash_drop(index),
+                    StashAction::Branch(name) => repo
+                        .stash_apply_on_new_branch(&name, &stash.key.id)
+                        .and_then(|()| drop_applied()),
+                };
+                reload();
+                result
+            },
+        );
+    }
 }
 
 #[cfg(test)]

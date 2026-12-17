@@ -693,7 +693,7 @@ impl GitRepository for StoppedOperationRepo {
     ) -> gitcomet_core::services::Result<Vec<StashEntry>> {
         unused()
     }
-    fn stash_apply(&self, _index: usize) -> gitcomet_core::services::Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> gitcomet_core::services::Result<()> {
         unused()
     }
     fn stash_drop(&self, _index: usize) -> gitcomet_core::services::Result<()> {

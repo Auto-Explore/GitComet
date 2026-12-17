@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_core::domain::{Remote, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleStatus};
+use std::collections::BTreeSet;
 
 const REPO: RepoId = RepoId(4711);
 
@@ -133,7 +134,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
             false,
             None,
             ContextMenuAction::OpenPopover {
-                kind: PopoverKind::StashPrompt
+                kind: PopoverKind::StashPrompt(StashSeed::All)
             }
         )
     ));
@@ -154,6 +155,192 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         entry(&model, "Refresh stashes").2,
         ContextMenuAction::LoadStashes { repo_id: REPO }
     ));
+}
+
+fn hide_stashes(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, app| {
+        view.read(app).sidebar_pane.clone().update(app, |pane, cx| {
+            pane.set_hidden_sections(
+                Arc::new(BTreeSet::from([
+                    crate::view::branch_sidebar::stash_section_storage_key().to_string(),
+                ])),
+                cx,
+            );
+        })
+    });
+    crate::view::test_support::drain_store_worker(view, cx);
+}
+
+#[gpui::test]
+fn the_stash_picker_loads_entries_independently_of_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    let saved = stash(0, "abcd", "On main: saved");
+    *repo.stashes.lock().unwrap() = vec![saved.clone()];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            let mut state = store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            assert!(!repo.sidebar_data_request.stashes);
+            repo.stashes = Loadable::NotLoaded;
+            repo.stashes_rev += 1;
+            store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state, cx);
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Apply,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    assert!(!matches!(
+        store.snapshot().repos[0].stashes,
+        Loadable::NotLoaded
+    ));
+    super::branch::wait_until("picker's stash list", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|entries| entries.as_slice() == std::slice::from_ref(&saved))
+    });
+}
+
+#[gpui::test]
+fn the_stash_picker_retries_a_cancelled_load_with_the_section_hidden(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) =
+        super::branch::create_tracking_store("stash-picker-cancelled");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    let saved = stash(0, "abcd", "On main: saved");
+    let publish = |state_of_list, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                let mut state = store.snapshot();
+                let repo = &mut Arc::make_mut(&mut state).repos[0];
+                assert!(!repo.sidebar_data_request.stashes);
+                repo.stashes = state_of_list;
+                repo.stashes_rev += 1;
+                store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            });
+        });
+    };
+    publish(Loadable::Loading, cx);
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Pop,
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    *repo.stashes.lock().unwrap() = vec![saved];
+    publish(Loadable::NotLoaded, cx);
+    test_support::drain_store_worker(&view, cx);
+    super::branch::wait_until("picker refresh", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|rows| rows.len() == 1 && rows[0].id.as_ref() == "abcd")
+    });
+}
+
+#[gpui::test]
+fn the_stash_picker_refreshes_an_empty_list_after_an_external_stash(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-empty");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    replace_stashes(&view, cx, vec![]);
+    *repo.stashes.lock().unwrap() = vec![stash(0, "abcd", "On main: saved")];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Apply,
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    super::branch::wait_until("picker refresh", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|rows| rows.len() == 1 && rows[0].id.as_ref() == "abcd")
+    });
+}
+
+#[gpui::test]
+fn a_history_stash_loads_its_menu_without_unhiding_the_section(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support;
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-history-hidden");
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    hide_stashes(&view, cx);
+    let chosen = stash(0, "abcdef0123456789", "On main: saved");
+    *backend.stashes.lock().unwrap() = vec![chosen.clone()];
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            assert!(!repo.sidebar_data_request.stashes);
+            repo.stashes = Loadable::NotLoaded;
+            repo.stashes_rev += 1;
+            repo.history_state.selected_commit = Some(chosen.id.clone());
+            repo.history_state.commit_details =
+                Loadable::Ready(Arc::new(gitcomet_core::domain::CommitDetails {
+                    id: chosen.id.clone(),
+                    message: chosen.message.to_string(),
+                    author_name: "User".into(),
+                    author_email: String::new(),
+                    authored_at_unix: 0,
+                    committed_at: String::new(),
+                    committed_at_unix: 0,
+                    parent_ids: vec![CommitId("aaaaaa11".into()), CommitId("bbbbbb22".into())],
+                    files: vec![],
+                }));
+            store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state, cx);
+        });
+    });
+    test_support::drain_store_worker(&view, cx);
+    assert!(!matches!(
+        store.snapshot().repos[0].stashes,
+        Loadable::NotLoaded
+    ));
+    super::branch::wait_until("selected stash's menu", || {
+        store.snapshot().repos[0]
+            .stashes
+            .ready()
+            .is_some_and(|s| s.as_slice() == std::slice::from_ref(&chosen))
+    });
+    test_support::redraw_from_store(&view, cx);
+    assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_some());
 }
 
 #[gpui::test]
@@ -204,18 +391,18 @@ fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppContext) {
     let message = "WIP on main: 1a2b3c4 Add x";
+    let chosen = stash(1, "bbbb", message);
     let model = menu_model(
         cx,
         |repo| {
             repo.stashes = Loadable::Ready(Arc::new(vec![
                 stash(0, "aaaa", "On main: newer"),
-                stash(1, "bbbb", message),
+                chosen.clone(),
             ]))
         },
         PopoverKind::StashMenu {
             repo_id: REPO,
-            index: 1,
-            message: message.into(),
+            stash: StashTarget::at(std::slice::from_ref(&chosen), 1).unwrap(),
         },
     );
     assert!(description(&model).starts_with("stash@{1} · on main · "));
@@ -235,8 +422,273 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
         entry(&model, "Create branch from stash…").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::StashBranchPrompt { repo_id: REPO, stash, .. }
-        } if stash.as_ref() == "bbbb"
+        } if stash.key.id.as_ref() == "bbbb"
     ));
+}
+
+fn replace_stashes(
+    view: &Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    entries: Vec<StashEntry>,
+) {
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = view.store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.stashes = Loadable::Ready(Arc::new(entries));
+            repo.stashes_rev += 1;
+            repo.branch_sidebar_rev += 1;
+            view.store.replace_snapshot_for_test(state.clone());
+            crate::view::test_support::push_test_state(view, state, cx);
+        });
+    });
+}
+
+fn open_stash_branch(
+    view: &Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo_id: RepoId,
+    chosen: &StashEntry,
+) {
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                let menu = PopoverKind::StashMenu {
+                    repo_id,
+                    stash: StashTarget::at(
+                        host.state.repos[0].stashes.ready().unwrap(),
+                        chosen.index,
+                    )
+                    .unwrap(),
+                };
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                let action = entry(&model, "Create branch from stash…").2.clone();
+                host.context_menu_activate_action(action, window, cx);
+                assert!(matches!(
+                    host.popover,
+                    Some(PopoverKind::StashBranchPrompt { .. })
+                ));
+            })
+        })
+    });
+}
+
+#[gpui::test]
+fn the_branch_prompt_follows_the_chosen_copy_of_a_stash_when_a_new_stash_arrives(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) =
+        super::branch::create_tracking_store("stash-branch-reindex");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut newest = stash(0, "bbbb", "On main: first");
+    let mut chosen = stash(1, "bbbb", "On main: second");
+    replace_stashes(&view, cx, vec![newest.clone(), chosen.clone()]);
+    open_stash_branch(&view, cx, repo_id, &chosen);
+    newest.index += 1;
+    chosen.index += 1;
+    let entries = vec![stash(0, "cccc", "third"), newest, chosen];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                host.create_branch_input
+                    .update(cx, |input, cx| input.set_text("restored", cx));
+                host.submit_stash_branch(window, cx);
+            })
+        })
+    });
+    super::branch::wait_until("create branch from stash", || repo.actions().len() >= 2);
+    assert_eq!(
+        repo.actions(),
+        ["stash branch restored bbbb", "stash drop 2"]
+    );
+}
+
+#[gpui::test]
+fn pop_refuses_another_stash_at_the_same_index_before_refresh(cx: &mut gpui::TestAppContext) {
+    let (store, events, repo, _workdir) = super::branch::create_tracking_store("stash-pop-stale");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let chosen = stash(0, "chosen", "same message");
+    let other = stash(0, "other", "same message");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    // A previous pop already finished, but the sidebar still has its old list.
+    *repo.stashes.lock().unwrap() = vec![other.clone()];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                let menu = PopoverKind::StashMenu {
+                    repo_id,
+                    stash: StashTarget::at(
+                        host.state.repos[0].stashes.ready().unwrap(),
+                        chosen.index,
+                    )
+                    .unwrap(),
+                };
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                let action = entry(&model, "Pop stash").2.clone();
+                host.context_menu_activate_action(action, window, cx);
+            })
+        })
+    });
+    super::branch::wait_until("pop to refresh the stale stash list", || {
+        !repo.actions().is_empty()
+            || store.snapshot().repos[0]
+                .stashes
+                .ready()
+                .is_some_and(|entries| entries.as_slice() == std::slice::from_ref(&other))
+    });
+    assert_eq!(repo.actions(), Vec::<String>::new());
+    assert_eq!(*repo.stashes.lock().unwrap(), [other]);
+}
+
+#[gpui::test]
+fn the_stash_picker_does_not_transfer_a_keyboard_choice_to_a_new_occupant(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-picker-slot");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let entries = vec![stash(0, "aa", "first"), stash(1, "bb", "chosen")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(
+                PopoverKind::StashPickerPrompt {
+                    repo_id,
+                    purpose: StashPickerPurpose::Pop,
+                },
+                window,
+                cx,
+            );
+            view.popover_host.update(cx, |host, _| {
+                host.stash_picker_prompt_selected_index = Some(1)
+            });
+        })
+    });
+    let updated = vec![
+        stash(0, "cc", "third"),
+        stash(1, "aa", "first"),
+        stash(2, "bb", "chosen"),
+    ];
+    *repo.stashes.lock().unwrap() = updated.clone();
+    replace_stashes(&view, cx, updated);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(!host.is_open(), "a changed list requires a fresh choice");
+    });
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
+fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::TestAppContext) {
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-branch-loading");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let chosen = stash(0, "aa", "chosen");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    open_stash_branch(&view, cx, repo_id, &chosen);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut state = view.store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.stashes = Loadable::Loading;
+            repo.stashes_rev += 1;
+            crate::view::test_support::push_test_state(view, state, cx);
+        });
+    });
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.create_branch_input
+                .update(cx, |input, cx| input.set_text("restored", cx));
+            host.submit_stash_branch(window, cx);
+            assert!(host.is_open());
+            assert!(!host.can_submit_stash_branch(cx));
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+    assert!(backend.actions().is_empty());
+    replace_stashes(&view, cx, vec![chosen]);
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            assert!(host.can_submit_stash_branch(cx));
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+}
+
+#[gpui::test]
+fn removing_one_indistinguishable_stash_cancels_the_branch_prompt(cx: &mut gpui::TestAppContext) {
+    let (store, events, _, _workdir) =
+        super::branch::create_tracking_store("stash-branch-ambiguous");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let first = stash(0, "bbbb", "same");
+    let other = stash(1, "aaaa", "other");
+    let older = StashEntry {
+        index: 2,
+        ..first.clone()
+    };
+    replace_stashes(&view, cx, vec![first.clone(), other.clone(), older.clone()]);
+    open_stash_branch(&view, cx, repo_id, &older);
+    replace_stashes(&view, cx, vec![first, other]);
+    cx.update(|_, app| assert!(!view.read(app).popover_host.read(app).is_open()));
+}
+
+#[gpui::test]
+fn renumbering_stashes_dismisses_an_open_menu_or_drop_confirmation_for_the_old_slot(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, _, _workdir) = super::branch::create_tracking_store("stash-stale-menu");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let saved = stash(0, "aaaa", "save");
+    let target = StashTarget::at(std::slice::from_ref(&saved), 0).unwrap();
+    for kind in [
+        PopoverKind::StashMenu {
+            repo_id,
+            stash: target.clone(),
+        },
+        PopoverKind::StashDropConfirm {
+            repo_id,
+            stash: target.clone(),
+        },
+    ] {
+        replace_stashes(&view, cx, vec![saved.clone()]);
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(kind.clone(), window, cx)
+            })
+        });
+        replace_stashes(&view, cx, vec![saved.clone(), stash(1, "cccc", "older")]);
+        cx.update(|_, app| {
+            assert_eq!(
+                view.read(app).popover_host.read(app).popover.as_ref(),
+                Some(&kind)
+            )
+        });
+        let renumbered = StashEntry {
+            index: 1,
+            ..saved.clone()
+        };
+        replace_stashes(&view, cx, vec![stash(0, "bbbb", "save"), renumbered]);
+        cx.update(|_, app| {
+            assert!(
+                !view.read(app).popover_host.read(app).is_open(),
+                "{kind:?} must close when its index points at another stash"
+            )
+        });
+    }
 }
 
 fn submodule(status: SubmoduleStatus) -> Submodule {
@@ -311,4 +763,363 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     let (disabled, reason, _) = entry(&unloaded, "Reveal in file manager");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("Load the submodule first"));
+}
+
+/// Every section header menu, with its section's key and title.
+fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
+    use crate::view::branch_sidebar as keys;
+    vec![
+        (
+            PopoverKind::worktree(REPO, WorktreePopoverKind::SectionMenu),
+            keys::worktrees_section_storage_key(),
+            "Worktrees",
+        ),
+        (
+            PopoverKind::BranchSectionMenu {
+                repo_id: REPO,
+                section: BranchSection::Local,
+            },
+            keys::local_section_storage_key(),
+            "Local Branches",
+        ),
+        (
+            PopoverKind::BranchSectionMenu {
+                repo_id: REPO,
+                section: BranchSection::Remote,
+            },
+            keys::remote_section_storage_key(),
+            "Remote Branches",
+        ),
+        (
+            PopoverKind::submodule(REPO, SubmodulePopoverKind::SectionMenu),
+            keys::submodules_section_storage_key(),
+            "Submodules",
+        ),
+        (
+            PopoverKind::annex(REPO, AnnexPopoverKind::SectionMenu),
+            keys::annex_section_storage_key(),
+            "git-annex",
+        ),
+        (
+            PopoverKind::StashSectionMenu { repo_id: REPO },
+            keys::stash_section_storage_key(),
+            "Stashes",
+        ),
+        (
+            PopoverKind::TagSectionMenu { repo_id: REPO },
+            keys::tags_section_storage_key(),
+            "Tags",
+        ),
+    ]
+}
+
+#[gpui::test]
+fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext) {
+    for (kind, key, title) in section_menus() {
+        let model = menu_model(cx, |_| {}, kind);
+        let label = format!("Hide {title}");
+        let Some(ContextMenuItem::Entry {
+            label: last,
+            disabled,
+            action,
+            ..
+        }) = model.items.last()
+        else {
+            panic!("{title}: the menu ends with an entry");
+        };
+        assert_eq!(last.as_ref(), label);
+        assert!(!disabled, "{title}");
+        assert!(
+            **action
+                == ContextMenuAction::HideSidebarSection {
+                    section_key: key.into()
+                },
+            "{title}: it hides its own section"
+        );
+        // Apart from the menu's own entries, when it has any.
+        let entries = model.entry_labels().len();
+        let before = &model.items[model.items.len() - 2];
+        if entries > 1 {
+            assert!(
+                matches!(before, ContextMenuItem::Separator),
+                "{title}: a separator sets it apart"
+            );
+        } else {
+            assert!(
+                matches!(before, ContextMenuItem::Header(_)),
+                "{title}: alone it follows the header"
+            );
+        }
+        assert_eq!(
+            model
+                .entry_labels()
+                .iter()
+                .filter(|entry| entry.starts_with("Hide "))
+                .count(),
+            1,
+            "{title}"
+        );
+    }
+    // No other menu hides a section.
+    let model = menu_model(
+        cx,
+        |_| {},
+        PopoverKind::ExplorerSettingsMenu { repo_id: REPO },
+    );
+    assert!(
+        !model
+            .entry_labels()
+            .iter()
+            .any(|entry| entry.starts_with("Hide ")),
+        "{:?}",
+        model.entry_labels()
+    );
+}
+
+#[gpui::test]
+fn the_hide_entry_hides_its_section_from_the_list_and_the_rail(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            let mut repo = RepoState::new_opening(
+                REPO,
+                RepoSpec {
+                    workdir: std::env::temp_dir().join("gitcomet_ui_test_hide_section"),
+                },
+            );
+            repo.stashes = Loadable::Ready(Arc::new(vec![stash(0, "aaaa", "On main: x")]));
+            let state = Arc::new(AppState {
+                repos: vec![repo],
+                active_repo: Some(REPO),
+                ..AppState::test_default()
+            });
+            this.state = Arc::clone(&state);
+            this.ui_model
+                .update(cx, |model, cx| model.set_state(state, cx));
+        });
+    });
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let stash_key = crate::view::branch_sidebar::stash_section_storage_key();
+    // Whether the list has the Stashes header, a stash row, and a rail icon.
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                (
+                    presentation.structure.headers.contains_key(stash_key),
+                    presentation
+                        .rows
+                        .iter()
+                        .any(|row| matches!(row, BranchSidebarRow::StashItem { .. })),
+                    pane.collapsed_sidebar_items()
+                        .iter()
+                        .any(|item| item.section == CollapsedSidebarSection::Stashes),
+                )
+            })
+        })
+    };
+    assert_eq!(shown(cx), (true, true, true));
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                let model = host
+                    .context_menu_model(&PopoverKind::StashSectionMenu { repo_id: REPO }, cx)
+                    .unwrap();
+                let (_, _, action) = entry(&model, "Hide Stashes");
+                host.context_menu_activate_action(action.clone(), window, cx);
+            })
+        })
+    });
+    // The change goes to every window once this update is over.
+    cx.run_until_parked();
+    assert_eq!(shown(cx), (false, false, false));
+    cx.update(|_, app| {
+        assert_eq!(
+            **pane.read(app).hidden_sections(),
+            BTreeSet::from([stash_key.to_string()])
+        );
+        assert_eq!(
+            *view
+                .read(app)
+                .ui_model
+                .read(app)
+                .preferences
+                .sidebar
+                .hidden_sections,
+            BTreeSet::from([stash_key.to_string()]),
+            "a window opened later starts from the same set"
+        );
+    });
+}
+
+/// An extension that adds one section, as GitComet Pro's coding agents do.
+struct Agents;
+
+impl gitcomet_extension_api::Extension for Agents {
+    fn id(&self) -> gitcomet_extension_api::ExtensionId {
+        gitcomet_extension_api::ExtensionId::new("com.example.agents").unwrap()
+    }
+
+    fn register(&self, r: &mut gitcomet_extension_api::Registrar) {
+        use gitcomet_extension_api::{
+            HostedAction, SidebarProvider, SidebarRow, SidebarSectionRows, SlotSignal,
+        };
+        r.sidebar_provider(
+            "agents",
+            SidebarProvider::new(SlotSignal::default(), |_, _| {
+                vec![SidebarSectionRows::new(
+                    "agents",
+                    "Coding agents",
+                    vec![SidebarRow::new(
+                        "one",
+                        "one",
+                        HostedAction::new("Open", |_| {}),
+                    )],
+                )]
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::hidden_sections;
+
+    cx.update(|cx| {
+        crate::view::extension_host::install(
+            gitcomet_extension_api::Registry::build(vec![Box::new(Agents)]).unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut repo = RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: "/tmp/gitcomet_ui_test_contributed_section_menu".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    let state = Arc::new(AppState {
+        active_repo: Some(REPO),
+        repos: vec![repo],
+        ..AppState::test_default()
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            crate::view::test_support::push_test_state(view, state, cx)
+        });
+        crate::view::extension_host::window_opened(&view, cx);
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let sections = cx.update(|_, app| pane.read(app).contributed_hideable_sections());
+    let [section] = sections.as_slice() else {
+        panic!("one contributed section: {sections:?}");
+    };
+    assert_eq!(section.title.as_ref(), "Coding agents");
+    assert!(
+        section
+            .key
+            .starts_with("section:extension:com.example.agents"),
+        "{}",
+        section.key
+    );
+    let key = section.key.clone();
+    let menu = PopoverKind::SidebarSectionMenu {
+        repo_id: REPO,
+        section_key: key.clone(),
+        title: "Coding agents".into(),
+    };
+    // The pane hands out that menu for the section, and none for a section
+    // no extension has any more: there is no title to hide it by.
+    cx.update(|_, app| {
+        let pane = pane.read(app);
+        assert_eq!(
+            pane.section_header_menu(&CollapsedSidebarSection::for_key(&key), REPO)
+                .map(|(_, kind)| kind),
+            Some(menu.clone())
+        );
+        assert_eq!(
+            pane.section_header_menu(
+                &CollapsedSidebarSection::for_key("section:extension:com.example.gone/gone"),
+                REPO
+            ),
+            None
+        );
+        assert_eq!(
+            pane.section_header_menu(&CollapsedSidebarSection::Stashes, REPO)
+                .map(|(_, kind)| kind),
+            Some(PopoverKind::StashSectionMenu { repo_id: REPO })
+        );
+    });
+
+    // A right-click on the header and its "⋮" both open the section's menu.
+    assert_eq!(
+        crate::view::test_support::right_click_menu(cx, &view, "sidebar_contribution_header_0"),
+        Some(menu.clone())
+    );
+    let header_ix = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .structure
+                .headers[&key]
+        })
+    });
+    assert!(
+        cx.debug_bounds(format!("sidebar_section_{header_ix}_actions").leak())
+            .is_some()
+    );
+
+    // The menu holds the one entry, straight under its header.
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                assert_eq!(model.entry_labels(), ["Hide Coding agents"]);
+                assert_eq!(model.items.len(), 2);
+                assert!(
+                    matches!(&model.items[0], ContextMenuItem::Header(title) if title.as_ref() == "Coding agents")
+                );
+                let (_, _, action) = entry(&model, "Hide Coding agents");
+                host.context_menu_activate_action(action.clone(), window, cx);
+            })
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            assert_eq!(**pane.hidden_sections(), BTreeSet::from([key.to_string()]));
+            let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+            assert!(!presentation.rows.iter().any(|row| matches!(
+                row,
+                BranchSidebarRow::ContributionHeader { .. }
+                    | BranchSidebarRow::ContributionItem { .. }
+            )));
+            assert!(
+                !pane
+                    .collapsed_sidebar_items()
+                    .iter()
+                    .any(|item| item.section == CollapsedSidebarSection::Contributed(key.clone())),
+                "the rail does not offer it"
+            );
+        });
+    });
+    // Settings still has its name to show it again by. Asked outside the
+    // window's own update, as the settings window asks.
+    assert_eq!(
+        cx.cx
+            .update(|app| hidden_sections::known_contributed_sections(app)),
+        [hidden_sections::HideableSection {
+            key,
+            title: "Coding agents".into()
+        }]
+    );
 }

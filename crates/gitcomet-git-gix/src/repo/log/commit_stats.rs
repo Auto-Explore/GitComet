@@ -311,7 +311,15 @@ pub(crate) fn commit_file_changes(
         }
     };
 
-    tree_diff_file_changes(owner, repo, parent_tree.as_ref(), &commit_tree)
+    let mut files = tree_diff_file_changes(owner, repo, parent_tree.as_ref(), &commit_tree)?;
+    if let Some((_, tree)) = stash_untracked_source(repo, commit)? {
+        let mut additions = tree_diff_file_changes(owner, repo, None, &tree)?;
+        additions.append(&mut files);
+        additions.sort_by(|a, b| a.path.cmp(&b.path));
+        additions.dedup_by(|a, b| a.path == b.path);
+        return Ok(additions);
+    }
+    Ok(files)
 }
 
 /// List the files that differ between two commits (`from` → `to`), for the

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector} in debug bounds"))
@@ -31,6 +31,7 @@ pub(super) struct TrackingRepo {
     pub(super) remotes: Vec<gitcomet_core::domain::Remote>,
     current_branch: Arc<Mutex<String>>,
     worktrees: Arc<Mutex<Vec<gitcomet_core::domain::Worktree>>>,
+    pub(super) stashes: Arc<Mutex<Vec<StashEntry>>>,
     create_attempts: Arc<Mutex<Vec<String>>>,
     actions: Arc<Mutex<Vec<String>>>,
     pub(super) wait_for_flow_cancellation: bool,
@@ -48,6 +49,7 @@ impl TrackingRepo {
             remotes: Vec::new(),
             current_branch: Arc::new(Mutex::new("main".to_string())),
             worktrees: Arc::new(Mutex::new(Vec::new())),
+            stashes: Arc::default(),
             create_attempts: Arc::new(Mutex::new(Vec::new())),
             actions: Arc::new(Mutex::new(Vec::new())),
             wait_for_flow_cancellation: false,
@@ -97,7 +99,7 @@ impl TrackingRepo {
         }
     }
 
-    fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
+    pub(super) fn set_worktrees(&self, worktrees: Vec<gitcomet_core::domain::Worktree>) {
         *self
             .worktrees
             .lock()
@@ -543,17 +545,26 @@ impl GitRepository for TrackingRepo {
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<StashEntry>> {
         cancellation.check_cancelled()?;
-        let result: Result<Vec<StashEntry>> = { Ok(Vec::new()) };
-        let result = result?;
-        cancellation.check_cancelled()?;
-        Ok(result)
+        Ok(self.stashes.lock().unwrap().clone())
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash branch {name} {}", commit.as_ref()));
         Ok(())
     }
 
-    fn stash_drop(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.record(format!("stash apply {}", commit.as_ref()));
+        Ok(())
+    }
+
+    fn stash_drop(&self, index: usize) -> Result<()> {
+        self.record(format!("stash drop {index}"));
+        let mut stashes = self.stashes.lock().unwrap();
+        stashes.retain(|entry| entry.index != index);
+        for (index, entry) in stashes.iter_mut().enumerate() {
+            entry.index = index;
+        }
         Ok(())
     }
 
@@ -617,6 +628,18 @@ impl GitRepository for TrackingRepo {
     fn remove_remote_with_output(&self, name: &str) -> Result<CommandOutput> {
         self.record(format!("remove-remote:{name}"));
         Ok(CommandOutput::empty_success("git remote remove"))
+    }
+
+    fn set_upstream_branch_with_output(
+        &self,
+        branch: &str,
+        upstream: &gitcomet_core::domain::Upstream,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "set-upstream:{branch}:{}/{}",
+            upstream.remote, upstream.branch
+        ));
+        Ok(CommandOutput::empty_success("git branch --set-upstream-to"))
     }
 
     fn push_force_with_output(&self) -> Result<CommandOutput> {
@@ -684,7 +707,7 @@ fn normalize_store_workdir(path: &Path) -> PathBuf {
     canonicalize_or_original(path.to_path_buf())
 }
 
-pub(super) fn wait_until(description: &str, ready: impl Fn() -> bool) {
+pub(super) fn wait_until(description: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         if ready() {
@@ -1051,6 +1074,59 @@ fn create_branch_popover_escape_cancels(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn changing_tabs_dismisses_branch_pickers_before_enter_can_target_another_repository(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _) = create_tracking_store("branch-tab-switch");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let initial = cx.update(|_, app| view.read(app).state.clone());
+    for prompt in [
+        PopoverKind::BranchPicker {
+            purpose: BranchPickerPurpose::Delete,
+        },
+        PopoverKind::CreateBranchFromRefPrompt {
+            repo_id,
+            target: "main".into(),
+            source_selectable: true,
+            name_prefix: String::new(),
+        },
+        PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                crate::view::test_support::push_test_state(view, initial.clone(), cx);
+            })
+        });
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(prompt.clone(), window, cx);
+            })
+        });
+        cx.update(|_, app| assert!(view.read(app).popover_host.read(app).is_open()));
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                let mut state = (*initial).clone();
+                let mut other = state.repos[0].clone();
+                other.id = RepoId(repo_id.0 + 1);
+                other.spec.workdir.push("other");
+                state.active_repo = Some(other.id);
+                state.repos.push(other);
+                crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+            })
+        });
+        cx.update(|_, app| {
+            assert!(
+                !view.read(app).popover_host.read(app).is_open(),
+                "{prompt:?}"
+            )
+        });
+    }
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
 fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -1141,7 +1217,12 @@ fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
+        assert_eq!(
+            host.create_branch_prompt_repo_and_target(),
+            Some((repo_id, "refs/heads/main".to_string())),
+            "a tag named main must not change the selected start point"
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1202,7 +1283,7 @@ fn create_branch_source_picker_enter_selects_and_focuses_name(cx: &mut gpui::Tes
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1263,7 +1344,10 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1334,7 +1418,10 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
             ),
             "expected selecting a worktree ref with Enter to keep the dialog open"
         );
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_window_focus(
             window,
             app,
@@ -2148,6 +2235,7 @@ fn create_branch_popover_enter_with_a_bare_group_prefix_does_not_close_or_create
 
 mod checkout_picker {
     use super::super::super::branch_picker::{self, BranchPickerNavTarget};
+    use super::super::super::picker_nav::PickerNavRows as _;
     use super::*;
     use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
     use crate::view::test_support::{push_test_state, redraw};
@@ -2386,7 +2474,7 @@ mod checkout_picker {
         let (targets, rendered) = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             let query = "main";
-            let targets = branch_picker::nav_targets(host, query);
+            let targets = branch_picker::nav_targets(host, query).to_vec();
             let built = branch_picker::cached(host, query);
             // What the panel renders, resolved independently of the cached layout.
             let layout = crate::view::components::picker_prompt_layout(&built.items, query);
@@ -2415,7 +2503,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "brand-new")
+            branch_picker::nav_targets(host, "brand-new").to_vec()
         });
 
         assert_eq!(
@@ -2435,7 +2523,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "release")
+            branch_picker::nav_targets(host, "release").to_vec()
         });
 
         assert!(
@@ -2453,7 +2541,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2512,7 +2600,7 @@ mod checkout_picker {
             let host = view.read(app).popover_host.read(app);
             // "Lovelace" is the author on every row; filtering is by branch
             // name only, so it must not pull branches in.
-            branch_picker::nav_targets(host, "Lovelace")
+            branch_picker::nav_targets(host, "Lovelace").to_vec()
         });
 
         assert_eq!(
@@ -2827,7 +2915,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2850,7 +2938,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "MAIN")
+            branch_picker::nav_targets(host, "MAIN").to_vec()
         });
 
         assert!(
@@ -2877,6 +2965,67 @@ mod checkout_picker {
             !is_open,
             "Enter after typing an unknown name should create and dismiss"
         );
+    }
+
+    #[gpui::test]
+    fn refresh_cannot_redirect_a_keyboard_branch_deletion(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let mut repo = repo_with_branches(repo_id);
+        let (view, cx) = open_checkout_picker(cx, repo.clone(), repo_id);
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(
+                    PopoverKind::BranchPicker {
+                        purpose: BranchPickerPurpose::Delete,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        simulate_key_press(cx, "down");
+        redraw(cx);
+        let selected = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let host = view.read(app).popover_host.read(app);
+                let rows = branch_picker::ref_rows_cached(
+                    host,
+                    branch_picker::RefRowsSpec::branches(true),
+                    "",
+                );
+                if !host.is_open() {
+                    return None;
+                }
+                host.branch_picker_selected_index
+                    .and_then(|index| rows.filtered_payload(index).cloned())
+            })
+        };
+        assert_eq!(selected(cx).as_deref(), Some("feat/badges"));
+        let refresh = |cx: &mut gpui::VisualTestContext, repo| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+                });
+            });
+            redraw(cx);
+        };
+        repo.branches = Loadable::Ready(Arc::new(vec![
+            local("a"),
+            local("feat/badges"),
+            local("main"),
+        ]));
+        repo.branches_rev += 1;
+        refresh(cx, repo.clone());
+        assert_eq!(
+            selected(cx).as_deref(),
+            Some("feat/badges"),
+            "Enter must still address the chosen branch"
+        );
+        repo.branches = Loadable::Ready(Arc::new(vec![local("a"), local("main")]));
+        repo.branches_rev += 1;
+        refresh(cx, repo);
+        assert!(selected(cx).is_none());
     }
 
     #[gpui::test]
@@ -3230,6 +3379,7 @@ fn branch_group_menu_model_filtered(
             this.popover_host.update(cx, |host, cx| {
                 host.context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3327,6 +3477,7 @@ fn branch_group_delete_confirm_names_with_head(
             let model = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3765,7 +3916,8 @@ fn activate_sidebar_action_with(
     cx.update(|_window, app| {
         pane.update(app, |pane, cx| {
             for (section, name) in pins {
-                pane.toggle_pinned_branch(repo_id, *section, name, cx);
+                let key = crate::view::branch_sidebar::branch_pin_storage_key(*section, name);
+                pane.toggle_sidebar_pin(repo_id, key, cx);
             }
             pane.set_branch_filter_query_for_test(filter);
             if !collapsed_keys.is_empty() {
@@ -3774,18 +3926,6 @@ fn activate_sidebar_action_with(
         });
         host.update(app, |host, cx| {
             host.set_branch_filter_query(filter.to_string(), cx);
-            host.set_collapsed_items(
-                [(
-                    workdir.clone(),
-                    collapsed_keys
-                        .iter()
-                        .map(|key| (*key).to_string())
-                        .collect::<BTreeSet<_>>(),
-                )]
-                .into_iter()
-                .collect(),
-                cx,
-            );
         });
     });
     cx.run_until_parked();
@@ -4298,6 +4438,7 @@ fn branch_group_menu_pin_action_persists_the_group_key(cx: &mut gpui::TestAppCon
             let menu = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id: RepoId(83),
                         section,
                         remote: remote.map(str::to_owned),

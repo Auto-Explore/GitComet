@@ -16,24 +16,22 @@ use gitcomet_state::model::{
     AutoFetchInterval, AutoFetchSettings, DefaultTagType, GitLogTagFetchMode,
 };
 use gitcomet_state::session::ExternalCodeEditorSetting;
-use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{Stateful, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
-const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 880.0;
-const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 720.0;
-const SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX: f32 = 224.0;
-const SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX: f32 = 28.0;
-const SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX: f32 = 20.0;
-const SETTINGS_DROPDOWN_DETAIL_ROW_HEIGHT_PX: f32 = 42.0;
-const SETTINGS_DROPDOWN_DETAIL_LIST_EXTRA_HEIGHT_PX: f32 = 24.0;
-const SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX: f32 = 28.0;
+const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 1120.0;
+const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 860.0;
 const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
-    format!("Settings: {}", crate::view::product_name())
+    format!(
+        "{} {}",
+        crate::view::product_name(),
+        crate::menu_labels::GLOBAL_SETTINGS
+    )
 }
 
 fn repository_url() -> Option<&'static str> {
@@ -389,6 +387,7 @@ enum SettingsCategory {
     Workspaces,
     SecurityPrivacy,
     Terminal,
+    Sidebar,
     ChangeTracking,
     Diff,
     FileEditing,
@@ -410,6 +409,8 @@ impl SettingsCategory {
         SettingsCategory::Workspaces,
         SettingsCategory::SecurityPrivacy,
         SettingsCategory::Terminal,
+        // First of the pages about one pane each.
+        SettingsCategory::Sidebar,
         SettingsCategory::ChangeTracking,
         SettingsCategory::Diff,
         SettingsCategory::FileEditing,
@@ -431,6 +432,7 @@ impl SettingsCategory {
             Self::Workspaces => "Workspaces",
             Self::SecurityPrivacy => "Security / Privacy",
             Self::Terminal => "Terminal",
+            Self::Sidebar => "Sidebar",
             Self::ChangeTracking => "Change tracking",
             Self::Diff => "Diff",
             Self::FileEditing => "File editing",
@@ -453,6 +455,7 @@ impl SettingsCategory {
             Self::Workspaces => "icons/folder.svg",
             Self::SecurityPrivacy => "icons/file_icons/lock.svg",
             Self::Terminal => "icons/terminal.svg",
+            Self::Sidebar => "icons/side_panel_left.svg",
             Self::ChangeTracking => "icons/file.svg",
             Self::Diff => "icons/swap.svg",
             Self::FileEditing => "icons/pencil.svg",
@@ -475,6 +478,7 @@ impl SettingsCategory {
             Self::Workspaces => "settings_window_nav_workspaces",
             Self::SecurityPrivacy => "settings_window_nav_security_privacy",
             Self::Terminal => "settings_window_nav_terminal",
+            Self::Sidebar => "settings_window_nav_sidebar",
             Self::ChangeTracking => "settings_window_nav_change_tracking",
             Self::Diff => "settings_window_nav_diff",
             Self::FileEditing => "settings_window_nav_file_editing",
@@ -506,7 +510,7 @@ impl SettingsCategory {
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
-                 override delete open repositories"
+                 override delete open repositories repository settings custom display name repository name custom name"
             }
             Self::SecurityPrivacy => {
                 "security privacy allowed remote protocols https http ssh git file ftp ftps \
@@ -514,6 +518,10 @@ impl SettingsCategory {
                  automatically check updates startup"
             }
             Self::Terminal => "terminal external terminal button opens status bar",
+            Self::Sidebar => {
+                "sidebar side panel sections visible show hide hidden worktrees local branches \
+                 remote branches submodules git-annex stashes tags"
+            }
             Self::ChangeTracking => {
                 "change tracking untracked files open next file automatically stage unstage discard last change"
             }
@@ -728,6 +736,8 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
+    /// Sidebar section keys hidden in every repository.
+    sidebar_hidden_sections: Arc<std::collections::BTreeSet<String>>,
     current_view: SettingsView,
     selected_category: SettingsCategory,
     /// Extension pages, fixed when the window opens; empty without extensions.
@@ -793,19 +803,9 @@ pub(crate) fn open_settings_window(cx: &mut App) {
     }
 
     let ui_session = session::load();
-    let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
-    let bounds = Bounds::centered(
-        None,
-        crate::app::fit_default_window_size(
-            settings_window_default_size_for_percent(ui_scale.percent),
-            settings_window_min_size_for_percent(ui_scale.percent),
-            cx,
-        ),
-        cx,
-    );
-    let ui_scale_percent = ui_scale.percent;
+    let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
     cx.open_window(
-        settings_window_options_for_scale(bounds, ui_scale_percent),
+        settings_window_options(settings_window_title(), ui_scale_percent, cx),
         move |window, cx| {
             ui_scale::apply_to_window(window, ui_scale_percent);
             window.on_window_should_close(cx, |window, cx| {
@@ -818,6 +818,21 @@ pub(crate) fn open_settings_window(cx: &mut App) {
     .expect("failed to open settings window");
 
     cx.activate(true);
+}
+
+#[derive(Clone, PartialEq)]
+pub(in crate::view) enum SettingsDestination {
+    Workspace(session::WorkspaceId),
+    Repository(PathBuf),
+}
+
+impl SettingsDestination {
+    pub(in crate::view) fn open(self, origin: gpui::AnyWindowHandle, cx: &mut App) {
+        match self {
+            Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
+            Self::Repository(path) => repository::open(path, origin, cx),
+        }
+    }
 }
 
 /// Open (or raise) Settings on the Workspaces page with `workspace_id` selected.
@@ -837,6 +852,23 @@ pub(crate) fn open_settings_window_to_workspace(
         view.current_view = SettingsView::Root;
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(workspace_id, cx);
+        cx.notify();
+    });
+}
+
+/// Opens Settings on the Sidebar page, where hidden sections come back.
+pub(in crate::view) fn open_settings_window_to_sidebar(cx: &mut App) {
+    open_settings_window(cx);
+    let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SettingsWindowView>())
+    else {
+        return;
+    };
+    let _ = window.update(cx, |view, _window, cx| {
+        view.current_view = SettingsView::Root;
+        view.select_category(SettingsCategory::Sidebar, cx);
         cx.notify();
     });
 }
@@ -906,19 +938,27 @@ fn settings_window_default_size_for_percent(percent: u32) -> gpui::Size<Pixels> 
     )
 }
 
-#[cfg(test)]
-fn settings_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
-    settings_window_options_for_scale(bounds, ui_scale::DEFAULT_UI_SCALE_PERCENT)
+pub(crate) fn apply_settings_window_scale(window: &mut Window, percent: u32) {
+    ui_scale::apply_to_window(window, percent);
+    crate::app::ensure_window_respects_min_size(
+        window,
+        settings_window_min_size_for_percent(percent),
+    );
 }
 
-fn settings_window_options_for_scale(
-    bounds: Bounds<Pixels>,
+fn settings_window_options(
+    title: impl Into<SharedString>,
     ui_scale_percent: u32,
+    cx: &App,
 ) -> WindowOptions {
+    let minimum = settings_window_min_size_for_percent(ui_scale_percent);
+    let preferred = settings_window_default_size_for_percent(ui_scale_percent);
+    let size = crate::app::fit_default_window_size(preferred, minimum, cx);
+    let bounds = Bounds::centered(None, size, cx);
     crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(settings_window_min_size_for_percent(ui_scale_percent)),
-        titlebar: Some(settings_window_titlebar_options()),
+        window_min_size: Some(minimum),
+        titlebar: Some(crate::kit::window_chrome::titlebar_options(title)),
         app_id: Some(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Settings),
@@ -929,10 +969,6 @@ fn settings_window_options_for_scale(
         is_resizable: true,
         ..Default::default()
     })
-}
-
-fn settings_window_titlebar_options() -> TitlebarOptions {
-    crate::kit::window_chrome::titlebar_options(settings_window_title())
 }
 
 #[cfg(test)]
@@ -959,10 +995,6 @@ fn settings_window_frame(
     } else {
         crate::kit::window_chrome::window_frame(theme, decorations, content, None, ui_scale_percent)
     }
-}
-
-fn uniform_list_vertical_wheel_delta(event: &gpui::ScrollWheelEvent, window: &Window) -> Pixels {
-    event.delta.pixel_delta(window.line_height()).y
 }
 
 fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
@@ -992,10 +1024,8 @@ fn uniform_list_vertical_scroll_metrics(
 
 fn uniform_list_should_stop_scroll_propagation(
     handle: &UniformListScrollHandle,
-    event: &gpui::ScrollWheelEvent,
-    window: &Window,
+    delta_y: Pixels,
 ) -> bool {
-    let delta_y = uniform_list_vertical_wheel_delta(event, window);
     if delta_y.is_zero() {
         return false;
     }
@@ -1017,22 +1047,9 @@ fn uniform_list_should_stop_scroll_propagation(
     }
 }
 
-use crate::view::components::{
-    settings_dropdown_background, settings_dropdown_border_color, settings_row_separator_color,
-};
-
-fn settings_dropdown_height(
-    item_count: usize,
-    estimated_row_height_px: f32,
-    extra_height_px: f32,
-    ui_scale_percent: u32,
-) -> Pixels {
-    ui_scale::design_px_from_percent(
-        (((item_count.max(1) as f32) * estimated_row_height_px) + extra_height_px)
-            .min(SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX),
-        ui_scale_percent,
-    )
-}
+#[cfg(test)]
+use crate::view::components::settings_dropdown_background;
+use crate::view::components::{SettingsOptionLayout, settings_row_separator_color};
 
 fn history_columns_settings_label(
     show_graph: bool,
@@ -1133,7 +1150,7 @@ impl SettingsWindowView {
         window.set_window_title(&settings_window_title());
 
         let ui_session = session::load();
-        let ui_preferences = UiPreferences::from_session(&ui_session);
+        let ui_preferences = UiPreferences::for_window(&ui_session, cx);
         crate::session_ui::initialize_appearance(&ui_session, cx);
         let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
         let window_controls = crate::session_ui::window_controls(&ui_session, cx);
@@ -1190,6 +1207,7 @@ impl SettingsWindowView {
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
         let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
+        let sidebar_hidden_sections = Arc::clone(&ui_preferences.sidebar.hidden_sections);
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
         // installed editors are detected once the row is expanded, see
@@ -1224,8 +1242,11 @@ impl SettingsWindowView {
             _ => String::new(),
         };
 
-        let activation_subscription = cx.observe_window_activation(window, |_this, window, cx| {
+        let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             crate::window_focus::reset_on_deactivation(window, cx);
+            if window.is_window_active() {
+                this.load_workspace_repositories(cx);
+            }
         });
         let appearance_subscription = Self::follow_window_appearance(window, cx);
 
@@ -1305,11 +1326,7 @@ impl SettingsWindowView {
                     this.commit_workspace_name(cx);
                 }
             });
-        let workspaces_observer =
-            cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
-                this.reconcile_selected_workspace(cx);
-                cx.notify();
-            });
+        let workspaces_observer = Self::observe_workspaces(cx);
 
         ExternalTool::initialize(&ui_session, cx);
         let external_editor_custom_path_input = Self::tool_input(
@@ -1336,17 +1353,7 @@ impl SettingsWindowView {
                 }
                 cx.notify();
             });
-        let search_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Search".into(),
-                    leading_icon: Some("icons/zoom.svg"),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let search_input = layout::search_input(window, cx);
         let search_input_subscription = cx.observe(&search_input, |this, input, cx| {
             let next = input.read(cx).text().to_string();
             if this.search_query == next {
@@ -1371,6 +1378,7 @@ impl SettingsWindowView {
                     .find(|category| category.matches_query(&this.search_query))
             {
                 this.selected_category = first;
+                this.load_workspace_repositories(cx);
                 this.expanded_section = None;
                 if first == SettingsCategory::Environment {
                     crate::environment::request_refresh(cx);
@@ -1583,6 +1591,7 @@ impl SettingsWindowView {
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
             recommend_repo_maintenance,
+            sidebar_hidden_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
             extension_pages: extension_pages::extension_pages(cx),
@@ -1632,6 +1641,26 @@ impl SettingsWindowView {
         }
     }
 
+    fn observe_workspaces(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this.selected_category == SettingsCategory::Workspaces {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
+            this.reconcile_selected_workspace(cx);
+            if this.selected_category == SettingsCategory::Workspaces
+                && let Some(workspace) = this
+                    .selected_workspace
+                    .and_then(|id| crate::workspaces::workspace(cx, id))
+            {
+                repository_names::request_unseen(workspace.repositories.iter(), cx);
+            }
+            cx.notify();
+        })
+    }
+
     fn select_category(&mut self, category: SettingsCategory, cx: &mut gpui::Context<Self>) {
         if category == SettingsCategory::Environment {
             crate::environment::request_refresh(cx);
@@ -1641,6 +1670,7 @@ impl SettingsWindowView {
         }
         self.extension_page = None;
         self.selected_category = category;
+        self.load_workspace_repositories(cx);
         if category == SettingsCategory::GitExecutable {
             super::runtime_probe::request(cx, true);
         }
@@ -1735,8 +1765,10 @@ mod extension_pages;
 mod fallback_fonts;
 #[cfg(target_os = "windows")]
 mod graphics_renderer;
+mod layout;
 mod prefs;
 mod render;
+pub(crate) mod repository;
 mod rows;
 mod runtime;
 mod theme_grid;

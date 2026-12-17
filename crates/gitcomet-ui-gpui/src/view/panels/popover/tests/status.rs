@@ -85,6 +85,18 @@ fn status_file_menu_uses_multi_selection_for_stage(cx: &mut gpui::TestAppContext
             })
             .expect("expected status file context menu model");
 
+        let selected = model.items.iter().find_map(|item| match item {
+            ContextMenuItem::Entry { label, action, .. }
+                if label.as_ref() == "Stash selected changes (2)" =>
+            {
+                Some(action.as_ref())
+            }
+            _ => None,
+        });
+        assert!(matches!(selected, Some(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::StashPrompt(StashSeed::Selected { repo_id: id, area: DiffArea::Unstaged, paths })
+        }) if *id == repo_id && paths.as_slice() == [a.clone(), b.clone()]));
+
         let stage_action = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Stage (2)" => {
                 Some((**action).clone())
@@ -192,6 +204,13 @@ fn status_file_menu_uses_multi_selection_for_unstage(cx: &mut gpui::TestAppConte
             })
             .expect("expected status file context menu model");
 
+        assert!(model.items.iter().any(|entry| matches!(entry,
+            ContextMenuItem::Entry { label, action, .. }
+                if label.as_ref() == "Stash selected changes (2)"
+                && matches!(action.as_ref(), ContextMenuAction::OpenPopover {
+                    kind: PopoverKind::StashPrompt(StashSeed::Selected { repo_id: id, area: DiffArea::Staged, paths })
+                } if *id == repo_id && paths.as_slice() == [a.clone(), b.clone()])
+        )));
         let unstage_action = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Unstage (2)" => {
                 Some((**action).clone())

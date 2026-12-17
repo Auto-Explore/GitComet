@@ -4,6 +4,7 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::hold::HoldExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::lane_colors::{BranchLaneColorsCache, SelectedLaneColors, detached_head};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
 use rustc_hash::FxHasher;
@@ -141,6 +142,37 @@ fn truncate_badge_label(label: &str) -> SharedString {
     truncate_badge_label_to(label, BADGE_LABEL_MAX_CHARS)
 }
 
+fn branch_badge_text(repo: &RepoState, max_chars: usize) -> Option<(SharedString, SharedString)> {
+    let head = repo.head_branch.ready()?;
+    // Detached HEAD surfaces as the literal "HEAD"; label it as such
+    // rather than pretending it is a branch.
+    let detached = head == "HEAD";
+    // An annex adjusted branch reads as its base branch plus the mode:
+    // commits made here propagate to the base via git-annex.
+    let adjusted = gitcomet_core::annex::adjusted_branch(head);
+    let label: SharedString = if detached {
+        "detached".into()
+    } else if let Some((base, mode)) = adjusted {
+        truncate_badge_label_to(&format!("{base} · adjusted ({mode})"), max_chars)
+    } else {
+        truncate_badge_label_to(head, max_chars)
+    };
+    let tooltip: SharedString = if repo.is_bare() {
+        format!(
+            "HEAD: {head}\n{}",
+            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
+        )
+        .into()
+    } else if detached {
+        "Detached HEAD — click to check out a branch".into()
+    } else if let Some((base, _)) = adjusted {
+        format!("On git-annex adjusted branch {head}; commits propagate to {base} through git-annex sync, pull and push").into()
+    } else {
+        format!("On branch {head} — click to switch").into()
+    };
+    Some((label, tooltip))
+}
+
 fn file_browsing_badge(repo: &RepoState) -> Option<(SharedString, SharedString)> {
     if !repo.file_browser.active {
         return None;
@@ -225,6 +257,8 @@ pub(in super::super) struct ActionBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
+    branch_lane_colors: BranchLaneColorsCache,
+    selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     notify_fingerprint: u64,
@@ -248,6 +282,8 @@ impl ActionBarView {
             repo.repository_mode.hash(&mut hasher);
             std::mem::discriminant(&repo.bare_mode_conversion).hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
+            detached_head(repo).hash(&mut hasher);
+            repo.worktrees_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.remotes_rev.hash(&mut hasher);
             repo.remote_branches_rev.hash(&mut hasher);
@@ -301,6 +337,8 @@ impl ActionBarView {
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
+            branch_lane_colors: ui_model.read(cx).branch_lane_colors.clone(),
+            selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
             notify_fingerprint,
@@ -618,6 +656,20 @@ impl ActionBarView {
         )
     }
 
+    /// The branch and worktree pickers represent the same history lane.
+    fn head_icon_color(&mut self, theme: AppTheme, cx: &gpui::App) -> gpui::Rgba {
+        self.active_repo_index
+            .get(&self.state)
+            .and_then(|repo| {
+                let lane = self.selected_lanes.read(cx).for_repo(repo.id);
+                let color = lane
+                    .colors(&self.branch_lane_colors, repo)
+                    .current_worktree(repo)?;
+                Some(lane.worktree_color(theme, color))
+            })
+            .unwrap_or(theme.colors.accent.foreground)
+    }
+
     fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -706,6 +758,7 @@ impl BarItemOwner for ActionBarView {
         // enough room for the icon and an ellipsis even at the narrowest size.
         let badge_min_width = scaled_px(theme.metrics.row_height(22.0, 32.0) + 28.0);
         let icon_primary = theme.colors.accent.foreground;
+        let head_icon_color = self.head_icon_color(theme, cx);
         let icon_muted = with_alpha(
             theme.colors.accent.foreground,
             if theme.is_dark { 0.72 } else { 0.82 },
@@ -873,7 +926,7 @@ impl BarItemOwner for ActionBarView {
                 .is_some_and(|id| id.as_ref() == invoker.as_ref());
             components::Button::new("worktree_badge", label.clone())
                 .truncate_label()
-                .start_slot(icon("icons/git_worktree.svg", icon_primary))
+                .start_slot(icon("icons/git_worktree.svg", head_icon_color))
                 .style(components::ButtonStyle::Subtle)
                 .open(is_active)
                 .selected_bg(menu_selected_bg)
@@ -892,39 +945,15 @@ impl BarItemOwner for ActionBarView {
         });
 
         let branch_badge = self.active_repo().and_then(|repo| {
-            let Loadable::Ready(head) = &repo.head_branch else {
-                return None;
-            };
-            // Detached HEAD surfaces as the literal "HEAD"; label it as such
-            // rather than pretending it is a branch.
-            let detached = head == "HEAD";
-            // An annex adjusted branch reads as its base branch plus the mode:
-            // commits made here propagate to the base via git-annex.
-            let adjusted = gitcomet_core::annex::adjusted_branch(head);
-            let label: SharedString = if detached {
-                "detached".into()
-            } else if let Some((base, mode)) = adjusted {
-                truncate_badge_label_to(&format!("{base} · adjusted ({mode})"), badge_label_max_chars)
-            } else {
-                truncate_badge_label_to(head, badge_label_max_chars)
-            };
+            let (label, tooltip) = branch_badge_text(repo, badge_label_max_chars)?;
             let invoker: SharedString = "branch_badge".into();
             let is_active = active_invoker
                 .as_ref()
                 .is_some_and(|id| id.as_ref() == invoker.as_ref());
-            let tooltip: SharedString = if repo.is_bare() {
-                format!("HEAD: {head}\n{}", gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE).into()
-            } else if detached {
-                "Detached HEAD — click to check out a branch".into()
-            } else if let Some((base, _)) = adjusted {
-                format!("On git-annex adjusted branch {head}; commits propagate to {base} through git-annex sync, pull and push").into()
-            } else {
-                format!("On branch {head} — click to switch").into()
-            };
             Some(
                 components::Button::new("branch_badge", label)
                     .truncate_label()
-                    .start_slot(icon("icons/git_branch.svg", icon_primary))
+                    .start_slot(icon("icons/git_branch.svg", head_icon_color))
                     .style(components::ButtonStyle::Subtle)
                     .open(is_active)
                     .selected_bg(menu_selected_bg)
@@ -1193,7 +1222,7 @@ impl BarItemOwner for ActionBarView {
                 .disabled(!can_stash)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
-                        PopoverKind::StashPrompt.invoked_by(stash_prompt_invoker.clone()),
+                        PopoverKind::stash_all().invoked_by(stash_prompt_invoker.clone()),
                         bounds,
                         window,
                         cx,
@@ -1667,6 +1696,39 @@ mod tests {
         state.repos[0].git_flow_rev = state.repos[0].git_flow_rev.wrapping_add(1);
 
         assert_ne!(before, ActionBarView::notify_fingerprint(&state));
+    }
+
+    #[test]
+    fn action_bar_repaints_when_a_detached_worktrees_head_becomes_known_or_moves() {
+        let id = RepoId(1);
+        let mut repo = RepoState::new_opening(
+            id,
+            RepoSpec {
+                workdir: "repo".into(),
+            },
+        );
+        repo.head_branch = Loadable::Ready("HEAD".into());
+        let mut state = AppState {
+            repos: vec![repo],
+            active_repo: Some(id),
+            ..AppState::test_default()
+        };
+        let loading = ActionBarView::notify_fingerprint(&state);
+        state.repos[0].worktrees =
+            Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+                path: "repo".into(),
+                bare: false,
+                head: Some(CommitId("first".into())),
+                branch: None,
+                detached: true,
+                last_activity: None,
+                missing: false,
+            }]));
+        state.repos[0].worktrees_rev += 1;
+        let listed = ActionBarView::notify_fingerprint(&state);
+        assert_ne!(loading, listed);
+        state.repos[0].detached_head_commit = Some(CommitId("second".into()));
+        assert_ne!(listed, ActionBarView::notify_fingerprint(&state));
     }
 
     #[test]

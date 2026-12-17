@@ -25,6 +25,7 @@ const MINIMUM_LABEL_EM: f32 = 2.0;
 enum SegmentSizing {
     Natural,
     SelectedPriority,
+    IconsForInactive,
 }
 
 type Activation = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App)>;
@@ -158,6 +159,7 @@ pub struct SegmentedControl {
     segments: Vec<Segment>,
     sizing: SegmentSizing,
     font: Option<gpui::Font>,
+    track_background: Option<gpui::Rgba>,
 }
 
 impl SegmentedControl {
@@ -168,6 +170,7 @@ impl SegmentedControl {
             segments: Vec::new(),
             sizing: SegmentSizing::Natural,
             font: None,
+            track_background: None,
         }
     }
 
@@ -178,6 +181,16 @@ impl SegmentedControl {
 
     pub fn adaptive(mut self) -> Self {
         self.sizing = SegmentSizing::SelectedPriority;
+        self
+    }
+
+    pub(super) fn fold_inactive_labels(mut self) -> Self {
+        self.sizing = SegmentSizing::IconsForInactive;
+        self
+    }
+
+    pub(super) fn track_background(mut self, color: gpui::Rgba) -> Self {
+        self.track_background = Some(color);
         self
     }
 
@@ -239,7 +252,9 @@ impl SegmentedControl {
             })
             .collect();
         match self.sizing {
-            SegmentSizing::Natural => self.render_track(theme, scale, callbacks, None),
+            SegmentSizing::Natural | SegmentSizing::IconsForInactive => {
+                self.render_track(theme, scale, callbacks, None)
+            }
             SegmentSizing::SelectedPriority => div()
                 .id(SharedString::from(format!("{}_container", self.id)))
                 .flex_1()
@@ -281,7 +296,9 @@ impl SegmentedControl {
             .p(scale.px(TRACK_INSET_PX))
             .gap(scale.px(SEGMENT_GAP_PX))
             .rounded(px(theme.radii.row))
-            .bg(theme.hover_overlay())
+            .bg(self
+                .track_background
+                .unwrap_or_else(|| theme.hover_overlay()))
             .when_some(self.font, |track, font| track.font(font));
         if let Some(layout) = &allocation {
             track = track.w(layout.iter().map(|s| s.width).sum::<gpui::Pixels>()
@@ -302,6 +319,7 @@ impl SegmentedControl {
             } else {
                 theme.colors.foreground.secondary
             };
+            let has_icon = icon.is_some();
             let selector = id.clone();
             let icon_selector = format!("{id}_icon");
             let label_selector = format!("{id}_label");
@@ -340,7 +358,10 @@ impl SegmentedControl {
                         .flex_none()
                         .debug_selector(move || icon_selector)
                 }));
-            let show_label = allocation.as_ref().is_none_or(|layout| layout[index].label);
+            let show_label = match self.sizing {
+                SegmentSizing::IconsForInactive => selected || !has_icon,
+                _ => allocation.as_ref().is_none_or(|layout| layout[index].label),
+            };
             if let Some(layout) = &allocation {
                 button = button.w(layout[index].width).flex_none();
             }

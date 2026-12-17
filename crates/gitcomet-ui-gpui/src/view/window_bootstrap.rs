@@ -246,7 +246,7 @@ impl PreparedWindowBootstrap {
             ui_session.active_repo = Some(path.clone());
         }
 
-        let ui_preferences = UiPreferences::from_session(&ui_session);
+        let ui_preferences = UiPreferences::for_window(&ui_session, cx);
         let history_show_tags = ui_preferences.history.show_tags;
         let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
         let default_tag_type = ui_preferences.repository.default_tag_type;

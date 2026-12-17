@@ -3,6 +3,7 @@ use super::*;
 use crate::test_support::{git_stdout, git_success, init_test_repo, open_repo};
 use gitcomet_core::services::{GitBackend, GitRepository};
 use std::fs;
+use std::sync::Arc;
 
 #[test]
 fn configuration_repair_uses_main_worktree_config_when_enabled() {
@@ -686,13 +687,13 @@ fn windows_conversion_preserves_readonly_source_objects_while_syncing_private_co
 #[test]
 fn conversion_waits_for_owned_operation_lease_before_mutating() {
     let (_directory, root) = bare_fixture();
-    let repo = std::sync::Arc::new(open_repo(&root));
+    let repo = Arc::new(open_repo(&root));
     let preview = repo.preview_disable_bare_mode().unwrap();
     let lease = repo.acquire_operation_lease().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
-    let worker = repo.clone();
-    let thread = std::thread::spawn(move || tx.send(worker.disable_bare_mode(&preview)).unwrap());
-    wait_until_converting(&repo);
+    let thread = start_waiting_conversion(&repo, move |worker| {
+        tx.send(worker.disable_bare_mode(&preview)).unwrap()
+    });
     assert!(
         matches!(repo.acquire_operation_lease(), Err(error) if matches!(error.kind(), ErrorKind::RepositoryChanged))
     );
@@ -715,12 +716,10 @@ fn conversion_waits_for_owned_operation_lease_before_mutating() {
 #[test]
 fn background_fetch_and_tracking_refuse_while_conversion_waits() {
     let (_directory, root) = bare_fixture();
-    let repo = std::sync::Arc::new(open_repo(&root));
+    let repo = Arc::new(open_repo(&root));
     let preview = repo.preview_disable_bare_mode().unwrap();
     let lease = repo.acquire_operation_lease().unwrap();
-    let worker = repo.clone();
-    let thread = std::thread::spawn(move || worker.disable_bare_mode(&preview));
-    wait_until_converting(&repo);
+    let thread = start_waiting_conversion(&repo, move |worker| worker.disable_bare_mode(&preview));
     let token = CancellationToken::new();
     let changed = |result: Result<()>| matches!(result, Err(error) if matches!(error.kind(), ErrorKind::RepositoryChanged));
     assert!(changed(repo.fetch_all_background(false, &token).map(drop)));
@@ -732,18 +731,16 @@ fn background_fetch_and_tracking_refuse_while_conversion_waits() {
 #[test]
 fn cancellation_while_waiting_for_operations_releases_conversion_gate() {
     let (_directory, root) = bare_fixture();
-    let repo = std::sync::Arc::new(open_repo(&root));
+    let repo = Arc::new(open_repo(&root));
     let preview = repo.preview_disable_bare_mode().unwrap();
     let lease = repo.acquire_operation_lease().unwrap();
     let token = CancellationToken::new();
     let worker_token = token.clone();
-    let worker = repo.clone();
     let (tx, rx) = std::sync::mpsc::channel();
-    let thread = std::thread::spawn(move || {
+    let thread = start_waiting_conversion(&repo, move |worker| {
         tx.send(worker.disable_bare_mode_cancellable(&preview, &worker_token))
             .unwrap()
     });
-    wait_until_converting(&repo);
     token.cancel();
     let outcome = rx.recv_timeout(std::time::Duration::from_secs(5));
     drop(lease);
@@ -756,17 +753,24 @@ fn cancellation_while_waiting_for_operations_releases_conversion_gate() {
     assert!(!root.join(".git").exists());
 }
 
-fn wait_until_converting(repo: &GixRepo) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        if matches!(repo.ensure_current(), Err(error) if matches!(error.kind(), ErrorKind::RepositoryChanged))
-        {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "conversion did not enter exclusive wait"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+/// Polling ensure_current takes a shared intent lock that can prevent the
+/// conversion from acquiring it. Wait for the worker to block on our lease.
+fn start_waiting_conversion<T: Send + 'static>(
+    repo: &Arc<GixRepo>,
+    convert: impl FnOnce(&GixRepo) -> T + Send + 'static,
+) -> std::thread::JoinHandle<T> {
+    let (waiting, started) = std::sync::mpsc::channel();
+    let worker = Arc::clone(repo);
+    let thread = std::thread::spawn(move || {
+        crate::repo::bare_lifecycle::CONVERSION_WAITING.set(Some(waiting));
+        convert(&worker)
+    });
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("conversion did not enter exclusive wait");
+    assert!(matches!(
+        repo.ensure_current().unwrap_err().kind(),
+        ErrorKind::RepositoryChanged
+    ));
+    thread
 }

@@ -14,7 +14,7 @@ mod commit_reword;
 mod comparison;
 mod file_lists;
 mod status_sections;
-mod status_view;
+pub(super) mod status_view;
 mod worktree_uncommitted;
 
 // Free helpers the sibling modules and the tests share.
@@ -59,7 +59,7 @@ impl DetailsPaneView {
 
     /// `focus` is the list's own focus handle: a press on the scrollbar
     /// focuses the list, as a press on its rows does.
-    fn vertical_scroll_frame_content(
+    pub(in crate::view) fn vertical_scroll_frame_content(
         theme: AppTheme,
         container_id: impl Into<ElementId>,
         scrollbar_id: impl Into<ElementId>,

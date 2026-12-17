@@ -116,6 +116,24 @@ fn update_rebases_the_branch_onto_its_parent() {
 }
 
 #[test]
+fn update_uses_the_recorded_local_base_even_when_its_name_looks_like_a_full_ref() {
+    for method in [UpdateMethod::Merge, UpdateMethod::Rebase] {
+        let fixture = fixture();
+        let repo = &fixture.repo;
+        topic(repo, "feature/x", "develop", &[("f.txt", "feature\n")]);
+        let base = "refs/heads/team";
+        run_git(repo, &["checkout", "-q", "-b", base, "develop"]);
+        commit(repo, "base.txt", "team\n", "team work");
+        let tip = rev(repo, "HEAD");
+        run_git(repo, &["config", "gitflow.branch.feature/x.base", base]);
+
+        completed(update(repo, "feature/x", method));
+
+        assert_eq!(parents(repo, "feature/x").last(), Some(&tip), "{method:?}");
+    }
+}
+
+#[test]
 fn a_branch_with_everything_from_its_parent_is_up_to_date() {
     let fixture = fixture();
     let repo = &fixture.repo;

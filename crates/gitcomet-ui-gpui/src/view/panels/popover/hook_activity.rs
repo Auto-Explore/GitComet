@@ -139,14 +139,7 @@ const HOOK_ACTIVITY_COMMAND_MAX_HEIGHT_PX: f32 = 104.0;
 /// Smallest the dialog opens at, and the share of the window it takes when
 /// there is more room than that. Hook output is wide and long, so give it the
 /// space rather than scrolling a fixed box, but stop short of the whole window.
-const DIALOG_SIZE: DialogSize = DialogSize {
-    width_px: 900.0,
-    height_px: 680.0,
-    max_width_px: 1600.0,
-    max_height_px: 1100.0,
-    width_fraction: 0.72,
-    height_fraction: 0.8,
-};
+const DIALOG_SIZE: DialogSize = DialogSize::large(0.72, 0.8);
 const HISTORY_RAIL_WIDTH_PX: f32 = 220.0;
 
 fn status_label(status: GitHookOperationStatus) -> &'static str {

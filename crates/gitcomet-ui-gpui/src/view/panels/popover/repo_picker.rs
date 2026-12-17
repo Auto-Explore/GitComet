@@ -1,6 +1,7 @@
 use super::super::super::path_display;
 use super::*;
 use crate::kit::interaction as controls;
+use crate::view::repository_names::{self, RepositoryNames};
 use std::collections::BTreeSet;
 
 impl PopoverHost {
@@ -212,11 +213,18 @@ fn sort_rows(rows: &mut [SortableRow], sort: RepoPickerSort) {
 
 /// A repo row rendered as `name - parent path`, mirroring the recent-repository
 /// picker so both switchers read the same way.
-fn repo_picker_item(workdir: &std::path::Path) -> components::PickerPromptItem {
-    match (
-        workdir.file_name().and_then(|n| n.to_str()),
-        workdir.parent(),
-    ) {
+fn repo_picker_item(
+    workdir: &std::path::Path,
+    alias: Option<&str>,
+) -> components::PickerPromptItem {
+    let (name, detail) = match alias {
+        Some(alias) => (Some(alias), Some(workdir)),
+        None => (
+            workdir.file_name().and_then(|n| n.to_str()),
+            workdir.parent(),
+        ),
+    };
+    match (name, detail) {
         (Some(name), Some(parent)) => components::PickerPromptItem::from_parts([
             components::PickerPromptItemPart::new(name.to_owned())
                 .profile(components::TextTruncationProfile::End)
@@ -286,13 +294,22 @@ pub(super) fn entries(
         .iter()
         .enumerate()
         .map(|(pin_ix, path)| {
-            let entry = match open_repo_for(path) {
+            let open = open_repo_for(path);
+            let entry = match open {
                 Some(repo) => RepoPickerEntry::Open(repo.id),
                 None => RepoPickerEntry::Closed(path.clone()),
             };
             // Unpinning is a context-menu action, so a pinned row has no `x`:
             // one trailing button cannot mean both "unpin" and "forget".
-            sortable_row(entry, path, PINNED_SECTION, last_pin - pin_ix, false)
+            sortable_row(
+                entry,
+                path,
+                &this.repository_names,
+                open,
+                PINNED_SECTION,
+                last_pin - pin_ix,
+                false,
+            )
         })
         .collect::<Vec<_>>();
 
@@ -318,6 +335,8 @@ pub(super) fn entries(
             sortable_row(
                 RepoPickerEntry::Open(repo.id),
                 &repo.spec.workdir,
+                &this.repository_names,
+                Some(repo),
                 OPEN_SECTION,
                 recency,
                 false,
@@ -336,6 +355,8 @@ pub(super) fn entries(
             sortable_row(
                 RepoPickerEntry::Closed(path.clone()),
                 path,
+                &this.repository_names,
+                None,
                 RECENTLY_CLOSED_SECTION,
                 recency,
                 // Only recents can be forgotten; open repositories leave the
@@ -394,24 +415,28 @@ fn workspace_row(workspace: session::Workspace, recency: usize) -> SortableRow {
 fn sortable_row(
     entry: RepoPickerEntry,
     workdir: &std::path::Path,
+    names: &RepositoryNames,
+    open: Option<&RepoState>,
     section: &'static str,
     recency: usize,
     removable: bool,
 ) -> SortableRow {
+    let (name, linked) = match names.target(workdir) {
+        Some(target) => (target.custom_name.as_deref(), target.linked),
+        None => (
+            open.and_then(repository_names::custom_name),
+            open.is_some_and(|repo| repo.is_linked_worktree),
+        ),
+    };
+    let alias = name.map(|name| repository_names::label(workdir, Some(name), linked));
+    let folder = path_display::repo_path_name(workdir);
+    let item = repo_picker_item(workdir, alias.as_deref())
+        .repository_initials(name.unwrap_or(&folder))
+        .section(section);
     SortableRow {
         entry,
-        item: {
-            let repository_name = path_display::repo_path_name(workdir);
-            let item = repo_picker_item(workdir)
-                .repository_initials(repository_name.as_ref())
-                .section(section);
-            if removable { item.removable() } else { item }
-        },
-        name_key: workdir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .to_lowercase(),
+        item: if removable { item.removable() } else { item },
+        name_key: alias.as_ref().unwrap_or(&folder).to_lowercase(),
         path_key: workdir.display().to_string().to_lowercase(),
         recency,
     }
@@ -429,6 +454,7 @@ fn rows_signature(this: &PopoverHost, query: &str) -> u64 {
 
     super::rows_cache::signature(|hasher| {
         this.repo_picker_sort.hash(hasher);
+        this.repository_names.label_revision.hash(hasher);
         scope(this).hash(hasher);
         // Search changes the model only when there are workspace rows to omit.
         // Later query edits reuse the repository rows without building them again.
@@ -446,6 +472,8 @@ fn rows_signature(this: &PopoverHost, query: &str) -> u64 {
         for repo in &this.state.repos {
             repo.id.hash(hasher);
             repo.spec.workdir.hash(hasher);
+            repository_names::custom_name(repo).hash(hasher);
+            repo.is_linked_worktree.hash(hasher);
             // The open section ranks by last activation, so a bump reorders it.
             repo.last_active_at.hash(hasher);
         }
@@ -490,6 +518,51 @@ pub(super) fn cached(
         let (payloads, items) = entries.into_iter().unzip();
         (items, payloads, marked_index)
     })
+}
+
+pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
+    if !matches!(
+        this.popover,
+        Some(PopoverKind::RepoPicker {
+            scope: RepoPickerScope::All
+        })
+    ) {
+        return;
+    }
+    let names = RepositoryNames::snapshot(cx);
+    if names.label_revision == this.repository_names.label_revision {
+        return;
+    }
+    if this.repo_picker_sort_menu_open {
+        this.repository_names = names;
+        return;
+    }
+    let previous = this
+        .picker_row_menu
+        .as_ref()
+        .map(|menu| menu.display_index)
+        .or(this.repo_picker_selected_index);
+    let next = if this.picker_row_menu.is_some() {
+        this.repository_names = names;
+        picker_row_menu::relocate(this, cx)
+    } else {
+        let query = &this.repo_picker_search_query;
+        let selection = previous.and_then(|ix| cached(this, query).filtered_payload(ix).cloned());
+        this.repository_names = names;
+        let rows = cached(this, query);
+        this.repo_picker_selected_index = selection
+            .and_then(|entry| {
+                (0..rows.filtered_len()).find(|ix| rows.filtered_payload(*ix) == Some(&entry))
+            })
+            .or_else(|| (!query.is_empty() && rows.filtered_len() > 0).then_some(0));
+        this.repo_picker_selected_index
+    };
+    if next != previous
+        && let Some(index) = next
+    {
+        this.reveal_repo_picker_row(index, cx);
+    }
+    cx.notify();
 }
 
 /// The picker rows in display order for the current query, paired with the

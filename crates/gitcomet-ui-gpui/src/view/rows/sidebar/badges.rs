@@ -1,6 +1,7 @@
 //! Worktree and upstream badge palette, labels and chips.
 
 use super::*;
+use crate::view::lane_colors::{ChipColors, LaneChipColors};
 
 pub(in crate::view) const WORKTREE_ICON_PATH: &str = "icons/git_worktree.svg";
 
@@ -12,14 +13,9 @@ pub(in crate::view) struct WorktreeBadgePalette {
     pub(in crate::view) hover_border: gpui::Rgba,
     pub(super) open_border: gpui::Rgba,
     open_hover_border: gpui::Rgba,
-    pub(super) active_border: gpui::Rgba,
     pub(in crate::view) icon: gpui::Rgba,
     pub(super) open_icon: gpui::Rgba,
-    pub(super) active_icon: gpui::Rgba,
     pub(in crate::view) text: gpui::Rgba,
-    pub(in crate::view) hover_text: gpui::Rgba,
-    pub(super) open_text: gpui::Rgba,
-    pub(super) active_text: gpui::Rgba,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +25,32 @@ pub(super) struct WorktreeBadgeColors {
     hover_border: gpui::Rgba,
     pub(super) icon: gpui::Rgba,
     pub(super) text: gpui::Rgba,
+}
+
+impl WorktreeBadgeColors {
+    pub(super) fn with_menu_open(self, theme: AppTheme, open: bool) -> Self {
+        if !open {
+            return self;
+        }
+        let menu = ChipColors::menu_open(theme);
+        Self {
+            bg: menu.bg,
+            border: menu.border,
+            text: theme.colors.foreground.emphasis,
+            ..self
+        }
+    }
+
+    fn from_lane(theme: AppTheme, lane: gpui::Rgba, text: gpui::Rgba) -> Self {
+        let chip = LaneChipColors::new(theme, lane);
+        Self {
+            bg: chip.bg,
+            border: chip.border,
+            hover_border: chip.strong_border,
+            icon: chip.icon,
+            text,
+        }
+    }
 }
 
 /// Shared chip palette for the sidebar badges (workspace/worktree/upstream),
@@ -41,11 +63,7 @@ pub(in crate::view) fn worktree_badge_palette(theme: AppTheme) -> WorktreeBadgeP
     let text = theme.colors.foreground.emphasis;
     WorktreeBadgePalette {
         bg: transparent,
-        active_bg: if theme.is_dark {
-            theme.colors.surface.raised
-        } else {
-            theme.colors.surface.canvas
-        },
+        active_bg: crate::view::lane_colors::chip_surface(theme),
         border: with_alpha(theme.colors.stroke.default, 0.90),
         hover_border: with_alpha(
             theme.colors.foreground.secondary,
@@ -59,24 +77,15 @@ pub(in crate::view) fn worktree_badge_palette(theme: AppTheme) -> WorktreeBadgeP
             theme.colors.accent.foreground,
             if theme.is_dark { 0.72 } else { 0.46 },
         ),
-        active_border: with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.84 } else { 0.68 },
-        ),
         icon: theme.colors.foreground.secondary,
         open_icon: theme.colors.accent.foreground,
-        active_icon: theme.colors.accent.foreground,
         text,
-        hover_text: text,
-        open_text: text,
-        active_text: text,
     }
 }
 
 pub(super) fn worktree_badge_colors(
     palette: WorktreeBadgePalette,
     is_open: bool,
-    menu_active: bool,
 ) -> WorktreeBadgeColors {
     WorktreeBadgeColors {
         bg: if is_open {
@@ -84,9 +93,7 @@ pub(super) fn worktree_badge_colors(
         } else {
             palette.bg
         },
-        border: if menu_active {
-            palette.active_border
-        } else if is_open {
+        border: if is_open {
             palette.open_border
         } else {
             palette.border
@@ -96,26 +103,13 @@ pub(super) fn worktree_badge_colors(
         } else {
             palette.hover_border
         },
-        icon: if menu_active {
-            palette.active_icon
-        } else if is_open {
+        icon: if is_open {
             palette.open_icon
         } else {
             palette.icon
         },
-        text: if menu_active {
-            palette.active_text
-        } else if is_open {
-            palette.open_text
-        } else {
-            palette.text
-        },
+        text: palette.text,
     }
-}
-
-/// The solid surface every branch chip and badge sits on, log and sidebar alike.
-pub(in crate::view) fn chip_surface(theme: AppTheme) -> gpui::Rgba {
-    worktree_badge_palette(theme).active_bg
 }
 
 /// Worktree chip colours in a branch's lane, as the log draws them; `neutral`
@@ -128,20 +122,17 @@ pub(super) fn lane_badge_colors(
     let Some((lane, tone)) = lane else {
         return neutral;
     };
-    let chip = crate::view::lane_colors::LaneChipColors::new(lane);
-    WorktreeBadgeColors {
-        bg: chip_surface(theme),
-        border: chip.border,
-        hover_border: chip.strong_border,
-        icon: chip.icon,
-        text: crate::view::lane_colors::label_rgba(theme, neutral.text, tone),
-    }
+    WorktreeBadgeColors::from_lane(
+        theme,
+        lane,
+        crate::view::lane_colors::label_rgba(theme, neutral.text, tone),
+    )
 }
 
 /// A configured upstream is the active remote relationship, so its status chip
 /// uses the same colors as a worktree badge whose workspace is open.
 pub(super) fn upstream_badge_colors(palette: WorktreeBadgePalette) -> WorktreeBadgeColors {
-    worktree_badge_colors(palette, true, false)
+    worktree_badge_colors(palette, true)
 }
 
 pub(in crate::view::rows) fn worktree_branch_badge_label(
@@ -149,23 +140,11 @@ pub(in crate::view::rows) fn worktree_branch_badge_label(
     detached: bool,
     open_repo: Option<&RepoState>,
 ) -> Option<SharedString> {
-    if let Some(open_repo) = open_repo {
-        if open_repo.detached_head_commit.is_some() {
-            return Some("(detached)".into());
-        }
-
-        match &open_repo.head_branch {
-            Loadable::Ready(head_branch) if head_branch != "HEAD" => {
-                return Some(SharedString::new(head_branch.as_str()));
-            }
-            Loadable::Ready(_) if detached => return Some("(detached)".into()),
-            _ => {}
-        }
+    match WorktreeHead::of(branch, detached, open_repo) {
+        WorktreeHead::Branch(branch) => Some(branch),
+        WorktreeHead::Detached => Some("(detached)".into()),
+        WorktreeHead::Unknown => None,
     }
-
-    branch
-        .cloned()
-        .or_else(|| detached.then(|| "(detached)".into()))
 }
 
 /// `"{branch} · {folder}"` — the branch says what is checked out, the folder says
@@ -216,7 +195,9 @@ pub(in crate::view) fn worktree_origin_chip(
     max_width: Pixels,
     pad_x: Pixels,
 ) -> gpui::Stateful<gpui::Div> {
-    worktree_origin_chip_with_lane(id, theme, label, icon_size, height, max_width, pad_x, None)
+    worktree_origin_chip_with_lane(
+        id, theme, label, icon_size, height, max_width, pad_x, None, false,
+    )
 }
 
 /// A worktree chip drawn like the log's branch chips: the solid chip surface,
@@ -228,7 +209,6 @@ pub(in crate::view) struct LaneChipStyle {
     pub(in crate::view) text_size: gpui::Rems,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn worktree_origin_chip_with_lane(
     id: impl Into<gpui::ElementId>,
     theme: AppTheme,
@@ -238,24 +218,24 @@ pub(in crate::view) fn worktree_origin_chip_with_lane(
     max_width: Pixels,
     pad_x: Pixels,
     lane: Option<LaneChipStyle>,
+    menu_open: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let mut palette = worktree_badge_palette(theme);
-    let mut text_size = theme.ui_text(12.0);
-    if let Some(style) = lane {
-        let chip = crate::view::lane_colors::LaneChipColors::new(style.lane);
-        palette.bg = chip_surface(theme);
-        palette.border = chip.border;
-        palette.hover_border = chip.strong_border;
-        palette.icon = chip.icon;
-        palette.text = style.label;
-        palette.hover_text = style.label;
-        text_size = style.text_size;
-    }
+    let (colors, text_size) = match lane {
+        Some(style) => (
+            WorktreeBadgeColors::from_lane(theme, style.lane, style.label),
+            style.text_size,
+        ),
+        None => (
+            worktree_badge_colors(worktree_badge_palette(theme), false),
+            theme.ui_text(12.0),
+        ),
+    };
+    let colors = colors.with_menu_open(theme, menu_open);
     div()
         .id(id)
         .control_interaction(
-            worktree_badge_interaction_for_palette(theme, palette),
-            controls::InteractionState::default(),
+            worktree_badge_interaction(theme, colors),
+            controls::InteractionState::default().open(menu_open),
         )
         .flex()
         .items_center()
@@ -266,14 +246,13 @@ pub(in crate::view) fn worktree_origin_chip_with_lane(
         .h(height)
         .rounded(px(theme.radii.control))
         .border_1()
-        .border_color(palette.border)
-        .bg(palette.bg)
-        .child(svg_icon(WORKTREE_ICON_PATH, palette.icon, icon_size))
+        .border_color(colors.border)
+        .child(svg_icon(WORKTREE_ICON_PATH, colors.icon, icon_size))
         .child(
             div()
                 .min_w(px(0.0))
                 .text_size(text_size)
-                .text_color(palette.text)
+                .text_color(colors.text)
                 .line_clamp(1)
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -281,26 +260,23 @@ pub(in crate::view) fn worktree_origin_chip_with_lane(
         )
 }
 
-pub(in crate::view) fn worktree_badge_interaction(theme: AppTheme) -> controls::InteractionStyle {
-    worktree_badge_interaction_for_palette(theme, worktree_badge_palette(theme))
-}
-
-fn worktree_badge_interaction_for_palette(
+pub(super) fn worktree_badge_interaction(
     theme: AppTheme,
-    palette: WorktreeBadgePalette,
+    colors: WorktreeBadgeColors,
 ) -> controls::InteractionStyle {
-    controls::InteractionStyle::accent(theme)
+    controls::InteractionStyle::new(theme)
+        .persistent_background(ChipColors::menu_open(theme).bg)
         .hover(
             gpui::StyleRefinement::default()
                 .bg(theme.hover_overlay())
-                .border_color(palette.hover_border)
-                .text_color(palette.hover_text),
+                .border_color(colors.hover_border)
+                .text_color(colors.text),
         )
         .pressed(
             gpui::StyleRefinement::default()
                 .bg(theme.active_overlay())
-                .border_color(palette.hover_border)
-                .text_color(palette.hover_text),
+                .border_color(colors.hover_border)
+                .text_color(colors.text),
         )
-        .resting_background(palette.bg)
+        .resting_background(colors.bg)
 }

@@ -58,11 +58,7 @@ pub(super) fn schedule_open_repo(
                     repo_id,
                     spec.workdir.display()
                 );
-                let key = repo
-                    .common_dir()
-                    .map(gitcomet_core::path_utils::canonicalize_or_original)
-                    .map(crate::model::RepositoryKey::CommonDir)
-                    .unwrap_or_else(|| crate::model::RepositoryKey::Worktree(spec.workdir.clone()));
+                let key = crate::model::RepositoryKey::for_repository(repo.as_ref(), &spec.workdir);
                 let (preferences, persistence) =
                     msg_tx
                         .preferences

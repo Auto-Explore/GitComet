@@ -9,6 +9,39 @@ use gitcomet_extension_api::{FileListGroups, FileListMode, FileListVisible};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+pub(in crate::view) fn mode_for(layout: FileListLayout) -> FileListMode {
+    match layout {
+        FileListLayout::Flat => FileListMode::Flat,
+        FileListLayout::Tree => FileListMode::Tree,
+        FileListLayout::Groups => FileListMode::Grouped,
+    }
+}
+
+pub(in crate::view) fn layout_for(mode: FileListMode) -> FileListLayout {
+    match mode {
+        FileListMode::Flat => FileListLayout::Flat,
+        FileListMode::Grouped => FileListLayout::Groups,
+        _ => FileListLayout::Tree,
+    }
+}
+
+/// `files` with the counts and edits `stats` has for them. A new vector, so
+/// every cache keyed on the files sees them change.
+pub(in crate::view) fn with_line_stats(
+    files: &[CommitFileChange],
+    stats: &rustc_hash::FxHashMap<PathBuf, gitcomet_core::domain::LineStats>,
+) -> Arc<Vec<CommitFileChange>> {
+    Arc::new(
+        files
+            .iter()
+            .map(|file| match stats.get(&file.path) {
+                Some(stats) => file.clone().with_line_stats(*stats),
+                None => file.clone(),
+            })
+            .collect(),
+    )
+}
+
 /// Change kinds in the order grouped lists show them.
 pub(in crate::view) const GROUP_ORDER: [FileStatusKind; 6] = [
     FileStatusKind::Conflicted,
@@ -328,6 +361,11 @@ impl FileListController {
         }
     }
 
+    pub(in crate::view) fn copy_collapsed_from(&mut self, other: &Self) {
+        self.collapsed.clone_from(&other.collapsed);
+        self.collapsed_groups.clone_from(&other.collapsed_groups);
+    }
+
     pub(in crate::view) fn set_files(&mut self, files: Arc<Vec<CommitFileChange>>, rev: u64) {
         self.files = files;
         self.files_rev = rev;
@@ -408,6 +446,10 @@ impl FileListController {
     }
 
     pub(in crate::view) fn plan(&mut self) -> Arc<FileListPlan> {
+        self.plan_for_layout(self.plan_layout())
+    }
+
+    pub(in crate::view) fn plan_for_layout(&mut self, layout: FileListLayout) -> Arc<FileListPlan> {
         let shown = self.shown();
         let key = self.projection_key();
         let files = Arc::clone(&self.files);
@@ -416,7 +458,7 @@ impl FileListController {
         self.plan_cache.plan_for(
             key,
             crate::view::rows::PlanShape {
-                layout: self.plan_layout(),
+                layout,
                 collapsed: &self.collapsed,
                 collapsed_groups: &self.collapsed_groups,
                 file_count: shown.len(),

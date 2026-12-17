@@ -18,7 +18,6 @@ use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
 use gitcomet_core::domain::{DiffTarget, FileStatusKind};
 use gitcomet_core::external_tool::DifftoolCommand;
 use gitcomet_core::services::DifftoolOutcome;
-use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::FetchMsg;
 
@@ -103,7 +102,7 @@ impl PopoverHost {
             let _ = host.update(cx, |host, cx| match result {
                 Ok(DifftoolOutcome::Launched) => {}
                 Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
-                    "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff.",
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Global Settings → Diff.",
                     cx,
                 ),
                 Err(error) => host.push_toast(
@@ -127,7 +126,7 @@ impl PopoverHost {
         cx: &mut gpui::App,
         update: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>) + 'static,
     ) {
-        let renderer = self.diff_renderer.clone();
+        let renderer = self.diff_menu_renderer().clone();
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
@@ -297,8 +296,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::ResetBrowseToLive { repo_id });
             }
             ContextMenuAction::ToggleFileBrowserDir { repo_id, path } => {
-                self.store
-                    .dispatch(Msg::ToggleFileBrowserDir { repo_id, path });
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    if pane.active_repo_id() == Some(repo_id) {
+                        pane.toggle_explorer_dir(path, cx);
+                    }
+                });
             }
             ContextMenuAction::SetFileListFolderCollapsed {
                 repo_id,
@@ -341,19 +343,17 @@ impl PopoverHost {
                     }
                 }
             }
-            // The branch tree's collapse state is view-owned rather than a
-            // store message, so these four go through the sidebar pane.
-            ContextMenuAction::ToggleSidebarCollapseKey { collapse_key } => {
-                self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_active_repo_collapse_key(collapse_key, cx);
-                });
-            }
             ContextMenuAction::SetSidebarCollapseKey {
                 collapse_key,
                 collapsed,
             } => {
                 self.sidebar_pane.update(cx, |pane, cx| {
                     pane.set_active_repo_collapse_key(collapse_key, collapsed, cx);
+                });
+            }
+            ContextMenuAction::HideSidebarSection { section_key } => {
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    pane.hide_section(&section_key, cx);
                 });
             }
             ContextMenuAction::SetBranchGroupCollapsedRecursive {
@@ -378,15 +378,7 @@ impl PopoverHost {
                 path,
                 focused,
             } => {
-                let targets =
-                    branch_group::focus_targets(self, repo_id, section, remote.as_deref(), &path);
-                if !targets.is_empty() {
-                    self.store.dispatch(HistoryFilterMsg::FocusRefs {
-                        repo_id,
-                        targets,
-                        focused,
-                    });
-                }
+                branch_group::set_focus(self, repo_id, section, remote.as_deref(), &path, focused);
             }
             ContextMenuAction::ConfirmDeleteBranchGroup {
                 repo_id,
@@ -592,10 +584,9 @@ impl PopoverHost {
                 // Deferred: it may close or reset the window this host is in.
                 cx.defer(move |cx| crate::app::delete_workspace(cx, workspace_id));
             }
-            ContextMenuAction::OpenWorkspaceSettings { workspace_id } => {
-                cx.defer(move |cx| {
-                    crate::view::open_settings_window_to_workspace(cx, workspace_id);
-                });
+            ContextMenuAction::OpenSettings(destination) => {
+                let origin = window.window_handle();
+                cx.defer(move |cx| destination.open(origin, cx));
             }
             ContextMenuAction::PinRepository { path } => {
                 let _ = crate::session_writes::persist_pinned_repo(&path);
@@ -795,18 +786,9 @@ impl PopoverHost {
                     .request(RootRequest::SetForceDeleteBranchCentered(false), None, cx);
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
             }
-            ContextMenuAction::ToggleBranchGroupPin { repo_id, group_key } => {
+            ContextMenuAction::ToggleSidebarPin { repo_id, key } => {
                 self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_sidebar_pin(repo_id, group_key, cx);
-                });
-            }
-            ContextMenuAction::ToggleBranchPin {
-                repo_id,
-                section,
-                name,
-            } => {
-                self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_pinned_branch(repo_id, section, &name, cx);
+                    pane.toggle_sidebar_pin(repo_id, key, cx);
                 });
             }
             ContextMenuAction::HistoryFilter(message) => self.store.dispatch(message),
@@ -1139,24 +1121,16 @@ impl PopoverHost {
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });
             }
-            ContextMenuAction::ApplyStash { repo_id, index } => {
-                self.store.dispatch(Msg::ApplyStash { repo_id, index });
+            ContextMenuAction::ApplyStash { repo_id, stash } => {
+                self.store.dispatch(Msg::ApplyStash { repo_id, stash });
             }
-            ContextMenuAction::PopStash { repo_id, index } => {
-                self.store.dispatch(Msg::PopStash { repo_id, index });
+            ContextMenuAction::PopStash { repo_id, stash } => {
+                self.store.dispatch(Msg::PopStash { repo_id, stash });
             }
-            ContextMenuAction::DropStashConfirm {
-                repo_id,
-                index,
-                message,
-            } => {
+            ContextMenuAction::DropStashConfirm { repo_id, stash } => {
                 let anchor = self.popover_anchor_point();
                 self.open_popover_at(
-                    PopoverKind::StashDropConfirm {
-                        repo_id,
-                        index,
-                        message,
-                    },
+                    PopoverKind::StashDropConfirm { repo_id, stash },
                     anchor,
                     window,
                     cx,
@@ -1572,9 +1546,7 @@ impl PopoverHost {
                 });
             }
         }
-        // A menu floating over a picker is not the popover: it closed itself on
-        // the way in, and whether the picker underneath survives is the picker's
-        // call, not the action's.
+        // A picker owns its nested menus and decides when to dismiss them.
         if close_after_action && !self.suppress_popover_close_after_action {
             if restore_invoker_focus_after_action {
                 self.close_popover_and_restore_focus(window, cx);
@@ -1584,11 +1556,28 @@ impl PopoverHost {
             }
         } else {
             if restore_diff_panel_focus_after_action {
-                let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+                let renderer = self.diff_menu_renderer();
+                let focus = renderer.read(cx).diff_panel_focus_handle.clone();
                 window.focus(&focus, cx);
             }
             cx.notify();
         }
+    }
+
+    /// Runs a menu entry's action for a control outside any menu, such as a
+    /// sidebar row's details, so both run one command. A dialog it opens is
+    /// placed at `at`.
+    pub(in crate::view) fn run_menu_action_at(
+        &mut self,
+        action: ContextMenuAction,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.popover.is_none() {
+            self.popover_anchor = Some(super::super::PopoverAnchor::Point(at));
+        }
+        self.context_menu_activate_action(action, window, cx);
     }
 
     pub(super) fn context_menu_activate_model_entry(

@@ -230,11 +230,6 @@ pub(in super::super) struct PopoverHost {
     /// be read at that point.
     pinned_branches_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    /// Mirror of the sidebar's collapse set, kept here for the same reason as
-    /// [`Self::pinned_branches_by_repo`]: the branch group menu is built while
-    /// the sidebar pane's update borrow is already held.
-    collapsed_items_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
     /// Mirror of the sidebar's branch filter, for the same reason.
     branch_filter_query: String,
     branch_search: crate::view::sidebar_search::SidebarSearch,
@@ -302,6 +297,7 @@ pub(in super::super) struct PopoverHost {
     /// Session recent repositories snapshotted when a repository picker opens,
     /// so the list can't shift under the user mid-interaction.
     cached_recent_repos: Vec<std::path::PathBuf>,
+    repository_names: crate::view::repository_names::RepositoryNames,
     /// Session pins snapshotted alongside `cached_recent_repos`. Held apart from
     /// the recents so a pin outlives the recents cap.
     cached_pinned_repos: Vec<std::path::PathBuf>,
@@ -352,7 +348,7 @@ pub(in super::super) struct PopoverHost {
     worktree_badge_picker_rows_cache:
         rows_cache::RowsCache<worktree_badge_picker::WorktreeBadgeRow>,
     repo_picker_rows_cache: rows_cache::RowsCache<repo_picker::RepoPickerEntry>,
-    stash_picker_rows_cache: rows_cache::RowsCache<stash_picker_prompt::StashRow>,
+    stash_picker_rows_cache: rows_cache::RowsCache<StashTarget>,
     file_history_file_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     submodule_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     worktree_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
@@ -404,7 +400,7 @@ pub(in super::super) struct PopoverHost {
     create_branch_input: Entity<components::TextInput>,
     create_branch_checkout_enabled: bool,
     create_branch_source_target: String,
-    worktree_ref_source_target: String,
+    worktree_ref_source_target: WorktreeSource,
     suppress_worktree_submit_after_ref_enter: bool,
     /// Set while a row menu floating over a picker runs one of its entries. The
     /// menu has already closed itself by then, and the popover underneath is the
@@ -422,6 +418,7 @@ pub(in super::super) struct PopoverHost {
     worktree_remove_delete_branch_focus_handle: FocusHandle,
     checkout_remote_branch_focus: DialogFocus,
     stash_message_input: Entity<components::TextInput>,
+    stash_prompt: Option<Box<stash_prompt::StashPromptState>>,
     stash_focus: DialogFocus,
     stash_picker_prompt_selected_index: Option<usize>,
     file_history_file_picker_selected_index: Option<usize>,
@@ -486,8 +483,6 @@ pub(in crate::view) struct PopoverHostInit {
     pub(in crate::view) reflog_pane: Entity<ReflogPaneView>,
     pub(in crate::view) sidebar_pane: Entity<SidebarPaneView>,
     pub(in crate::view) pinned_branches_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    pub(in crate::view) collapsed_items_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
 }
 
@@ -579,19 +574,16 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
         )
 }
 
-/// A check box with its label. The caller toggles it from `on_activate`.
-pub(super) fn checkbox_row(
-    id: impl Into<ElementId>,
-    debug_selector: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    checked: bool,
-    focus_handle: &FocusHandle,
-    theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Stateful<gpui::Div> {
-    let scaled_px = popover_scaled_px_fn(cx);
-    // An unchecked box is a control boundary, so it keeps contrast against
-    // the row's hover fill; dark themes take the text inputs' dark boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckState {
+    Clear,
+    Mixed,
+    Checked,
+}
+
+fn checkbox_mark(state: CheckState, theme: AppTheme, cx: &mut App) -> gpui::Div {
+    let scaled_px = crate::ui_scale::scaler(crate::ui_scale::UiScale::current(cx));
+    let checked = state != CheckState::Clear;
     let border = if checked {
         theme.colors.status.success.foreground
     } else if theme.is_dark {
@@ -607,6 +599,40 @@ pub(super) fn checkbox_row(
     } else {
         gpui::rgba(0x00000000)
     };
+
+    div()
+        .size(scaled_px(16.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(border)
+        .rounded(scaled_px(theme.radii.control * 0.5))
+        .bg(background)
+        .when(checked, |this| {
+            this.child(crate::view::icons::svg_icon(
+                if state == CheckState::Mixed {
+                    "icons/minus.svg"
+                } else {
+                    "icons/check.svg"
+                },
+                theme.colors.status.success.foreground,
+                scaled_px(10.0),
+            ))
+        })
+}
+
+pub(super) fn checkbox_row(
+    id: impl Into<ElementId>,
+    debug_selector: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    focus_handle: &FocusHandle,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Stateful<gpui::Div> {
+    let scaled_px = popover_scaled_px_fn(cx);
 
     // The label's line box: GPUI's default for 14 px text (φ × 14 px), set
     // explicitly so the box's slot can match it and a one-line row keeps its
@@ -633,24 +659,16 @@ pub(super) fn checkbox_row(
                 .flex()
                 .items_center()
                 .child(
-                    div()
-                        .debug_selector(move || box_selector)
-                        .size(scaled_px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_1()
-                        .border_color(border)
-                        .rounded(scaled_px(theme.radii.control * 0.5))
-                        .bg(background)
-                        .when(checked, |this| {
-                            this.child(crate::view::icons::svg_icon(
-                                "icons/check.svg",
-                                theme.colors.status.success.foreground,
-                                scaled_px(10.0),
-                            ))
-                        }),
+                    checkbox_mark(
+                        if checked {
+                            CheckState::Checked
+                        } else {
+                            CheckState::Clear
+                        },
+                        theme,
+                        cx,
+                    )
+                    .debug_selector(move || box_selector),
                 ),
         )
         .child(
@@ -745,6 +763,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::BranchGroupMenu { .. }
             | PopoverKind::SidebarPinnedOverflow { .. }
             | PopoverKind::SidebarAncestorMenu { .. }
+            | PopoverKind::SidebarSectionMenu { .. }
             | PopoverKind::BrowseHistoryMenu { .. }
             | PopoverKind::NavigationMenu { .. }
     )
@@ -1155,7 +1174,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::PushPicker
         | PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
-        | PopoverKind::StashPrompt
+        | PopoverKind::StashPrompt(_)
         | PopoverKind::StashDropConfirm { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::ResetPrompt { .. }
@@ -1225,9 +1244,65 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
     }
 }
 
+fn repo_popover_width(kind: &RepoPopoverKind) -> PopoverWidthSpec {
+    match kind {
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu)
+        | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })
+        | RepoPopoverKind::Worktree(
+            WorktreePopoverKind::SectionMenu
+            | WorktreePopoverKind::Menu { .. }
+            | WorktreePopoverKind::CommitMenu { .. },
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
+        ) => DEFAULT_CONTEXT_MENU_WIDTH,
+        RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::GitFlow(
+            GitFlowPopoverKind::Start { .. }
+            | GitFlowPopoverKind::Update { .. }
+            | GitFlowPopoverKind::Integrate { .. },
+        ) => DIALOG_540_WIDTH,
+        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
+            DIALOG_900_WIDTH
+        }
+        RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => REMOTE_WEB_PICKER_WIDTH,
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
+        )
+        | RepoPopoverKind::GitFlow(
+            GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm,
+        )
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. })
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::RemoveConfirm { .. }
+            | SubmodulePopoverKind::ChangePointerPrompt { .. },
+        ) => DIALOG_420_WIDTH,
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
+        )
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::Finish { .. })
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt)
+        | RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt) => DIALOG_640_WIDTH,
+        RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm)
+        | RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)) => DIALOG_460_WIDTH,
+        RepoPopoverKind::Worktree(
+            WorktreePopoverKind::OpenPicker
+            | WorktreePopoverKind::RemovePicker
+            | WorktreePopoverKind::BadgePicker,
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
+        ) => LARGE_PICKER_WIDTH,
+    }
+}
+
 pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<PopoverWidthSpec> {
     match kind {
-        PopoverKind::Repo { kind, .. } => repo_popover_width_spec(kind),
+        PopoverKind::Repo { kind, .. } => Some(repo_popover_width(kind)),
         PopoverKind::RepoPicker { .. }
         | PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
@@ -1236,16 +1311,15 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
             purpose: BranchPickerPurpose::Checkout,
         }
         | PopoverKind::UpstreamPicker { .. } => Some(LARGE_PICKER_WIDTH),
-        PopoverKind::StashPrompt
-        | PopoverKind::CommitPrompt { .. }
+        PopoverKind::CommitPrompt { .. }
         | PopoverKind::StashPickerPrompt { .. }
         | PopoverKind::FileHistoryFilePicker { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::CreateTagPrompt { .. }
         | PopoverKind::SquashPrompt { .. } => Some(DIALOG_420_WIDTH),
-        PopoverKind::HookActivity { .. } | PopoverKind::ErrorDetails { .. } => {
-            Some(DIALOG_900_WIDTH)
-        }
+        PopoverKind::HookActivity { .. }
+        | PopoverKind::ErrorDetails { .. }
+        | PopoverKind::StashPrompt(_) => Some(DIALOG_900_WIDTH),
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
@@ -1312,6 +1386,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarPinnedOverflow { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
@@ -1337,66 +1412,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::RebaseReword { .. } | PopoverKind::Hosted { .. } => Some(DIALOG_440_WIDTH),
         PopoverKind::InteractiveRebaseActionMenu { .. } => Some(REBASE_ACTION_MENU_WIDTH),
         PopoverKind::InteractiveRebaseAutosquashMenu => Some(REBASE_AUTOSQUASH_MENU_WIDTH),
-    }
-}
-
-fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
-    match kind {
-        RepoPopoverKind::RepositoryModeMenu
-        | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })
-        | RepoPopoverKind::Worktree(
-            WorktreePopoverKind::SectionMenu
-            | WorktreePopoverKind::Menu { .. }
-            | WorktreePopoverKind::CommitMenu { .. },
-        )
-        | RepoPopoverKind::Submodule(
-            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-        )
-        | RepoPopoverKind::Annex(
-            AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
-        )
-        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu) => {
-            Some(DEFAULT_CONTEXT_MENU_WIDTH)
-        }
-        RepoPopoverKind::DisableBareModeConfirm
-        | RepoPopoverKind::GitFlow(
-            GitFlowPopoverKind::Start { .. }
-            | GitFlowPopoverKind::Update { .. }
-            | GitFlowPopoverKind::Integrate { .. },
-        ) => Some(DIALOG_540_WIDTH),
-        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Finish { .. }) => Some(DIALOG_640_WIDTH),
-        RepoPopoverKind::GitFlow(
-            GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm,
-        ) => Some(DIALOG_420_WIDTH),
-        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
-            Some(DIALOG_900_WIDTH)
-        }
-        RepoPopoverKind::Remote(
-            RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
-        )
-        | RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. })
-        | RepoPopoverKind::Submodule(
-            SubmodulePopoverKind::RemoveConfirm { .. }
-            | SubmodulePopoverKind::ChangePointerPrompt { .. },
-        ) => Some(DIALOG_420_WIDTH),
-        RepoPopoverKind::Remote(
-            RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
-        )
-        | RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt)
-        | RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt) => Some(DIALOG_640_WIDTH),
-        RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm)
-        | RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)) => Some(DIALOG_460_WIDTH),
-        RepoPopoverKind::Worktree(
-            WorktreePopoverKind::OpenPicker
-            | WorktreePopoverKind::RemovePicker
-            | WorktreePopoverKind::BadgePicker,
-        )
-        | RepoPopoverKind::Submodule(
-            SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
-        ) => Some(LARGE_PICKER_WIDTH),
-        RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => {
-            Some(REMOTE_WEB_PICKER_WIDTH)
-        }
     }
 }
 

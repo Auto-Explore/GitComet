@@ -1,4 +1,7 @@
 use super::conflict_load::{start_conflict_target_reload, start_current_conflict_target_reload};
+pub(super) use crate::diff_session::preview::{
+    DiffTargetPreviewFlags, diff_target_preview_flags, probed_image, probes_image_content,
+};
 use crate::model::LoadKind;
 use crate::model::{
     AppNotification, AppNotificationKind, AppState, CommandLogEntry, CommandLogKind,
@@ -9,9 +12,7 @@ use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
-use gitcomet_core::domain::{
-    CommitId, DiffArea, DiffTarget, FileDiffImage, FileStatus, SignatureFormats,
-};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, SignatureFormats};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
 use rustc_hash::FxHashSet;
@@ -162,19 +163,6 @@ where
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct DiffTargetPreviewFlags {
-    pub wants_image: bool,
-    pub is_svg: bool,
-}
-
-impl DiffTargetPreviewFlags {
-    /// Whether the target has text to read: not an image, unless an SVG.
-    pub(super) fn reads_text(self) -> bool {
-        !self.wants_image || self.is_svg
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SelectedDiffLoadPlan {
     pub load_patch_diff: bool,
     pub load_file_text: bool,
@@ -189,98 +177,6 @@ pub(super) struct SelectedDiffLoadPlan {
 pub(super) enum SelectedConflictTarget<'a> {
     Current,
     Path(&'a Path),
-}
-
-fn path_preview_flags(path: &Path) -> DiffTargetPreviewFlags {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return DiffTargetPreviewFlags::default();
-    };
-
-    match ext.as_bytes() {
-        [a, b, c] => match (
-            a.to_ascii_lowercase(),
-            b.to_ascii_lowercase(),
-            c.to_ascii_lowercase(),
-        ) {
-            (b's', b'v', b'g') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: true,
-            },
-            (b'p', b'n', b'g')
-            | (b'j', b'p', b'g')
-            | (b'g', b'i', b'f')
-            | (b'b', b'm', b'p')
-            | (b'i', b'c', b'o')
-            | (b't', b'i', b'f') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            _ => DiffTargetPreviewFlags::default(),
-        },
-        [a, b, c, d] => match (
-            a.to_ascii_lowercase(),
-            b.to_ascii_lowercase(),
-            c.to_ascii_lowercase(),
-            d.to_ascii_lowercase(),
-        ) {
-            (b'j', b'p', b'e', b'g') | (b'w', b'e', b'b', b'p') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            (b't', b'i', b'f', b'f') => DiffTargetPreviewFlags {
-                wants_image: true,
-                is_svg: false,
-            },
-            _ => DiffTargetPreviewFlags::default(),
-        },
-        _ => DiffTargetPreviewFlags::default(),
-    }
-}
-
-/// Whether `target` is a file whose name does not say if it is an image: one
-/// without an extension. Its bytes are loaded to look.
-pub(super) fn probes_image_content(target: &DiffTarget) -> bool {
-    target
-        .file_path()
-        .is_some_and(|path| path.extension().is_none())
-}
-
-pub(super) fn probed_image(
-    result: &gitcomet_core::services::Result<Option<FileDiffImage>>,
-) -> bool {
-    matches!(result, Ok(Some(image)) if [image.old.as_deref(), image.new.as_deref()]
-        .into_iter()
-        .flatten()
-        .any(has_image_signature))
-}
-
-/// Whether `bytes` start with the signature of an image the image view
-/// decodes. Only signatures no text file starts with count, which leaves out
-/// BMP's and ICO's two bytes.
-fn has_image_signature(bytes: &[u8]) -> bool {
-    const SIGNATURES: [&[u8]; 6] = [
-        b"\x89PNG\r\n\x1a\n",
-        b"\xff\xd8\xff",
-        b"GIF87a",
-        b"GIF89a",
-        b"II*\0",
-        b"MM\0*",
-    ];
-    SIGNATURES
-        .iter()
-        .any(|signature| bytes.starts_with(signature))
-        || (bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
-}
-
-pub(super) fn diff_target_preview_flags(target: &DiffTarget) -> DiffTargetPreviewFlags {
-    match target {
-        DiffTarget::WorkingTree { path, .. } => path_preview_flags(path),
-        DiffTarget::Commit { path, .. }
-        | DiffTarget::CommitRange {
-            path: Some(path), ..
-        } => path_preview_flags(path),
-        _ => DiffTargetPreviewFlags::default(),
-    }
 }
 
 #[cfg(test)]

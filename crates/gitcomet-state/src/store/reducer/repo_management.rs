@@ -310,6 +310,14 @@ fn append_cancel_loads_for_deactivated_repo(
     });
     if !open_required {
         append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
+        if let Some(repo) = repo_id.and_then(|id| state.repos.iter_mut().find(|r| r.id == id)) {
+            // Search, rail popovers and shared folds can change while away.
+            // Only worktree badges are independent of section visibility.
+            repo.set_sidebar_data_request(crate::model::SidebarDataRequest {
+                worktrees: repo.sidebar_data_request.worktrees,
+                ..Default::default()
+            });
+        }
     }
 }
 
@@ -1703,10 +1711,10 @@ pub(super) fn repo_opened_ok(
     let Some(opening) = state.repos.iter().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
-
-    let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
-    repos.opened(repo_id, opening.lifetime_id(), repo);
     let resuming = opening.resumes_parked_backend();
+    let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
+    let is_linked_worktree = repo.is_linked_worktree();
+    repos.opened(repo_id, opening.lifetime_id(), repo);
     if resuming {
         repo_load_trace::trace!("repo_opened_ok resuming_parked repo_id={:?}", repo_id);
         super::refresh_selected_head_gitlink(inputs, state, repo_id);
@@ -1720,6 +1728,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
         repo_state.common_dir = common_dir;
+        repo_state.is_linked_worktree = is_linked_worktree;
         let first_open = repo_state.repository_mode.is_none();
         repo_state.repository_mode = Some(repository_mode);
         repo_state.head_commit = head_commit;

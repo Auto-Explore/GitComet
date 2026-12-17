@@ -3,6 +3,15 @@ use crate::view::caches::{HistoryListPlan, HistoryWorktreeRowAnchor};
 use crate::view::history_graph::{GraphRow, LanePaint};
 use gitcomet_core::domain::WorktreeDirtySummary;
 
+fn worktree_band_connect_from_top_col(
+    plan: &HistoryListPlan,
+    rows: &[GraphRow],
+    dirty: &[WorktreeDirtySummary],
+    list_ix: usize,
+) -> Option<usize> {
+    worktree_connector(plan, rows, dirty, list_ix, 0, 0, &Default::default()).map(|c| c.col)
+}
+
 fn row_anchor(visible_ix: usize, worktree_ix: usize) -> HistoryWorktreeRowAnchor {
     HistoryWorktreeRowAnchor {
         visible_ix,
@@ -113,9 +122,9 @@ fn a_fork_whisker_does_not_collapse_the_highlight_to_one_row() {
     let rows = [anchor, below(), below()];
 
     let selected =
-        selected_lane_at(&rows, &Default::default(), 0, Some(true)).expect("the lane resolves");
+        selected_lane_at(&rows, &Default::default(), 0, Some(7)).expect("the lane resolves");
     assert_eq!(
-        (selected.primary.first_row, selected.primary.last_row),
+        selected.range(),
         (0, 2),
         "the span must follow the continuing lane, not the one-row whisker"
     );
@@ -424,9 +433,67 @@ fn consecutive_tips_can_reuse_a_column_and_color_without_sharing_a_selection() {
     let rows = [first, second];
     for anchor in 0..rows.len() {
         let selection = selected_lane_at(&rows, &Default::default(), anchor, None).unwrap();
+        assert_eq!(selection.range(), (anchor, anchor));
+    }
+}
+
+#[test]
+fn lanes_a_short_palette_paints_alike_still_highlight_independently() {
+    let mut theme = AppTheme::gitcomet_dark();
+    theme.graph_lane_palette = crate::theme::GraphLanePalette::leaked_for_test(&[
+        gpui::rgba(0xff0000ff),
+        gpui::rgba(0x0000ffff),
+    ]);
+    let row = band(&[incoming(0), incoming(2)], 1);
+    let selected =
+        selected_lane_at(std::slice::from_ref(&row), &Default::default(), 0, Some(2)).unwrap();
+    assert_eq!(
+        history_graph::lane_color(theme, 0),
+        history_graph::lane_color(theme, 2)
+    );
+    assert_eq!(
+        node_lane(theme, 1, 2, 0, Some(&selected)).0,
+        history_graph::lane_color(theme, 2)
+    );
+    assert_ne!(
+        node_lane(theme, 0, 0, 0, Some(&selected)).0,
+        history_graph::lane_color(theme, 0)
+    );
+}
+
+#[test]
+fn the_current_worktree_matches_the_log_when_two_lanes_share_a_palette_entry() {
+    use crate::view::lane_colors::{LaneFocus, LaneSelection, LaneTone, lane_rgba};
+    let mut theme = AppTheme::gitcomet_dark();
+    theme.graph_lane_palette = crate::theme::GraphLanePalette::leaked_for_test(&[
+        gpui::rgba(0xff0000ff),
+        gpui::rgba(0x0000ffff),
+    ]);
+    for color in [0, 1, 2] {
+        let row = band(&[incoming(0), incoming(color)], 1);
+        let selected = selected_lane_at(
+            std::slice::from_ref(&row),
+            &Default::default(),
+            0,
+            Some(color),
+        )
+        .unwrap();
+        let selection = LaneSelection {
+            focus: LaneFocus::Lane(selected.color_ix),
+            worktree: Some(if selected.on_summary(0) {
+                LaneTone::Full
+            } else {
+                LaneTone::Washed
+            }),
+            ..Default::default()
+        };
         assert_eq!(
-            (selection.primary.first_row, selection.primary.last_row),
-            (anchor, anchor)
+            selection.worktree_color(theme, 0),
+            lane_rgba(theme, 0, LaneTone::Washed)
+        );
+        assert_eq!(
+            selection.worktree_color(theme, 0),
+            lane_wash_color(theme, 0, Some(selected.on_summary(0)))
         );
     }
 }
@@ -451,10 +518,10 @@ fn a_lanes_span_stops_where_the_lane_does() {
 
     let top =
         selected_lane_at(&rows, &Default::default(), 0, None).expect("the anchor is on a lane");
-    assert_eq!((top.primary.first_row, top.primary.last_row), (0, 1));
+    assert_eq!(top.range(), (0, 1));
     let bottom =
         selected_lane_at(&rows, &Default::default(), 3, None).expect("the anchor is on a lane");
-    assert_eq!((bottom.primary.first_row, bottom.primary.last_row), (3, 3));
+    assert_eq!(bottom.range(), (3, 3));
 
     let theme = AppTheme::gitcomet_dark();
     assert_ne!(
