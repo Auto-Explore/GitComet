@@ -9,6 +9,27 @@ use std::sync::{Mutex, OnceLock};
 
 const JOURNAL_LIMIT: usize = 100;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SavePolicy {
+    Checked,
+    Replace,
+    Merge,
+}
+
+impl SavePolicy {
+    fn editor(overwrite: bool) -> Self {
+        if overwrite {
+            Self::Replace
+        } else {
+            Self::Checked
+        }
+    }
+
+    fn create_parents(self, expected: Option<&DiskVersion>) -> bool {
+        self == Self::Replace || (self == Self::Merge && expected.is_none())
+    }
+}
+
 pub fn global() -> &'static Mutex<Filesystem> {
     static SERVICE: OnceLock<Mutex<Filesystem>> = OnceLock::new();
     SERVICE.get_or_init(|| Mutex::new(Filesystem::default()))
@@ -266,6 +287,7 @@ impl Filesystem {
     fn normalized_mutation_paths(&self, operation: &Operation) -> io::Result<Vec<PathBuf>> {
         let mut paths = match operation {
             Operation::Save { path, .. }
+            | Operation::ResolveConflict { path, .. }
             | Operation::CreateFile { path }
             | Operation::CreateDirectory { path } => vec![path.clone()],
             Operation::Transfer {
@@ -375,7 +397,17 @@ impl Filesystem {
         expected: Option<&DiskVersion>,
         overwrite: bool,
     ) -> io::Result<DiskVersion> {
-        self.save_with_identity(path, bytes, expected, overwrite)
+        self.save_with_identity(path, bytes, expected, SavePolicy::editor(overwrite))
+            .map(|(_, version)| version)
+    }
+
+    pub fn save_merge(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        expected: Option<&DiskVersion>,
+    ) -> io::Result<DiskVersion> {
+        self.save_with_identity(path, bytes, expected, SavePolicy::Merge)
             .map(|(_, version)| version)
     }
 
@@ -384,7 +416,24 @@ impl Filesystem {
         path: &Path,
         bytes: &[u8],
         expected: Option<&DiskVersion>,
-        overwrite: bool,
+        policy: SavePolicy,
+    ) -> io::Result<(PathBuf, DiskVersion)> {
+        self.save_file_with(
+            path,
+            expected,
+            policy,
+            |file| file.write_all(bytes),
+            rename_exclusive,
+        )
+    }
+
+    fn save_file_with(
+        &mut self,
+        path: &Path,
+        expected: Option<&DiskVersion>,
+        policy: SavePolicy,
+        stage: impl FnOnce(&mut File) -> io::Result<()>,
+        install: impl FnOnce(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<(PathBuf, DiskVersion)> {
         if self.shutting_down {
             return Err(io::Error::new(
@@ -392,7 +441,7 @@ impl Filesystem {
                 "Filesystem service is shutting down",
             ));
         }
-        let path = save_identity(path, overwrite)?;
+        let path = save_identity(path, policy.create_parents(expected))?;
         protect(&path, false, &Cancellation::default())?;
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => Some(metadata),
@@ -402,25 +451,34 @@ impl Filesystem {
         if metadata.as_ref().is_some_and(|m| !m.is_file()) {
             return Err(invalid("Only regular files can be edited"));
         }
-        if !overwrite {
+        let original = if policy != SavePolicy::Replace {
             match (expected, metadata.as_ref()) {
-                (Some(expected), Some(_)) => expected.matches(&path, &Cancellation::default())?,
-                (None, None) => {}
+                (Some(expected), Some(_)) => {
+                    expected.matches(&path, &Cancellation::default())?;
+                    Some(expected.clone())
+                }
+                (None, None) => None,
                 _ => {
                     return Err(invalid(
                         "The file changed on disk. Reload, Save As, or explicitly replace it.",
                     ));
                 }
             }
+        } else {
+            metadata
+                .as_ref()
+                .map(|_| DiskVersion::read(&path))
+                .transpose()?
+        };
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(crate::path_utils::SAVE_STAGING_PREFIX);
+        #[cfg(unix)]
+        if policy == SavePolicy::Merge && metadata.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
         }
-        let original = metadata
-            .as_ref()
-            .map(|_| DiskVersion::read(&path))
-            .transpose()?;
-        let mut staged = tempfile::Builder::new()
-            .prefix(crate::path_utils::SAVE_STAGING_PREFIX)
-            .tempfile_in(path.parent().unwrap())?;
-        staged.write_all(bytes)?;
+        let mut staged = builder.tempfile_in(path.parent().unwrap())?;
+        stage(staged.as_file_mut())?;
         if let Some(m) = metadata {
             staged.as_file().set_permissions(m.permissions())?;
         }
@@ -440,12 +498,7 @@ impl Filesystem {
             rename_exclusive(&path, &parked)?;
             let install = original
                 .matches(&parked, &Cancellation::default())
-                .and_then(|_| {
-                    if !overwrite && let Some(expected) = expected {
-                        expected.matches(&parked, &Cancellation::default())?;
-                    }
-                    rename_exclusive(&staged, &path)
-                });
+                .and_then(|_| install(&staged, &path));
             if let Err(error) = install {
                 if let Err(restore) = rename_exclusive(&parked, &path) {
                     recovery.require_manual_recovery(true);
@@ -458,7 +511,7 @@ impl Filesystem {
                 return Err(error);
             }
         } else {
-            rename_exclusive(&staged, &path)?;
+            install(&staged, &path)?;
         }
         staged.disable_cleanup(true);
         self.publish(&[PathChange {
@@ -466,6 +519,116 @@ impl Filesystem {
             new: Some(path.clone()),
         }]);
         Ok((path, version))
+    }
+
+    fn execute_file_output(
+        &mut self,
+        path: &Path,
+        request: &Request,
+        mut progress: impl FnMut(Progress),
+    ) -> OperationResult {
+        let mut tick = |completed_items| {
+            progress(Progress {
+                id: request.id,
+                completed_items,
+                total_items: 1,
+                current_path: path.to_owned(),
+            })
+        };
+        tick(0);
+        let revision = self.revision();
+        let result = check_cancel(&request.cancellation).and_then(|_| match &request.operation {
+            Operation::Save {
+                worktree,
+                contents,
+                expected,
+                overwrite,
+                ..
+            } => {
+                let target = match worktree {
+                    Some(root) => checked_target(root, path)?,
+                    None => path.to_owned(),
+                };
+                self.save_with_identity(
+                    &target,
+                    contents,
+                    expected.as_ref(),
+                    SavePolicy::editor(*overwrite),
+                )
+                .map(|(path, version)| (path, Some(version)))
+            }
+            Operation::ResolveConflict {
+                worktree,
+                output,
+                expected,
+                ..
+            } => {
+                let target = checked_conflict_target(worktree, path)?;
+                match output {
+                    MergeOutput::Write(bytes) => self
+                        .save_with_identity(&target, bytes, expected.as_ref(), SavePolicy::Merge)
+                        .map(|(path, version)| (path, Some(version))),
+                    MergeOutput::Delete => {
+                        self.delete_conflict(&target, expected.as_ref(), &request.cancellation)?;
+                        Ok((target, None))
+                    }
+                }
+            }
+            _ => unreachable!(),
+        });
+        let (target, outcome, saved_version) = match result {
+            Ok((target, version)) => (target, ItemOutcome::Completed, version),
+            Err(error) => (
+                path.to_owned(),
+                ItemOutcome::Failed(error.to_string()),
+                None,
+            ),
+        };
+        tick(1);
+        let destination = (saved_version.is_some() || !request.operation.removes_sources())
+            .then(|| target.clone());
+        OperationResult {
+            moved_versions: BTreeMap::new(),
+            id: request.id,
+            saved_version,
+            changes: self
+                .changes
+                .back()
+                .filter(|(current, _)| *current != revision)
+                .map(|(_, changes)| changes.clone())
+                .unwrap_or_default(),
+            items: vec![ItemResult {
+                source: target,
+                destination,
+                outcome,
+            }],
+            journal: None,
+            undo_available: !self.undo.is_empty(),
+            redo_available: !self.redo.is_empty(),
+        }
+    }
+
+    fn delete_conflict(
+        &mut self,
+        path: &Path,
+        expected: Option<&DiskVersion>,
+        cancellation: &Cancellation,
+    ) -> io::Result<()> {
+        match (expected, fs::symlink_metadata(path)) {
+            (None, Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            (_, Err(error)) => Err(error),
+            (Some(version), Ok(metadata)) if metadata.is_file() => {
+                remove_checked(path, version, cancellation, &self.storage)?;
+                self.publish(&[PathChange {
+                    old: Some(path.to_owned()),
+                    new: None,
+                }]);
+                Ok(())
+            }
+            _ => Err(invalid(
+                "The file changed on disk. Reload the conflict before deleting it.",
+            )),
+        }
     }
 
     pub fn execute(
@@ -487,69 +650,10 @@ impl Filesystem {
         {
             return self.complete_outbound(&request, receipt, *intent, *source_removed);
         }
-        if let Operation::Save {
-            path,
-            worktree,
-            contents,
-            expected,
-            overwrite,
-        } = &request.operation
+        if let Operation::Save { path, .. } | Operation::ResolveConflict { path, .. } =
+            &request.operation
         {
-            progress(Progress {
-                id: request.id,
-                completed_items: 0,
-                total_items: 1,
-                current_path: path.clone(),
-            });
-            let saved = check_cancel(&request.cancellation).and_then(|_| {
-                let target = if let Some(root) = worktree {
-                    let relative = path
-                        .strip_prefix(root)
-                        .map_err(|_| invalid("Save path is outside the repository worktree"))?;
-                    let relative = crate::path_utils::validated_repo_relative_path(relative)?;
-                    crate::path_utils::symlink_free_write_target(root, &relative)?
-                } else {
-                    path.clone()
-                };
-                self.save_with_identity(&target, contents, expected.as_ref(), *overwrite)
-            });
-            let (target, outcome, saved_version, changes) = match saved {
-                Ok((target, version)) => (
-                    target.clone(),
-                    ItemOutcome::Completed,
-                    Some(version),
-                    vec![PathChange {
-                        old: None,
-                        new: Some(target),
-                    }],
-                ),
-                Err(error) => (
-                    path.clone(),
-                    ItemOutcome::Failed(error.to_string()),
-                    None,
-                    vec![],
-                ),
-            };
-            progress(Progress {
-                id: request.id,
-                completed_items: 1,
-                total_items: 1,
-                current_path: path.clone(),
-            });
-            return OperationResult {
-                moved_versions: BTreeMap::new(),
-                id: request.id,
-                saved_version,
-                changes,
-                items: vec![ItemResult {
-                    source: target.clone(),
-                    destination: Some(target),
-                    outcome,
-                }],
-                journal: None,
-                undo_available: !self.undo.is_empty(),
-                redo_available: !self.redo.is_empty(),
-            };
+            return self.execute_file_output(path, &request, progress);
         }
         let mut entry = JournalEntry::new(&self.storage, Some(request.logical_id));
         let mut result = OperationResult {
@@ -673,7 +777,7 @@ impl Filesystem {
             } else if source_removed || !exists(path).unwrap_or(true) {
                 Ok(ItemOutcome::Completed)
             } else {
-                complete_outbound_move(path, version, &request.cancellation, &self.storage)
+                remove_checked(path, version, &request.cancellation, &self.storage)
                     .map(|_| ItemOutcome::Completed)
             };
             let outcome = outcome.unwrap_or_else(|e| ItemOutcome::Failed(e.to_string()));
@@ -746,7 +850,7 @@ impl Filesystem {
                     return Err(invalid("Permanent deletion requires confirmation"));
                 }
                 let version = DiskVersion::read_cancellable(source, &request.cancellation)?;
-                complete_outbound_move(source, &version, &request.cancellation, &self.storage)?;
+                remove_checked(source, &version, &request.cancellation, &self.storage)?;
                 // Permanent removal is reported but never enters the journal.
                 self.publish(&[PathChange {
                     old: Some(source.to_path_buf()),
@@ -754,6 +858,7 @@ impl Filesystem {
                 }]);
             }
             Operation::Save { .. }
+            | Operation::ResolveConflict { .. }
             | Operation::Undo
             | Operation::Redo
             | Operation::CompleteOutbound { .. } => {
@@ -885,7 +990,7 @@ impl Filesystem {
     }
 }
 
-fn complete_outbound_move(
+fn remove_checked(
     path: &Path,
     version: &DiskVersion,
     cancellation: &Cancellation,
@@ -907,7 +1012,7 @@ fn complete_outbound_move(
         if let Err(restore) = rename_exclusive(&parked, path) {
             recovery.require_manual_recovery(true);
             return Err(io::Error::other(format!(
-                "Transfer cleanup stopped: {error}. Restore failed: {restore}. Source retained at {}",
+                "Removal stopped: {error}. Restore failed: {restore}. Source retained at {}",
                 parked.display()
             )));
         }
@@ -918,7 +1023,7 @@ fn complete_outbound_move(
     if let Err(error) = remove_tree(&parked) {
         recovery.require_manual_recovery(true);
         return Err(io::Error::other(format!(
-            "Transfer succeeded, but source cleanup failed: {error}. Remaining source data: {}",
+            "Source cleanup failed: {error}. Remaining source data: {}",
             parked.display()
         )));
     }
@@ -1078,6 +1183,25 @@ fn native_trash(
     result
 }
 
+fn checked_relative_path(worktree: &Path, path: &Path) -> io::Result<PathBuf> {
+    let relative = path
+        .strip_prefix(worktree)
+        .map_err(|_| invalid("Save path is outside the repository worktree"))?;
+    crate::path_utils::validated_repo_relative_path(relative)
+}
+
+fn checked_target(worktree: &Path, path: &Path) -> io::Result<PathBuf> {
+    let relative = checked_relative_path(worktree, path)?;
+    crate::path_utils::symlink_free_write_target(worktree, &relative)
+}
+
+fn checked_conflict_target(worktree: &Path, path: &Path) -> io::Result<PathBuf> {
+    if canonical_path(worktree)? != worktree {
+        return Err(invalid("The conflict worktree changed while saving"));
+    }
+    checked_target(worktree, path)
+}
+
 fn normalize_operation_paths(operation: &mut Operation) -> io::Result<()> {
     let normalize_entries = |paths: &mut [PathBuf]| -> io::Result<()> {
         for path in paths {
@@ -1086,6 +1210,10 @@ fn normalize_operation_paths(operation: &mut Operation) -> io::Result<()> {
         Ok(())
     };
     match operation {
+        Operation::ResolveConflict { path, worktree, .. } => {
+            let target = checked_conflict_target(worktree, path)?;
+            *path = resolve_save_path(&target, true)?.path;
+        }
         Operation::Save {
             path,
             worktree,
@@ -1093,10 +1221,7 @@ fn normalize_operation_paths(operation: &mut Operation) -> io::Result<()> {
             ..
         } => {
             if let Some(root) = worktree {
-                let relative = path
-                    .strip_prefix(&*root)
-                    .map_err(|_| invalid("Save path is outside the repository worktree"))?;
-                let relative = crate::path_utils::validated_repo_relative_path(relative)?;
+                let relative = checked_relative_path(root, path)?;
                 *root = resolve_save_worktree(root, *overwrite)?;
                 *path = crate::path_utils::symlink_free_write_target(root, &relative)?;
             }

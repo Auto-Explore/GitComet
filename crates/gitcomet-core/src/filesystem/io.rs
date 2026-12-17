@@ -172,6 +172,21 @@ pub struct DiskVersion {
 }
 
 impl DiskVersion {
+    pub fn from_loaded_bytes(path: &Path, bytes: &[u8]) -> io::Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(invalid("Only regular files can be edited"));
+        }
+        let mut hasher = Sha256::new();
+        hash_permissions(&metadata, &mut hasher);
+        hasher.update(b"file");
+        hash_bytes(&mut hasher, bytes);
+        Ok(Self {
+            digest: hasher.finalize().into(),
+            identity: entry_identity(path)?,
+        })
+    }
+
     pub fn same_contents(&self, other: &Self) -> bool {
         self.digest == other.digest
     }
@@ -266,6 +281,25 @@ fn open_regular_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+pub fn read_regular_file_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut file = match open_regular_file(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn hash_permissions(_metadata: &fs::Metadata, _hasher: &mut Sha256) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        _hasher.update(_metadata.permissions().mode().to_le_bytes());
+    }
+}
+
 fn hash_entry(
     path: &Path,
     hasher: &mut Sha256,
@@ -282,11 +316,7 @@ fn hash_entry(
             return Err(invalid(format!("File exceeds the {limit} byte size limit")));
         }
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        hasher.update(m.permissions().mode().to_le_bytes());
-    }
+    hash_permissions(&m, hasher);
     if m.file_type().is_symlink() {
         hasher.update(b"link");
         hash_bytes(hasher, fs::read_link(path)?.as_os_str().as_encoded_bytes());
