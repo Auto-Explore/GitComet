@@ -236,6 +236,41 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
         assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
         assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
     });
+    click(cx, "conflict_reload_disk");
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
+    });
+
+    click(cx, "conflict_reload_disk");
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    wait_for(cx, &view, &store, "confirmed disk reload", |repo| {
+        repo.conflict_state.confirmed_reload.is_some()
+            && repo.conflict_state.conflict_file.ready().is_some()
+    });
+    assert_eq!(fs::read(&path).unwrap(), b"other program\n");
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert_eq!(
+                pane.conflict_resolver_input.read(cx).text(),
+                "other program\n"
+            );
+            assert!(!pane.conflict_resolved_output_is_modified());
+            assert_eq!(pane.conflict_resolver.output_save_format, None);
+            pane.conflict_resolver_input.update(cx, |input, cx| {
+                input.replace_utf8_range(0..0, "updated by ", cx)
+            });
+        })
+    });
+    draw_and_drain_test_window(cx);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(fs::read(&path).unwrap(), b"updated by other program\n");
     finish(cx, &view, &store);
 }
 
@@ -704,5 +739,80 @@ fn the_resolver_sees_a_clean_reload_between_fingerprint_windows(cx: &mut gpui::T
             })
         });
     }
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
+fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    pick_ours(cx, &renderer, &view, &store);
+    let path = dir.path().join("a.txt");
+    fs::write(&path, "other program\n").unwrap();
+    click(cx, "conflict_reload_disk");
+    let paused = store.pause_worker_for_test();
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.conflict_resolver_input.update(cx, |input, cx| {
+                input.replace_utf8_range(0..0, "new ", cx);
+            });
+        });
+    });
+    drop(paused);
+    wait_for(cx, &view, &store, "disk read finished", |repo| {
+        repo.conflict_state.confirmed_reload.is_some()
+            && repo.conflict_state.conflict_file.ready().is_some()
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.conflict_resolved_output_is_modified());
+        assert_eq!(pane.conflict_resolver_input.read(app).text(), "new ours\n");
+    });
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(fs::read(path).unwrap(), b"other program\n");
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
+fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    pick_ours(cx, &renderer, &view, &store);
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.set_save_text_format(LATIN, cx)));
+    let path = dir.path().join("a.txt");
+    draw_and_drain_test_window(cx);
+    click(cx, "conflict_reload_disk");
+    assert!(cx.has_pending_prompt());
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    wait_for(cx, &view, &store, "read error", |repo| {
+        repo.conflict_state.confirmed_reload.is_some()
+            && matches!(repo.conflict_state.conflict_file, Loadable::Error(_))
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.conflict_resolved_output_is_modified());
+        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert_eq!(pane.conflict_resolver.output_save_format, Some(LATIN));
+        assert!(pane.conflict_resolver.refresh_deferred);
+        assert!(pane.can_reload_resolution());
+    });
+    fs::remove_dir(&path).unwrap();
+    fs::write(&path, "recovered\n").unwrap();
+    click(cx, "conflict_reload_disk");
+    cx.simulate_prompt_answer("Reload");
+    cx.run_until_parked();
+    wait_for(cx, &view, &store, "disk read recovered", |repo| {
+        repo.conflict_state.confirmed_reload.is_some()
+            && repo.conflict_state.conflict_file.ready().is_some()
+    });
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(!pane.conflict_resolved_output_is_modified());
+        assert_eq!(pane.conflict_resolver_input.read(app).text(), "recovered\n");
+    });
     finish(cx, &view, &store);
 }

@@ -699,6 +699,15 @@ impl DiffRenderer {
                         )
                     }),
             )
+            .when(self.can_reload_resolution(), |footer| {
+                footer.child(
+                    components::Button::new("conflict_reload_disk", "Reload from disk…")
+                        .style(components::ButtonStyle::Transparent)
+                        .on_click(theme, cx, |this, _, window, cx| {
+                            this.prompt_reload_resolution(window, cx);
+                        }),
+                )
+            })
             .child(
                 components::Button::new("conflict_reset_markers", "Reset conflict markers")
                     .style(components::ButtonStyle::Transparent)

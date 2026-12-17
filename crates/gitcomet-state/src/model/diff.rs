@@ -435,6 +435,8 @@ pub struct ConflictLoadRequestId(pub(crate) u64);
 #[derive(Clone, Debug)]
 pub struct ConflictState {
     load_request: ConflictLoadRequestId,
+    /// Identifies a confirmed discard, only for this re-read of this file.
+    pub confirmed_reload: Option<gitcomet_core::filesystem::OperationId>,
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
@@ -465,6 +467,7 @@ impl Default for ConflictState {
     fn default() -> Self {
         Self {
             load_request: ConflictLoadRequestId::default(),
+            confirmed_reload: None,
             conflict_file_path: None,
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
@@ -593,6 +596,12 @@ pub enum ConflictFileLoadMode {
     #[default]
     CurrentOnly,
     Full,
+    /// Request a full reload without restoring previous choices. The reducer
+    /// validates the open repository and converts this request to Full.
+    ReloadFromDisk {
+        lifetime: u64,
+        id: gitcomet_core::filesystem::OperationId,
+    },
 }
 
 impl RepoState {
@@ -629,6 +638,7 @@ impl RepoState {
     ) -> ConflictLoadRequestId {
         self.conflict_state.load_request =
             ConflictLoadRequestId(self.conflict_state.load_request.0.wrapping_add(1));
+        self.conflict_state.confirmed_reload = None;
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
         if !same_path {

@@ -23,6 +23,17 @@ pub(super) fn conflict_file_loaded(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
     {
+        let result = if repo_state.conflict_state.confirmed_reload.is_some()
+            && let Ok(Some(file)) = &result
+            && let Err(error) = &file.disk_version
+        {
+            Err(Error::new(gitcomet_core::error::ErrorKind::Backend(
+                error.to_string(),
+            )))
+        } else {
+            result
+        };
+        let conflict_session = conflict_session.filter(|_| result.is_ok());
         // A same-path reload stashes the previous session (see
         // `RepoState::begin_conflict_load`); it counts as the existing
         // session for resolution restore. Ordinary reloads suppress on-open
@@ -32,7 +43,8 @@ pub(super) fn conflict_file_loaded(
             .conflict_state
             .conflict_session
             .as_ref()
-            .or(stashed_session.as_ref());
+            .or(stashed_session.as_ref())
+            .filter(|_| repo_state.conflict_state.confirmed_reload.is_none());
         // CurrentOnly sessions are provisional: they preserve marker-backed
         // picks during the fast first paint, but the subsequent Full load is
         // still the first stage-backed open and must run on-open autosolve.
@@ -83,10 +95,11 @@ pub(super) fn conflict_file_loaded(
 /// defaults to false. Both still run behind the explicit Auto-solve action, as
 /// does the Low tier (history merge).
 ///
-/// Reloads of an already stage-backed file keep user resolutions via
+/// Ordinary reloads of an already stage-backed file keep user resolutions via
 /// [`restore_conflict_session_resolutions`] and are never re-autosolved, so a
 /// region the user deliberately un-resolved stays unresolved. A provisional
 /// CurrentOnly session waits to run this policy until its Full upgrade.
+/// A confirmed discard starts with fresh choices, just like reopening the file.
 fn auto_resolve_session_on_open(inputs: &ReducerInputs, repo_state: &mut RepoState, path: &Path) {
     let Some(session) = repo_state.conflict_state.conflict_session.as_mut() else {
         return;
@@ -328,8 +341,18 @@ pub(super) fn load_conflict_file(
         return Vec::new();
     };
     let same_path = repo_state.conflict_state.conflict_file_path.as_ref() == Some(&path);
+    let (mode, confirmed_reload) = match mode {
+        ConflictFileLoadMode::ReloadFromDisk { lifetime, id } => {
+            if !same_path || lifetime != repo_state.lifetime() {
+                return Vec::new();
+            }
+            (ConflictFileLoadMode::Full, Some(id))
+        }
+        mode => (mode, None),
+    };
     repo_state.set_conflict_file_path(Some(path.clone()));
     let request = repo_state.begin_conflict_load(mode, same_path);
+    repo_state.conflict_state.confirmed_reload = confirmed_reload;
     vec![Effect::LoadConflictFile {
         request,
         repo_id,

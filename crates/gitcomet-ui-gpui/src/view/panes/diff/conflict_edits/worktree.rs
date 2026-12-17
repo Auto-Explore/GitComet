@@ -335,6 +335,7 @@ impl DiffRenderer {
         let id = OperationId::allocate();
         let bytes = contents.clone().into_bytes();
         self.conflict_edits.lifetime = Some(lifetime);
+        self.conflict_edits.reload = None;
         self.conflict_edits.worktree = Save::Pending(Box::new(SubmittedEdit {
             id,
             repo_id,

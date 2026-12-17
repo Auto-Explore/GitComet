@@ -15,6 +15,7 @@ use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
 
+mod reload;
 mod worktree;
 
 pub(super) async fn save_receipt(
@@ -40,6 +41,7 @@ pub(super) struct ConflictEditSession {
     focused: FocusedSave,
     pub(super) lifetime: Option<u64>,
     worktree: worktree::Save,
+    reload: Option<reload::Reload>,
     drafts: Vec<worktree::Draft>,
 }
 

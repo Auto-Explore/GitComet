@@ -46,6 +46,10 @@ impl DiffRenderer {
             self.clear_conflict_resolver_state(cx);
             self.conflict_edits.lifetime = current.map(|(_, lifetime)| lifetime);
         }
+        if self.accept_resolution_reload(cx) {
+            self.clear_conflict_resolver_state(cx);
+            self.conflict_edits.lifetime = current.map(|(_, lifetime)| lifetime);
+        }
         if self.restore_resolution(cx) {
             self.conflict_edits.rejoining = true;
             if let Some(repo) = self.active_repo()
