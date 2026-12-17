@@ -901,6 +901,12 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if action == TerminalShutdownAction::QuitApp
+            && super::settings_window::repository::guard_quit(cx)
+        {
+            self.pending_quit_other_views.clear();
+            return;
+        }
         terminate_terminals_for_action(self, &action);
         match action {
             TerminalShutdownAction::CloseRepo { repo_id } => {

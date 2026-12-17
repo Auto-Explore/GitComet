@@ -202,6 +202,45 @@ fn repository_windows_reuse_the_clone_and_guard_drafts(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn confirming_quit_protects_a_name_edited_after_the_terminal_prompt(cx: &mut gpui::TestAppContext) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| show(settings, target, app));
+    let editor = cx.update(|app| windows(app)[0]);
+    let (store, events) =
+        gitcomet_state::store::AppStore::new_test(Arc::new(crate::view::test_support::TestBackend));
+    let (main, cx) = cx.add_window_view(|window, cx| {
+        crate::view::GitCometView::new(store, events, None, window, cx)
+    });
+    let prompt = cx.update(|_, app| {
+        assert!(!guard_quit(app));
+        main.update(app, |view, cx| {
+            assert!(view.request_quit_or_warn(1, 1, Vec::new(), Vec::new(), cx));
+            view.pending_terminal_shutdown_prompt.take().unwrap()
+        })
+    });
+    editor
+        .update(cx, |view, _, cx| {
+            view.input
+                .update(cx, |input, cx| input.set_text("Draft", cx));
+        })
+        .unwrap();
+    cx.update(|window, app| {
+        main.update(app, |view, cx| {
+            view.confirm_terminal_shutdown(prompt, window, cx)
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Keep editing");
+    cx.run_until_parked();
+    editor
+        .read_with(cx, |view, app| {
+            assert_eq!(view.input.read(app).text(), "Draft")
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn temporarily_unavailable_checkout_keeps_the_draft_for_retry(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     cx.update(|app| show(settings.clone(), target, app));
