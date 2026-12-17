@@ -212,6 +212,66 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
     }
 }
 
+fn worktree_on_an_earlier_branch_tip() -> TestGraph {
+    let commits = [
+        commit("head", &["root"]),
+        commit("topic", &["base"]),
+        commit("base", &["root"]),
+        commit("root", &[]),
+    ];
+    history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["head", "topic", "base"],
+        Some("head"),
+        &[],
+        &crate::view::lane_colors::TipColors::for_test(&[("head", 1), ("topic", 3), ("base", 7)]),
+    )
+}
+
+#[test]
+fn a_linked_worktree_sharing_a_fork_tip_keeps_its_own_badge_colour() {
+    let (rows, routes) = worktree_on_an_earlier_branch_tip();
+    let row = &rows[2];
+    let fork = band_node_for(row, true);
+    assert_ne!(fork.col, row.node_col);
+    // The branch that owns the tip is colour 7, the second worktree is 8.
+    let alias = BandNode {
+        color_ix: 8,
+        ..fork
+    };
+    let selection = selected_lane_at(&rows, &routes, 2, Some(8)).unwrap();
+    let theme = AppTheme::gitcomet_dark();
+    assert_eq!(
+        alias.lane_color(theme, row, 2, Some(&selection)).1,
+        Some(true)
+    );
+    assert_eq!(
+        fork.lane_color(theme, row, 2, Some(&selection)).1,
+        Some(false)
+    );
+}
+
+#[test]
+fn a_selected_worktrees_connector_to_its_fork_stays_bright() {
+    let (rows, routes) = worktree_on_an_earlier_branch_tip();
+    let row = &rows[2];
+    let fork = band_node_for(row, true);
+    let edge = row
+        .joins_in
+        .iter()
+        .find(|edge| edge.from_col == fork.col)
+        .unwrap();
+    let connector = join_segment(&routes.row(2), row, edge);
+    for (anchor, bright) in [(0, false), (1, false), (2, true)] {
+        let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
+        assert_eq!(
+            selection.contains_segment(connector, 4),
+            bright,
+            "selected row {anchor}"
+        );
+    }
+}
+
 fn merges_sharing_base(
     other_parents: [&str; 2],
     tips: &crate::view::lane_colors::TipColors,

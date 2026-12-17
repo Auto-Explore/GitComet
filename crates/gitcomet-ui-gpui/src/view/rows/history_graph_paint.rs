@@ -229,9 +229,7 @@ pub(super) fn paint_history_graph(
         let from = usize::from(edge.from_col);
         let x = columns.x(from);
         if has_incoming_vertical(from) && !same_x(x, node_x) {
-            let mut segment = layout.incoming(from, edge.color_ix);
-            segment.point.col =
-                join_col(row, usize::from(segment.point.col), segment.point.color) as u16;
+            let segment = join_segment(layout, row, edge);
             above.turn(
                 left + x,
                 lane(segment),
@@ -544,8 +542,22 @@ impl BandNode {
     }
 }
 
+fn join_segment(
+    layout: &history_graph::RowLayout,
+    row: &history_graph::GraphRow,
+    edge: &history_graph::GraphEdge,
+) -> history_graph::LaneSegment {
+    let col = join_col(row, usize::from(edge.from_col), edge.color_ix);
+    layout.incoming(col, edge.color_ix)
+}
+
 fn join_col(row: &history_graph::GraphRow, col: usize, color: history_graph::LaneColorIx) -> usize {
-    if row.node_color_ix == color && row.lanes_now.get(col).is_some_and(|lane| !lane.incoming()) {
+    // A paint-only fork belongs to the node unless it carries a separate
+    // lane of its own. A second worktree at the tip can have a third colour
+    // that exists only on the node's badge.
+    if row.lanes_now.get(col).is_some_and(|lane| {
+        !lane.incoming() && (row.node_color_ix == color || lane.color_ix != color)
+    }) {
         usize::from(row.node_col)
     } else {
         col
