@@ -792,17 +792,29 @@ fn enter_brings_the_log_back_from_a_contributed_main_view(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn enter_on_a_clean_worktree_closes_a_file_preview(cx: &mut gpui::TestAppContext) {
-    enter_worktree_with_preview(cx, false);
+    enter_worktree_with_preview(cx, false, false);
 }
 
 #[gpui::test]
 fn enter_on_the_current_worktrees_changes_closes_the_file_preview_once(
     cx: &mut gpui::TestAppContext,
 ) {
-    enter_worktree_with_preview(cx, true);
+    enter_worktree_with_preview(cx, true, false);
 }
 
-fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
+#[gpui::test]
+fn locating_an_already_selected_worktree_closes_a_file_preview_and_keeps_sidebar_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    enter_worktree_with_preview(cx, false, true);
+}
+
+#[gpui::test]
+fn locating_a_dirty_worktree_closes_a_file_preview_once(cx: &mut gpui::TestAppContext) {
+    enter_worktree_with_preview(cx, true, true);
+}
+
+fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool, locate: bool) {
     use gitcomet_core::domain::{FileStatus, FileStatusKind};
     let mut state = keyboard_fixture();
     let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -813,6 +825,10 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
             conflict: None,
         }]));
         repo.worktree_status_rev += 1;
+    }
+    if locate {
+        repo.head_branch = Loadable::Ready("shared/topic-000000".into());
+        repo.history_state.selected_commit = Some(CommitId("a".into()));
     }
     assert_eq!(repo.shows_uncommitted_changes_row(), dirty);
     let revision = repo.diff_state.diff_state_rev;
@@ -834,7 +850,15 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
         );
     });
     focus_sidebar(cx, &pane);
-    press(cx, "home down enter");
+    if locate {
+        let button = cx
+            .debug_bounds("sidebar_locate_active_worktree")
+            .unwrap()
+            .center();
+        click(cx, button, 1);
+    } else {
+        press(cx, "home down enter");
+    }
     store
         .barrier_for_test()
         .recv_timeout(std::time::Duration::from_secs(3))
@@ -848,6 +872,10 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
         let main = view.read(app).main_pane.read(app);
         assert_eq!(main.active_content(app), MainPaneContent::History);
         assert_eq!(renderer.read(app).diff_engine_override(), None);
+        if locate {
+            assert!(pane.read(app).sidebar_focus.is_focused(window));
+            return;
+        }
         assert!(
             main.history_view
                 .read(app)

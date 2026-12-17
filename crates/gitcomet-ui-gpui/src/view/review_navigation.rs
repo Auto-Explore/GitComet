@@ -182,10 +182,10 @@ impl GitCometView {
         });
     }
 
-    fn focus_review_graph(
+    /// Reveal the log without moving focus away from the invoking pane.
+    pub(in crate::view) fn show_review_graph(
         &mut self,
         close_diff: bool,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         // History is already beside the diff unless the diff fills the pane.
@@ -201,6 +201,15 @@ impl GitCometView {
                 }
             });
         }
+    }
+
+    fn focus_review_graph(
+        &mut self,
+        close_diff: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.show_review_graph(close_diff, cx);
         let history = &self.main_pane.read(cx).history_view;
         let focus = history.read(cx).history_panel_focus_handle.clone();
         window.focus(&focus, cx);

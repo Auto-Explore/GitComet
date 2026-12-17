@@ -927,7 +927,16 @@ impl SidebarPaneView {
             return;
         };
         self.focus_sidebar_row(ix, list.row_keys[ix].clone(), window, cx);
-        self.reveal_sidebar_item(&list.rows[ix], None, cx);
+        let navigation = self.reveal_sidebar_item(&list.rows[ix], None, cx);
+        if let crate::view::review_navigation::ReviewNavigation::Graph { close_diff } = navigation {
+            let root = self.root_view.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.show_history_view(window, cx);
+                    root.show_review_graph(close_diff, cx);
+                });
+            });
+        }
     }
 
     fn locate_sidebar_section(
