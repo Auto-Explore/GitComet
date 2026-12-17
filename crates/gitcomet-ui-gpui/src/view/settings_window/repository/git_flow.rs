@@ -130,7 +130,9 @@ impl Status {
 
 struct Owner {
     window: gpui::WindowHandle<GitCometView>,
-    _subscription: gpui::Subscription,
+    dialog_open: bool,
+    _model_subscription: gpui::Subscription,
+    _dialog_subscription: gpui::Subscription,
 }
 
 pub(super) struct GitFlowSection {
@@ -150,12 +152,27 @@ impl GitFlowSection {
 }
 
 impl RepositoryWindow {
+    pub(super) fn observe_git_flow(cx: &mut gpui::Context<Self>) {
+        cx.observe_global::<crate::app::GitCometWindowRegistry>(Self::bind_git_flow)
+            .detach();
+        cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
+            match &this.flow.owner {
+                None => this.bind_git_flow(cx),
+                Some(owner) if owner.dialog_open => cx.notify(),
+                _ => {}
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn bind_git_flow(&mut self, cx: &mut gpui::Context<Self>) {
         let workspace = self.flow.source.as_ref().map(|source| source.id);
         let owner = crate::app::repository_settings_owner(cx, &self.target.workdir, workspace);
-        let Some((window, model)) = owner.and_then(|window| {
+        let Some((window, model, dialogs)) = owner.and_then(|window| {
             window
-                .read_with(cx, |view, _| (window, view.ui_model.clone()))
+                .read_with(cx, |view, _| {
+                    (window, view.ui_model.clone(), view.popover_host.clone())
+                })
                 .ok()
         }) else {
             self.flow.owner = None;
@@ -183,11 +200,22 @@ impl RepositoryWindow {
         {
             self.flow.owner = Some(Owner {
                 window,
-                _subscription: cx.observe(&model, |this, model, cx| {
+                dialog_open: dialogs.read(cx).is_open(),
+                _dialog_subscription: cx.observe(&dialogs, |this, dialogs, cx| {
+                    let open = dialogs.read(cx).is_open();
+                    if let Some(owner) = &mut this.flow.owner
+                        && owner.dialog_open != open
+                    {
+                        owner.dialog_open = open;
+                        cx.notify();
+                    }
+                }),
+                _model_subscription: cx.observe(&model, |this, model, cx| {
                     let status = Status::for_checkout(&this.target, &model.read(cx).state);
                     this.set_git_flow_status(status, cx);
                 }),
             });
+            cx.notify();
         }
         self.set_git_flow_status(
             Status::for_checkout(&self.target, &model.read(cx).state),
@@ -280,11 +308,33 @@ impl RepositoryWindow {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
-        let status = &self.flow.status;
-        let card = if let Some(action) = status.action() {
-            let button = components::Button::new("repository_git_flow_action", action)
+        let (button, message) = if let Some(owner) =
+            self.flow.owner.as_ref().filter(|o| o.dialog_open)
+        {
+            let window = owner.window;
+            let name =
+                crate::workspaces::with_workspace_for_window(cx, window.window_id(), |workspace| {
+                    format!("the “{}” window", workspace.display_name())
+                })
+                .unwrap_or_else(|| "the repository window".into());
+            let button = components::Button::new("repository_git_flow_show_window", "Show window")
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, |view, _, _, cx| view.open_git_flow(cx));
+                .on_click(theme, cx, move |_, _, _, cx| {
+                    cx.defer(move |cx| crate::app::activate_gitcomet_window(cx, window.into()));
+                });
+            (
+                Some(button),
+                format!("Continue in {name} to finish the open dialog.").into(),
+            )
+        } else {
+            let button = self.flow.status.action().map(|action| {
+                components::Button::new("repository_git_flow_action", action)
+                    .style(components::ButtonStyle::Outlined)
+                    .on_click(theme, cx, |view, _, _, cx| view.open_git_flow(cx))
+            });
+            (button, self.flow.status.detail())
+        };
+        let card = if let Some(button) = button {
             components::settings_card_with_action("repository_git_flow", "Git Flow", button, theme)
         } else {
             components::settings_card("repository_git_flow", "Git Flow", theme)
@@ -295,7 +345,7 @@ impl RepositoryWindow {
                 .text_size(theme.ui_text(13.))
                 .text_color(theme.colors.foreground.secondary)
         };
-        card.child(detail().child(status.detail()))
+        card.child(detail().child(message))
             .when(self.dirty(cx), |card| {
                 card.child(detail().child("Git Flow uses the checkout shown above. Save or discard the name before switching worktrees."))
             })

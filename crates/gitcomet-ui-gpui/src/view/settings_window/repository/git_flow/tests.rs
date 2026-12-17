@@ -203,16 +203,8 @@ fn opening_a_saved_checkout_restores_its_workspace_and_leaves_the_other_window_a
     let store = restored
         .read_with(cx, |view, _| view.store.clone())
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while store.snapshot().active_repo.is_none() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "workspace did not restore"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let snapshot = store.snapshot();
+    store.disable_repo_monitors_for_test();
+    let snapshot = super::super::tests::wait_for_active_checkout(&store, || cx.run_until_parked());
     let active = snapshot
         .repos
         .iter()
@@ -332,6 +324,21 @@ fn routing_follows_the_requested_tab_and_tracks_setup_and_close(cx: &mut gpui::T
     editor.run_until_parked();
     test_support::redraw(main);
     assert!(main.debug_bounds("git_flow_preset_shared").is_some());
+    let owner = main.update(|window, _| window.window_handle());
+    editor.update(|window, _| window.activate());
+    editor.run_until_parked();
+    assert_eq!(
+        editor.cx.update(|app| app.active_window()),
+        Some(*handle.deref())
+    );
+    test_support::redraw(&mut editor);
+    assert!(editor.debug_bounds("repository_git_flow_action").is_none());
+    let show = editor
+        .debug_bounds("repository_git_flow_show_window")
+        .unwrap();
+    editor.simulate_click(show.center(), gpui::Modifiers::default());
+    editor.run_until_parked();
+    assert_eq!(editor.cx.update(|app| app.active_window()), Some(owner));
     main.update(|_, app| {
         let root = view.read(app);
         assert!(matches!(
@@ -345,6 +352,14 @@ fn routing_follows_the_requested_tab_and_tracks_setup_and_close(cx: &mut gpui::T
             .clone()
             .update(app, |host, cx| host.close_popover(cx));
     });
+    editor.run_until_parked();
+    test_support::redraw(&mut editor);
+    assert!(
+        editor
+            .debug_bounds("repository_git_flow_show_window")
+            .is_none()
+    );
+    assert!(editor.debug_bounds("repository_git_flow_action").is_some());
     second.git_flow = Loadable::Ready(Arc::new(GitFlowSnapshot {
         config: Some(FlowPreset::Classic.config("main")),
         ..Default::default()

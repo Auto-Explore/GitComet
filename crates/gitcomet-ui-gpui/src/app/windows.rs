@@ -821,7 +821,7 @@ pub(super) fn find_normal_gitcomet_window_for_repo(
         })
 }
 
-pub(super) fn activate_gitcomet_window(cx: &mut App, window: gpui::AnyWindowHandle) {
+pub(crate) fn activate_gitcomet_window(cx: &mut App, window: gpui::AnyWindowHandle) {
     let _ = window.update(cx, |_view, window, _cx| {
         window.activate();
     });

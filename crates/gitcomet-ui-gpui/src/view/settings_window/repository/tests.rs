@@ -3,6 +3,7 @@ use super::super::{
 };
 use super::*;
 use crate::view::GitCometView;
+use gitcomet_state::model::{AppState, Loadable};
 use gitcomet_state::store::AppStore;
 use gpui::size;
 use std::ops::Deref;
@@ -132,11 +133,39 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
     });
 }
 
+pub(super) fn wait_for_active_checkout(
+    store: &AppStore,
+    mut advance: impl FnMut(),
+) -> Arc<AppState> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let state = store.snapshot();
+        if let Some(repo) = state
+            .repos
+            .iter()
+            .find(|repo| Some(repo.id) == state.active_repo)
+        {
+            match &repo.open {
+                Loadable::Ready(()) => return state,
+                Loadable::Error(error) => panic!("Failed to open checkout: {error}"),
+                Loadable::Loading | Loadable::NotLoaded => {}
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Checkout did not open"
+        );
+        advance();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[gpui::test]
 fn closed_checkout_opens_only_on_the_explicit_git_flow_action(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     let backend = Arc::new(gitcomet_git_gix::GixBackend);
     let (store, events) = AppStore::new_test(backend.clone());
+    store.disable_repo_monitors_for_test();
     let observer = store.clone();
     let (main, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -153,16 +182,7 @@ fn closed_checkout_opens_only_on_the_explicit_git_flow_action(cx: &mut gpui::Tes
     let button = editor.debug_bounds("repository_git_flow_action").unwrap();
     editor.simulate_click(button.center(), gpui::Modifiers::default());
     editor.run_until_parked();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while observer.snapshot().repos.is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "Open repository did not reach the main window"
-        );
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let snapshot = observer.snapshot();
+    let snapshot = wait_for_active_checkout(&observer, || cx.run_until_parked());
     assert_eq!(snapshot.repos.len(), 1);
     assert!(
         std::fs::canonicalize(&snapshot.repos[0].spec.workdir).unwrap()

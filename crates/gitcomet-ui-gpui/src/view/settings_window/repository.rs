@@ -188,8 +188,7 @@ impl RepositoryWindow {
                 });
             })
             .detach();
-        cx.observe_global::<crate::app::GitCometWindowRegistry>(Self::bind_git_flow)
-            .detach();
+        Self::observe_git_flow(cx);
         cx.observe_window_activation(window, |this, window, cx| {
             crate::window_focus::reset_on_deactivation(window, cx);
             if window.is_window_active() {

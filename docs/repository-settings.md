@@ -14,7 +14,7 @@ GitComet stores this preference on your computer. Renaming a repository leaves t
 
 ## Git Flow
 
-For an open repository, the **Git Flow** section offers **Set up…** or **Settings…**. The [Git Flow editor](git-flow.md#set-up-and-settings) opens in the selected checkout’s window. Those settings live in the clone’s Git configuration. Each worktree can have its own `.gitflow` file and paused operations.
+For an open repository, the **Git Flow** section offers **Set up…** or **Settings…**. The [Git Flow editor](git-flow.md#set-up-and-settings) opens in the selected checkout’s window. If that window stays behind Repository Settings, choose **Show window** or switch to the workspace named in the Git Flow section. Those settings live in the clone’s Git configuration. Each worktree can have its own `.gitflow` file and paused operations.
 
 If the checkout is closed, choose **Open workspace** to restore its saved workspace or **Open repository** to reopen a checkout from the picker. For an inactive tab, choose **Activate repository**. Return to Repository Settings once the checkout has loaded. If a read failed, choose **Refresh** to retry.
 
