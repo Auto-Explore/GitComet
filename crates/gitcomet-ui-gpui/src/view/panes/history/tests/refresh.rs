@@ -2793,6 +2793,32 @@ fn cached_indexed_selection_paints_the_lane_with_its_row(cx: &mut gpui::TestAppC
             let window = history.indexed.window.as_ref().unwrap();
             let rows = window.cache.base.graph_rows.clone();
             assert_ne!(rows[0].node_col, rows[1].node_col);
+            // Consecutive keypresses navigate from the last intent. Until
+            // the store confirms it, the renderer still shows the old row.
+            history.note_history_selection(
+                RepoId(1),
+                HistoryPrimarySelection::Commit(commits[1].id.clone()),
+            );
+            history.prepare_indexed_window(cx);
+            let repo = history.active_repo().unwrap();
+            assert_eq!(
+                history.history_navigation_selection(repo),
+                Some(HistoryPrimarySelection::Commit(commits[1].id.clone()))
+            );
+            assert_eq!(
+                history_primary_selection(repo),
+                Some(HistoryPrimarySelection::Commit(commits[0].id.clone()))
+            );
+            let painted = history
+                .indexed
+                .window
+                .as_ref()
+                .unwrap()
+                .selected_lane
+                .as_ref()
+                .unwrap();
+            assert_eq!(painted.branch.as_deref(), Some("flow"));
+            history.pending_history_selections.clear();
             for (ix, name) in [(1, "curves"), (2, "flow"), (3, "curves")] {
                 state.repos[0].history_state.selected_commit = Some(commits[ix].id.clone());
                 state.repos[0].history_state.selected_commit_rev += 1;

@@ -845,7 +845,9 @@ impl HistoryView {
         {
             return None;
         }
-        let (row, color) = match self.history_navigation_selection(repo)? {
+        // The row renderer uses the published selection. A queued keypress
+        // guides the next navigation step while this frame still shows that row.
+        let (row, color) = match history_primary_selection(repo)? {
             HistoryPrimarySelection::Commit(id) => {
                 (shown.graph.projection.position(id.as_ref())?, None)
             }
