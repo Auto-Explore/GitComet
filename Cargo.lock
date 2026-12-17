@@ -2949,6 +2949,8 @@ dependencies = [
  "stats_alloc",
  "sysinfo",
  "tempfile",
+ "tree-sitter",
+ "tree-sitter-rust",
  "url",
  "x11-clipboard",
 ]

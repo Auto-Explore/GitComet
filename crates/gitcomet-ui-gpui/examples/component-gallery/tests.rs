@@ -177,3 +177,58 @@ fn floating_search_reopens_with_newline_and_navigation_controls(cx: &mut TestApp
     refresh_and_draw(cx);
     assert!(cx.debug_bounds("demo_next").is_some());
 }
+
+#[test]
+fn usage_separates_nested_controls_and_ignores_test_code() {
+    let source = r#"
+        fn toolbar() {
+            components::Button::new("x", "X")
+                .selected(active)
+                .start_slot(svg_icon("folder", fg, size))
+                .on_click(theme, cx, move |_, _, _, _| refresh());
+            ActionButton::new("save");
+        }
+        #[cfg(test)]
+        mod checks { fn render() { Button::new("skip", ""); } }
+        #[cfg(not(test))]
+        fn editor() { TextInputOptions { read_only: true, ..Default::default() }; }
+        fn search() { kit::QuickSearchBar::<Self>::new("search", state, status).floating(); }
+    "#;
+    let mut buffer = Vec::new();
+    let mut parser = usage::parser().unwrap();
+    usage::scan(
+        &mut parser,
+        "view.rs",
+        source,
+        &[
+            "Button::new",
+            "svg_icon",
+            "TextInputOptions",
+            "QuickSearchBar::new",
+        ]
+        .into(),
+        &mut buffer,
+    )
+    .unwrap();
+    let rows = String::from_utf8(buffer).unwrap();
+    assert_eq!(
+        rows.lines().collect::<Vec<_>>(),
+        [
+            "view.rs:3\ttoolbar\tButton::new\t(\"x\", \"X\")\t.selected(active).start_slot(svg_icon(\"folder\", fg, size)).on_click(…)",
+            "view.rs:5\ttoolbar\tsvg_icon\t(\"folder\", fg, size)\t",
+            "view.rs:12\teditor\tTextInputOptions\tread_only: true\t",
+            "view.rs:13\tsearch\tQuickSearchBar::new\t(\"search\", state, status)\t.floating()",
+        ]
+    );
+}
+
+#[test]
+fn usage_keeps_source_files_separate_from_tests_and_examples() {
+    assert!(usage::in_scope("crates/ui/src/view.rs"));
+    assert!(!usage::in_scope(
+        "crates/ui/examples/component-gallery/main.rs"
+    ));
+    assert!(!usage::in_scope("crates/ui/src/view/tests/buttons.rs"));
+    assert!(!usage::in_scope("crates/ui/src/view/button_tests.rs"));
+    assert!(!usage::in_scope("crates/ui/src/view/test_support.rs"));
+}

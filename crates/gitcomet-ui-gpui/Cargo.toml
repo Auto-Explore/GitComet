@@ -112,6 +112,8 @@ gitcomet-ui-media = { workspace = true, features = ["test-support"] }
 gitcomet-ui-terminal = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 criterion = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-rust = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_wgpu = { workspace = true, features = ["test-support"] }

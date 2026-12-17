@@ -17,6 +17,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod text;
+mod usage;
 
 use catalog::PAGES;
 use gitcomet_ui_gpui::{GitCometAssets, gallery};
@@ -48,6 +49,11 @@ fn title() -> String {
 }
 
 fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--usage") {
+        return usage::report(args.collect());
+    }
+
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     gitcomet_ui_kit::linux_gui_env::LinuxDisplay::install();
     ui_runtime::install(ui_runtime::UiRuntime::live());

@@ -1,0 +1,233 @@
+use crate::catalog::PAGES;
+use anyhow::{Context, ensure};
+use std::collections::HashSet;
+use std::io::{BufWriter, Write};
+use std::process::Command;
+use tree_sitter::{Node, Parser};
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The command-line report exits before the GPUI event loop starts"
+)]
+pub fn report(names: Vec<String>) -> anyhow::Result<()> {
+    let names = if names.is_empty() {
+        PAGES
+            .iter()
+            .flat_map(|page| page.calls.split_whitespace())
+            .collect()
+    } else {
+        names.iter().map(String::as_str).collect()
+    };
+    let files = Command::new("git")
+        .args(["ls-files", "-z", "--", "crates/*/src/*.rs"])
+        .output()?;
+    ensure!(
+        files.status.success(),
+        "{}",
+        String::from_utf8_lossy(&files.stderr)
+    );
+    ensure!(
+        !files.stdout.is_empty(),
+        "Run --usage from the workspace root"
+    );
+    let mut parser = parser()?;
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    writeln!(
+        out,
+        "Location\tFunction\tComponent\tArguments or fields\tChained methods"
+    )?;
+    for path in std::str::from_utf8(&files.stdout)?
+        .split_terminator('\0')
+        .filter(|path| in_scope(path))
+    {
+        let source = std::fs::read_to_string(path).with_context(|| path.to_owned())?;
+        scan(&mut parser, path, &source, &names, &mut out)?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+pub fn in_scope(path: &str) -> bool {
+    path.contains("/src/")
+        && !path.split('/').any(|name| {
+            matches!(
+                name,
+                "test" | "tests" | "tests.rs" | "smoke_tests" | "smoke_tests.rs"
+            ) || name.starts_with("test_")
+                || name.starts_with("benchmarks")
+                || name.ends_with("_tests.rs")
+                || name.ends_with("_test.rs")
+                || name.ends_with("_bench.rs")
+        })
+}
+
+pub fn parser() -> anyhow::Result<Parser> {
+    let mut parser = Parser::new();
+    parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
+    Ok(parser)
+}
+
+pub fn scan(
+    parser: &mut Parser,
+    path: &str,
+    source: &str,
+    names: &HashSet<&str>,
+    out: &mut impl Write,
+) -> anyhow::Result<()> {
+    let tree = parser
+        .parse(source, None)
+        .with_context(|| path.to_owned())?;
+    let file = Source {
+        path,
+        source,
+        names,
+    };
+    file.visit(tree.root_node(), "", out)?;
+    Ok(())
+}
+
+struct Source<'a> {
+    path: &'a str,
+    source: &'a str,
+    names: &'a HashSet<&'a str>,
+}
+
+impl Source<'_> {
+    fn text(&self, node: Node<'_>) -> &str {
+        &self.source[node.byte_range()]
+    }
+
+    fn test_only(&self, node: Node<'_>) -> bool {
+        let mut previous = node.prev_named_sibling();
+        while let Some(attr) = previous {
+            match attr.kind() {
+                "attribute_item" => {
+                    let text = self.text(attr).split_whitespace().collect::<String>();
+                    if text == "#[test]"
+                        || text == "#[gpui::test]"
+                        || (text.starts_with("#[cfg(")
+                            && !text.contains("not(test)")
+                            && (text.contains("test") || text.contains("benchmarks")))
+                    {
+                        return true;
+                    }
+                }
+                "line_comment" | "block_comment" => {}
+                _ => break,
+            }
+            previous = attr.prev_named_sibling();
+        }
+        false
+    }
+
+    fn visit<'a>(
+        &'a self,
+        node: Node<'_>,
+        mut function: &'a str,
+        out: &mut impl Write,
+    ) -> std::io::Result<()> {
+        match node.kind() {
+            "mod_item" | "impl_item" | "function_item" if self.test_only(node) => return Ok(()),
+            "function_item" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    function = self.text(name);
+                }
+            }
+            "call_expression" | "struct_expression" => {
+                if let Some(component) = self.component(node) {
+                    let line = node.start_position().row + 1;
+                    write!(
+                        out,
+                        "{}:{line}\t{function}\t{component}\t{}\t",
+                        self.path,
+                        self.arguments(node)
+                    )?;
+                    self.chain(node, out)?;
+                    writeln!(out)?;
+                }
+            }
+            _ => {}
+        }
+        for child in node.named_children(&mut node.walk()) {
+            self.visit(child, function, out)?;
+        }
+        Ok(())
+    }
+
+    fn component(&self, node: Node<'_>) -> Option<&str> {
+        let mut name = node
+            .child_by_field_name("function")
+            .or_else(|| node.child_by_field_name("name"))?;
+        if name.kind() == "generic_function" {
+            name = name.child_by_field_name("function")?;
+        }
+        let normalized;
+        let mut path = match name.kind() {
+            "identifier" | "type_identifier" => self.text(name),
+            "scoped_identifier" | "scoped_type_identifier" => {
+                if let Some(prefix) = name.child_by_field_name("path")
+                    && prefix.kind() == "generic_type"
+                {
+                    let owner = self.text(prefix.child_by_field_name("type")?);
+                    let method = self.text(name.child_by_field_name("name")?);
+                    normalized = format!("{owner}::{method}");
+                    &normalized
+                } else {
+                    self.text(name)
+                }
+            }
+            _ => return None,
+        };
+        while !self.names.contains(path) {
+            path = path.split_once("::")?.1;
+        }
+        self.names.get(path).copied()
+    }
+
+    fn arguments(&self, node: Node<'_>) -> String {
+        let compact = |part| {
+            self.text(part)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if let Some(fields) = node.child_by_field_name("body") {
+            return fields
+                .named_children(&mut fields.walk())
+                .filter(|field| {
+                    matches!(
+                        field.kind(),
+                        "field_initializer" | "shorthand_field_initializer"
+                    )
+                })
+                .map(compact)
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        let Some(args) = node.child_by_field_name("arguments") else {
+            return String::new();
+        };
+        if args.byte_range().len() > 120
+            || args
+                .named_children(&mut args.walk())
+                .any(|arg| arg.kind() == "closure_expression")
+        {
+            "(…)".to_owned()
+        } else {
+            compact(args)
+        }
+    }
+
+    fn chain(&self, mut node: Node<'_>, out: &mut impl Write) -> std::io::Result<()> {
+        while let Some(field) = node.parent()
+            && field.kind() == "field_expression"
+            && let Some(method) = field.child_by_field_name("field")
+            && let Some(call) = field.parent()
+            && call.kind() == "call_expression"
+        {
+            write!(out, ".{}{}", self.text(method), self.arguments(call))?;
+            node = call;
+        }
+        Ok(())
+    }
+}
