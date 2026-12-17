@@ -115,7 +115,8 @@ impl<C: Clone + 'static> ActionButton<C> {
         let id = id.into();
         let enabled = self.is_enabled(&context);
         let shortcut = self.shortcut.as_deref().map(keystrokes_display);
-        let mut button = BarButton::new(id.clone(), self.label.clone())
+        let frame_selector = format!("{id}_frame");
+        let mut button = BarButton::new(id, self.label.clone())
             .primary(self.style != ActionButtonStyle::Default)
             .enabled(enabled);
         if let Some(icon) = &self.icon {
@@ -125,7 +126,6 @@ impl<C: Clone + 'static> ActionButton<C> {
             button = button.shortcut(shortcut.clone());
         }
         let run = Rc::clone(&self.run);
-        let frame_selector = format!("{id}_frame");
         let button = button.into_button(theme, scale);
         let button = if self.style == ActionButtonStyle::Framed {
             button.style(ButtonStyle::Subtle)
@@ -134,13 +134,10 @@ impl<C: Clone + 'static> ActionButton<C> {
         };
         let button = button
             .on_click_handler(theme, scale, move |_, _, cx| {
-                if enabled {
-                    let run = Rc::clone(&run);
-                    let context = context.clone();
-                    cx.defer(move |cx| run(context, cx));
-                }
+                let run = Rc::clone(&run);
+                let context = context.clone();
+                cx.defer(move |cx| run(context, cx));
             })
-            .debug_selector(move || id.to_string())
             .gitcomet_tooltip_keyed(
                 theme,
                 self.tooltip.clone().unwrap_or_else(|| self.label.clone()),
@@ -193,12 +190,13 @@ mod tests {
     };
     use gpui::{Context, Render, TestAppContext, Window};
 
-    struct FramedPair(AppTheme);
+    struct FramedPair(AppTheme, Rc<std::cell::Cell<usize>>);
 
     impl Render for FramedPair {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let action = |enabled| {
-                ActionButton::new("save", "Save", |(), _| {})
+                let runs = self.1.clone();
+                ActionButton::new("save", "Save", move |(), _| runs.set(runs.get() + 1))
                     .framed()
                     .enabled(enabled)
             };
@@ -211,12 +209,26 @@ mod tests {
     }
 
     #[gpui::test]
+    fn only_enabled_actions_run_on_click(cx: &mut TestAppContext) {
+        let runs = Rc::new(std::cell::Cell::new(0));
+        let (_, cx) =
+            cx.add_window_view(|_, _| FramedPair(AppTheme::gitcomet_dark(), runs.clone()));
+        redraw(cx);
+        for (id, expected) in [("off", 0), ("on", 1), ("off", 1)] {
+            let center = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(center, Default::default());
+            cx.run_until_parked();
+            assert_eq!(runs.get(), expected, "clicked {id}");
+        }
+    }
+
+    #[gpui::test]
     fn a_disabled_framed_action_dims_its_frame_and_fill(cx: &mut TestAppContext) {
         for theme in [
             AppTheme::from_key(crate::theme::DEFAULT_DARK_THEME_KEY).unwrap(),
             AppTheme::gitcomet_light(),
         ] {
-            let (_view, cx) = cx.add_window_view(move |_, _| FramedPair(theme));
+            let (_view, cx) = cx.add_window_view(move |_, _| FramedPair(theme, Default::default()));
             redraw(cx);
             let border = |cx: &mut gpui::VisualTestContext, selector| {
                 painted_control_quads(cx, selector)
