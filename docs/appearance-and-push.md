@@ -42,7 +42,9 @@ clones stay separate.
 
 The group header shows the repository name. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
-is unknown. Hover over a tab to see the checkout path.
+is unknown. Hover over a tab to see the checkout path. If you switch
+branches outside GitComet, an inactive tab can keep its previous label
+until you select it, just like its worktree row in the sidebar.
 
 Click the header to collapse the group. The header shows the total number
 of tabs, and the active worktree stays beside it. Switching to another
