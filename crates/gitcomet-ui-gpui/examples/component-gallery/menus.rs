@@ -45,7 +45,7 @@ impl Menus {
             theme,
             scale,
             ContextMenuText::path_single_line(
-                "crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/text_format_menu.rs",
+                "src/view/panels/tests/file_diff/cache_and_blame/revision_invalidation.rs",
             ),
             Some(self.tooltip.downgrade()),
             cx,
