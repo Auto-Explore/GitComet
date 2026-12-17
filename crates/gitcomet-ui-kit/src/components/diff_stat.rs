@@ -9,30 +9,8 @@ use gpui::{Div, div};
 /// chip background.
 pub fn diff_stat(theme: AppTheme, scale: impl Into<UiScale>, added: usize, removed: usize) -> Div {
     let scale = scale.into();
-    // Fits "+9999"; wider stats simply grow and stay right-aligned.
-    let part_min_w = scale.px(30.0);
-    let part = |text: String, color: gpui::Rgba| {
-        div()
-            .min_w(part_min_w)
-            .flex()
-            .justify_end()
-            .text_size(scale.ui_text(12.0))
-            .text_color(color)
-            .child(text)
-    };
-    div()
-        .flex()
-        .items_center()
-        .flex_none()
-        .gap_1()
-        .child(part(
-            format!("+{added}"),
-            theme.colors.diff.added.foreground,
-        ))
-        .child(part(
-            format!("-{removed}"),
-            theme.colors.diff.removed.foreground,
-        ))
+    diff_stat_columns(theme, scale, format!("+{added}"), format!("-{removed}"))
+        .text_size(scale.ui_text(12.0))
 }
 
 /// [`diff_stat`] for lists where some rows have no counts. Always reserves the
@@ -44,31 +22,32 @@ pub fn diff_stat_optional(
     added: Option<u32>,
     removed: Option<u32>,
 ) -> Div {
-    let scale = scale.into();
-    let part_min_w = scale.px(30.0);
+    diff_stat_columns(
+        theme,
+        scale.into(),
+        added.map(|n| format!("+{n}")).unwrap_or_default(),
+        removed.map(|n| format!("-{n}")).unwrap_or_default(),
+    )
+    .text_xs()
+    .whitespace_nowrap()
+}
+
+fn diff_stat_columns(theme: AppTheme, scale: UiScale, added: String, removed: String) -> Div {
     let part = |text: String, color: gpui::Rgba| {
         div()
-            .min_w(part_min_w)
+            .min_w(scale.px(30.0))
             .flex()
             .justify_end()
-            .text_xs()
             .text_color(color)
             .child(text)
-            .whitespace_nowrap()
     };
     div()
         .flex()
         .items_center()
         .flex_none()
         .gap_1()
-        .child(part(
-            added.map(|n| format!("+{n}")).unwrap_or_default(),
-            theme.colors.diff.added.foreground,
-        ))
-        .child(part(
-            removed.map(|n| format!("-{n}")).unwrap_or_default(),
-            theme.colors.diff.removed.foreground,
-        ))
+        .child(part(added, theme.colors.diff.added.foreground))
+        .child(part(removed, theme.colors.diff.removed.foreground))
 }
 
 #[cfg(test)]

@@ -198,9 +198,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The details pane overlays search matches on styled links and opens \
                   repository menus. The hover card shares the styling without the actions. \
                   File rows reserve columns for missing counts.",
-        review: "Share link styling and diff-count layout. Preserve the distinction \
-                between an unknown count and zero, and keep the link target with each \
-                clickable span.",
+        review: "Diff counts share aligned columns. Missing values leave a blank column \
+                and zero stays visible. Commit links share styling and retain their own targets.",
         build: |window, cx| {
             cx.new(|cx| crate::identity::Identity::new(window, cx))
                 .into()
