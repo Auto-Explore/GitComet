@@ -65,7 +65,9 @@ parses tracked `crates/*/src/*.rs` files from the working tree with the
 workspace's Rust grammar. It skips common test and benchmark paths and
 test-only modules, implementations and functions. Qualified paths match on
 complete trailing names, including `QuickSearchBar::<Self>::new`.
-Long argument lists and callbacks are abbreviated as `(…)`.
+The report replaces long arguments and inline callbacks with `…` and
+keeps their neighbors. For example, `.on_pointer_click(MouseButton::Right, …)`
+still tells you which gesture the caller handles.
 
 These are source occurrences. One call can render many rows. A wrapped
 control can produce several matches. The scanner does not resolve types,

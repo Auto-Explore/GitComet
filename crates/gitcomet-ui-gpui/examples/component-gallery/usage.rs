@@ -240,15 +240,22 @@ impl Source<'_> {
         let Some(args) = node.child_by_field_name("arguments") else {
             return String::new();
         };
-        if args.byte_range().len() > 120
-            || args
-                .named_children(&mut args.walk())
-                .any(|arg| arg.kind() == "closure_expression")
-        {
-            "(…)".to_owned()
-        } else {
-            compact(args)
-        }
+        let parts = args
+            .named_children(&mut args.walk())
+            .filter(|arg| !arg.is_extra())
+            .map(|arg| {
+                if arg.kind() == "closure_expression" {
+                    return "…".to_owned();
+                }
+                let text = compact(arg);
+                if text.len() > 120 {
+                    "…".to_owned()
+                } else {
+                    text
+                }
+            })
+            .collect::<Vec<_>>();
+        format!("({})", parts.join(", "))
     }
 
     fn chain(&self, mut node: Node<'_>, out: &mut impl Write) -> std::io::Result<()> {

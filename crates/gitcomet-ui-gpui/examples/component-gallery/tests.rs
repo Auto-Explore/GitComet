@@ -309,11 +309,49 @@ fn usage_separates_nested_controls_and_ignores_test_code() {
     assert_eq!(
         rows.lines().collect::<Vec<_>>(),
         [
-            "view.rs:3\ttoolbar\tButton::new\t(\"x\", \"X\")\t.selected(active).start_slot(svg_icon(\"folder\", fg, size)).on_click(…)",
+            "view.rs:3\ttoolbar\tButton::new\t(\"x\", \"X\")\t.selected(active).start_slot(svg_icon(\"folder\", fg, size)).on_click(theme, cx, …)",
             "view.rs:5\ttoolbar\tsvg_icon\t(\"folder\", fg, size)\t",
             "view.rs:12\teditor\tTextInputOptions\tread_only: true\t",
             "view.rs:13\tsearch\tQuickSearchBar::new\t(\"search\", state, status)\t.floating()",
         ]
+    );
+}
+
+#[test]
+fn usage_preserves_labels_and_gestures_next_to_callbacks() {
+    let src = r#"
+        fn render() {
+            ActionButton::new(
+                "stage",
+                action.label(),
+                move |(), cx| stage(cx),
+            )
+            .enabled(
+                !is_bare
+                    && self.file_editor_is_dirty()
+                    && !self.file_editor_loading()
+                    && self.file_editor_key().is_some(),
+            )
+            .on_pointer_click(MouseButton::Right, cx.listener(move |this, event, window, cx| {
+                cx.stop_propagation();
+                if !disabled {
+                    this.open_menu(event.position, window, cx);
+                }
+            }));
+        }
+    "#;
+    let mut buffer = Vec::new();
+    usage::scan(
+        &mut usage::parser().unwrap(),
+        "view.rs",
+        src,
+        &["ActionButton::new"].into(),
+        &mut buffer,
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(buffer).unwrap(),
+        "view.rs:3\trender\tActionButton::new\t(\"stage\", action.label(), …)\t.enabled(!is_bare && self.file_editor_is_dirty() && !self.file_editor_loading() && self.file_editor_key().is_some()).on_pointer_click(MouseButton::Right, …)\n",
     );
 }
 
