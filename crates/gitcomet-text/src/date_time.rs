@@ -379,83 +379,57 @@ pub fn system_time_from_unix(secs: i64) -> std::time::SystemTime {
     }
 }
 
-/// Format a unix timestamp (seconds) as a coarse relative duration such as
-/// `just now`, `30 mins ago`, `2 hours ago`, `5 months ago`.
-///
-/// Used by the blame/annotate column. Future or zero deltas render as
-/// `just now`. The breakpoints intentionally favour readable approximations
-/// (30-day months, 365-day years) over calendar accuracy.
+/// Count, singular unit and abbreviation shared by both age formats.
+/// Treat a month as 30 days and a year as 365 days. The first ten
+/// seconds and future timestamps both read as "now".
+fn relative_age(
+    unix_secs: i64,
+    now: std::time::SystemTime,
+) -> Option<(i64, &'static str, &'static str)> {
+    // A Git author timestamp can be any i64, including i64::MIN.
+    let seconds = unix_seconds(now).saturating_sub(unix_secs);
+    let days = seconds / 86_400;
+    if seconds < 10 {
+        return None;
+    }
+    Some(if seconds < 60 {
+        (seconds, "sec", "s")
+    } else if seconds < 3_600 {
+        (seconds / 60, "min", "m")
+    } else if seconds < 86_400 {
+        (seconds / 3_600, "hour", "h")
+    } else if days < 7 {
+        (days, "day", "d")
+    } else if days < 30 {
+        (days / 7, "week", "w")
+    } else if days < 365 {
+        (days / 30, "month", "mo")
+    } else {
+        (days / 365, "year", "y")
+    })
+}
+
+/// A relative age for the blame column, such as `just now`, `30 mins ago`
+/// or `2 hours ago`.
 pub fn format_relative_time(unix_secs: i64, now: std::time::SystemTime) -> String {
-    let now_secs = unix_seconds(now);
-
-    // `unix_secs` is an untrusted i64 straight from a git author timestamp; a
-    // corrupt/crafted commit near i64::MIN would overflow a plain subtraction
-    // (debug-build panic, release wrap). Saturate so the worst case is a
-    // clamped-but-finite delta.
-    let delta = now_secs.saturating_sub(unix_secs);
-    if delta < 10 {
-        return "just now".to_string();
-    }
-
-    fn unit(value: i64, singular: &str, plural: &str) -> String {
-        if value == 1 {
-            format!("1 {singular} ago")
-        } else {
-            format!("{value} {plural} ago")
-        }
-    }
-
-    let mins = delta / 60;
-    let hours = delta / 3_600;
-    let days = delta / 86_400;
-
-    if delta < 60 {
-        unit(delta, "sec", "secs")
-    } else if mins < 60 {
-        unit(mins, "min", "mins")
-    } else if hours < 24 {
-        unit(hours, "hour", "hours")
-    } else if days < 7 {
-        unit(days, "day", "days")
-    } else if days < 30 {
-        unit(days / 7, "week", "weeks")
-    } else if days < 365 {
-        unit(days / 30, "month", "months")
-    } else {
-        unit(days / 365, "year", "years")
-    }
+    let Some((count, unit, _)) = relative_age(unix_secs, now) else {
+        return "just now".to_owned();
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
 }
 
-/// An age in at most three characters plus a unit, for a narrow column:
-/// `now`, `45s`, `22m`, `12h`, `6d`, `3w`, `5mo`, `2y`. The breakpoints
-/// match [`format_relative_time`], so the two never disagree about the unit.
+/// The same age as [`format_relative_time`] in a narrow column, such as
+/// `now`, `45s`, `22m`, `12h`, `6d`, `3w`, `5mo` or `2y`.
 pub fn format_relative_time_short(unix_secs: i64, now: std::time::SystemTime) -> String {
-    let now_secs = unix_seconds(now);
-    // Saturate: the timestamp is untrusted, as in `format_relative_time`.
-    let delta = now_secs.saturating_sub(unix_secs);
-    let days = delta / 86_400;
-    if delta < 10 {
-        "now".to_string()
-    } else if delta < 60 {
-        format!("{delta}s")
-    } else if delta < 3_600 {
-        format!("{}m", delta / 60)
-    } else if delta < 86_400 {
-        format!("{}h", delta / 3_600)
-    } else if days < 7 {
-        format!("{days}d")
-    } else if days < 30 {
-        format!("{}w", days / 7)
-    } else if days < 365 {
-        format!("{}mo", days / 30)
-    } else {
-        format!("{}y", days / 365)
-    }
+    let Some((count, _, short)) = relative_age(unix_secs, now) else {
+        return "now".to_owned();
+    };
+    format!("{count}{short}")
 }
 
-/// An age that reads at a glance: the short relative age the sidebar's other
-/// rows show ("2h", "6d", "1w") for two weeks, then the day ("Oct 4"), with
-/// its year once it is not this year's ("Dec 21, 2025").
+/// Show a short age for two weeks, then the day ("Oct 4") and, for dates
+/// outside the current year, the year ("Dec 21, 2025").
 pub fn format_age_or_date(
     unix_secs: i64,
     now: std::time::SystemTime,
