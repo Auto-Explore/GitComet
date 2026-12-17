@@ -140,28 +140,7 @@ impl SettingsWindowView {
         expanded: bool,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        self.summary_row_with_value_prefix(id, label, None, value, expanded, theme)
-    }
-
-    /// A summary row whose value leads with a small visual, such as a theme orb.
-    pub(super) fn summary_row_with_value_prefix(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        prefix: Option<AnyElement>,
-        value: SharedString,
-        expanded: bool,
-        theme: AppTheme,
-    ) -> Stateful<gpui::Div> {
-        components::settings_summary_row_with_value_prefix(
-            id,
-            label,
-            prefix,
-            value,
-            expanded,
-            theme,
-            self.row_scale(theme),
-        )
+        components::settings_summary_row(id, label, value, expanded, theme, self.row_scale(theme))
     }
 
     pub(super) fn toggle_row(

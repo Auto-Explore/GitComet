@@ -286,13 +286,14 @@ impl SettingsWindowView {
             |mode| mode.catalog_label(&themes).into(),
         );
         card = card.child(
-            self.summary_row_with_value_prefix(
+            components::settings_summary_row_with_value_prefix(
                 "settings_window_workspace_theme",
                 "Theme",
                 Some(orb.into_any_element()),
                 label,
                 theme_expanded,
                 theme,
+                self.row_scale(theme),
             )
             .on_activate(
                 false,

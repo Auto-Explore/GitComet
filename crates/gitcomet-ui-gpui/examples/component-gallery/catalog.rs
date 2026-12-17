@@ -135,8 +135,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The settings window connects rows to preferences and persistence. A \
                   summary can lead with a theme swatch, and the same option row supports \
                   three detail layouts.",
-        review: "Keep visual defaults in the kit. Put settings-specific validation and \
-                saving behind the existing row callbacks.",
+        review: "The kit lays out standard summaries and the workspace theme swatch. \
+                Settings callbacks handle validation and saving.",
         build: |_, cx| cx.new(|_| crate::settings::Settings::default()).into(),
     },
     Page {
