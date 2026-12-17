@@ -122,7 +122,6 @@ pub(in crate::view) struct SidebarRowContext {
     lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
     /// The lane the log highlights; other lanes' badges fade beside it.
     lane_selection: LaneSelection,
-    commits: crate::view::lane_colors::CommitSelection,
     icon_primary: gpui::Rgba,
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
@@ -252,8 +251,7 @@ impl SidebarRowContext {
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
             lane_colors: this.branch_lane_colors(),
-            lane_selection: LaneSelection::current(repo_id, cx),
-            commits: this.commit_colors.read(cx).for_repo(repo_id),
+            lane_selection: this.selected_lanes.read(cx).for_repo(repo_id),
             icon_primary: theme.colors.sidebar.secondary,
             icon_muted: theme.colors.sidebar.icon,
             selected_branch_commit_id: this.sidebar_selected_tip(),
@@ -991,7 +989,8 @@ impl SidebarRowContext {
     }
 
     fn commit_icon_color(&self, id: &CommitId, selected: bool) -> gpui::Rgba {
-        self.commits
+        self.lane_selection
+            .commits
             .commit_color(self.theme, id)
             .unwrap_or_else(|| {
                 // While loading or outside the current scope, use the same seed

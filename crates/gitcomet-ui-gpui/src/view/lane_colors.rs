@@ -12,7 +12,7 @@ use std::hash::Hasher as _;
 use std::sync::Arc;
 
 mod commits;
-pub(in crate::view) use commits::{CommitLanes, CommitSelection, NodeRuns, SidebarCommitColors};
+pub(in crate::view) use commits::{CommitLanes, CommitSelection, NodeRuns};
 
 pub(in crate::view) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
     ["main", "master", "dev", "develop", "trunk"];
@@ -402,6 +402,8 @@ pub(in crate::view) enum LaneFocus {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct LaneSelection {
+    /// The displayed graph and its selected run, published with its lane.
+    pub(in crate::view) commits: CommitSelection,
     pub(in crate::view) focus: LaneFocus,
     /// Two unrelated branches can hold the same palette slot.
     pub(in crate::view) branch: Option<gpui::SharedString>,
@@ -415,12 +417,6 @@ pub(in crate::view) struct LaneSelection {
 }
 
 impl LaneSelection {
-    pub(in crate::view) fn current(repo_id: RepoId, cx: &gpui::App) -> Self {
-        cx.try_global::<SelectedLaneColors>()
-            .map(|selected| selected.for_repo(repo_id))
-            .unwrap_or_default()
-    }
-
     pub(in crate::view) fn branch_tone(&self, name: &str, index: LaneColorIx) -> LaneTone {
         if self.branch.as_deref().is_some_and(|owner| owner != name) {
             LaneTone::Washed
@@ -554,20 +550,19 @@ impl LaneChipColors {
     }
 }
 
-/// The lane each repository's log highlights, so the sidebar and top bar
-/// fade with the log. Every log view publishes its own
-/// repository's entry; one shared value let a background tab's log, redrawn
-/// when the pointer left the window, clear the active repository's selection.
-/// A repository with no entry has no log that highlights lanes, and fades
-/// nothing.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// The lane highlighted by each tab in one window. Repository IDs are
+/// allocated per store, so two windows can both have a repository 1.
+#[derive(Debug, Default)]
 pub(in crate::view) struct SelectedLaneColors {
     by_repo: FxHashMap<RepoId, LaneSelection>,
 }
 
-impl gpui::Global for SelectedLaneColors {}
-
 impl SelectedLaneColors {
+    pub(in crate::view) fn retain_open(&mut self, open: &[RepoState]) {
+        self.by_repo
+            .retain(|id, _| open.iter().any(|repo| repo.id == *id));
+    }
+
     pub(in crate::view) fn for_repo(&self, repo_id: RepoId) -> LaneSelection {
         self.by_repo.get(&repo_id).cloned().unwrap_or_default()
     }

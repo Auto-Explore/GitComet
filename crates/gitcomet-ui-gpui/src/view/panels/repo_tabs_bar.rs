@@ -4,7 +4,7 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::lane_colors::{
-    BranchLaneColorsCache, LaneSelection, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
+    BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
 };
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::RepoIncomingState;
@@ -17,6 +17,7 @@ pub(in super::super) struct RepoTabsBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
     tab_colors: Vec<BranchLaneColorsCache>,
+    selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     open_terminal_repo_ids: FxHashSet<RepoId>,
@@ -360,13 +361,13 @@ impl RepoTabsBarView {
         cache: &mut BranchLaneColorsCache,
         repo: &RepoState,
         label: &str,
-        active: bool,
+        selected: Option<&SelectedLaneColors>,
         cx: &App,
     ) -> gpui::Div {
         let theme = AppTheme::current(cx);
         let color = cache.get(repo).current_worktree(repo).map(|index| {
-            if active {
-                LaneSelection::current(repo.id, cx).worktree_color(theme, index)
+            if let Some(selected) = selected {
+                selected.for_repo(repo.id).worktree_color(theme, index)
             } else {
                 lane_rgba(theme, index, LaneTone::Washed)
             }
@@ -376,7 +377,7 @@ impl RepoTabsBarView {
             theme,
             crate::view::chrome::chrome_scale(),
             components::repository_initials(label).into(),
-            active,
+            selected.is_some(),
             color,
         )
         .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0))
@@ -552,8 +553,6 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
-        cx.observe_global::<SelectedLaneColors>(|_, cx| cx.notify())
-            .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint = Self::notify_fingerprint(&next);
@@ -587,6 +586,7 @@ impl RepoTabsBarView {
             store,
             state,
             tab_colors: Vec::new(),
+            selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
             open_terminal_repo_ids: FxHashSet::default(),
@@ -1174,7 +1174,7 @@ impl Render for RepoTabsBarView {
                                 &mut self.tab_colors[ix],
                                 repo,
                                 &label,
-                                is_active,
+                                is_active.then(|| self.selected_lanes.read(cx)),
                                 cx,
                             ))
                         }),

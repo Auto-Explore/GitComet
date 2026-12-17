@@ -688,7 +688,7 @@ fn opening_a_linked_worktree_reveals_its_tip(cx: &mut gpui::TestAppContext, inde
         assert!(history.history_panel_focus_handle.is_focused(window));
     });
     wait_until(cx, "worktree lane", |cx| {
-        matches!(published_lane(cx, id), LaneFocus::Lane(_))
+        matches!(published_lane(cx, &view, id), LaneFocus::Lane(_))
     });
     assert_eq!(
         store.snapshot().repos[1].history_state.selected_commit,
@@ -772,7 +772,7 @@ fn a_new_worktree_waits_for_status_and_manual_scrolling_cancels_the_jump(
         if !manual {
             assert_eq!(offset(cx), px(0.0));
             wait_until(cx, "uncommitted lane", |cx| {
-                matches!(published_lane(cx, id), LaneFocus::Lane(_))
+                matches!(published_lane(cx, &view, id), LaneFocus::Lane(_))
             });
         }
         assert_eq!(
@@ -1437,8 +1437,20 @@ fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
 }
 
 /// The lane the sidebar fades `repo`'s badges beside.
-fn published_lane(cx: &mut gpui::VisualTestContext, repo: RepoId) -> LaneFocus {
-    cx.update(|_, app| crate::view::lane_colors::LaneSelection::current(repo, app).focus)
+fn published_lane(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    repo: RepoId,
+) -> LaneFocus {
+    cx.update(|_, app| {
+        view.read(app)
+            .ui_model
+            .read(app)
+            .selected_lanes
+            .read(app)
+            .for_repo(repo)
+            .focus
+    })
 }
 
 /// The repository whose log the history view has built.
@@ -1577,7 +1589,14 @@ fn sidebar_tracks_the_owner_of_a_selected_lane_even_when_colors_collide(
         store.replace_snapshot_for_test(Arc::new(state.clone()));
         ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
         wait_until(cx, "selected branch badge", |cx| {
-            let selection = cx.update(|_, app| lane_colors::LaneSelection::current(RepoId(1), app));
+            let selection = cx.update(|_, app| {
+                view.read(app)
+                    .ui_model
+                    .read(app)
+                    .selected_lanes
+                    .read(app)
+                    .for_repo(RepoId(1))
+            });
             selection.branch_tone(owner, colors.branch(owner)) == LaneTone::Full
                 && selection.branch_tone(other, colors.branch(other)) == LaneTone::Washed
         });
@@ -1600,9 +1619,9 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
     wait_until(cx, "second tab's lane", |cx| {
-        matches!(published_lane(cx, RepoId(2)), LaneFocus::Lane(_))
+        matches!(published_lane(cx, &view, RepoId(2)), LaneFocus::Lane(_))
     });
-    let lane = published_lane(cx, RepoId(2));
+    let lane = published_lane(cx, &view, RepoId(2));
 
     state.active_repo = Some(RepoId(1));
     store.replace_snapshot_for_test(Arc::new(state.clone()));
@@ -1620,7 +1639,7 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
         "the log is still rebuilding"
     );
     assert_eq!(
-        published_lane(cx, RepoId(2)),
+        published_lane(cx, &view, RepoId(2)),
         lane,
         "the rebuild frame keeps the tab's lane"
     );
@@ -1628,7 +1647,7 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
     wait_until(cx, "second tab's log", |cx| {
         shown_log_repo(cx, &view) == Some(RepoId(2))
     });
-    assert_eq!(published_lane(cx, RepoId(2)), lane);
+    assert_eq!(published_lane(cx, &view, RepoId(2)), lane);
 }
 
 #[gpui::test]
@@ -1654,13 +1673,13 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
         Some(RepoId(2)),
         "the log is not built yet"
     );
-    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Lane(main));
+    assert_eq!(published_lane(cx, &view, RepoId(2)), LaneFocus::Lane(main));
 
     wait_until(cx, "second tab's log", |cx| {
         shown_log_repo(cx, &view) == Some(RepoId(2))
     });
     assert_eq!(
-        published_lane(cx, RepoId(2)),
+        published_lane(cx, &view, RepoId(2)),
         LaneFocus::Lane(main),
         "the built log highlights the lane that was guessed"
     );
@@ -1690,10 +1709,10 @@ fn a_first_opened_tab_off_head_washes_every_badge_until_its_log_says(
         Some(RepoId(2)),
         "the log is not built yet"
     );
-    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Unknown);
+    assert_eq!(published_lane(cx, &view, RepoId(2)), LaneFocus::Unknown);
 
     wait_until(cx, "second tab's lane", |cx| {
-        matches!(published_lane(cx, RepoId(2)), LaneFocus::Lane(_))
+        matches!(published_lane(cx, &view, RepoId(2)), LaneFocus::Lane(_))
     });
 }
 
@@ -1722,13 +1741,13 @@ fn a_first_opened_tab_with_an_empty_log_settles_its_washed_badges(cx: &mut gpui:
     state.active_repo = Some(RepoId(2));
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     draw_first_frame_of_tab(cx, &view, &state);
-    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Unknown);
+    assert_eq!(published_lane(cx, &view, RepoId(2)), LaneFocus::Unknown);
 
     state.repos[1].history_state.log = Loadable::Ready(Arc::new(log_page(Vec::new(), None)));
     state.repos[1].history_state.log_rev += 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     draw_first_frame_of_tab(cx, &view, &state);
-    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Nothing);
+    assert_eq!(published_lane(cx, &view, RepoId(2)), LaneFocus::Nothing);
 }
 
 /// A log that failed to load will not say which lane it highlights, so the
@@ -1743,7 +1762,7 @@ fn a_first_opened_tab_whose_log_failed_settles_its_washed_badges(cx: &mut gpui::
     draw_first_frame_of_tab(cx, &view, &state);
 
     wait_until(cx, "the failed log settles the tab", |cx| {
-        published_lane(cx, RepoId(2)) == LaneFocus::Nothing
+        published_lane(cx, &view, RepoId(2)) == LaneFocus::Nothing
     });
 }
 

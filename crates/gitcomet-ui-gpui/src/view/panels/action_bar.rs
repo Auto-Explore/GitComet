@@ -4,9 +4,7 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::hold::HoldExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use crate::view::lane_colors::{
-    BranchLaneColorsCache, LaneSelection, SelectedLaneColors, detached_head,
-};
+use crate::view::lane_colors::{BranchLaneColorsCache, SelectedLaneColors, detached_head};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
 use rustc_hash::FxHasher;
@@ -297,6 +295,7 @@ pub(in super::super) struct ActionBarView {
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
     branch_lane_colors: BranchLaneColorsCache,
+    selected_lanes: Entity<SelectedLaneColors>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     notify_fingerprint: u64,
@@ -349,8 +348,6 @@ impl ActionBarView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let notify_fingerprint =
             Self::fingerprint_with_repo(&state, ui_model.read(cx).active_repo_index.get(&state));
-        cx.observe_global::<SelectedLaneColors>(|_, cx| cx.notify())
-            .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint =
@@ -376,6 +373,7 @@ impl ActionBarView {
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
             branch_lane_colors: BranchLaneColorsCache::default(),
+            selected_lanes: AppUiModel::observe_lane_colors(&ui_model, cx),
             _ui_model_subscription: subscription,
             root_view,
             notify_fingerprint,
@@ -654,7 +652,12 @@ impl ActionBarView {
             .get(&self.state)
             .and_then(|repo| {
                 let color = self.branch_lane_colors.get(repo).current_worktree(repo)?;
-                Some(LaneSelection::current(repo.id, cx).worktree_color(theme, color))
+                Some(
+                    self.selected_lanes
+                        .read(cx)
+                        .for_repo(repo.id)
+                        .worktree_color(theme, color),
+                )
             })
             .unwrap_or(theme.colors.accent.foreground)
     }

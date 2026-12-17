@@ -7,7 +7,6 @@ use crate::view::history_graph::{GraphRow, LaneColorIx, LanePoint};
 use crate::view::rows::history_graph_paint::{SelectedLane, node_lane};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::history_index::{HistoryIndex, HistoryProjection};
-use gitcomet_state::model::RepoId;
 use gpui::Rgba;
 use rustc_hash::FxHashMap;
 use std::sync::{Arc, Weak};
@@ -114,36 +113,6 @@ impl CommitLanes {
             graph: Arc::downgrade(self),
             lane: lane.map(|lane| lane.clone().relative_to(0)),
         }
-    }
-}
-
-/// A graph belongs to a single window. Publishing graph identities globally
-/// would make windows on the same repository continuously invalidate each other.
-#[derive(Debug, Default)]
-pub(in crate::view) struct SidebarCommitColors(FxHashMap<RepoId, CommitSelection>);
-
-impl SidebarCommitColors {
-    pub(in crate::view) fn for_repo(&self, repo: RepoId) -> CommitSelection {
-        self.0.get(&repo).cloned().unwrap_or_default()
-    }
-
-    pub(in crate::view) fn publish(
-        colors: &gpui::Entity<Self>,
-        repo: RepoId,
-        selection: CommitSelection,
-        cx: &mut gpui::App,
-    ) {
-        if colors.read(cx).0.get(&repo) == Some(&selection) {
-            return;
-        }
-        let colors = colors.clone();
-        cx.defer(move |cx| {
-            colors.update(cx, |colors, cx| {
-                colors.0.retain(|_, entry| entry.graph.strong_count() > 0);
-                colors.0.insert(repo, selection);
-                cx.notify();
-            });
-        });
     }
 }
 

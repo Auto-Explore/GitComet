@@ -40,7 +40,7 @@ impl SidebarPaneView {
         let tone = self
             .active_repo()
             .and_then(|repo| branch_commit_id(repo, target))
-            .and_then(|tip| ctx.commits.branch_tone(&tip, color))
+            .and_then(|tip| ctx.lane_selection.commits.branch_tone(&tip, color))
             .unwrap_or_else(|| ctx.lane_selection.branch_tone(branch, color));
         Some((lane_rgba(ctx.theme, color, tone), tone))
     }

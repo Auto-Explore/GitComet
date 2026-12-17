@@ -419,7 +419,7 @@ fn selecting_a_branch_or_its_clean_worktree_uses_the_shared_commit_node_for_the_
         let (theme, selection) = cx.update(|_, app| {
             (
                 AppTheme::current(app),
-                lane_colors::LaneSelection::current(repo_id, app),
+                published_selection(&history, repo_id, app),
             )
         });
         assert_eq!(
@@ -436,6 +436,44 @@ fn selecting_a_branch_or_its_clean_worktree_uses_the_shared_commit_node_for_the_
             );
         }
     }
+}
+
+fn published_selection(
+    history: &Entity<HistoryView>,
+    repo_id: RepoId,
+    app: &App,
+) -> lane_colors::LaneSelection {
+    history.read(app).selected_lanes.read(app).for_repo(repo_id)
+}
+
+#[gpui::test]
+fn separate_windows_with_the_same_repo_id_keep_their_own_graph_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    let first = mount(cx, &[], &[]).history;
+    let second = mount(cx, &[], &[]).history;
+    let repo = RepoId(1);
+    cx.update(|app| {
+        first.update(app, |view, cx| {
+            view.history_highlight_commit_chain = true;
+            view.publish_lane_focus(cx);
+        })
+    });
+    let selected = cx.update(|app| published_selection(&first, repo, app));
+    assert!(matches!(selected.focus, lane_colors::LaneFocus::Lane(_)));
+    cx.update(|app| {
+        second.update(app, |view, cx| {
+            view.history_highlight_commit_chain = false;
+            view.publish_lane_focus(cx);
+        })
+    });
+    cx.update(|app| {
+        assert_eq!(published_selection(&first, repo, app), selected);
+        assert_eq!(
+            published_selection(&second, repo, app).focus,
+            lane_colors::LaneFocus::Nothing
+        );
+    });
 }
 
 #[gpui::test]
@@ -474,7 +512,7 @@ fn opening_a_clean_worktree_uses_the_graph_node_for_the_checked_out_branch_icon(
     assert_ne!(node, colors.branch("side"));
     cx.update(|_, app| {
         let theme = AppTheme::current(app);
-        let selection = lane_colors::LaneSelection::current(repo_id, app);
+        let selection = published_selection(&history, repo_id, app);
         assert_eq!(
             selection.branch_icon_color(theme, &colors, "side", Some(&tip)),
             history_graph::lane_color(theme, node)
@@ -500,11 +538,7 @@ fn published_sidebar_icons_use_the_commit_lane_for_refs_below_a_branch_tip(
             let base = &history.read(app).history_cache.as_ref().unwrap().base;
             let node = &base.graph_rows[base.visible_ix_by_commit[&id]];
             assert_ne!(node.node_color_ix, lane_colors::commit_color(id.as_ref()));
-            let colors = history
-                .read(app)
-                .sidebar_commit_colors
-                .read(app)
-                .for_repo(RepoId(1));
+            let colors = published_selection(&history, RepoId(1), app).commits;
             assert_eq!(
                 colors.commit_color(theme, &id),
                 Some(history_graph::lane_color(theme, node.node_color_ix))
@@ -547,7 +581,7 @@ fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
             let base = &history.read(app).history_cache.as_ref().unwrap().base;
             let node = base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix;
             assert_eq!(node, colors.branch(owner));
-            let selection = lane_colors::LaneSelection::current(id, app);
+            let selection = published_selection(&history, id, app);
             assert_eq!(selection.branch_tip, Some((tip.clone(), node)));
         })
     };
@@ -590,7 +624,7 @@ fn selecting_a_worktree_highlights_its_branch_even_if_another_owns_the_commit(
         })
     });
     cx.update(|_, app| {
-        let selection = lane_colors::LaneSelection::current(repo_id, app);
+        let selection = published_selection(&history, repo_id, app);
         assert_eq!(selection.worktree, Some(lane_colors::LaneTone::Washed));
         let theme = AppTheme::current(app);
         let main = colours.branch("main");
@@ -650,7 +684,7 @@ fn worktrees_on_parallel_lanes_with_the_same_colour_fade_independently(
             }),
         );
         cx.update(|_, app| history.update(app, |view, cx| view.publish_lane_focus(cx)));
-        let selection = cx.update(|_, app| lane_colors::LaneSelection::current(repo.id, app));
+        let selection = cx.update(|_, app| published_selection(&history, repo.id, app));
         assert_eq!(selection.worktree, Some(current), "{id}");
         assert_eq!(selection.washed_worktrees, washed, "{id}");
     }

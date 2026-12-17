@@ -33,7 +33,7 @@ pub(super) struct AppUiModel {
     pub(super) publication: super::poller::PendingPublication,
     pub(super) preferences: UiPreferences,
     pub(super) documents: documents::buffers::DocumentOwner,
-    pub(super) sidebar_commit_colors: Entity<lane_colors::SidebarCommitColors>,
+    pub(super) selected_lanes: Entity<lane_colors::SelectedLaneColors>,
 }
 
 impl AppUiModel {
@@ -60,8 +60,17 @@ impl AppUiModel {
             publication: Default::default(),
             preferences,
             documents: documents::buffers::DocumentOwner::new(store, cx),
-            sidebar_commit_colors: cx.new(|_| Default::default()),
+            selected_lanes: cx.new(|_| Default::default()),
         }
+    }
+
+    pub(super) fn observe_lane_colors<T: 'static>(
+        model: &Entity<Self>,
+        cx: &mut gpui::Context<T>,
+    ) -> Entity<lane_colors::SelectedLaneColors> {
+        let colors = model.read(cx).selected_lanes.clone();
+        cx.observe(&colors, |_, _, cx| cx.notify()).detach();
+        colors
     }
 
     #[cfg(test)]
@@ -76,6 +85,10 @@ impl AppUiModel {
     ) -> bool {
         if state.navigation_publication_cancelled() {
             return false;
+        }
+        if state.repos.len() < self.state.repos.len() {
+            self.selected_lanes
+                .update(cx, |colors, _| colors.retain_open(&state.repos));
         }
         self.active_repo_index.update(&state);
         if !state.filesystem.completed.is_empty() {

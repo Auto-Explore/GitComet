@@ -724,7 +724,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_relative_dates: bool,
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
-    sidebar_commit_colors: Entity<lane_colors::SidebarCommitColors>,
+    selected_lanes: Entity<lane_colors::SelectedLaneColors>,
     root_view: WeakEntity<GitCometView>,
     /// Read for whether the diff sits below History in the split.
     diff_renderer: WeakEntity<DiffRenderer>,
@@ -1189,7 +1189,7 @@ impl HistoryView {
             history_relative_dates,
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
-            sidebar_commit_colors: ui_model.read(cx).sidebar_commit_colors.clone(),
+            selected_lanes: ui_model.read(cx).selected_lanes.clone(),
             root_view,
             diff_renderer,
             tooltip_host,
@@ -2246,17 +2246,14 @@ use gitcomet_core::domain::{LogPage, LogScope, RemoteBranch, StashEntry};
 
 impl HistoryView {
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
+        use crate::view::lane_colors::LaneFocus;
         if !self.history_highlight_commit_chain {
             return;
         }
         let Some(repo) = self.active_repo() else {
             return;
         };
-        if cx
-            .try_global::<SelectedLaneColors>()
-            .is_some_and(|colors| colors.is_settled(repo.id))
-        {
+        if self.selected_lanes.read(cx).is_settled(repo.id) {
             return;
         }
         let refs = self.history_graph_refs(repo);
@@ -2271,19 +2268,17 @@ impl HistoryView {
                 })
             })
             .map_or(LaneFocus::Unknown, LaneFocus::Lane);
-        let mut colors = cx
-            .try_global::<SelectedLaneColors>()
-            .cloned()
-            .unwrap_or_default();
-        if colors.set(
-            repo.id,
-            lane_colors::LaneSelection {
-                focus,
-                ..Default::default()
-            },
-        ) {
-            cx.set_global(colors);
-        }
+        self.selected_lanes.update(cx, |colors, cx| {
+            if colors.set(
+                repo.id,
+                lane_colors::LaneSelection {
+                    focus,
+                    ..Default::default()
+                },
+            ) {
+                cx.notify();
+            }
+        });
     }
 
     fn displayed_graph(&self, repo_id: RepoId) -> Option<&HistoryBaseCache> {
@@ -2396,11 +2391,9 @@ impl HistoryView {
 
     /// Tells the sidebar and top bar which lane the active log highlights.
     /// Called on every render, rows or not, so a log without rows still
-    /// settles a guessed `Unknown`. Deferred: a global set mid-render would not
-    /// reach the sidebar's observer. A pending log keeps what was recorded, so
-    /// a tab switch does not flash the badges to full colour.
+    /// settles a guessed lane. Publish once after rendering. A pending log
+    /// keeps the previous selection so badges stay steady during a tab switch.
     pub(in super::super) fn publish_lane_focus(&mut self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::SelectedLaneColors;
         let HistoryLaneHighlight::Resolved(selected_lane) = self.history_lane_highlight() else {
             return;
         };
@@ -2419,33 +2412,23 @@ impl HistoryView {
         // The graph resolves shared tips even with chain highlighting off.
         // Use its cached choice without scanning the branch lists again.
         selection.branch_tip = self.displayed_branch_tip(repo);
-        let commits = self
+        selection.commits = self
             .displayed_graph(repo_id)
             .map(|base| {
                 base.commit_lanes
                     .select(selected_lane.as_ref().map(|s| &s.lane))
             })
             .unwrap_or_default();
-        lane_colors::SidebarCommitColors::publish(
-            &self.sidebar_commit_colors,
-            repo_id,
-            commits,
-            cx,
-        );
-        if cx
-            .try_global::<SelectedLaneColors>()
-            .is_some_and(|current| current.holds(repo_id, &selection))
-        {
+        if self.selected_lanes.read(cx).holds(repo_id, &selection) {
             return;
         }
+        let colors = self.selected_lanes.clone();
         cx.defer(move |cx| {
-            let mut colors = cx
-                .try_global::<SelectedLaneColors>()
-                .cloned()
-                .unwrap_or_default();
-            if colors.set(repo_id, selection) {
-                cx.set_global(colors);
-            }
+            colors.update(cx, |colors, cx| {
+                if colors.set(repo_id, selection) {
+                    cx.notify();
+                }
+            });
         });
     }
 
