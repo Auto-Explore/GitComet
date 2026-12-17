@@ -2,6 +2,93 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn separated_patch_hunks_keep_every_row_in_a_compact_plan() {
+    use gitcomet_core::domain::{Diff, DiffArea, DiffLineKind as DK, DiffTarget, FileDiffText};
+    use gitcomet_core::file_diff::{FileDiffPlanRun, FileDiffRowKind as RK};
+    use std::fmt::Write as _;
+
+    const HUNKS: usize = 10_000;
+    const ROWS: usize = 8 * HUNKS - 1;
+    let (mut old, mut new, mut patch) = (String::new(), String::new(), String::new());
+    for i in 0..HUNKS {
+        if i > 0 {
+            old.push_str("gap\n");
+            new.push_str("gap\n");
+        }
+        let start = 8 * i + 1;
+        old.push_str("same\nsame\nsame\nold\nsame\nsame\nsame\n");
+        new.push_str("same\nsame\nsame\nnew\nsame\nsame\nsame\n");
+        writeln!(
+            patch,
+            "@@ -{start},7 +{start},7 @@\n same\n same\n same\n-old\n+new\n same\n same\n same"
+        )
+        .unwrap();
+    }
+    let file = FileDiffText::new("new".into(), Some(old.into()), Some(new.into()));
+    let patch = Diff::from_unified_owned(
+        DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
+        patch,
+    );
+    let result = build_file_diff_cache_rebuild_with_patch(
+        &file,
+        Path::new("."),
+        Some(&patch),
+        DiffComparison::default(),
+    )
+    .unwrap();
+    let source = &result.row_provider.source;
+    let runs = &source.plan.runs;
+    let reserved = runs.capacity() * size_of::<FileDiffPlanRun>()
+        + size_of_val(source.split_run_starts())
+        + size_of_val(source.inline_run_starts());
+    eprintln!(
+        "{} runs, {reserved} bytes reserved for runs and row offsets",
+        runs.len()
+    );
+    assert_eq!(result.rows.len(), ROWS);
+    assert_eq!(result.inline_rows.len(), ROWS + HUNKS);
+    let mut inline = result.inline_rows.iter();
+    for (i, row) in result.rows.iter().enumerate() {
+        let n = Some(i as u32 + 1);
+        assert_eq!((row.old_line, row.new_line), (n, n));
+        let next = inline.next().unwrap();
+        if i % 8 == 3 {
+            assert_eq!(row.kind, RK::Modify);
+            assert_eq!(
+                (row.old.as_deref(), row.new.as_deref()),
+                (Some("old"), Some("new"))
+            );
+            assert_eq!(
+                (next.kind, next.old_line, next.new_line, next.text.as_ref()),
+                (DK::Remove, n, None, "-old")
+            );
+            let added = inline.next().unwrap();
+            assert_eq!(
+                (
+                    added.kind,
+                    added.old_line,
+                    added.new_line,
+                    added.text.as_ref()
+                ),
+                (DK::Add, None, n, "+new")
+            );
+        } else {
+            assert_eq!(row.kind, RK::Context);
+            assert_eq!(row.old, row.new);
+            let text = if i % 8 == 7 { " gap" } else { " same" };
+            assert_eq!(
+                (next.kind, next.old_line, next.new_line, next.text.as_ref()),
+                (DK::Context, n, n, text)
+            );
+        }
+    }
+    assert!(inline.next().is_none());
+    assert_eq!(runs.len(), 2 * HUNKS + 1);
+    assert_eq!(source.split_run_starts().len(), runs.len());
+    assert_eq!(source.inline_run_starts().len(), runs.len());
+}
+
+#[test]
 fn crlf_indexed_long_lines_need_no_tail_reads_across_frames() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("long.txt");
