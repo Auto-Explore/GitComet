@@ -1,31 +1,6 @@
 use super::*;
-use crate::perf_alloc::{PerfAllocMetrics, measure_allocations};
+use crate::perf_alloc::{PerfAllocMetrics, in_allocation_test_process, measure_allocations};
 use gitcomet_core::conflict_session::ConflictPayload;
-
-fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
-    const CHILD: &str = "GITCOMET_BENCH_ALLOCATION_TEST_CHILD";
-    let (_, test_name) = full_name.split_once("::").expect("qualified test name");
-    let completed = format!("allocation guard completed: {test_name}");
-    if let Some(child_name) = std::env::var_os(CHILD) {
-        assert_eq!(child_name, std::ffi::OsStr::new(test_name));
-        guard();
-        eprintln!("{completed}");
-        return;
-    }
-
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, test_name)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1,
-        "allocation guard {test_name} did not complete: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        output.status,
-    );
-}
 
 #[test]
 fn status_list_fixture_reports_visible_window_metrics() {
@@ -796,6 +771,14 @@ fn branch_sidebar_fixture_scales_with_more_entries() {
     let large = BranchSidebarFixture::new(120, 600, 6, 40, 40, 80);
     assert!(small.row_count() > 0);
     assert!(large.row_count() > small.row_count());
+}
+
+#[test]
+fn branch_sidebar_hash_distinguishes_counts_in_a_folded_section() {
+    let a = BranchSidebarFixture::new(1, 1, 1, 0, 0, 1);
+    let b = BranchSidebarFixture::new(1, 1, 1, 0, 0, 2);
+    assert_eq!(a.row_count(), b.row_count());
+    assert_ne!(a.run(), b.run());
 }
 
 /// The row hash is what a benchmark compares presentations with, so a status

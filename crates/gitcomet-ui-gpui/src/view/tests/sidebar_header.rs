@@ -26,7 +26,7 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     assert!(
         tools.right()
             <= cx
-                .debug_bounds("sidebar_locate_active_branch")
+                .debug_bounds("sidebar_locate_active_worktree")
                 .unwrap()
                 .left()
     );
@@ -53,7 +53,7 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     click(cx, "sidebar_tab_extension_1");
     assert!(shows(cx, "panels_extra_history"));
     assert!(shows(cx, "sidebar_tab_extension_1_label"));
-    assert!(!shows(cx, "sidebar_locate_active_branch"));
+    assert!(!shows(cx, "sidebar_locate_active_worktree"));
     assert!(!shows(cx, "sidebar_search_toggle"));
     let expanded = cx.update(|_, app| view.read(app).sidebar_width);
     let label = cx.debug_bounds("sidebar_tab_extension_1_label").unwrap();
@@ -81,25 +81,62 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn sidebar_heading_uses_content_header_surface_and_preserves_body_surface(
-    cx: &mut gpui::TestAppContext,
-) {
+fn sidebar_tabs_sit_on_a_recessed_track_above_the_panel(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::painted_control_quads as paint;
+
     let (view, cx) = open_view(cx);
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+    for (theme, track, selected) in [
+        (AppTheme::gitcomet_dark(), 0x15181e, 0x232731),
+        (AppTheme::gitcomet_light(), 0xd2d7e0, 0xffffff),
+    ] {
         cx.update(|_, app| view.update(app, |view, cx| view.set_theme(theme, cx)));
         test_support::redraw(cx);
-        let header: gpui::Background = crate::theme::content_header_bg(theme).into();
-        assert!(
-            crate::kit::test_support::painted_control_quads(cx, "sidebar_header")
-                .iter()
-                .any(|(fill, _)| *fill == header)
-        );
-        let body: gpui::Background = theme.colors.surface.chrome.into();
-        assert!(
-            crate::kit::test_support::painted_control_quads(cx, "sidebar_pane")
-                .iter()
-                .any(|(fill, _)| *fill == body)
-        );
+        for (selector, color) in [
+            ("sidebar_pane", theme.colors.surface.chrome),
+            ("sidebar_header", theme.colors.surface.chrome),
+            ("sidebar_view_toggle", gpui::rgb(track)),
+            ("sidebar_tab_branches", gpui::rgb(selected)),
+        ] {
+            assert!(
+                paint(cx, selector)
+                    .iter()
+                    .any(|(fill, _)| *fill == color.into()),
+                "{selector} should use {color:?}"
+            );
+        }
+        let header = cx.debug_bounds("sidebar_header").unwrap();
+        let track = cx.debug_bounds("sidebar_view_toggle").unwrap();
+        let tab = cx.debug_bounds("sidebar_tab_branches").unwrap();
+        assert_eq!(header.size.height, px(37.0));
+        assert_eq!(track.top() - header.top(), px(3.0));
+        assert_eq!(track.left() - header.left(), px(4.0));
+        assert_eq!(tab.left() - track.left(), px(2.0));
+        assert_eq!(tab.top() - track.top(), px(2.0));
+        assert_eq!(tab.size.height, px(28.0));
+    }
+}
+
+#[gpui::test]
+fn narrow_sidebar_keeps_the_active_label_and_shrinks_the_tools_last(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_view(cx);
+    for (width, labels, tool_size) in [
+        (301., true, 32.),
+        (300., false, 32.),
+        (241., false, 32.),
+        (240., false, 26.),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                test_support::set_sidebar_width_for_test(view, px(width), cx);
+            })
+        });
+        test_support::redraw(cx);
+        assert!(shows(cx, "sidebar_tab_branches_label"));
+        assert!(shows(cx, "sidebar_tab_files_icon"));
+        assert_eq!(shows(cx, "sidebar_tab_files_label"), labels, "{width}px");
+        let toggle = cx.debug_bounds("sidebar_search_toggle").unwrap();
+        assert_eq!(toggle.size.width, px(tool_size), "{width}px");
+        assert!(toggle.left() >= cx.debug_bounds("sidebar_view_toggle").unwrap().right());
     }
 }
 

@@ -66,8 +66,7 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                     .context_menu_model(
                         &PopoverKind::StashMenu {
                             repo_id: RepoId(1),
-                            index: 0,
-                            message: "saved".into(),
+                            stash: crate::view::test_support::stash_target(0, "a", "saved", None),
                         },
                         cx,
                     )
@@ -96,7 +95,7 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                 let supported = ContextMenuAction::OpenWorktreeAddPrompt {
                     repo_id: RepoId(1),
                     prefill: WorktreeAddPrefill {
-                        source: "HEAD".into(),
+                        source: WorktreeSource::Revision("HEAD".into()),
                         create_branch: false,
                         new_branch: String::new(),
                         open_after: false,

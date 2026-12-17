@@ -623,10 +623,11 @@ impl GitCometView {
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    let Some((invoker, kind)) = this
-                        .active_repo_id()
-                        .and_then(|repo_id| section.section_menu(repo_id))
-                    else {
+                    let Some((invoker, kind)) = this.active_repo_id().and_then(|repo_id| {
+                        this.sidebar_pane
+                            .read(cx)
+                            .section_header_menu(&section, repo_id)
+                    }) else {
                         return;
                     };
 
@@ -835,7 +836,11 @@ impl GitCometView {
                     .relative()
                     .w(self.sidebar_render_width)
                     .min_h(px(0.0))
-                    .bg(theme.colors.surface.chrome)
+                    .bg(if self.sidebar_collapsed {
+                        theme.colors.surface.chrome
+                    } else {
+                        theme.colors.sidebar.background
+                    })
                     .flex_none()
                     .overflow_hidden()
                     .when(!self.sidebar_collapsed, |d| {

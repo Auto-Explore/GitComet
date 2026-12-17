@@ -259,7 +259,7 @@ fn review_rail_group_rows_use_the_popover_surface(cx: &mut gpui::TestAppContext)
                 return false;
             };
             color.alpha = 1.0;
-            gpui::Background::from(color) == theme.colors.surface.chrome.into()
+            gpui::Background::from(color) == theme.colors.sidebar.background.into()
         }),
         "expanded-tree bands were painted in the rail: {fills:?}"
     );
@@ -360,8 +360,8 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
             .y)
             > after_stash
     );
-    // The clicked heading keeps focus as it moves. Enter uses the same
-    // offset-aware navigation as a pointer click.
+    // The clicked heading keeps focus as it moves. Stuck away from its rows,
+    // Enter uses the same offset-aware navigation as a pointer click.
     let worktree_offset = cx.update(|_, app| {
         pane.read(app)
             .branches_scroll
@@ -376,16 +376,30 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
                 .0
                 .borrow()
                 .base_handle
-                .set_offset(point(px(0.0), px(0.0)));
+                .set_offset(point(px(0.0), px(-2_000.0)));
             cx.notify();
         })
     });
     test_support::redraw(cx);
-    cx.simulate_keystrokes("enter");
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    });
-    test_support::redraw(cx);
+    let press_enter = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+    };
+    let row_count = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .rows
+                    .len()
+            })
+        })
+    };
+    press_enter(cx);
     assert_eq!(
         cx.update(|_, app| pane
             .read(app)
@@ -396,6 +410,16 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
             .offset()),
         worktree_offset
     );
+    assert_eq!(row_count(cx), rows.len(), "a stuck header folds nothing");
+    // Where its section starts, Enter folds the section, and unfolds it again.
+    press_enter(cx);
+    assert_eq!(
+        row_count(cx),
+        rows.len() - 41,
+        "the forty worktrees fold away"
+    );
+    press_enter(cx);
+    assert_eq!(row_count(cx), rows.len());
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.navigate_sidebar_header(
@@ -559,7 +583,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     }
     assert_eq!(painted.last().unwrap().0, *sections.last().unwrap());
 
-    // Scrolling along, a section shows one blank slot above its header.
+    // A small gap separates a section from the preceding rows.
     let last_local = remote - 2;
     assert!(matches!(rows[last_local], BranchSidebarRow::Branch { .. }));
     set_offset(cx, px(tops.top(remote)) - px(400.0));
@@ -570,12 +594,16 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     let branch = cx
         .debug_bounds(format!("branch_row_{repo_id}_{last_local}").leak())
         .unwrap();
-    assert!(near(header.top() - branch.bottom(), row_height));
+    assert!(near(header.top() - branch.bottom(), px(10.0)));
 
     // Leaving the stack, the gap grows from zero rather than jumping.
     let rank = painted.iter().position(|(ix, ..)| *ix == remote).unwrap();
-    for (natural_y, gap) in [(rank as f32 - 0.5, 0.0), (rank as f32 + 0.5, 0.5)] {
-        set_offset(cx, px(tops.top(remote)) - row_height * natural_y);
+    let stacked: Pixels = painted[..rank]
+        .iter()
+        .map(|(_, bounds, _)| bounds.size.height)
+        .sum();
+    for (natural_y, gap) in [(-0.5, 0.0), (0.5, 0.5)] {
+        set_offset(cx, px(tops.top(remote)) - stacked - row_height * natural_y);
         let painted = sticky(cx);
         assert_eq!(painted[rank].0, remote);
         assert!(
@@ -752,7 +780,7 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
     cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg = crate::view::selected_row_bg(theme).into();
     for target in [
         BranchMenuTarget::local("shared/topic-000001"),
         BranchMenuTarget::remote("origin", "shared/topic-000001"),
@@ -777,6 +805,7 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
         let pin_selector: &'static str = format!("pinned_branch_row_81_{pin_ix}").leak();
         let tree_selector: &'static str = format!("branch_row_81_{tree_ix}").leak();
         let tree_resting = paint(cx, tree_selector);
+        let group_member_resting = paint(cx, group_member_selector);
         let pin = cx.debug_bounds(pin_selector).unwrap();
         cx.simulate_mouse_down(pin.center(), MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(pin.center(), MouseButton::Right, gpui::Modifiers::default());
@@ -790,6 +819,11 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
             paint(cx, tree_selector),
             tree_resting,
             "opening a pin's menu must not highlight its tree copy"
+        );
+        assert_eq!(
+            paint(cx, group_member_selector),
+            group_member_resting,
+            "opening a pin's menu also highlighted its copy in a pinned group"
         );
         assert!(cx.debug_bounds("sidebar_sticky_selected_branch").is_none());
         cx.update(|_, app| {
@@ -812,6 +846,14 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
         ] {
             let bounds = cx.debug_bounds(clicked_selector).unwrap();
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            // The click also opens the row's details; fold them so the rows
+            // stay the cached ones this test compares.
+            cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    pane.open_details.fold_all();
+                    cx.notify();
+                })
+            });
             cx.simulate_mouse_move(
                 point(px(1000.0), px(1000.0)),
                 None,
@@ -888,8 +930,13 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
     let state = fixture(4);
     let repo = &state.repos[0];
     let selected = BranchMenuTarget::remote("origin", "shared/topic-000001");
-    let rows =
-        branch_sidebar::expanded_sidebar_rows(repo, &BTreeSet::new(), "", &mut Default::default());
+    let rows = branch_sidebar::expanded_sidebar_rows(
+        repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     let structure = crate::view::sidebar_sticky::SidebarStructure::new(&rows);
     assert_eq!(
         structure
@@ -921,7 +968,13 @@ fn sticky_sidebar_paths_include_both_targets_and_ignore_closed_or_filtered_paths
             .is_empty()
     );
     let collapsed = BTreeSet::from([branch_sidebar::remote_group_storage_key("origin", "shared")]);
-    let rows = branch_sidebar::expanded_sidebar_rows(repo, &collapsed, "", &mut Default::default());
+    let rows = branch_sidebar::expanded_sidebar_rows(
+        repo,
+        &collapsed,
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     let structure = crate::view::sidebar_sticky::SidebarStructure::new(&rows);
     assert!(
         structure
@@ -972,12 +1025,13 @@ fn sticky_sidebar_double_click_keeps_the_scrolled_branch_under_the_pointer(
             let ix = p.rows.iter().position(|row| {
                 matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target)
             }).unwrap();
-            let before = pane.sticky_context.as_ref().unwrap().eligible_rows.partition_point(|row| *row < ix);
+            let eligible = &pane.sticky_context.as_ref().unwrap().eligible_rows;
             let tops = pane.sidebar_row_tops_for_test();
+            let before = tops.stack_height(eligible.iter().copied().take_while(|row| *row < ix));
             let handle = pane.branches_scroll.0.borrow();
             handle
                 .base_handle
-                .set_offset(point(px(0.0), -(px(tops.top(ix)) - px(tops.line()) * before)));
+                .set_offset(point(px(0.0), -px(tops.top(ix) - before)));
             cx.notify();
             ix
         })
@@ -1122,10 +1176,13 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             if offset == px(0.0) {
                 assert_eq!(
                     branch.top(),
-                    viewport.bottom() - row_height * (eligible.len() - rank)
+                    viewport.bottom() - px(tops.stack_height(eligible[rank..].iter().copied()))
                 );
             } else if offset == max_offset {
-                assert_eq!(branch.top(), viewport.top() + row_height * rank);
+                assert_eq!(
+                    branch.top(),
+                    viewport.top() + px(tops.stack_height(eligible[..rank].iter().copied()))
+                );
             } else {
                 assert!((branch.top() - viewport.center().y).abs() < px(1.0));
             }
@@ -1153,13 +1210,22 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             });
         }
         let chrome = cx.update(|window, _| window.viewport_size().height - viewport.size.height);
-        for (slots, count, selected_visible) in [
-            (8.25, 7, true),
-            (7.25, 6, false),
-            (6.5, 0, false),
-            (12.0, eligible.len(), true),
+        let sections = px(tops.stack_height(
+            eligible
+                .iter()
+                .copied()
+                .filter(|ix| rows[*ix].height() == branch_sidebar::RowHeight::Section),
+        ));
+        for (body_rows, count, selected_visible) in [
+            (2.25, 7, true),
+            (1.25, 6, false),
+            (0.5, 0, false),
+            (6.0, eligible.len(), true),
         ] {
-            cx.simulate_resize(gpui::size(px(1000.0), chrome + row_height * slots));
+            cx.simulate_resize(gpui::size(
+                px(1000.0),
+                chrome + sections + row_height * body_rows,
+            ));
             test_support::redraw(cx);
             cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), count));
             assert_eq!(
@@ -1349,7 +1415,8 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
             .item
             .height;
         window.viewport_size().height - viewport_height
-            + sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent) * 7.25
+            + sidebar_section_height(AppTheme::current(app), ui_scale::current(app).percent) * 6.0
+            + sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent) * 1.25
     });
     cx.simulate_resize(gpui::size(px(1000.0), compact_height));
     test_support::redraw(cx);
@@ -1572,6 +1639,77 @@ fn sticky_sidebar_selection_updates_without_rebuilding_rows(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn inserting_a_tag_under_the_sticky_headers_keeps_the_visible_tags_in_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = long_list_tests::fixture(1, CollapsedSidebarSection::Stashes);
+    let tag = |number| Tag {
+        name: format!("v{number}"),
+        target: CommitId("a".into()),
+        created: None,
+    };
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.submodules = long_list_tests::fixture(1, CollapsedSidebarSection::Submodules).repos[0]
+        .submodules
+        .clone();
+    repo.tags = Loadable::Ready(Arc::new((0..=50).map(|i| tag(2 * i)).collect()));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+                view.set_sidebar_collapsed(false, cx);
+            })
+        });
+        test_support::redraw(cx);
+    };
+    cx.simulate_resize(gpui::size(px(1100.0), px(900.0)));
+    push(cx, state.clone());
+    let tags = cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            let p = pane.branch_sidebar_presentation_cached().unwrap();
+            let top = p.structure.headers[branch_sidebar::stash_section_storage_key()] - 1;
+            assert!(matches!(p.rows[top], BranchSidebarRow::SectionSpacer));
+            let offset = pane.sidebar_row_tops_for_test().top(top);
+            pane.branches_scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.0), -px(offset)));
+            cx.notify();
+            p.structure.headers[branch_sidebar::tags_section_storage_key()]
+        })
+    });
+    test_support::redraw(cx);
+    let visible_tag_top = |cx: &mut gpui::VisualTestContext| {
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let p = pane.branch_sidebar_presentation_cached().unwrap();
+                p.rows.iter().position(|row| matches!(row, BranchSidebarRow::TagItem { name, .. } if name.as_ref()=="v88")).unwrap()
+            })
+        });
+        let bounds = cx
+            .debug_bounds(format!("tag_sidebar_row_{ix}").leak())
+            .unwrap();
+        assert!(bounds.top() >= cx.debug_bounds(selector(tags)).unwrap().bottom());
+        bounds.top()
+    };
+    let before = visible_tag_top(cx);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let Loadable::Ready(list) = &mut repo.tags else {
+        unreachable!()
+    };
+    Arc::make_mut(list).push(tag(97));
+    repo.tags_rev += 1;
+    push(cx, state);
+    assert_eq!(visible_tag_top(cx), before);
+}
+
+#[gpui::test]
 fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -1617,8 +1755,11 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
     let h = cx.update(|_, app| {
         sidebar_list_row_height(AppTheme::current(app), ui_scale::current(app).percent)
     });
-    for (slots, expected) in [(7.25, 6), (6.5, 0), (12.0, 7)] {
-        cx.simulate_resize(gpui::size(px(1000.0), chrome + h * slots));
+    let sections = cx.update(|_, app| {
+        sidebar_section_height(AppTheme::current(app), ui_scale::current(app).percent) * 6.0
+    });
+    for (body_rows, expected) in [(1.25, 6), (0.5, 0), (6.0, 7)] {
+        cx.simulate_resize(gpui::size(px(1000.0), chrome + sections + h * body_rows));
         test_support::redraw(cx);
         cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), expected));
         if expected == 6 {
@@ -1640,18 +1781,10 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
     let (anchor, before) = cx.update(|_, app| {
         pane.update(app, |pane, _| {
             let p = pane.branch_sidebar_presentation_cached().unwrap();
-            let h = f32::from(
-                pane.branches_scroll
-                    .0
-                    .borrow()
-                    .last_item_size
-                    .unwrap()
-                    .contents
-                    .height,
-            ) / p.rows.len() as f32;
+            let tops = pane.sidebar_row_tops_for_test();
             let scroll = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
-            let ix = (scroll / h).ceil() as usize + 2;
-            (p.rows[ix].clone(), ix as f32 - scroll / h)
+            let ix = tops.first_at(scroll + 2.0 * tops.line());
+            (p.rows[ix].clone(), (tops.top(ix) - scroll) / tops.line())
         })
     });
     // A new group ahead of the viewport must not shift the content being read.
@@ -1684,17 +1817,10 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
                     .iter()
                     .position(|row| crate::view::sidebar_sticky::same_row(row, &anchor))
                     .unwrap();
-                let h = f32::from(
-                    pane.branches_scroll
-                        .0
-                        .borrow()
-                        .last_item_size
-                        .unwrap()
-                        .contents
-                        .height,
-                ) / p.rows.len() as f32;
+                let tops = pane.sidebar_row_tops_for_test();
                 let scroll = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
-                assert!((ix as f32 - scroll / h - before).abs() < 0.01);
+                let after = (tops.top(ix) - scroll) / tops.line();
+                assert!((after - before).abs() < 0.01, "{before} -> {after}");
             })
         });
     }
@@ -1708,16 +1834,65 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
         branch_sidebar::local_section_storage_key().to_string(),
         branch_sidebar::remote_section_storage_key().to_string(),
     ]);
-    let rows = branch_sidebar::expanded_sidebar_rows(repo, &collapsed, "", &mut Default::default());
+    let rows = branch_sidebar::expanded_sidebar_rows(
+        repo,
+        &collapsed,
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     assert_eq!(
         rows.iter()
             .filter(|row| matches!(row, BranchSidebarRow::Branch { .. }))
             .count(),
         8
     );
-    let (_, request) =
-        sidebar_presentation::active_sidebar_data_request(&state, &BTreeMap::new(), true).unwrap();
+    let request =
+        sidebar_presentation::sidebar_data_request(&BTreeSet::new(), true, "", None, |_, _| true);
     assert!(request.worktrees && request.submodules && request.stashes);
+}
+
+#[test]
+fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
+    use gitcomet_core::domain::StashEntry;
+    let mut state = long_list_tests::fixture(2, CollapsedSidebarSection::Stashes);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let entry = |index, seconds| StashEntry {
+        index,
+        id: CommitId("aaa".into()),
+        message: "On main: save".into(),
+        created_at: Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
+    };
+    let keys = |repo: &RepoState| {
+        branch_sidebar::expanded_sidebar_rows(
+            repo,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            "",
+            &mut Default::default(),
+        )
+        .into_iter()
+        .filter_map(|row| match row {
+            BranchSidebarRow::StashItem { stash, .. } => Some(stash.key),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20), entry(1, 10)]));
+    let before = keys(repo);
+    let first = branch_sidebar::StashKey::find(repo.stashes.ready().unwrap(), |entry| {
+        entry.id == before[0].id
+    })
+    .unwrap();
+    assert_eq!(first, before[0]);
+    repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20)]));
+    let after = keys(repo);
+    let key = branch_sidebar::stash_row_key;
+    assert_eq!(key(&after[0]), key(&before[0]));
+    assert_ne!(key(&after[0]), key(&before[1]));
+    let remaining = repo.stashes.ready().unwrap();
+    assert_eq!(before[0].resolve(remaining), remaining.first());
+    assert!(before[1].resolve(remaining).is_none());
 }
 
 #[test]
@@ -1734,8 +1909,8 @@ fn sticky_sidebar_stash_identity_survives_reindexing_and_invalidates_cached_rows
         .find(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
         .unwrap();
     let mut reindexed = old.clone();
-    if let BranchSidebarRow::StashItem { index, .. } = &mut reindexed {
-        *index += 1;
+    if let BranchSidebarRow::StashItem { stash, .. } = &mut reindexed {
+        stash.index += 1;
     }
     assert!(crate::view::sidebar_sticky::same_row(old, &reindexed));
     let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -1766,12 +1941,12 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
     let mut state = long_list_tests::branch_fixture(1);
     let mut cache = SidebarPresentationCache::default();
     let empty = BTreeMap::new();
-    let mut set_tag = |state: &mut Arc<AppState>, name: &str, target: &str| {
+    let mut set_tag = |state: &mut Arc<AppState>, name: &str, target: &str, created| {
         let repo = &mut Arc::make_mut(state).repos[0];
         repo.tags = Loadable::Ready(Arc::new(vec![Tag {
             name: name.into(),
             target: CommitId(target.into()),
-            created: None,
+            created,
         }]));
         repo.tags_rev += 1;
         repo.branch_sidebar_rev += 1;
@@ -1787,8 +1962,8 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
         (presentation.rows, row)
     };
 
-    let (first_rows, first) = set_tag(&mut state, "v1.0", "before");
-    let (moved_rows, moved) = set_tag(&mut state, "v1.0", "after");
+    let (first_rows, first) = set_tag(&mut state, "v1.0", "before", None);
+    let (moved_rows, moved) = set_tag(&mut state, "v1.0", "after", None);
     assert!(!Rc::ptr_eq(&first_rows, &moved_rows));
     assert!(matches!(
         &moved,
@@ -1796,12 +1971,43 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
     ));
     assert!(crate::view::sidebar_sticky::same_row(&first, &moved));
 
-    let (_, renamed) = set_tag(&mut state, "v2.0", "after");
+    let date = Some(std::time::UNIX_EPOCH);
+    let (_, annotated) = set_tag(&mut state, "v1.0", "after", date);
+    assert!(matches!(annotated, BranchSidebarRow::TagItem { created, .. } if created == date));
+
+    let (_, renamed) = set_tag(&mut state, "v2.0", "after", date);
     assert!(matches!(
         &renamed,
         BranchSidebarRow::TagItem { name, .. } if name.as_ref() == "v2.0"
     ));
     assert!(!crate::view::sidebar_sticky::same_row(&moved, &renamed));
+}
+
+fn assert_no_sidebar_divider(cx: &mut gpui::VisualTestContext, header: Bounds<Pixels>) {
+    cx.update(|window, _| {
+        let scale = window.scale_factor();
+        let near =
+            |actual: f32, expected: Pixels| (actual - f32::from(expected) * scale).abs() < 1.0;
+        let mut painted = false;
+        for quad in window.painted_quads() {
+            let r = quad.bounds;
+            if !near(r.origin.x.0, header.left()) || !near(r.size.width.0, header.size.width) {
+                continue;
+            }
+            let top = near(r.origin.y.0, header.top());
+            let bottom = near(r.origin.y.0 + r.size.height.0, header.bottom());
+            if top && bottom {
+                painted = true;
+                assert_eq!(quad.border_widths.top.0, 0.0);
+                assert_eq!(quad.border_widths.bottom.0, 0.0);
+            }
+            assert!(
+                !(top || bottom) || r.size.height.0 > scale,
+                "divider at {header:?}"
+            );
+        }
+        assert!(painted, "header at {header:?} should be painted");
+    });
 }
 
 #[gpui::test]
@@ -1868,7 +2074,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             assert!(
                 paint(cx, "pinned_branch_row_81_0")
                     .iter()
-                    .any(|(fill, _)| *fill == theme.colors.surface.panel.into())
+                    .any(|(fill, _)| *fill == theme.colors.sidebar.background.into())
             );
             let mut saw_top_stuck = false;
             let mut saw_bottom_stuck = false;
@@ -1893,62 +2099,35 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                             .copied()
                             .filter_map(|ix| {
                                 crate::view::sidebar_sticky::header_key(&p.rows[ix])?;
-                                let group = matches!(
-                                    &p.rows[ix],
-                                    BranchSidebarRow::GroupHeader { .. }
-                                        | BranchSidebarRow::RemoteHeader { .. }
-                                );
                                 let tops = pane.sidebar_row_tops_for_test();
                                 let handle = pane.branches_scroll.0.borrow();
                                 let natural_top = handle.base_handle.bounds().top()
                                     + handle.base_handle.offset().y
                                     + px(tops.top(ix));
-                                Some((ix, group, natural_top))
+                                Some((ix, natural_top))
                             })
                             .collect::<Vec<_>>()
                     })
                 });
-                for (ix, group, natural_top) in headers {
+                for (ix, natural_top) in headers {
                     let header = cx.debug_bounds(selector(ix)).unwrap();
                     let stuck = (header.top() - natural_top).abs() > px(0.5);
-                    let background = if group && !stuck {
-                        theme.colors.surface.chrome
-                    } else {
-                        theme.colors.surface.panel
-                    };
                     assert!(
                         paint(cx, selector(ix))
                             .iter()
-                            .any(|(fill, _)| *fill == background.into()),
-                        "groups should use the header background only when held at a sticky edge",
+                            .any(|(fill, _)| *fill == theme.colors.sidebar.background.into()),
+                        "header {ix} should match the panel even when stuck",
                     );
                     saw_top_stuck |= stuck && header.top() > natural_top;
                     saw_bottom_stuck |= stuck && header.top() < natural_top;
-                    let divider_selector = format!("sidebar_sticky_divider_{ix}").leak();
-                    let divider = cx.debug_bounds(divider_selector);
-                    assert_eq!(divider.is_some(), stuck && !theme.is_dark);
-                    if let Some(divider) = divider {
-                        assert_eq!(divider.size.height, px(1.0));
-                        assert_eq!(divider.left(), header.left());
-                        assert_eq!(divider.right(), header.right());
-                        if header.top() > natural_top {
-                            assert_eq!(divider.bottom(), header.bottom());
-                        } else {
-                            assert_eq!(divider.top(), header.top());
-                        }
-                        assert!(
-                            paint(cx, divider_selector)
-                                .iter()
-                                .any(|(fill, _)| *fill == theme.colors.stroke.subtle.into())
-                        );
-                    }
+                    assert_no_sidebar_divider(cx, header);
                 }
             }
             assert!(saw_top_stuck && saw_bottom_stuck);
             assert!(
                 paint(cx, "sidebar_sticky_selected_branch")
                     .iter()
-                    .any(|(fill, _)| *fill == crate::view::selected_branch_row_bg(theme).into())
+                    .any(|(fill, _)| *fill == crate::view::selected_row_bg(theme).into())
             );
             assert!(cx.debug_bounds("sidebar_pinned_area").is_none());
             let local = cx.update(|_, app| {
@@ -1968,15 +2147,19 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                 assert_eq!(row.right(), panel.right());
             }
             let pin = cx.debug_bounds("sidebar_pin_marker_0").unwrap();
-            let pin_icon = cx.debug_bounds("sidebar_branch_icon_Pins_0").unwrap();
-            let header_icon = cx
-                .debug_bounds(format!("sidebar_header_icon_{local}").leak())
+            let title = cx
+                .debug_bounds(format!("sidebar_section_title_{local}").leak())
                 .unwrap();
-            // The rows' toggle column starts at the header icon's column, so
-            // a row's own icon nests one toggle slot right of the header's.
-            assert_eq!(header_icon.left(), pin.left());
-            assert!(header_icon.left() < pin_icon.left());
-            assert_eq!(pin_icon.size.width, header_icon.size.width);
+            let count = cx
+                .debug_bounds(format!("sidebar_section_count_{local}").leak())
+                .unwrap();
+            let toggle = cx
+                .debug_bounds(format!("sidebar_header_toggle_{local}").leak())
+                .unwrap();
+            assert_eq!(title.left(), pin.left());
+            assert!(title.right() < count.left() && count.right() < toggle.left());
+            let tab_bar = cx.debug_bounds("sidebar_header").unwrap();
+            assert_no_sidebar_divider(cx, tab_bar);
             assert!(cx.debug_bounds("sidebar_pinned_heading").is_none());
         }
     }
@@ -2267,8 +2450,7 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
         "the group stays stuck while the sibling's commit is being selected"
     );
     test_support::drain_store_worker(&view, cx);
-    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
     let selected_commit = cx.update(|_, app| {
         pane.read(app)
             .active_repo()
@@ -2291,8 +2473,8 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
     );
 }
 
-/// A section of rows an extension places after the worktrees: one-line and
-/// two-line rows, and a group that starts folded. With `header_clicks` its
+/// A section of rows an extension places after the worktrees: rows with and
+/// without a detail, and a group that starts folded. With `header_clicks` its
 /// header has an action of its own, which counts its runs there.
 struct ContributedSection {
     header_clicks: Option<std::rc::Rc<std::cell::Cell<usize>>>,
@@ -2345,7 +2527,7 @@ impl gitcomet_extension_api::Extension for ContributedSection {
 }
 
 #[gpui::test]
-fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
+fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contributed_one(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
@@ -2412,11 +2594,7 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
         branch_sidebar::worktrees_section_storage_key(),
         "placed after the worktrees"
     );
-    assert!(
-        cx.debug_bounds("sidebar_contribution_header_icon_0")
-            .is_some(),
-        "the contributed header draws its icon"
-    );
+    assert!(cx.debug_bounds("sidebar_contribution_header_0").is_some());
 
     // Where the list sits, each header's row, and how far the list can scroll.
     let measure = |cx: &mut gpui::VisualTestContext| {
@@ -2437,7 +2615,7 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
                     < 0.5;
                 (
                     viewport,
-                    tops.line(),
+                    tops.height(headers[0]),
                     headers,
                     natural,
                     at_end,
@@ -2446,16 +2624,46 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
             })
         })
     };
+    let scrolled = std::cell::Cell::new(0);
+    let folded = std::cell::Cell::new(0);
     let click_header = |cx: &mut gpui::VisualTestContext, rank: usize, from: &str| {
-        let (_, _, headers, ..) = measure(cx);
+        let (viewport, _, headers, natural, ..) = measure(cx);
         let bounds = cx
             .debug_bounds(selector(headers[rank]))
             .unwrap_or_else(|| panic!("header {rank} is painted before a click from {from}"));
+        let in_place = (f32::from(bounds.top() - viewport.top()) - natural[rank]).abs() < 0.5;
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         test_support::redraw(cx);
         test_support::redraw(cx);
+        if in_place {
+            // Where its section starts the click folds it, and the next
+            // unfolds it. Only the last header has no section after it.
+            let (.., headers, _, _, row_count) = measure(cx);
+            assert!(
+                row_count < rows,
+                "header {rank} folds its section in place ({from})"
+            );
+            if let Some(next) = headers.get(rank + 1) {
+                assert_eq!(
+                    *next,
+                    headers[rank] + 1,
+                    "the next header follows immediately ({from})"
+                );
+            }
+            let bounds = cx.debug_bounds(selector(headers[rank])).unwrap();
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            test_support::redraw(cx);
+            test_support::redraw(cx);
+            assert_eq!(measure(cx).5, rows, "and unfolds it again ({from})");
+            folded.set(folded.get() + 1);
+            return;
+        }
+        scrolled.set(scrolled.get() + 1);
         let (viewport, line, headers, natural, at_end, row_count) = measure(cx);
-        assert_eq!(row_count, rows, "a header click folds nothing ({from})");
+        assert_eq!(
+            row_count, rows,
+            "a stuck header's click folds nothing ({from})"
+        );
         let painted = cx
             .debug_bounds(selector(headers[rank]))
             .unwrap_or_else(|| panic!("header {rank} is painted after a click from {from}"));
@@ -2483,6 +2691,7 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
 
     // Down the list each header is clicked in the bottom stack, back up in
     // the top stack, and a second click finds it where its section starts.
+    // A header already in place when clicked folds instead of scrolling.
     for rank in 0..keys.len() {
         click_header(cx, rank, "the bottom stack");
         click_header(cx, rank, "its own place");
@@ -2497,6 +2706,144 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
     click_header(cx, contributed, "the bottom stack");
     click_header(cx, contributed + 1, "the bottom stack");
     click_header(cx, contributed - 1, "the top stack");
+    assert!(
+        folded.get() >= keys.len(),
+        "every header folded in place: {}",
+        folded.get()
+    );
+    assert!(
+        scrolled.get() >= keys.len(),
+        "and scrolled from a stack: {}",
+        scrolled.get()
+    );
+
+    let go_to = |cx: &mut gpui::VisualTestContext, rank: usize| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.navigate_sidebar_header(keys[rank].clone(), cx)
+            })
+        });
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+    };
+    for (rank, away) in [(0, keys.len() - 1), (keys.len() - 2, 0), (contributed, 0)] {
+        go_to(cx, rank);
+        let ix = measure(cx).2[rank];
+        let header = cx.debug_bounds(selector(ix)).unwrap();
+        cx.simulate_click(header.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+        assert!(
+            measure(cx).5 < rows,
+            "{} folded before scrolling",
+            keys[rank]
+        );
+        go_to(cx, away);
+        let (viewport, _, headers, natural, ..) = measure(cx);
+        let stuck = cx.debug_bounds(selector(headers[rank])).unwrap();
+        assert!((f32::from(stuck.top() - viewport.top()) - natural[rank]).abs() > 0.5);
+        click_header(cx, rank, "a folded section at the edge");
+    }
+}
+
+#[gpui::test]
+fn opening_a_folded_section_reveals_its_rows_when_they_arrive_unless_the_user_scrolled(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::Tag;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let key = branch_sidebar::tags_section_storage_key();
+    let mut state = fixture(80);
+    let push = |cx: &mut gpui::VisualTestContext, state: Arc<AppState>| {
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+                view.set_sidebar_collapsed(false, cx);
+            })
+        });
+        test_support::redraw(cx);
+    };
+    let offset = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.read(app)
+                .branches_scroll
+                .0
+                .borrow()
+                .base_handle
+                .offset()
+                .y
+        })
+    };
+    for manual in [false, true] {
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::NotLoaded;
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.set_active_repo_collapse_key(
+                    branch_sidebar::section_fold_storage_key(key).into(),
+                    true,
+                    cx,
+                );
+                pane.branches_scroll
+                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            })
+        });
+        test_support::redraw(cx);
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .structure
+                    .headers[key]
+            })
+        });
+        let header = cx.debug_bounds(selector(ix)).unwrap();
+        cx.simulate_click(header.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Loading;
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        let loading = offset(cx);
+        assert!(loading < px(-500.0));
+        if manual {
+            scroll(cx, header.center(), point(px(0.0), px(350.0)));
+            test_support::redraw(cx);
+            assert!(offset(cx) > loading);
+        }
+        let before = offset(cx);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Ready(Arc::new(
+            (0..80)
+                .map(|i| Tag {
+                    name: format!("tag-{i}"),
+                    target: CommitId(format!("{i:040x}").into()),
+                    created: None,
+                })
+                .collect(),
+        ));
+        repo.tags_rev += 1;
+        push(cx, state.clone());
+        test_support::redraw(cx);
+        if manual {
+            assert_eq!(offset(cx), before);
+        } else {
+            assert!(
+                offset(cx) < loading,
+                "scroll to the loaded list, not the placeholder"
+            );
+            assert!(
+                cx.debug_bounds(format!("tag_sidebar_row_{}", ix + 6).leak())
+                    .is_some()
+            );
+        }
+    }
 }
 
 #[gpui::test]
@@ -2582,6 +2929,47 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
     // Where its section starts, the click is the extension's.
     click(cx, "section:extension:");
     assert_eq!(clicks.get(), 1);
+    assert_eq!(scroll(cx), at_section, "and the list stays where it is");
+
+    // The chevron folds the section there whatever the header's click does.
+    let click_chevron = |cx: &mut gpui::VisualTestContext| {
+        let (ix, items) = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                let ix = presentation
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }))
+                    .unwrap();
+                let items = presentation
+                    .rows
+                    .iter()
+                    .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+                    .count();
+                (ix, items)
+            })
+        });
+        let chevron = cx
+            .debug_bounds(format!("sidebar_header_toggle_{ix}").leak())
+            .expect("the header draws its chevron");
+        cx.simulate_click(chevron.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+        items
+    };
+    assert_eq!(click_chevron(cx), 30, "open until the chevron is clicked");
+    click(cx, "section:extension:");
+    assert_eq!(
+        clicks.get(),
+        1,
+        "opening a folded section leaves its action alone"
+    );
+    assert_eq!(click_chevron(cx), 30, "the header click unfolded it");
+    assert_eq!(click_chevron(cx), 0, "folded by the first click");
+    assert_eq!(click_chevron(cx), 30, "and unfolded by the second");
+    assert_eq!(clicks.get(), 1, "the chevron leaves the action alone");
+    click_chevron(cx);
     assert_eq!(scroll(cx), at_section, "and the list stays where it is");
 
     // From the top stack it scrolls back again.

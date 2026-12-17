@@ -4,11 +4,51 @@
 use super::*;
 
 mod branch_prompts;
+mod ref_menus;
 mod remote_prompts;
 mod repository_prompts;
 mod settings_sync;
 #[cfg(test)]
 pub(super) use remote_prompts::upstream_prompt_submission;
+
+fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&PopoverKind>) -> bool {
+    let Some(kind) = popover else {
+        return false;
+    };
+    let repo_id = match kind {
+        PopoverKind::StashMenu { repo_id, .. }
+        | PopoverKind::StashPickerPrompt { repo_id, .. }
+        | PopoverKind::StashDropConfirm { repo_id, .. }
+        | PopoverKind::StashBranchPrompt { repo_id, .. } => *repo_id,
+        _ => return false,
+    };
+    let Some(current) = after.repos.iter().find(|repo| repo.id == repo_id) else {
+        return true;
+    };
+    let Some(previous) = before.repos.iter().find(|repo| repo.id == repo_id) else {
+        return false;
+    };
+    if previous.stashes_rev == current.stashes_rev {
+        return false;
+    }
+    match kind {
+        // A picker cursor is an index into a filtered list. Once actionable
+        // rows change, Enter must not inherit the new occupant of that index.
+        PopoverKind::StashPickerPrompt { .. } => previous.stashes.ready().is_some_and(|rows| {
+            !rows.is_empty() && !previous.stash_targets().eq(current.stash_targets())
+        }),
+        PopoverKind::StashBranchPrompt { stash, .. } => current
+            .stashes
+            .ready()
+            .is_some_and(|_| current.resolve_stash(stash).is_none()),
+        PopoverKind::StashMenu { stash, .. } | PopoverKind::StashDropConfirm { stash, .. } => {
+            current
+                .resolve_stash(stash)
+                .is_none_or(|entry| entry.index != stash.index)
+        }
+        _ => false,
+    }
+}
 
 /// Why an open checkout prompt can no longer be satisfied.
 enum StaleCheckoutPrompt {
@@ -57,7 +97,6 @@ impl PopoverHost {
             reflog_pane: self.reflog_pane.clone(),
             sidebar_pane: self.sidebar_pane.clone(),
             pinned_branches_by_repo: self.pinned_branches_by_repo.clone(),
-            collapsed_items_by_repo: self.collapsed_items_by_repo.clone(),
         }
     }
 
@@ -169,6 +208,127 @@ impl PopoverHost {
         })
     }
 
+    fn on_ui_model_changed(&mut self, model: Entity<AppUiModel>, cx: &mut gpui::Context<Self>) {
+        let hook_activity_repo_id = match self.popover.as_ref() {
+            Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
+            _ => None,
+        };
+        let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            self.state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        let follow_hook_output = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Output, cx)
+            && scroll_is_near_bottom(&self.hook_activity_output_scroll, px(24.0));
+        let follow_hook_list = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Hooks, cx)
+            && scroll_is_near_bottom(&self.hook_activity_hooks_scroll, px(24.0));
+
+        let next_state = Arc::clone(&model.read(cx).state);
+        // These prompts use the active repository for their action or
+        // their list of refs. Don't carry a selection into another tab.
+        let changed_repository = self.state.active_repo != next_state.active_repo
+            && (self.inline_branch_picker_active()
+                || matches!(
+                    self.popover,
+                    Some(PopoverKind::StashPrompt | PopoverKind::StashSectionMenu { .. })
+                ));
+        if changed_repository
+            || self.diff_menu_invalidated_by(&next_state)
+            || ref_menus::target_changed(&self.state, &next_state, self.popover.as_ref())
+        {
+            self.close_popover(cx);
+        }
+        let shown_menu = self.open_menu_model(cx);
+        let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            next_state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        let stale_stash = stale_stash_prompt(&self.state, &next_state, self.popover.as_ref());
+        self.state = next_state;
+        if stale_stash {
+            self.close_popover(cx);
+            self.push_toast(
+                components::ToastKind::Warning,
+                "The stash list changed. Select the stash again.".to_owned(),
+                cx,
+            );
+        }
+        self.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
+        self.sync_bare_mode_confirmation(cx);
+        self.close_working_tree_prompt_in_bare_mode(cx);
+        self.follow_open_menu(shown_menu, cx);
+        self.follow_ref_selection(cx);
+        self.sync_tag_push_previews(cx);
+        if matches!(
+            self.popover,
+            Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
+        ) {
+            cx.notify();
+        }
+        if follow_hook_output
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_output_scroll.scroll_to_bottom();
+        }
+        if follow_hook_list
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_hooks_scroll.scroll_to_bottom();
+        }
+        self.commit_prompt_message_drafts
+            .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.advance_pending_commit_prompts(cx);
+
+        // Closing clears `self.popover`, so the per-event work below still
+        // runs and simply finds no popover to fingerprint.
+        match stale_checkout_remote_branch_prompt(&self.state, self.popover.as_ref()) {
+            Some(StaleCheckoutPrompt::BranchGone(branch)) => {
+                self.close_popover(cx);
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    format!("Remote branch {branch} no longer exists."),
+                    cx,
+                );
+            }
+            Some(StaleCheckoutPrompt::RepoClosed) => self.close_popover(cx),
+            None => {}
+        }
+
+        // Prefill the squash prompt from the message preview when it lands,
+        // rather than in the render path, so the generated message never
+        // clobbers text the user typed while it was loading.
+        self.sync_squash_prompt_prefill(cx);
+
+        // Any repo load can cancel the parent lookup an open confirmation
+        // waits on; re-issue it instead of leaving the dialog disabled.
+        self.request_confirm_dialog_parents();
+        self.retry_unloaded_stashes();
+
+        let Some(popover) = self.popover.as_ref() else {
+            return;
+        };
+
+        if self
+            .notify_fingerprint
+            .record(&self.state, popover, self.store.binding)
+        {
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -186,7 +346,6 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
         } = init;
         let preferences = ui_model.read(cx).preferences.clone();
         let theme_mode = preferences.appearance.theme_mode;
@@ -197,104 +356,7 @@ impl PopoverHost {
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
-        let subscription = cx.observe(&ui_model, |this, model, cx| {
-            let hook_activity_repo_id = match this.popover.as_ref() {
-                Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
-                _ => None,
-            };
-            let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                this.state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            let follow_hook_output = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Output, cx)
-                && scroll_is_near_bottom(&this.hook_activity_output_scroll, px(24.0));
-            let follow_hook_list = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Hooks, cx)
-                && scroll_is_near_bottom(&this.hook_activity_hooks_scroll, px(24.0));
-
-            let next_state = Arc::clone(&model.read(cx).state);
-            if this.diff_menu_invalidated_by(&next_state) {
-                this.close_popover(cx);
-            }
-            let shown_menu = this.open_menu_model(cx);
-            let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                next_state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            this.state = next_state;
-            this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
-            this.sync_bare_mode_confirmation(cx);
-            this.close_working_tree_prompt_in_bare_mode(cx);
-            this.follow_open_menu(shown_menu, cx);
-            this.sync_tag_push_previews(cx);
-            if matches!(
-                this.popover,
-                Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
-            ) {
-                cx.notify();
-            }
-            if follow_hook_output
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_output_scroll.scroll_to_bottom();
-            }
-            if follow_hook_list
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_hooks_scroll.scroll_to_bottom();
-            }
-            this.commit_prompt_message_drafts
-                .retain(|repo_id, _| this.state.repos.iter().any(|repo| repo.id == *repo_id));
-            this.advance_pending_commit_prompts(cx);
-
-            // Closing clears `this.popover`, so the per-event work below still
-            // runs and simply finds no popover to fingerprint.
-            match stale_checkout_remote_branch_prompt(&this.state, this.popover.as_ref()) {
-                Some(StaleCheckoutPrompt::BranchGone(branch)) => {
-                    this.close_popover(cx);
-                    this.push_toast(
-                        components::ToastKind::Warning,
-                        format!("Remote branch {branch} no longer exists."),
-                        cx,
-                    );
-                }
-                Some(StaleCheckoutPrompt::RepoClosed) => this.close_popover(cx),
-                None => {}
-            }
-
-            // Prefill the squash prompt from the message preview when it lands,
-            // rather than in the render path, so the generated message never
-            // clobbers text the user typed while it was loading.
-            this.sync_squash_prompt_prefill(cx);
-
-            // Any repo load can cancel the parent lookup an open confirmation
-            // waits on; re-issue it instead of leaving the dialog disabled.
-            this.request_confirm_dialog_parents();
-
-            let Some(popover) = this.popover.as_ref() else {
-                return;
-            };
-
-            if this
-                .notify_fingerprint
-                .record(&this.state, popover, this.store.binding)
-            {
-                cx.notify();
-            }
-        });
+        let subscription = cx.observe(&ui_model, Self::on_ui_model_changed);
 
         let clone_repo_url_input = cx.new(|cx| {
             components::TextInput::new(
@@ -871,7 +933,6 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
             branch_filter_query: String::new(),
             branch_search: crate::view::sidebar_search::SidebarSearch::new("", Default::default()),
             tag_push_preview_key: None,
@@ -982,7 +1043,7 @@ impl PopoverHost {
             create_branch_input,
             create_branch_checkout_enabled: true,
             create_branch_source_target: String::new(),
-            worktree_ref_source_target: String::new(),
+            worktree_ref_source_target: WorktreeSource::Revision(String::new()),
             suppress_worktree_submit_after_ref_enter: false,
             suppress_popover_close_after_action: false,
             create_branch_from_ref_checkout_focus_handle,
@@ -1233,6 +1294,14 @@ impl PopoverHost {
         self.popover.clone()
     }
 
+    #[cfg(test)]
+    pub(in crate::view) fn popover_point_for_tests(&self) -> Option<Point<Pixels>> {
+        match self.popover_anchor {
+            Some(PopoverAnchor::Point(at)) => Some(at),
+            _ => None,
+        }
+    }
+
     /// The open menu's entry labels, extension entries included.
     #[cfg(test)]
     pub(in crate::view) fn open_menu_labels_for_test(
@@ -1279,11 +1348,6 @@ impl PopoverHost {
     #[cfg(test)]
     pub(in crate::view) fn worktree_path_input_text_for_tests(&self, app: &gpui::App) -> String {
         self.worktree_path_input.read(app).text().to_string()
-    }
-
-    #[cfg(test)]
-    pub(in crate::view) fn worktree_ref_source_target_for_tests(&self) -> &str {
-        &self.worktree_ref_source_target
     }
 
     /// Whether the unsaved-edits confirmation is the popover on screen.
@@ -1762,12 +1826,31 @@ impl PopoverHost {
         self.open_popover(kind, PopoverAnchor::Bounds(anchor_bounds), window, cx);
     }
 
+    /// Repository opens and cancelled background reads can leave a picker
+    /// or branch prompt with no list. A folded sidebar won't request one.
+    fn retry_unloaded_stashes(&self) {
+        let Some(
+            PopoverKind::StashPickerPrompt { repo_id, .. }
+            | PopoverKind::StashBranchPrompt { repo_id, .. },
+        ) = &self.popover
+        else {
+            return;
+        };
+        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
+            && matches!(repo.open, Loadable::Ready(()))
+            && matches!(repo.stashes, Loadable::NotLoaded)
+        {
+            self.store.dispatch(Msg::LoadStashes { repo_id: *repo_id });
+        }
+    }
+
     pub(super) fn request_lazy_popover_repo_data(&self, kind: &PopoverKind) {
         let repo_id = match kind {
             PopoverKind::CommitMenu { repo_id, .. } | PopoverKind::TagMenu { repo_id, .. } => {
                 Some(*repo_id)
             }
-            PopoverKind::PreviousCommitMessagesMenu { repo_id } => Some(*repo_id),
+            PopoverKind::PreviousCommitMessagesMenu { repo_id }
+            | PopoverKind::StashPickerPrompt { repo_id, .. } => Some(*repo_id),
             PopoverKind::BranchPicker { .. } => self.state.active_repo,
             PopoverKind::UpstreamPicker { repo_id, .. } => Some(*repo_id),
             _ => None,
@@ -1790,6 +1873,15 @@ impl PopoverHost {
             }
             // Remote branches arrive with the repo's normal refresh; the picker
             // just omits the Remote section until they do.
+            return;
+        }
+
+        if matches!(kind, PopoverKind::StashPickerPrompt { .. }) {
+            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_))
+                || repo.stashes.ready().is_some_and(|rows| rows.is_empty())
+            {
+                self.store.dispatch(Msg::LoadStashes { repo_id });
+            }
             return;
         }
 
@@ -2090,7 +2182,13 @@ impl PopoverHost {
                         .iter()
                         .find(|repo| repo.id == *repo_id)
                         .is_some_and(RepoState::is_bare);
-                    self.create_branch_source_target = target.clone();
+                    // The selectable field initially names the current branch.
+                    self.create_branch_source_target =
+                        if *source_selectable && !target.is_empty() && target != "HEAD" {
+                            format!("refs/heads/{target}")
+                        } else {
+                            target.clone()
+                        };
                     if *source_selectable {
                         let _ = self.ensure_branch_picker_search_input(window, cx);
                         if let Some(input) = &self.branch_picker_search_input {
@@ -2099,49 +2197,14 @@ impl PopoverHost {
                             });
                         }
                     }
-                    let name_prefix = name_prefix.clone();
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name_prefix, cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name(name_prefix, window, cx);
                 }
                 PopoverKind::StashBranchPrompt { .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name("", window, cx);
                 }
-                PopoverKind::RenameBranchPrompt { name, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
-                }
-                PopoverKind::CheckoutRemoteBranchPrompt { branch, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(branch.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
+                PopoverKind::RenameBranchPrompt { name, .. }
+                | PopoverKind::CheckoutRemoteBranchPrompt { branch: name, .. } => {
+                    self.focus_branch_name(name, window, cx);
                 }
                 PopoverKind::StashPrompt => {
                     self.stash_message_input.update(cx, |input, cx| {
@@ -2308,7 +2371,7 @@ impl PopoverHost {
                         WorktreeAddPrefill {
                             source: repo
                                 .map(worktree_add_prompt::default_worktree_source)
-                                .unwrap_or_default(),
+                                .unwrap_or_else(|| WorktreeSource::Revision(String::new())),
                             create_branch: true,
                             new_branch: String::new(),
                             open_after: false,
@@ -2324,18 +2387,16 @@ impl PopoverHost {
                     });
                     self.worktree_add_create_branch = prefill.create_branch;
                     self.worktree_add_open_after = prefill.open_after;
-                    self.worktree_ref_source_target = prefill.source.clone();
+                    self.worktree_ref_source_target = prefill.source;
                     self.suppress_worktree_submit_after_ref_enter = false;
                     let ref_input = self.ensure_branch_picker_search_input(window, cx);
                     // `ensure_*` blanks the input, so the prefilled ref has to be
                     // written back afterwards or the box would read empty while
                     // submit still used the reference.
-                    if !prefill.source.is_empty() {
-                        ref_input.update(cx, |input, cx| {
-                            input.set_text(prefill.source, cx);
-                            cx.notify();
-                        });
-                    }
+                    ref_input.update(cx, |input, cx| {
+                        input.set_text(self.worktree_ref_source_target.label(), cx);
+                        cx.notify();
+                    });
                     let focus = self
                         .worktree_path_input
                         .read_with(cx, |i, _| i.focus_handle());

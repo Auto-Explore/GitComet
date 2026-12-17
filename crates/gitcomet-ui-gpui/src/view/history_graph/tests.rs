@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::lane_colors::commit_color;
 use gitcomet_core::domain::CommitId;
 use std::time::SystemTime;
 
@@ -14,38 +15,16 @@ fn commit(id: &str, parent_ids: Vec<&str>) -> Commit {
 
 #[test]
 fn new_lanes_avoid_reusing_active_lane_colors() {
-    let theme = AppTheme::gitcomet_dark();
-    let mut commits = Vec::new();
-
-    // Advance the internal color counter beyond the palette size using disconnected commits.
-    for i in 0..LANE_COLOR_PALETTE_SIZE {
-        commits.push(commit(&format!("e{i}"), Vec::new()));
-    }
-
-    // Create a long-lived lane (it stays active until we later reach p0).
-    commits.push(commit("head0", vec!["p0"]));
-
-    // Consume more colors while keeping the original lane active, until the counter wraps.
-    for i in 0..(LANE_COLOR_PALETTE_SIZE - 1) {
-        commits.push(commit(&format!("f{i}"), Vec::new()));
-    }
-
-    // This new lane would reuse the first color if we weren't skipping colors currently in use.
-    commits.push(commit("head1", vec!["p1"]));
-
-    // Parents, placed after the heads so the lanes stay active long enough.
-    commits.push(commit("p0", Vec::new()));
-    commits.push(commit("p1", Vec::new()));
-
-    let graph = compute_graph(&commits, theme, std::iter::empty::<&str>(), None);
-
-    let head1_ix = LANE_COLOR_PALETTE_SIZE + 1 + (LANE_COLOR_PALETTE_SIZE - 1);
-    let row = &graph[head1_ix];
-    assert_eq!(row.lanes_now.len(), 2);
-
-    let c0 = row.lanes_now[0].color_ix;
-    let c1 = row.lanes_now[1].color_ix;
-    assert_ne!(c0, c1);
+    assert_eq!(commit_color("feature"), commit_color("feature-19"));
+    let commits = [
+        commit("feature", vec!["p0"]),
+        commit("feature-19", vec!["p1"]),
+        commit("p0", Vec::new()),
+        commit("p1", Vec::new()),
+    ];
+    let rows = compute_graph_lanes(&commits, [], None);
+    assert_eq!(rows[1].lanes_now.len(), 2);
+    assert_ne!(rows[0].node_color_ix, rows[1].node_color_ix);
 }
 
 /// The whisker marks a head that is behind, but only where it can sit right
@@ -604,6 +583,53 @@ fn generated_history(seed: u64, len: usize) -> Vec<Commit> {
 }
 
 #[test]
+fn switching_head_preserves_node_colours_across_generated_histories() {
+    use crate::view::lane_colors::BranchLaneColors;
+    use gitcomet_core::domain::Branch;
+
+    for seed in 1..=8u64 {
+        let commits = generated_history(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 200);
+        let stride = if seed % 2 == 0 { 3 } else { 13 };
+        let branches = commits
+            .iter()
+            .step_by(stride)
+            .map(|commit| Branch {
+                name: format!("topic/{}", commit.id.as_ref()),
+                target: commit.id.clone(),
+                upstream: None,
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            })
+            .collect::<Vec<_>>();
+        let mut tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
+        let mut graph = |head: &str| {
+            tips.worktree = Some(crate::view::lane_colors::commit_color(head));
+            compute_graph_lanes_styled(
+                &commits,
+                branches.iter().map(|branch| branch.target.as_ref()),
+                Some(head),
+                &[],
+                &tips,
+            )
+            .0
+        };
+        let first = graph(branches[0].target.as_ref());
+        for head in &commits[1..] {
+            let rows = graph(head.id.as_ref());
+            for (ix, (a, b)) in first.iter().zip(&rows).enumerate() {
+                assert_eq!(
+                    a.node_color_ix,
+                    b.node_color_ix,
+                    "seed={seed} head={} row={ix}",
+                    head.id.as_ref()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn generated_histories_keep_lane_columns_stable() {
     let theme = AppTheme::gitcomet_dark();
 
@@ -665,7 +691,7 @@ fn a_merge_uses_its_parents_colors_only_on_the_paths_to_those_commits() {
         commit("base", vec!["older"]),
         commit("older", vec![]),
     ];
-    let tips = FxHashMap::from_iter([("merge", 4), ("feature", 6)]);
+    let tips = TipColors::for_test(&[("merge", 4), ("feature", 6)]);
     let (rows, routes) = compute_graph_lanes_styled(
         &commits,
         ["merge", "feature", "dev-tip"],
@@ -727,7 +753,7 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
         ["last"],
         Some("tip"),
         &[],
-        &FxHashMap::from_iter([("last", 6)]),
+        &TipColors::for_test(&[("last", 6)]),
     );
     let merge = &rows[4];
     let layout = routes.row(4);
@@ -760,6 +786,50 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
 }
 
 #[test]
+fn shared_merges_leave_room_for_ordinary_joins_at_the_parent() {
+    // At a0ba5345 two ordinary joins use both bends. All three merges
+    // can reach the same parent by curving into its lane on their own row.
+    for (joins, separate) in [(0, 2), (1, 1), (2, 0)] {
+        let mut commits = vec![commit("main", vec!["base"])];
+        for branch in ["move", "action-bar"].into_iter().take(joins) {
+            commits.push(commit(branch, vec!["base"]));
+        }
+        let first = commits.len();
+        commits.extend([
+            commit("support", vec!["support-parent", "base"]),
+            commit("aur", vec!["aur-parent", "base"]),
+            commit("linked", vec!["linked-parent", "base"]),
+            commit("aur-parent", vec!["root"]),
+            commit("base", vec!["root"]),
+            commit("support-parent", vec![]),
+            commit("linked-parent", vec![]),
+            commit("root", vec![]),
+        ]);
+        let (rows, routes) = compute_graph_lanes_styled(
+            &commits,
+            [],
+            Some("main"),
+            &[false, true, true, true, true, true],
+            &TipColors::default(),
+        );
+        let base = first + 4;
+        assert_eq!(rows[base].joins_in.len(), joins);
+        for (ix, row) in rows.iter().enumerate().skip(first).take(3) {
+            let edge = row.shared_parent_edges().next().unwrap();
+            let layout = routes.row(ix);
+            assert_eq!(layout.shared_parent(edge).point.row as usize, base);
+            assert_eq!(
+                layout.merge_lanes(14).any(|link| link.starts),
+                ix < first + separate
+            );
+        }
+        let layout = routes.row(base);
+        let incoming = layout.merge_lanes(14).filter(|link| link.ends).count();
+        assert_eq!(incoming, separate);
+    }
+}
+
+#[test]
 fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
     let commits = [
         commit("dev", vec!["base"]),
@@ -775,7 +845,7 @@ fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
         [],
         Some("dev"),
         &[false, true],
-        &FxHashMap::default(),
+        &TipColors::default(),
     );
     for ix in 0..rows.len() {
         let layout = routes.row(ix);
@@ -808,11 +878,55 @@ fn a_merge_activating_the_reserved_head_needs_no_spare_lane() {
         commit("dev", vec![]),
     ];
     let (rows, routes) =
-        compute_graph_lanes_styled(&commits, [], Some("dev"), &[], &FxHashMap::default());
+        compute_graph_lanes_styled(&commits, [], Some("dev"), &[], &TipColors::default());
     assert!(rows[0].lanes_next[0].reserved());
     assert_eq!(rows[0].edges_out[0].to_col, 0);
     assert_eq!(routes.row(0).merge_lanes(2).count(), 0);
     assert_eq!(routes.row(1).merge_lanes(2).count(), 1);
+}
+
+#[test]
+fn a_new_side_parent_in_a_vacated_column_is_counted_once_at_head() {
+    // At HEAD the incoming lane joins the reserved column. Its vacated
+    // column is free for a new lane from the same node.
+    let commits = [
+        commit("tip", vec!["merge"]),
+        commit("merge", vec!["first", "side"]),
+        commit("first", vec![]),
+        commit("side", vec![]),
+    ];
+    let (rows, routes) =
+        compute_graph_lanes_styled(&commits, [], Some("merge"), &[], &TipColors::default());
+    let merge = &rows[1];
+    assert_eq!(
+        merge.from_node_cols.as_slice(),
+        &[merge.joins_in[0].from_col]
+    );
+    let parents = routes
+        .parents(1, merge)
+        .map(|p| p.point.row)
+        .collect::<Vec<_>>();
+    assert_eq!(parents, [2, 3]);
+}
+
+#[test]
+fn a_merge_at_reserved_head_keeps_its_edge_to_an_already_visible_parent() {
+    // The incoming tip joins the reserved column. It does not carry the
+    // second parent, which is already visible in another column.
+    let commits = [
+        commit("tip", vec!["merge"]),
+        commit("other", vec!["shared"]),
+        commit("merge", vec!["first", "shared"]),
+        commit("first", vec![]),
+        commit("shared", vec![]),
+    ];
+    let (rows, routes) =
+        compute_graph_lanes_styled(&commits, [], Some("merge"), &[], &TipColors::default());
+    let merge = &rows[2];
+    assert_eq!(merge.joins_in.len(), 1);
+    let edge = merge.shared_parent_edges().next().unwrap();
+    assert_eq!(edge.to_col, rows[4].node_col);
+    assert_eq!(routes.row(2).shared_parent(edge).point.row, 4);
 }
 
 #[test]
@@ -830,7 +944,7 @@ fn a_merge_into_an_occupied_lane_does_not_recolor_the_line_it_passes() {
         ["base"],
         Some("main"),
         &[],
-        &FxHashMap::from_iter([("base", 6)]),
+        &TipColors::for_test(&[("base", 6)]),
     );
     let color = rows[1].node_color_ix;
     assert_ne!(color, rows[4].node_color_ix);
@@ -850,7 +964,7 @@ fn narrow_merges_leave_room_for_worktrees_even_between_adjacent_commits() {
         commit("older", vec![]),
     ];
     let (rows, routes) =
-        compute_graph_lanes_styled(&commits, ["base"], Some("main"), &[], &FxHashMap::default());
+        compute_graph_lanes_styled(&commits, ["base"], Some("main"), &[], &TipColors::default());
     assert_eq!(rows[2].node_col, 2);
     assert_eq!(routes.row(2).merge_lanes(3).count(), 1);
     assert_eq!(routes.row(3).merge_lanes(0).count(), 0);

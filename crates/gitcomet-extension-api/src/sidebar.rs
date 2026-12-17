@@ -31,8 +31,9 @@ pub enum SidebarSpan {
         tone: SidebarTone,
     },
     Mark(RowMark),
-    /// Shown as a relative time ("5 mins ago"), formatted on every paint so
-    /// it never goes stale.
+    /// Shown as a short age ("5m", "2d"), formatted on every paint so it
+    /// never goes stale. A contributed row's first time, in its detail or
+    /// else its trailing spans, ends the row where built-in rows show theirs.
     Time(SystemTime),
     /// A small icon button; its click runs `action` instead of the row's.
     Button {
@@ -74,10 +75,12 @@ impl SidebarSpan {
     }
 }
 
-/// A right-click menu, asked for when the row is right-clicked.
+/// A row's menu, asked for when the row is right-clicked or its "⋮" clicked.
 pub type SidebarRowMenu = Rc<dyn Fn(&App) -> Vec<HostedMenuItem>>;
 
-/// A second line under a row's label, made of spans.
+/// A row's detail: spans shown after a "·" as a note on the row's one line.
+/// Its texts and times run together into one text cut at its end, and the
+/// note gives way, cut then left out, before the row's name is cut.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct SidebarLine {
@@ -95,8 +98,11 @@ impl SidebarLine {
     }
 }
 
-/// A one-line row: an icon, a label, trailing spans that the label
-/// truncates before, and what a click and a double click do.
+/// A one-line row: an icon, a label, a mark and trailing spans after it that
+/// stay whole and are left out, last first, once the label is at its
+/// shortest, and what a click and a double click do. With a menu, a "⋮"
+/// that opens it takes the place of the row's time while the pointer is on
+/// the row.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SidebarLineRow {
@@ -171,7 +177,7 @@ impl SidebarLineRow {
     }
 }
 
-/// A contributed row: one line, or two with a detail line under it.
+/// A contributed row, one line: its detail is a note after the label.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SidebarRow {
@@ -304,19 +310,19 @@ pub struct SidebarFileSet {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SidebarSectionRows {
+    /// Keep it stable: the user's saved choices for the section, such as
+    /// folding or hiding it, are kept under it.
     pub id: SharedString,
     pub title: SharedString,
     pub rows: Vec<SidebarRow>,
     pub files: Option<SidebarFileSet>,
     pub placement: SidebarPlacement,
-    /// Drawn in the header's icon column, like the built-in sections' icons,
-    /// and as the section's icon in the collapsed rail. A section without
-    /// one shows `icons/box.svg`.
+    /// The section's icon in the collapsed rail. A section without one
+    /// shows `icons/box.svg`.
     pub icon: Option<SharedString>,
-    /// What a click on the header does instead of scrolling to the section,
-    /// which is what every header does by default. Its label is the header's
-    /// tooltip. While the header is stuck to an edge of the list, away from
-    /// its rows, a click still scrolls to them, as a stuck folder's does.
+    /// What a click on an open section's header does at the start of its
+    /// rows. Its label is the header's tooltip. The chevron still folds it.
+    /// Clicking a folded or stuck header reveals its rows.
     pub header_action: Option<HostedAction>,
     /// After `rows`, each behind its own collapsible line.
     pub groups: Vec<SidebarGroup>,
@@ -442,10 +448,11 @@ pub enum BranchRowKey {
     Remote { remote: String, branch: String },
 }
 
-/// What an extension adds to a built-in row. Trailing spans follow the
-/// row's own content on its first line; a detail line goes under it (after
-/// the row's own second line on a worktree) and makes a one-line row two
-/// lines tall.
+/// What an extension adds to a built-in row, on the row's one line. The
+/// detail is a note right after the row's name: the row's own notes follow
+/// it and give way first, then it gives way before the name is cut. The
+/// trailing spans are one part after the row's own status, before its time,
+/// and are left out before that status.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct SidebarRowPatch {
@@ -509,9 +516,9 @@ pub enum SidebarRowOverride {
     Decorate(SidebarRowPatch),
 }
 
-/// What an extension adds to a branch row: spans after the name, which
-/// truncates first, and a tooltip. Branch rows stay one line, since they
-/// stick to the top of the sidebar.
+/// What an extension adds to a branch row: spans after the branch's push and
+/// pull marks and before its worktree badge, left out before the marks once
+/// the name is at its shortest, and a tooltip.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct BranchRowPatch {

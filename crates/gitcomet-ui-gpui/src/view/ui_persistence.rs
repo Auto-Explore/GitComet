@@ -102,6 +102,102 @@ impl GitCometView {
         .detach();
     }
 
+    /// Only write values owned by this window. The settings window, repository
+    /// picker and hidden-section writer each persist their own preferences.
+    /// Leaving those fields at None preserves the latest values on disk.
+    fn ui_settings_snapshot(
+        &self,
+        layout: &session::WorkspaceLayout,
+        cx: &mut gpui::App,
+    ) -> session::UiSettings {
+        let ww: f32 = self.last_window_size.width.round().into();
+        let wh: f32 = self.last_window_size.height.round().into();
+        let window_width = (ww.is_finite() && ww >= 1.0).then_some(ww as u32);
+        let window_height = (wh.is_finite() && wh >= 1.0).then_some(wh as u32);
+        let main = self.main_pane.read(cx);
+        let (history_show_graph, history_show_author, history_show_date, history_show_sha) =
+            main.history_visible_column_preferences(cx);
+        let (history_show_tags, history_auto_fetch_tags_on_repo_activation) =
+            main.history_tag_preferences(cx);
+        let history_relative_dates = main.history_relative_dates(cx);
+        let history_show_graph_gradient = main.history_show_graph_gradient(cx);
+        let history_highlight_commit_chain = main.history_highlight_commit_chain(cx);
+        let renderer = self.diff_renderer.read(cx);
+        let (
+            mergetool_auto_advance,
+            mergetool_collapse_unchanged,
+            mergetool_output_scroll_sync,
+            mergetool_show_line_numbers,
+        ) = renderer.mergetool_preferences();
+        let mergetool_view_three_way = renderer.mergetool_view_three_way;
+        let font_preferences = crate::font_preferences::current(cx);
+        let appearance = crate::appearance::current(cx);
+        let diff = &self.ui_model.read(cx).preferences.diff;
+        session::UiSettings {
+            window_width,
+            window_height,
+            sidebar_width: layout.sidebar_width,
+            details_width: layout.details_width,
+            sidebar_collapsed: Some(self.sidebar_collapsed),
+            theme_mode: Some(self.theme_mode.key().to_string()),
+            ui_density: Some(appearance.density.key().to_string()),
+            ui_font_size_px: Some(appearance.ui_font_size_px),
+            editor_font_size_px: Some(appearance.editor_font_size_px),
+            markdown_preview_font_size_px: Some(appearance.markdown_preview_font_size_px),
+            italic_comments: Some(appearance.italic_comments),
+            ui_font_family: Some(font_preferences.ui_font_family),
+            editor_font_family: Some(font_preferences.editor_font_family),
+            use_font_ligatures: Some(font_preferences.use_font_ligatures),
+            date_time_format: Some(self.date_time_format.key().to_string()),
+            timezone: Some(self.timezone.key()),
+            show_timezone: Some(self.show_timezone),
+            change_tracking_view: Some(self.change_tracking_view.key().to_string()),
+            file_list_layout: Some(self.file_list_layout.key().to_string()),
+            file_list_sort: Some(self.file_list_sort.key().to_string()),
+            diff_scroll_sync: Some(self.diff_scroll_sync.key().to_string()),
+            diff_content_mode: Some(self.diff_content_mode.key().to_string()),
+            diff_stream: Some(diff.stream),
+            diff_whitespace_mode: Some(self.diff_whitespace_mode.key().to_string()),
+            diff_case_mode: Some(diff.case_mode.key().to_string()),
+            diff_engine: Some(diff.engine.key().to_string()),
+            diff_view_mode: Some(self.diff_view_mode.key().to_string()),
+            annotate_enabled: Some(self.annotate_enabled),
+            diff_reveal_whitespace_chars: Some(self.diff_reveal_whitespace_chars),
+            diff_word_wrap: Some(self.diff_word_wrap),
+            diff_tab_size: Some(self.diff_tab_size),
+            diff_show_line_numbers: Some(self.diff_show_line_numbers),
+            remote_markdown_image_policy: Some(self.remote_markdown_image_policy.key().to_string()),
+            allowed_remote_protocols: Some(
+                self.remote_url_policy
+                    .allowed_protocols()
+                    .map(|protocol| protocol.key().to_string())
+                    .collect(),
+            ),
+            check_for_updates_on_startup: Some(self.check_for_updates_on_startup),
+            mergetool_auto_advance: Some(mergetool_auto_advance),
+            mergetool_collapse_unchanged: Some(mergetool_collapse_unchanged),
+            mergetool_output_scroll_sync: Some(mergetool_output_scroll_sync),
+            mergetool_show_line_numbers: Some(mergetool_show_line_numbers),
+            mergetool_view_three_way: Some(mergetool_view_three_way),
+            change_tracking_height: layout.change_tracking_height,
+            untracked_height: layout.untracked_height,
+            history_show_graph: Some(history_show_graph),
+            history_show_graph_gradient: Some(history_show_graph_gradient),
+            history_show_author: Some(history_show_author),
+            history_show_date: Some(history_show_date),
+            history_show_sha: Some(history_show_sha),
+            history_relative_dates: Some(history_relative_dates),
+            history_highlight_commit_chain: Some(history_highlight_commit_chain),
+            history_show_tags: Some(history_show_tags),
+            history_tag_fetch_mode: Some(if history_auto_fetch_tags_on_repo_activation {
+                gitcomet_state::model::GitLogTagFetchMode::OnRepositoryActivation
+            } else {
+                gitcomet_state::model::GitLogTagFetchMode::Disabled
+            }),
+            ..Default::default()
+        }
+    }
+
     pub(super) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
         #[cfg(test)]
         {
@@ -113,179 +209,23 @@ impl GitCometView {
 
         cx.spawn(
             async move |view: WeakEntity<GitCometView>, cx: &mut gpui::AsyncApp| {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
                 let settings = view
                     .update(cx, |this, cx| {
                         if this.ui_settings_persist_seq != seq {
                             return None;
                         }
 
-                        let ww: f32 = this.last_window_size.width.round().into();
-                        let wh: f32 = this.last_window_size.height.round().into();
-                        let window_width = (ww.is_finite() && ww >= 1.0).then_some(ww as u32);
-                        let window_height = (wh.is_finite() && wh >= 1.0).then_some(wh as u32);
-
-                        let (
-                            history_show_graph,
-                            history_show_author,
-                            history_show_date,
-                            history_show_sha,
-                        ) = this
-                            .main_pane
-                            .read(cx)
-                            .history_visible_column_preferences(cx);
-                        let (history_show_tags, history_auto_fetch_tags_on_repo_activation) = this
-                            .main_pane
-                            .read(cx)
-                            .history_tag_preferences(cx);
-                        let history_relative_dates =
-                            this.main_pane.read(cx).history_relative_dates(cx);
-                        let history_show_graph_gradient =
-                            this.main_pane.read(cx).history_show_graph_gradient(cx);
-                        let history_highlight_commit_chain =
-                            this.main_pane.read(cx).history_highlight_commit_chain(cx);
-                        let (
-                            mergetool_auto_advance,
-                            mergetool_collapse_unchanged,
-                            mergetool_output_scroll_sync,
-                            mergetool_show_line_numbers,
-                        ) = this.diff_renderer.read(cx).mergetool_preferences();
-                        let mergetool_view_three_way =
-                            this.diff_renderer.read(cx).mergetool_view_three_way;
-                        let group_layout = this.current_workspace_layout(cx);
-                        let sidebar_width = group_layout.sidebar_width;
-                        let details_width = group_layout.details_width;
-                        let change_tracking_height = group_layout.change_tracking_height;
-                        let untracked_height = group_layout.untracked_height;
+                        let layout = this.current_workspace_layout(cx);
+                        let settings = this.ui_settings_snapshot(&layout, cx);
                         crate::workspaces::update_window_environment(
                             cx,
                             this.window_handle.window_id(),
-                            group_layout,
+                            layout,
                             this.window_placement.clone(),
                         );
-                        let font_preferences = crate::font_preferences::current(cx);
-
-                        let settings = session::UiSettings {
-                            window_width,
-                            window_height,
-                            sidebar_width,
-                            details_width,
-                            sidebar_collapsed: Some(this.sidebar_collapsed),
-                            repo_sidebar_collapsed_items: None,
-                            repo_sidebar_pinned_branches: None,
-                            theme_mode: Some(this.theme_mode.key().to_string()),
-                            // The default is the settings window's; a window's own zoom is not saved.
-                            ui_scale_percent: None,
-                            image_sampling_mode: None,
-                            image_smooth_filter: None,
-                            // Owned by the settings window; None preserves it.
-                            windows_renderer: None,
-                            window_controls_mode: None,
-                            browser_open_target: None,
-                            ui_density: Some(crate::appearance::current(cx).density.key().to_string()),
-                            ui_font_size_px: Some(crate::appearance::current(cx).ui_font_size_px),
-                            editor_font_size_px: Some(crate::appearance::current(cx).editor_font_size_px),
-                            markdown_preview_font_size_px: Some(crate::appearance::current(cx).markdown_preview_font_size_px),
-                            italic_comments: Some(crate::appearance::current(cx).italic_comments),
-                            ui_font_family: Some(font_preferences.ui_font_family),
-                            editor_font_family: Some(font_preferences.editor_font_family),
-                            use_font_ligatures: Some(font_preferences.use_font_ligatures),
-                            date_time_format: Some(this.date_time_format.key().to_string()),
-                            timezone: Some(this.timezone.key()),
-                            show_timezone: Some(this.show_timezone),
-                            // Owned by the settings window, not this snapshot.
-                            show_repo_tab_close_button: None,
-                            change_tracking_view: Some(this.change_tracking_view.key().to_string()),
-                            file_list_layout: Some(this.file_list_layout.key().to_string()),
-                            file_list_sort: Some(this.file_list_sort.key().to_string()),
-                            // Owned by the repository picker, not this snapshot.
-                            repo_picker_sort: None,
-                            repo_picker_collapsed_sections: None,
-                            diff_scroll_sync: Some(this.diff_scroll_sync.key().to_string()),
-                            diff_content_mode: Some(this.diff_content_mode.key().to_string()),
-                            diff_stream: Some(this.ui_model.read(cx).preferences.diff.stream),
-                            diff_whitespace_mode: Some(
-                                this.diff_whitespace_mode.key().to_string(),
-                            ),
-                            diff_case_mode: Some(this.ui_model.read(cx).preferences.diff.case_mode.key().to_string()),
-                            diff_engine: Some(this.ui_model.read(cx).preferences.diff.engine.key().to_string()),
-                            diff_view_mode: Some(this.diff_view_mode.key().to_string()),
-                            annotate_enabled: Some(this.annotate_enabled),
-                            diff_reveal_whitespace_chars: Some(
-                                this.diff_reveal_whitespace_chars,
-                            ),
-                            diff_word_wrap: Some(this.diff_word_wrap),
-                            diff_tab_size: Some(this.diff_tab_size),
-                            diff_show_line_numbers: Some(this.diff_show_line_numbers),
-                            remote_markdown_image_policy: Some(
-                                this.remote_markdown_image_policy.key().to_string(),
-                            ),
-                            allowed_remote_protocols: Some(
-                                this.remote_url_policy
-                                    .allowed_protocols()
-                                    .map(|protocol| protocol.key().to_string())
-                                    .collect(),
-                            ),
-                            check_for_updates_on_startup: Some(
-                                this.check_for_updates_on_startup,
-                            ),
-                            // Auto-save is only ever changed from the settings
-                            // window; the main window mirrors it to drive the
-                            // editor, so None keeps the stored value.
-                            auto_save_file_edits: None,
-                            // Owned by the settings window, like auto-save.
-                            open_next_file_after_last_change: None,
-                            mergetool_auto_advance: Some(mergetool_auto_advance),
-                            mergetool_collapse_unchanged: Some(mergetool_collapse_unchanged),
-                            mergetool_output_scroll_sync: Some(mergetool_output_scroll_sync),
-                            mergetool_show_line_numbers: Some(mergetool_show_line_numbers),
-                            mergetool_view_three_way: Some(mergetool_view_three_way),
-                            change_tracking_height,
-                            untracked_height,
-                            // The settings window owns branch-name placement.
-                            history_branch_names: None,
-                            history_show_graph: Some(history_show_graph),
-                            history_show_graph_gradient: Some(history_show_graph_gradient),
-                            history_show_author: Some(history_show_author),
-                            history_show_date: Some(history_show_date),
-                            history_show_sha: Some(history_show_sha),
-                            history_relative_dates: Some(history_relative_dates),
-                            history_highlight_commit_chain: Some(history_highlight_commit_chain),
-                            // Owned by the settings window, which persists it itself.
-                            file_browser_follow_selected_commit: None,
-                            annex_hide_bookkeeping_refs: None,
-                            annex_pull_push_on_adjusted: None,
-                            annex_sync_content: None,
-                            terminal_external_mode: None,
-                            terminal_external_program: None,
-                            terminal_external_args: None,
-                            terminal_action_bar_target: None,
-                            history_show_tags: Some(history_show_tags),
-                            history_verify_commit_signatures: None,
-                            history_tag_fetch_mode: Some(if history_auto_fetch_tags_on_repo_activation
-                            {
-                                gitcomet_state::model::GitLogTagFetchMode::OnRepositoryActivation
-                            } else {
-                                gitcomet_state::model::GitLogTagFetchMode::Disabled
-                            }),
-                            // Owned by the settings window, which persists it itself.
-                            history_hidden_refs_enabled: None,
-                            history_hidden_ref_presets: None,
-                            history_hidden_ref_prefixes: None,
-                            default_history_mode: None,
-                            default_tag_type: None,
-                            git_activity_auto_open: None,
-                            fetch_prune_deleted_remote_branches: None,
-                            pull_fetch_all_branches: None,
-                            auto_fetch_enabled: None,
-                            auto_fetch_interval_minutes: None,
-                            recommend_repo_maintenance: None,
-                            git_executable_path: None,
-                            external_code_editor: None,
-                            external_diff_command: None,
-                            external_merge_command: None,
-                        };
-
                         Some(settings)
                     })
                     .ok()
@@ -295,9 +235,12 @@ impl GitCometView {
                     return;
                 };
 
-                let _ = cx.background_executor().spawn_with_priority(gpui::Priority::Low, async move {
-                    crate::session_writes::persist_ui_settings(settings)
-                }).await;
+                let _ = cx
+                    .background_executor()
+                    .spawn_with_priority(gpui::Priority::Low, async move {
+                        crate::session_writes::persist_ui_settings(settings)
+                    })
+                    .await;
             },
         )
         .detach();

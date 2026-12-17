@@ -226,8 +226,8 @@ impl GitRepository for ControlledRewordRepo {
     fn stash_create(&self, message: &str, untracked: bool) -> Result<()> {
         self.fallback.stash_create(message, untracked)
     }
-    fn stash_apply(&self, index: usize) -> Result<()> {
-        self.fallback.stash_apply(index)
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+        self.fallback.stash_apply(commit)
     }
     fn stash_drop(&self, index: usize) -> Result<()> {
         self.fallback.stash_drop(index)

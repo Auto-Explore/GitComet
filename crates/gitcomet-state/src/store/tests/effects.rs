@@ -267,7 +267,7 @@ impl GitRepository for UnsupportedRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -506,7 +506,7 @@ impl GitRepository for MetadataSchedulingRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -712,7 +712,7 @@ impl GitRepository for SelectedDiffSchedulingRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -935,7 +935,7 @@ impl GitRepository for RecordingLogRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1038,6 +1038,22 @@ fn branch_already_exists_error(command: &str, name: &str) -> Error {
 }
 
 impl GitRepository for RecordingCheckoutRepo {
+    fn list_worktrees(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::domain::Worktree>> {
+        let gate = super::mutation_gate::for_repo(self);
+        self.record(
+            if gate.try_read().is_err() {
+                "exclusive"
+            } else {
+                "shared"
+            }
+            .to_owned(),
+        );
+        unsupported_repo_result()
+    }
+
     fn spec(&self) -> &RepoSpec {
         &self.spec
     }
@@ -1208,7 +1224,7 @@ impl GitRepository for RecordingCheckoutRepo {
         cancellation.check_cancelled()?;
         Ok(result)
     }
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _index: usize) -> Result<()> {

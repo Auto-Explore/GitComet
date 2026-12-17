@@ -31,7 +31,7 @@ pub(super) fn cancel_focus(cx: &App) {
 pub(in crate::view) enum ReviewNavigation {
     Files { from_graph: bool },
     Diff,
-    Graph,
+    Graph { close_diff: bool },
     WorkingCopy,
     Cycle(bool),
 }
@@ -182,16 +182,34 @@ impl GitCometView {
         });
     }
 
-    fn focus_review_graph(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    /// Reveal the log without moving focus away from the invoking pane.
+    pub(in crate::view) fn show_review_graph(
+        &mut self,
+        close_diff: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // History is already beside the diff unless the diff fills the pane.
         if self.diff_renderer.read(cx).effective_placement() == DiffPlacement::FullScreen {
             self.diff_renderer.update(cx, |pane, cx| {
                 if let Some(repo_id) = pane.active_repo_id() {
                     pane.remember_review_position();
-                    pane.clear_diff_selection_or_exit(repo_id, cx);
+                    if close_diff {
+                        pane.clear_diff_selection_or_exit(repo_id, cx);
+                    } else {
+                        pane.end_diff_engine_override_with_target();
+                    }
                 }
             });
         }
+    }
+
+    fn focus_review_graph(
+        &mut self,
+        close_diff: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.show_review_graph(close_diff, cx);
         let history = &self.main_pane.read(cx).history_view;
         let focus = history.read(cx).history_panel_focus_handle.clone();
         window.focus(&focus, cx);
@@ -227,7 +245,7 @@ impl GitCometView {
                 if focused {
                     self.set_details_collapsed(false, cx);
                 } else if !from_graph {
-                    self.focus_review_graph(window, cx);
+                    self.focus_review_graph(true, window, cx);
                 } else if let Some(focus) = self.main_fallback_focus(cx) {
                     window.focus(&focus, cx);
                 }
@@ -237,8 +255,8 @@ impl GitCometView {
                 // Its focus handle is stable across loading and loaded views.
                 self.focus_diff_panel(window, cx);
             }
-            ReviewNavigation::Graph => {
-                self.focus_review_graph(window, cx);
+            ReviewNavigation::Graph { close_diff } => {
+                self.focus_review_graph(close_diff, window, cx);
             }
             ReviewNavigation::WorkingCopy => {
                 self.set_details_collapsed(false, cx);

@@ -56,8 +56,10 @@ impl Extension for Deploys {
     }
 }
 
+/// A contributed row with a detail is one line: the detail is a note after
+/// the label, its time ends the row in the short form built-in rows use.
 #[gpui::test]
-fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::TestAppContext) {
+fn contributed_rows_draw_one_line_and_run_their_click_actions(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
     let double_clicks = Rc::new(Cell::new(0));
     let plain_clicks = Rc::new(Cell::new(0));
@@ -100,12 +102,21 @@ fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::Te
     let header = cx
         .debug_bounds("sidebar_contribution_header_0")
         .expect("the placed section's header");
-    let two_line = cx
+    let detailed = cx
         .debug_bounds("sidebar_contribution_0_0")
-        .expect("the two-line row");
+        .expect("the row with a detail");
+    let label = cx
+        .debug_bounds("sidebar_contribution_0_0_label")
+        .expect("its label");
     let detail = cx
         .debug_bounds("sidebar_contribution_0_0_detail")
-        .expect("its detail line");
+        .expect("its detail as a note");
+    let live = cx
+        .debug_bounds("sidebar_contribution_0_0_spans")
+        .expect("its trailing span");
+    let time = cx
+        .debug_bounds("sidebar_contribution_0_0_time")
+        .expect("its time at the row's end");
     let one_line = cx
         .debug_bounds("sidebar_contribution_0_1")
         .expect("the one-line row");
@@ -129,15 +140,21 @@ fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::Te
         })
     });
     let local = cx
-        .debug_bounds(format!("sidebar_header_icon_{local_ix}").leak())
-        .expect("the local header's icon");
-    assert!(header.bottom() <= two_line.top());
-    assert_eq!(one_line.top(), two_line.bottom());
-    assert_eq!(
-        two_line.size.height,
-        header.size.height + detail.size.height
-    );
-    assert!(two_line.top() < detail.top() && detail.bottom() <= two_line.bottom());
+        .debug_bounds(format!("sidebar_section_title_{local_ix}").leak())
+        .expect("the local header's title");
+    assert!(header.bottom() <= detailed.top());
+    assert_eq!(one_line.top(), detailed.bottom());
+    assert_eq!(detailed.size.height, one_line.size.height);
+    // Label, note, status and time left to right on the row's one line.
+    for (left, right) in [(label, detail), (detail, live), (live, time)] {
+        assert!(left.right() <= right.left(), "{left:?} before {right:?}");
+    }
+    for part in [label, detail, live, time] {
+        assert!(detailed.top() <= part.top() && part.bottom() <= detailed.bottom());
+    }
+    // "2m", in a test font where every glyph is one width, half of "live".
+    assert_eq!(time.size.width * 2.0, live.size.width);
+    assert_eq!(detailed.right() - time.right(), px(12.0));
     assert!(
         one_line.bottom() <= local.top(),
         "placed before the local branches"
@@ -162,7 +179,7 @@ fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::Te
         cx.run_until_parked();
     };
     for count in 1..=3 {
-        press(cx, two_line.center(), count);
+        press(cx, detailed.center(), count);
     }
     assert_eq!((clicks.get(), double_clicks.get()), (1, 1));
 
@@ -338,17 +355,19 @@ fn decorators_replace_and_decorate_built_in_rows(cx: &mut gpui::TestAppContext) 
     let tag_row = cx
         .debug_bounds(format!("tag_sidebar_row_{tag}").leak())
         .unwrap();
+    let label = cx.debug_bounds(format!("tag_label_{tag}").leak()).unwrap();
     let detail = cx
-        .debug_bounds(format!("tag_detail_{tag}").leak())
-        .expect("the extension's detail line");
-    assert!(tag_row.top() < detail.top() && detail.bottom() <= tag_row.bottom());
-    assert_eq!(
-        tag_row.size.height,
-        replaced.size.height + detail.size.height
-    );
+        .debug_bounds(format!("tag_extension_detail_{tag}").leak())
+        .expect("the extension's detail as a note");
     let tag_spans = cx
-        .debug_bounds(format!("tag_detail_{tag}_spans").leak())
+        .debug_bounds(format!("tag_extension_spans_{tag}").leak())
         .expect("the tag's spans");
+    // One line: the note after the name, the spans after it.
+    assert_eq!(tag_row.size.height, replaced.size.height);
+    assert!(label.right() <= detail.left() && detail.right() <= tag_spans.left());
+    for part in [detail, tag_spans] {
+        assert!(tag_row.top() <= part.top() && part.bottom() <= tag_row.bottom());
+    }
     assert_eq!(
         tag_spans.size.height, branch_spans.size.height,
         "extension spans share one size on every row kind"
@@ -393,11 +412,14 @@ impl Extension for Layer {
                     )
                     .with_section(
                         BuiltinSection::Tags,
-                        SectionOverride::Replace(Box::new(SidebarSectionRows::new(
-                            label,
-                            label,
-                            vec![SidebarRow::new("row", "row", noop())],
-                        ))),
+                        SectionOverride::Replace(Box::new(
+                            SidebarSectionRows::new(
+                                label,
+                                label,
+                                vec![SidebarRow::new("row", "row", noop())],
+                            )
+                            .with_empty_caption("No entries"),
+                        )),
                     )
                     .with_row(
                         BuiltinRowKey::Worktree(LINKED_WORKTREE.into()),
@@ -444,6 +466,9 @@ fn the_later_decorator_wins_a_row_and_a_section(cx: &mut gpui::TestAppContext) {
         ["com.example.second"],
         "the first replacement is never drawn"
     );
+    let settings = cx.update(|_, app| pane.read(app).contributed_hideable_sections());
+    assert_eq!(settings.len(), 1, "only the final section is hideable");
+    assert_eq!(settings[0].title.as_ref(), "com.example.second");
 
     let feature = rows
         .iter()
@@ -492,7 +517,7 @@ fn two_decorators_decorating_a_worktree_both_show(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::TestAppContext) {
+fn a_worktree_decoration_is_a_note_on_the_rows_one_line(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
     let (_view, cx, pane) = open_decorated(
         cx,
@@ -511,18 +536,19 @@ fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::Test
                 .unwrap()
         })
     });
-    let detail_line = cx
-        .debug_bounds(format!("worktree_detail_{ix}").leak())
+    let name = cx
+        .debug_bounds(format!("worktree_path_label_{ix}").leak())
         .unwrap();
     let time = cx
         .debug_bounds(format!("worktree_activity_{ix}").leak())
         .unwrap();
     let extension = cx
         .debug_bounds(format!("worktree_extension_detail_{ix}").leak())
-        .expect("the extension's detail on the second line");
+        .expect("the extension's detail as a note after the name");
     assert!(extension.size.width > px(0.0));
-    assert!(time.right() <= extension.left());
-    assert!(detail_line.top() <= extension.top() && extension.bottom() <= detail_line.bottom());
+    // After the name and before the time, and on their line, not under it.
+    assert!(name.right() <= extension.left() && extension.right() <= time.left());
+    assert!(extension.top() < time.bottom() && time.top() < extension.bottom());
 }
 
 /// A section with a button and a menu on its row, and a decorator adding to
@@ -655,7 +681,9 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
         host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
     });
     assert!(
-        labels.len() > 2 && labels[labels.len() - 2..] == ["Review worktree", "Remove worktree"],
+        labels
+            .windows(2)
+            .any(|pair| pair == ["Review worktree", "Remove worktree"]),
         "the worktree's own menu, then the decorator's entry above Remove worktree: {labels:?}"
     );
 }
@@ -775,8 +803,8 @@ fn a_contributed_section_opens_from_its_icon_in_the_collapsed_rail(cx: &mut gpui
         "the popover's own title stands in for the section's header"
     );
     assert!(
-        cx.debug_bounds("collapsed_popover_section_menu").is_none(),
-        "a contributed section has no section menu"
+        cx.debug_bounds("collapsed_popover_section_menu").is_some(),
+        "a contributed section's menu holds Hide, as the built-in sections' do"
     );
     cx.update(|_, app| {
         assert_eq!(
@@ -826,5 +854,148 @@ fn a_contributed_section_opens_from_its_icon_in_the_collapsed_rail(cx: &mut gpui
     assert!(
         cx.debug_bounds("collapsed_sidebar_icon_contribution_0")
             .is_some()
+    );
+}
+
+/// Agent sessions as a coding-agent extension lists them: a status leading
+/// the detail, the stop time in it, a copy button and a menu.
+struct Agents {
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Agents {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.agents").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let clicks = self.clicks.clone();
+        r.sidebar_provider(
+            "agents",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let text = |text: &str| SidebarSpan::text(text.to_owned(), SidebarTone::Secondary);
+                let menu =
+                    |_: &App| vec![HostedMenuItem::action(HostedAction::new("Stop", |_| {}))];
+                let clicks = clicks.clone();
+                let stopped = SidebarRow::new(
+                    "stopped",
+                    "stopped",
+                    HostedAction::new("Open", move |_| clicks.set(clicks.get() + 1)),
+                )
+                .with_detail(
+                    SidebarLine::new()
+                        .with(text("Stopped"))
+                        .with(SidebarSpan::time(
+                            std::time::SystemTime::now() - std::time::Duration::from_secs(3_600),
+                        ))
+                        .with(text("· Claude Code")),
+                )
+                .with_trailing(SidebarSpan::button(
+                    "icons/copy.svg",
+                    "Copy",
+                    HostedAction::new("Copy", |_| {}),
+                ))
+                .with_menu(menu);
+                let running =
+                    SidebarRow::new("running", "running", HostedAction::new("Open", |_| {}))
+                        .with_detail(SidebarLine::new().with(text("Running")))
+                        .with_menu(menu);
+                vec![
+                    SidebarSectionRows::new("agents", "Agents", vec![stopped, running])
+                        .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
+                ]
+            }),
+        );
+    }
+}
+
+/// A contributed row's time ends it where built-in rows' times do, and the
+/// "⋮" for its menu takes its place while the pointer is on the row; a row
+/// with a menu and no time shows the "⋮" on hover alone.
+#[gpui::test]
+fn a_contributed_rows_time_gives_way_to_its_menu_button_on_hover(cx: &mut gpui::TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    let (view, cx, _pane) = open_decorated(
+        cx,
+        vec![Box::new(Agents {
+            clicks: clicks.clone(),
+        })],
+    );
+    let row = cx.debug_bounds("sidebar_contribution_0_0").unwrap();
+    let time = cx
+        .debug_bounds("sidebar_contribution_0_0_time")
+        .expect("the stop time ends the row");
+    let note = cx
+        .debug_bounds("sidebar_contribution_0_0_detail")
+        .expect("the rest of the detail is a note");
+    let button = cx
+        .debug_bounds("sidebar_contribution_0_0_spans_button_0")
+        .expect("the copy button");
+    assert!(note.right() <= button.left() && button.right() <= time.left());
+    assert_eq!(row.right() - time.right(), px(12.0));
+    // "1h", in a test font where every glyph is one width: two glyphs to the
+    // other row's seven of "Running".
+    let running_text = cx
+        .debug_bounds("sidebar_contribution_0_1_detail_text_0")
+        .expect("the other row's status, as text in its note");
+    let glyphs = running_text.size.width / 7.0;
+    assert!(
+        (time.size.width - glyphs * 2.0).abs() < px(1.0),
+        "two glyphs: {time:?} beside {running_text:?}"
+    );
+    assert!(
+        cx.debug_bounds("sidebar_contribution_0_1_time").is_none(),
+        "a row without a time span has none"
+    );
+
+    let modifiers = gpui::Modifiers::default();
+    let press = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>| {
+        cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    };
+
+    // On the row, the "⋮" takes the time's place and opens the row's menu.
+    cx.simulate_mouse_move(row.center(), None, modifiers);
+    test_support::redraw(cx);
+    assert_eq!(
+        cx.debug_bounds("sidebar_contribution_0_0_time"),
+        None,
+        "the time hides under the button"
+    );
+    let actions = cx
+        .debug_bounds("sidebar_contribution_0_0_time_actions")
+        .expect("the \"⋮\"");
+    assert!(
+        button.right() <= actions.left(),
+        "the \"⋮\" {actions:?} reaches over the copy button {button:?}"
+    );
+    press(cx, time.center());
+    assert_eq!(clicks.get(), 0, "the button's press is its own");
+    assert!(
+        cx.update(|_, app| matches!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::Hosted { menu: true, .. })
+        )),
+        "the row's menu"
+    );
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+
+    // The row without a time gets the button on hover too, at the same edge.
+    let running = cx.debug_bounds("sidebar_contribution_0_1").unwrap();
+    cx.simulate_mouse_move(running.center(), None, modifiers);
+    test_support::redraw(cx);
+    let at = gpui::point(time.center().x, running.center().y);
+    press(cx, at);
+    assert!(
+        cx.update(|_, app| matches!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::Hosted { menu: true, .. })
+        )),
+        "the timeless row's menu"
     );
 }

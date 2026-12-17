@@ -1,8 +1,10 @@
+use crate::view::worktree_checkouts::WorktreeCheckouts;
 #[test]
 fn badge_feedback_remains_visible_on_transparent_controls() {
     use crate::kit::interaction::{InteractionFeedback, InteractionState};
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        let style = worktree_badge_interaction(theme);
+        let colors = worktree_badge_colors(worktree_badge_palette(theme), false);
+        let style = worktree_badge_interaction(theme, colors);
         for feedback in [InteractionFeedback::Hovered, InteractionFeedback::Pressed] {
             assert!(
                 style
@@ -197,24 +199,30 @@ fn worktree_badges_use_a_theme_surface_only_for_the_active_body() {
         assert_eq!(palette.active_bg, expected_active_bg);
         assert_eq!(palette.text, theme.colors.foreground.emphasis);
 
-        let closed = worktree_badge_colors(palette, false, false);
+        let closed = worktree_badge_colors(palette, false);
         assert_eq!(closed.bg, palette.bg);
         assert_eq!(closed.border, palette.border);
         assert_eq!(closed.icon, palette.icon);
         assert_eq!(closed.text, palette.text);
 
-        let open = worktree_badge_colors(palette, true, false);
+        let open = worktree_badge_colors(palette, true);
         assert_eq!(open.bg, palette.active_bg);
         assert_eq!(open.border, palette.open_border);
         assert_eq!(open.icon, palette.open_icon);
-        assert_eq!(open.text, palette.open_text);
+        assert_eq!(open.text, palette.text);
 
         assert_eq!(upstream_badge_colors(palette), open);
 
-        let menu_active = worktree_badge_colors(palette, true, true);
-        assert_eq!(menu_active.border, palette.active_border);
-        assert_eq!(menu_active.icon, palette.active_icon);
-        assert_eq!(menu_active.text, palette.active_text);
+        for resting in [closed, open] {
+            let menu_active = resting.with_menu_open(theme, true);
+            assert_ne!(menu_active.bg, resting.bg);
+            assert_eq!(
+                menu_active.border,
+                theme.colors.interaction.selected_indicator
+            );
+            assert_eq!(menu_active.icon, resting.icon);
+            assert_eq!(menu_active.text, theme.colors.foreground.emphasis);
+        }
     }
 }
 
@@ -274,6 +282,11 @@ fn worktree_branch_badge_label_reports_detached_open_repo() {
         },
     );
     open_repo.head_branch = Loadable::Ready("HEAD".to_string());
+    assert_eq!(
+        worktree_branch_badge_label(Some(&listed), false, Some(&open_repo)).as_deref(),
+        Some("(detached)"),
+        "a filtered log may not contain the detached commit"
+    );
     open_repo.detached_head_commit = Some(commit_id("detached"));
 
     let label = worktree_branch_badge_label(Some(&listed), false, Some(&open_repo))
@@ -319,7 +332,7 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
         },
     ]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert_eq!(
         paths.get("feature"),
@@ -359,13 +372,20 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
             missing: false,
         },
     ]));
-    assert_eq!(branch_checked_out_at(&repo, "main"), None);
-    assert!(active_worktree_paths_by_branch(&repo, &[repo.clone()]).is_empty());
     assert_eq!(
-        branch_checked_out_at(&repo, "topic"),
+        WorktreeCheckouts::new(&repo, &[]).checked_out_at(&repo, "main"),
+        None
+    );
+    assert!(
+        WorktreeCheckouts::new(&repo, &[repo.clone()])
+            .active
+            .is_empty()
+    );
+    assert_eq!(
+        WorktreeCheckouts::new(&repo, &[]).checked_out_at(&repo, "topic"),
         Some("/tmp/linked-branch-lookup".into())
     );
-    assert_eq!(listed_worktree_paths_by_branch(&repo).len(), 1);
+    assert_eq!(WorktreeCheckouts::new(&repo, &[]).elsewhere.len(), 1);
     let mut linked = RepoState::new_opening(
         RepoId(2),
         RepoSpec {
@@ -373,8 +393,11 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
         },
     );
     linked.worktrees = repo.worktrees.clone();
-    assert_eq!(branch_held_elsewhere(&linked, "main"), None);
-    assert!(listed_worktree_paths_by_branch(&linked).is_empty());
+    assert_eq!(
+        WorktreeCheckouts::new(&linked, &[]).elsewhere.get("main"),
+        None
+    );
+    assert!(WorktreeCheckouts::new(&linked, &[]).elsewhere.is_empty());
 }
 
 #[test]
@@ -406,7 +429,7 @@ fn listed_worktree_paths_by_branch_prefers_first_branch_match() {
         },
     ]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert_eq!(
         paths.get("feature/shared"),
@@ -424,7 +447,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_loading() {
     );
     repo.worktrees = Loadable::Loading;
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -439,7 +462,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_not_loaded() {
     );
     repo.worktrees = Loadable::NotLoaded;
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -454,7 +477,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_error() {
     );
     repo.worktrees = Loadable::Error("failed to load".into());
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -469,7 +492,7 @@ fn listed_worktree_paths_returns_empty_when_no_worktrees() {
     );
     repo.worktrees = Loadable::Ready(Arc::new(vec![]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -527,7 +550,7 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
     );
     open_feature.head_branch = Loadable::Ready("feature".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_main, open_feature]);
+    let active = WorktreeCheckouts::new(&repo, &[open_main, open_feature]).active;
 
     assert_eq!(
         active.get("main"),
@@ -558,7 +581,7 @@ fn active_worktree_paths_by_branch_skips_closed_worktrees() {
         missing: false,
     }]));
 
-    let active = active_worktree_paths_by_branch(&repo, &[]);
+    let active = WorktreeCheckouts::new(&repo, &[]).active;
 
     assert!(active.is_empty());
 }
@@ -590,7 +613,7 @@ fn active_worktree_paths_by_branch_uses_open_repo_head_branch_for_live_updates()
     open_worktree.head_branch = Loadable::Ready("feature/new".to_string());
     open_worktree.head_branch_rev = 1;
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert!(!active.contains_key("feature/old"));
     assert_eq!(
@@ -624,7 +647,7 @@ fn active_worktree_paths_by_branch_falls_back_to_listed_branch_while_head_is_loa
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert_eq!(
         active.get("feature/listed"),
@@ -660,7 +683,7 @@ fn active_worktree_paths_by_branch_hides_detached_open_worktrees() {
     open_worktree.head_branch_rev = 1;
     open_worktree.detached_head_commit = Some(CommitId("deadbeef".into()));
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert!(active.is_empty());
 }
@@ -710,7 +733,7 @@ fn active_worktree_paths_by_branch_keeps_first_listed_worktree_for_branch() {
     );
     open_second.head_branch = Loadable::Ready("feature/shared".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_first, open_second]);
+    let active = WorktreeCheckouts::new(&repo, &[open_first, open_second]).active;
 
     assert_eq!(
         active.get("feature/shared"),
@@ -735,7 +758,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_loading() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -757,7 +780,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_not_loaded() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -779,7 +802,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_error() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -801,7 +824,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_empty() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -832,7 +855,7 @@ fn active_worktree_paths_matches_open_repo_by_workdir_path() {
     );
     open_repo.head_branch = Loadable::Ready("different-branch".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert_eq!(
         active.get("different-branch"),
@@ -1245,14 +1268,6 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     }
     let feature_pull_badge_selector = leak_selector(format!("branch_pull_badge_{feature_ix}"));
     let feature_push_badge_selector = leak_selector(format!("branch_push_badge_{feature_ix}"));
-    let feature_menu_selector = leak_selector(format!(
-        "branch_menu_indicator_{}_{}",
-        repo_id.0, feature_ix
-    ));
-    assert!(
-        cx.debug_bounds(feature_menu_selector).is_none(),
-        "expected branch hamburger menu indicator to be removed"
-    );
     let feature_badge_before = cx
         .debug_bounds(feature_badge_selector)
         .expect("expected worktree badge before hover");
@@ -1266,23 +1281,19 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         .debug_bounds(feature_row_selector)
         .expect("expected feature branch row");
     let feature_row_center = feature_row_bounds.center();
-    let feature_dots_selector = leak_selector(format!("branch_dots_{feature_ix}"));
-    assert!(
-        cx.debug_bounds(feature_dots_selector).is_none(),
-        "expected the trailing `⋮` slot to be gone from branch rows"
+    let actions = leak_selector(format!("branch_end_{feature_ix}_actions"));
+    let actions_before = cx.debug_bounds(actions).expect("branch actions");
+    assert_eq!(
+        actions_before.left() - feature_badge_before.right(),
+        px(8.0)
     );
-    // Backgrounds reach the panel edge; content retains its inset plus
-    // trailing padding so the overlay scrollbar cannot cover the badge.
+    assert_eq!(
+        feature_push_badge_before.left() - feature_pull_badge_before.right(),
+        px(8.0)
+    );
     assert!(
-        (feature_row_bounds.right()
-            - feature_badge_before.right()
-            - px(components::ROW_HIGHLIGHT_INSET_PX + 4.0))
-        .abs()
-            <= px(1.0),
-        "expected the worktree badge to sit one trailing pad off the row's right edge, \
-             row right {:?} badge right {:?}",
-        feature_row_bounds.right(),
-        feature_badge_before.right()
+        (feature_row_bounds.right() - actions_before.right() - px(12.0)).abs() <= px(1.0),
+        "branch actions leave room for the scrollbar"
     );
     cx.simulate_mouse_move(feature_row_center, None, gpui::Modifiers::default());
     crate::view::test_support::redraw(cx);
@@ -1295,12 +1306,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     let feature_push_badge_after = cx
         .debug_bounds(feature_push_badge_selector)
         .expect("expected push count badge after hover");
-    // Hover reveals nothing in the trailing run any more, so the badges
-    // keep the exact geometry they had at rest.
-    assert!(
-        cx.debug_bounds(feature_dots_selector).is_none(),
-        "expected no `⋮` slot to appear on row hover"
-    );
+    assert_eq!(cx.debug_bounds(actions), Some(actions_before));
     assert_eq!(
         feature_badge_before.left(),
         feature_badge_after.left(),
@@ -1454,13 +1460,10 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
 
     let upstream_row_selector = leak_selector(format!("branch_row_{}_{}", repo_id.0, upstream_ix));
     let upstream_badge_selector = leak_selector(format!("branch_upstream_badge_{upstream_ix}"));
-    let upstream_menu_selector = leak_selector(format!(
-        "branch_menu_indicator_{}_{}",
-        repo_id.0, upstream_ix
-    ));
-    assert!(
-        cx.debug_bounds(upstream_menu_selector).is_none(),
-        "expected upstream branch hamburger menu indicator to be removed"
+    let upstream_actions = leak_selector(format!("branch_end_{upstream_ix}_actions"));
+    assert_eq!(
+        cx.debug_bounds(upstream_actions).unwrap().right(),
+        actions_before.right()
     );
     let upstream_badge_before = cx
         .debug_bounds(upstream_badge_selector)
@@ -1484,6 +1487,14 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         upstream_badge_after.right(),
         "expected the upstream badge to stay fixed on row hover"
     );
+    assert_eq!(
+        crate::view::test_support::right_click_menu(cx, &view, upstream_badge_selector),
+        Some(PopoverKind::BranchMenu {
+            repo_id,
+            target: BranchMenuTarget::remote("origin", "main"),
+        })
+    );
+    crate::view::test_support::assert_active_badge(cx, upstream_badge_selector);
 }
 
 #[gpui::test]
@@ -1848,15 +1859,36 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
 }
 
 #[test]
-fn a_worktree_row_names_its_folder_and_shows_where_it_sits() {
-    let (name, location) = super::branch_rows::worktree_name_and_location(std::path::Path::new(
-        "/tmp/demo/repo-canvas",
+fn a_folder_named_after_its_branch_adds_nothing_to_the_row() {
+    use super::branch_rows::folder_repeats_branch as repeats;
+    // The usual shapes: `repo-leaf`, the bare leaf, the flattened branch.
+    assert!(repeats(
+        "GitComet-commit-header-badges",
+        "feat/commit-header-badges"
     ));
+    assert!(repeats("commit-header-badges", "feat/commit-header-badges"));
+    assert!(repeats(
+        "feat-commit-header-badges",
+        "feat/commit-header-badges"
+    ));
+    assert!(repeats(
+        "repo_Commit.Header badges",
+        "feat/commit-header-badges"
+    ));
+    // A folder that only ends like the leaf, or is named otherwise, says something.
+    assert!(!repeats("GitComet", "dev"));
+    assert!(!repeats("GitComet-docs", "docs/shortcuts"));
+    assert!(!repeats("overbadges", "badges"));
+    assert!(!repeats("anything", ""));
+    assert!(!repeats("anything", "feat/"));
+}
+
+#[test]
+fn a_worktree_folder_name_is_its_last_component_or_the_whole_path() {
+    let name = super::branch_rows::worktree_folder_name;
     assert_eq!(
-        (name.as_ref(), location.as_ref()),
-        ("repo-canvas", "/tmp/demo")
+        name(std::path::Path::new("/tmp/demo/repo-canvas")).as_ref(),
+        "repo-canvas"
     );
-    let (name, location) =
-        super::branch_rows::worktree_name_and_location(std::path::Path::new("/"));
-    assert_eq!((name.as_ref(), location.as_ref()), ("/", "/"));
+    assert_eq!(name(std::path::Path::new("/")).as_ref(), "/");
 }

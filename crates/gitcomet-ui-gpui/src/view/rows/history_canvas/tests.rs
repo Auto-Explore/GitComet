@@ -6,6 +6,59 @@ fn test_row_visual(theme: AppTheme) -> HistoryRowVisual {
         lane: history_graph::lane_color(theme, 3),
         background: theme.colors.surface.canvas,
         related_to_selection: None,
+        selected_on_row: None,
+    }
+}
+
+#[test]
+fn overlapping_lanes_with_the_same_colour_highlight_only_the_selected_chain() {
+    use super::super::history_graph_paint::selected_lane_at;
+    use crate::view::history_graph::{GraphRowStyle, GraphWalk};
+    use crate::view::lane_colors::{LanePriority, LaneSeed};
+
+    // A merge's second parent (row 2) and an independent tip (row 3)
+    // share slot 23. Both lanes pass through rows 3 and 4.
+    let theme = AppTheme::gitcomet_dark();
+    let mut walk = GraphWalk::new(Some((0, 1)));
+    let parents: &[&[usize]] = &[&[1, 2], &[5], &[5], &[4], &[6], &[], &[]];
+    let rows = parents
+        .iter()
+        .enumerate()
+        .map(|(ix, parents)| {
+            walk.styled_transition(
+                ix,
+                parents,
+                parents.len() > 1,
+                true,
+                GraphRowStyle {
+                    branch_head: false,
+                    dotted: false,
+                    tip_color: None,
+                },
+                &LanePriority::default(),
+                |_| LaneSeed::Branch(23),
+            )
+            .paint
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rows[2].node_color_ix, rows[3].node_color_ix);
+    assert_ne!(rows[2].node_col, rows[3].node_col);
+    for anchor in [2, 3, 4] {
+        let selected = selected_lane_at(&rows, &Default::default(), anchor, None).unwrap();
+        for (ix, row) in rows.iter().enumerate() {
+            let visual =
+                HistoryRowVisual::new(theme, row, ix, Some(&selected), theme.colors.surface.canvas);
+            let same_lane = row.node_col == rows[anchor].node_col;
+            assert_eq!(
+                visual.related_to_selection,
+                Some(same_lane),
+                "anchor {anchor}, row {ix}"
+            );
+            assert_eq!(
+                visual.lane == history_graph::lane_color(theme, 23),
+                same_lane
+            );
+        }
     }
 }
 
@@ -139,6 +192,7 @@ fn assert_inline_ref_paint_budget(percent: u32, window: &mut Window, cx: &mut Ap
             &commit_id,
             &tags,
             &branches,
+            &Default::default(),
             None,
             None,
             &style,
@@ -168,6 +222,20 @@ fn assert_inline_ref_paint_budget(percent: u32, window: &mut Window, cx: &mut Ap
                 refs.bounds.size.width > px(0.0),
                 "{width}px at {percent}%: hidden refs left no marker"
             );
+            let more = refs.chips.last().unwrap().bounds.intersect(&budget);
+            let tag = (refs.shown > 1).then(|| refs.chips[1].bounds);
+            let targets = HistoryMenuChips::new(refs, None);
+            let assert_origin = |at, expected| {
+                let invoker = targets.invoker_at(at, RepoId(1), &commit_id);
+                assert!(history_row_menu_is_open(&invoker, RepoId(1), "tip"));
+                assert_eq!(history_menu_chip(&invoker, RepoId(1), "tip"), expected);
+            };
+            assert_origin(more.center(), Some(("refs", "")));
+            assert_origin(point(more.right() + px(1.0), more.center().y), None);
+            if let Some(tag) = tag {
+                assert_origin(tag.center(), Some(("tag", "release-0")));
+                assert_origin(point(tag.left() - gap * 0.5, tag.center().y), None);
+            }
         }
     }
     let content = Bounds::new(point(px(25.0), px(10.0)), scale.size(900.0, 28.0));
@@ -187,6 +255,7 @@ fn assert_inline_ref_paint_budget(percent: u32, window: &mut Window, cx: &mut Ap
             &commit_id,
             &[],
             branch_list,
+            &Default::default(),
             None,
             None,
             &style,
@@ -219,6 +288,7 @@ fn assert_inline_ref_paint_budget(percent: u32, window: &mut Window, cx: &mut Ap
         &commit_id,
         &[],
         &long,
+        &Default::default(),
         None,
         None,
         &style,
@@ -652,6 +722,110 @@ fn branch_chip(
 }
 
 #[test]
+fn a_direct_parent_highlights_the_chip_matching_its_node() {
+    use super::super::history_graph_paint::selected_lane_at;
+    use crate::view::lane_colors::TipColors;
+
+    let theme = AppTheme::gitcomet_dark();
+    let colors = BranchLaneColors::default();
+    let commit = |id: &str, parents: &[&str]| gitcomet_core::domain::Commit {
+        id: CommitId(id.into()),
+        parent_ids: parents.iter().map(|p| CommitId((*p).into())).collect(),
+        summary: id.into(),
+        author: "author".into(),
+        time: std::time::UNIX_EPOCH,
+    };
+    let commits = [
+        commit("merge", &["first", "side"]),
+        commit("first", &[]),
+        commit("side", &[]),
+    ];
+    let tips = TipColors::for_test(&[("side", colors.branch("side"))]);
+    let (rows, routes) =
+        history_graph::compute_graph_lanes_styled(&commits, [], Some("merge"), &[], &tips);
+    let selected = selected_lane_at(&rows, &routes, 0, None);
+    let row = HistoryRowVisual::new(
+        theme,
+        &rows[2],
+        2,
+        selected.as_ref(),
+        theme.colors.surface.canvas,
+    );
+    assert_eq!(row.related_to_selection, Some(true));
+    for name in ["side", "alias"] {
+        let chip = branch_chip(name, false, &[(BranchSection::Local, name)]);
+        let visual = row.for_chip(theme, &chip, &commits[2].id, &colors);
+        assert_eq!(visual.related_to_selection, Some(name == "side"));
+    }
+}
+
+#[test]
+fn chips_sharing_a_commit_use_each_branchs_colour_in_either_worktree() {
+    let theme = AppTheme::gitcomet_dark();
+    let tip = CommitId("tip".into());
+    let remotes = ["main", "feature"].map(|name| gitcomet_core::domain::RemoteBranch {
+        remote: "origin".into(),
+        name: name.into(),
+        target: tip.clone(),
+    });
+    let colors = BranchLaneColors::new(&[], &remotes);
+    let row = test_row_visual(theme);
+    let main = colors.local("main").unwrap();
+    let feature = colors.local("feature").unwrap();
+    let graph_row = history_graph::GraphWalk::new(Some((0, main))).step(0, &[], false, false);
+    for head in ["main", "feature"] {
+        let selected = super::super::history_graph_paint::selected_lane_at(
+            std::slice::from_ref(&graph_row),
+            &Default::default(),
+            0,
+            Some(feature),
+        )
+        .unwrap();
+        let selected_row =
+            HistoryRowVisual::new(theme, &graph_row, 0, Some(&selected), row.background);
+        for branch in ["main", "feature"] {
+            let chip = branch_chip(
+                branch,
+                branch == head,
+                &[
+                    (BranchSection::Local, branch),
+                    (BranchSection::Remote, &format!("origin/{branch}")),
+                ],
+            );
+            let visual = row.for_chip(theme, &chip, &tip, &colors);
+            assert_eq!(
+                visual.lane,
+                history_graph::lane_color(theme, colors.remote(branch).unwrap())
+            );
+            let visual = selected_row.for_chip(theme, &chip, &tip, &colors);
+            assert_eq!(visual.related_to_selection, Some(branch == "feature"));
+            assert_eq!(
+                visual.lane,
+                if branch == "feature" {
+                    lane_rgba(theme, feature, LaneTone::Full)
+                } else {
+                    lane_rgba(theme, main, LaneTone::Washed)
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn a_detached_head_chip_matches_the_worktree_even_on_a_named_lane() {
+    let theme = AppTheme::gitcomet_dark();
+    let colors = BranchLaneColors::default();
+    let head = CommitId("parent".into());
+    let chip = HistoryBranchChipVm {
+        text: HistoryTextVm::new("HEAD".into()),
+        kind: HistoryBranchChipKind::DetachedHead,
+    };
+    let visual = test_row_visual(theme).for_chip(theme, &chip, &head, &colors);
+    let color = colors.worktree(None, Some(&head)).unwrap();
+    assert_eq!(visual.lane, history_graph::lane_color(theme, color));
+}
+
+#[test]
 fn grouped_branch_chip_marks_any_selected_exact_ref() {
     let chip = branch_chip(
         "main",
@@ -1012,8 +1186,9 @@ fn chips_with_open_context_menus_keep_a_distinct_outline() {
                 let closed = history_chip_visual(theme, row, kind, false);
                 let open = history_chip_visual(theme, row, kind, true);
                 assert_ne!(closed.border, open.border);
-                assert_eq!(closed.bg, open.bg);
-                assert_eq!(closed.text, open.text);
+                assert_ne!(closed.bg, open.bg);
+                assert_eq!(open.icon, closed.icon);
+                assert_eq!(open.border, theme.colors.interaction.selected_indicator);
             }
         }
     }
@@ -1023,30 +1198,23 @@ fn chips_with_open_context_menus_keep_a_distinct_outline() {
 fn chip_menu_invokers_identify_the_exact_chip() {
     let repo_id = RepoId(7);
     let commit_id = CommitId("deadbeef".into());
-    let local = branch_chip(
-        "feature/local",
-        false,
-        &[(BranchSection::Local, "feature/local")],
-    );
-    let remote = branch_chip(
-        "feature/remote",
-        false,
-        &[(BranchSection::Remote, "origin/feature/remote")],
-    );
-
-    let local_invoker = history_branch_chip_menu_invoker(repo_id, &commit_id, &local);
-    assert_ne!(
-        local_invoker,
-        history_branch_chip_menu_invoker(repo_id, &commit_id, &remote)
-    );
-    assert_ne!(
-        local_invoker,
-        history_tag_chip_menu_invoker(repo_id, &commit_id, "feature/local")
-    );
-    assert_eq!(
-        local_invoker,
-        history_branch_chip_menu_invoker(repo_id, &commit_id, &local)
-    );
+    let chips = [
+        HistoryMenuChip::Branch("feature/local_name".into()),
+        HistoryMenuChip::Branch("feature/remote".into()),
+        HistoryMenuChip::Tag("feature/local_name".into()),
+        HistoryMenuChip::MoreRefs,
+        HistoryMenuChip::MoreWorktrees,
+    ];
+    for (ix, chip) in chips.iter().enumerate() {
+        let invoker = chip.menu_invoker(repo_id, &commit_id);
+        assert!(history_row_menu_is_open(&invoker, repo_id, "deadbeef"));
+        assert!(!history_row_menu_is_open(&invoker, repo_id, "dead"));
+        assert!(!history_row_menu_is_open(&invoker, RepoId(8), "deadbeef"));
+        let active = history_menu_chip(&invoker, repo_id, "deadbeef");
+        for (other_ix, other) in chips.iter().enumerate() {
+            assert_eq!(active == Some(other.key()), ix == other_ix);
+        }
+    }
 }
 
 #[test]
@@ -1089,8 +1257,11 @@ fn chip_foregrounds_fit_every_lane_and_custom_theme_surface() {
                 for open in [false, true] {
                     let visual = history_chip_visual(theme, row, HistoryChipStyleKind::Tag, open);
                     assert_eq!(visual.bg.alpha, 1.0);
-                    // The label fades exactly as the commit message beside it.
-                    assert_eq!(visual.text, history_summary_color(theme, false, None));
+                    if open {
+                        assert!(contrast_ratio(visual.text, visual.bg) >= 4.5);
+                    } else {
+                        assert_eq!(visual.text, history_summary_color(theme, false, None));
+                    }
                 }
             }
         }
@@ -1352,6 +1523,7 @@ fn assert_sync_chips_reserve_their_counts(window: &mut Window, cx: &mut App) {
             &commit_id,
             &[],
             &[chip],
+            &Default::default(),
             None,
             None,
             &style,
@@ -1428,7 +1600,7 @@ fn branch_pill_counts_use_the_sidebar_push_and_pull_colours() {
             HistoryChipStyleKind::Head { selected: false },
         ] {
             let visual = history_chip_visual(theme, test_row_visual(theme), kind, false);
-            assert_eq!(visual.bg, crate::view::rows::sidebar::chip_surface(theme));
+            assert_eq!(visual.bg, crate::view::lane_colors::chip_surface(theme));
             assert_eq!(
                 HistoryBranchChipIcon::Ahead(1).color(&visual),
                 theme.colors.status.success.foreground

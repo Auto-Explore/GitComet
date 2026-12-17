@@ -680,16 +680,51 @@ impl PopoverHost {
         })
     }
 
+    fn repo_context_menu(
+        &self,
+        repo_id: RepoId,
+        kind: &RepoPopoverKind,
+    ) -> Option<ContextMenuModel> {
+        match kind {
+            RepoPopoverKind::RepositoryModeMenu => Some(bare_mode::menu(self, repo_id)),
+            RepoPopoverKind::Remote(RemotePopoverKind::Menu { name }) => {
+                Some(remote::model(self, repo_id, name))
+            }
+            RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => {
+                Some(remote_web_picker::model(self, repo_id))
+            }
+            RepoPopoverKind::Worktree(WorktreePopoverKind::SectionMenu) => {
+                Some(worktree_section::model(repo_id))
+            }
+            RepoPopoverKind::Worktree(WorktreePopoverKind::CommitMenu { commit_id }) => {
+                Some(worktree::commit_model(self, repo_id, commit_id))
+            }
+            RepoPopoverKind::Worktree(WorktreePopoverKind::Menu { path, branch }) => {
+                Some(worktree::row_model(self, repo_id, path, branch.as_deref()))
+            }
+            RepoPopoverKind::Submodule(SubmodulePopoverKind::SectionMenu) => {
+                Some(submodule_section::model(repo_id))
+            }
+            RepoPopoverKind::Submodule(SubmodulePopoverKind::Menu { path }) => {
+                Some(submodule::model(self, repo_id, path))
+            }
+            RepoPopoverKind::Annex(AnnexPopoverKind::SectionMenu) => {
+                Some(annex::section_model(self, repo_id))
+            }
+            RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }) => {
+                Some(annex::repository_model(self, repo_id, uuid))
+            }
+            _ => None,
+        }
+    }
+
     pub(in super::super) fn context_menu_model(
         &self,
         kind: &PopoverKind,
         cx: &gpui::Context<Self>,
     ) -> Option<ContextMenuModel> {
         let model = match kind {
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::RepositoryModeMenu,
-            } => Some(bare_mode::menu(self, *repo_id)),
+            PopoverKind::Repo { repo_id, kind } => self.repo_context_menu(*repo_id, kind),
             PopoverKind::Hosted { id, menu: true } => self
                 .extension_dialog
                 .as_ref()
@@ -742,14 +777,6 @@ impl PopoverHost {
             PopoverKind::BranchSectionMenu { repo_id, section } => {
                 Some(branch_section::model(self, *repo_id, *section))
             }
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Remote(RemotePopoverKind::Menu { name }),
-            } => Some(remote::model(self, *repo_id, name)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu),
-            } => Some(remote_web_picker::model(self, *repo_id)),
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
@@ -780,49 +807,9 @@ impl PopoverHost {
                 commit_id,
                 *edit_message,
             )),
-            PopoverKind::StashMenu {
-                repo_id,
-                index,
-                message,
-            } => Some(stash::model(self, *repo_id, *index, message)),
+            PopoverKind::StashMenu { repo_id, stash } => Some(stash::model(*repo_id, stash)),
             PopoverKind::StashSectionMenu { repo_id } => Some(stash_section::model(self, *repo_id)),
             PopoverKind::TagSectionMenu { repo_id } => Some(tag_section::model(self, *repo_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::SectionMenu),
-            } => Some(worktree_section::model(*repo_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::CommitMenu { commit_id }),
-            } => Some(worktree::commit_model(self, *repo_id, commit_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Worktree(WorktreePopoverKind::Menu { path, branch }),
-            } => Some(worktree::model(
-                *repo_id,
-                path,
-                branch.as_deref(),
-                self.external_editor_available(),
-                self.worktree_menu_location
-                    .as_ref()
-                    .is_some_and(|(cached_path, available)| cached_path == path && *available),
-            )),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::SectionMenu),
-            } => Some(submodule_section::model(*repo_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::Menu { path }),
-            } => Some(submodule::model(self, *repo_id, path)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Annex(AnnexPopoverKind::SectionMenu),
-            } => Some(annex::section_model(self, *repo_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }),
-            } => Some(annex::repository_model(self, *repo_id, uuid)),
             PopoverKind::ChangeFileMenu {
                 repo_id,
                 target,
@@ -843,9 +830,16 @@ impl PopoverHost {
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 Some(file_browser_file::model(self, *repo_id, path, cx))
             }
-            PopoverKind::FileBrowserFolderMenu { repo_id, path } => {
-                Some(file_browser_folder::model(self, *repo_id, path))
-            }
+            PopoverKind::FileBrowserFolderMenu {
+                repo_id,
+                path,
+                is_expanded,
+            } => Some(file_browser_folder::model(
+                self,
+                *repo_id,
+                path,
+                *is_expanded,
+            )),
             PopoverKind::FileListFolderMenu {
                 repo_id,
                 list,
@@ -868,6 +862,7 @@ impl PopoverHost {
             PopoverKind::BranchGroupMenu {
                 repo_id,
                 section,
+                collapsed,
                 remote,
                 path,
             } => Some(branch_group::model(
@@ -876,6 +871,7 @@ impl PopoverHost {
                 *section,
                 remote.as_deref(),
                 path,
+                *collapsed,
             )),
             PopoverKind::SidebarAncestorMenu { section, .. } => {
                 let mut items = vec![ContextMenuItem::Header("Active branch groups".into())];
@@ -896,6 +892,11 @@ impl PopoverHost {
                     });
                 }
                 Some(ContextMenuModel::new(items))
+            }
+            PopoverKind::SidebarSectionMenu { title, .. } => {
+                Some(ContextMenuModel::new(vec![ContextMenuItem::Header(
+                    title.clone().into(),
+                )]))
             }
             PopoverKind::BrowseHistoryMenu { repo_id } => {
                 Some(browse_history::model(self, *repo_id))
@@ -1031,10 +1032,15 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
-        Some(
-            self.gate_bare_menu(model)
-                .with_extension_entries(self.extension_menu_items.clone()),
-        )
+        let model = self
+            .gate_bare_menu(model)
+            .with_extension_entries(self.extension_menu_items.clone());
+        // A section header's menu ends with hiding the section.
+        let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
+        Some(match section {
+            Some(section) => model.with_hide_section(section.key, &section.title),
+            None => model,
+        })
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when

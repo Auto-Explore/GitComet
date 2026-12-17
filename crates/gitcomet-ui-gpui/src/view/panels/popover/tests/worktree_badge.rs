@@ -391,7 +391,7 @@ fn worktree_badge_picker_create_row_opens_the_add_dialog_prefilled(cx: &mut gpui
         let host = view.read(app).popover_host.read(app);
         (
             host.worktree_path_input_text_for_tests(app),
-            host.worktree_ref_source_target_for_tests().to_string(),
+            host.worktree_ref_source_target.label(),
             host.worktree_add_create_branch,
             host.worktree_new_branch_input.read(app).text().to_string(),
         )

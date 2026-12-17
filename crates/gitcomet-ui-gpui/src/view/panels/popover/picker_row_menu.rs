@@ -118,9 +118,7 @@ impl PickerRowMenuTarget {
                 .0
                 .iter()
                 .position(|candidate| candidate == entry),
-            Self::Branch { row, .. } => branch_picker::nav_targets(this, query)
-                .iter()
-                .position(|candidate| candidate == row),
+            Self::Branch { row, .. } => branch_picker::cached(this, query).position(row),
             Self::Worktree { repo_id, row } => {
                 worktree_badge_picker::nav_targets(this, *repo_id, query)
                     .iter()

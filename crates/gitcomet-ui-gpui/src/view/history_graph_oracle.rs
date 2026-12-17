@@ -77,7 +77,6 @@ fn place_lane(lanes: &mut Lanes, col: usize, state: LaneState) {
 #[derive(Clone, Debug)]
 pub(in crate::view) struct OracleGraphWalk {
     next_id: u32,
-    next_color: usize,
     lanes: Lanes,
     main_lane_id: Option<LaneId>,
     main_target_ix: Option<usize>,
@@ -89,7 +88,6 @@ pub(in crate::view) struct OracleGraphWalk {
 impl OracleGraphWalk {
     pub(in crate::view) fn new(main_target_ix: Option<usize>) -> Self {
         let mut next_id = 1;
-        let mut next_color = 0;
         let mut lanes = Lanes::new();
         let mut main_lane_id = None;
         let mut seeded_main_lane_pending = false;
@@ -104,13 +102,11 @@ impl OracleGraphWalk {
                 home_col: 0,
             }));
             main_lane_id = Some(id);
-            next_color = 1;
             seeded_main_lane_pending = true;
         }
 
         Self {
             next_id,
-            next_color,
             lanes,
             main_lane_id,
             main_target_ix,
@@ -127,7 +123,6 @@ impl OracleGraphWalk {
         is_branch_head: bool,
     ) -> GraphRow {
         let mut next_id = self.next_id;
-        let mut next_color = self.next_color;
         let mut lanes = std::mem::take(&mut self.lanes);
         let main_lane_id = self.main_lane_id;
         let main_target_ix = self.main_target_ix;
@@ -135,21 +130,20 @@ impl OracleGraphWalk {
         let reserved_lane_id = main_lane_id.filter(|_| self.main_lane_reserved);
         let mut hits: SmallVec<[usize; 4]> = SmallVec::new();
         let mut ended_colors: SmallVec<[LaneColorIx; 4]> = SmallVec::new();
-        let mut pick_lane_color_ix =
-            |lanes: &[Option<LaneState>], avoid: &[LaneColorIx]| -> LaneColorIx {
-                let start = next_color;
+        let pick_lane_color_ix =
+            |start: usize, lanes: &[Option<LaneState>], avoid: &[LaneColorIx]| -> LaneColorIx {
                 for offset in 0..LANE_COLOR_PALETTE_SIZE {
                     let candidate = ((start + offset) % LANE_COLOR_PALETTE_SIZE) as LaneColorIx;
-                    if lanes.iter().flatten().all(|l| l.color_ix != candidate)
-                        && !avoid.contains(&candidate)
+                    if lanes.iter().flatten().all(|l| {
+                        l.color_ix != candidate
+                            || (Some(l.id) == reserved_lane_id
+                                && Some(l.target_ix) == main_target_ix)
+                    }) && !avoid.contains(&candidate)
                     {
-                        next_color = start + offset + 1;
                         return candidate;
                     }
                 }
-                let candidate = (start % LANE_COLOR_PALETTE_SIZE) as LaneColorIx;
-                next_color = start + 1;
-                candidate
+                (start % LANE_COLOR_PALETTE_SIZE) as LaneColorIx
             };
 
         // One pass: every surviving lane is now carried in from the row above,
@@ -173,7 +167,7 @@ impl OracleGraphWalk {
         if hits.is_empty() {
             let id = LaneId(next_id);
             next_id += 1;
-            let color_ix = pick_lane_color_ix(&lanes, &ended_colors);
+            let color_ix = pick_lane_color_ix(commit_ix, &lanes, &ended_colors);
             let col = alloc_col(&lanes, 0);
             place_lane(
                 &mut lanes,
@@ -224,7 +218,7 @@ impl OracleGraphWalk {
         // the old colour by then, so the segment above the node stays the
         // descendant's colour and everything below it is the head's.
         let fork_color_ix =
-            force_branch_head_lane.then(|| pick_lane_color_ix(&lanes, &ended_colors));
+            force_branch_head_lane.then(|| pick_lane_color_ix(commit_ix, &lanes, &ended_colors));
         // The whisker only marks the head where it can sit immediately beside
         // the node. Reaching on to the next free column would draw a horizontal
         // straight across whatever live lanes lie between, which reads as a
@@ -286,11 +280,14 @@ impl OracleGraphWalk {
             });
         }
 
-        // The node's colour: the fork colour when the branch head takes over the
-        // lane, otherwise the colour of the lane the node sits on.
         let node_color_ix = match fork_color_ix {
             Some(color_ix) if adopt_fork_color => color_ix,
-            _ => lane_at(&lanes, node_col).map_or(0, |l| l.color_ix),
+            _ => hits
+                .iter()
+                .filter(|&&ix| hits.len() == 1 || Some(lanes[ix].unwrap().id) != reserved_lane_id)
+                .map(|&ix| lanes[ix].unwrap().color_ix)
+                .min()
+                .unwrap(),
         };
 
         // Ending a lane leaves a hole rather than compacting the vector.
@@ -309,33 +306,38 @@ impl OracleGraphWalk {
         } else {
             if let Some(lane) = lanes.get_mut(node_col).and_then(Option::as_mut) {
                 lane.target_ix = parent_ixs[0];
+                if lane.color_ix != node_color_ix {
+                    if Some(lane.id) != reserved_lane_id {
+                        ended_colors.push(lane.color_ix);
+                    }
+                    lane.color_ix = node_color_ix;
+                }
             }
             covered_parents = 1;
 
-            for (&hit_ix, &parent_ix) in hits.iter().skip(1).zip(parent_ixs.iter().skip(1)) {
-                if let Some(lane) = lanes.get_mut(hit_ix).and_then(Option::as_mut) {
-                    lane.target_ix = parent_ix;
-                }
-                covered_parents += 1;
-            }
-
-            // End hit lanes that converged here but don't have a parent to follow.
-            for &hit_ix in hits.iter().skip(parent_ixs.len().min(hits.len())) {
+            for &hit_ix in hits.iter().skip(1) {
                 end_lane(&mut lanes, &mut ended_colors, hit_ix);
+            }
+            for (&hit_ix, &parent_ix) in hits.iter().skip(1).zip(parent_ixs.iter().skip(1)) {
+                let color_ix = pick_lane_color_ix(parent_ix, &lanes, &ended_colors);
+                lanes[hit_ix] = Some(LaneState {
+                    id: LaneId(next_id),
+                    color_ix,
+                    target_ix: parent_ix,
+                    carried_in: true,
+                    home_col: lane_col(hit_ix),
+                });
+                next_id += 1;
+                covered_parents += 1;
             }
         }
 
         // Branch-head hand-over: the descendant lane dies at the node and the
         // head is born in the same column. `home_col` is deliberately untouched
         // -- the column is precisely what stays put.
-        if adopt_fork_color
-            && let Some(color_ix) = fork_color_ix
-            && let Some(lane) = lanes.get_mut(node_col).and_then(Option::as_mut)
-        {
-            ended_colors.push(lane.color_ix);
+        if adopt_fork_color && let Some(lane) = lanes.get_mut(node_col).and_then(Option::as_mut) {
             lane.id = LaneId(next_id);
             next_id += 1;
-            lane.color_ix = color_ix;
             lane.carried_in = false;
         }
 
@@ -350,7 +352,7 @@ impl OracleGraphWalk {
                 }
                 let id = LaneId(next_id);
                 next_id += 1;
-                let color_ix = pick_lane_color_ix(&lanes, &ended_colors);
+                let color_ix = pick_lane_color_ix(parent_ix, &lanes, &ended_colors);
                 let col = alloc_col(&lanes, node_col + 1);
                 place_lane(
                     &mut lanes,
@@ -426,7 +428,6 @@ impl OracleGraphWalk {
         };
 
         self.next_id = next_id;
-        self.next_color = next_color;
         self.lanes = lanes;
         self.seeded_main_lane_pending = false;
         self.main_lane_reserved = reserved_lane_id.is_some()

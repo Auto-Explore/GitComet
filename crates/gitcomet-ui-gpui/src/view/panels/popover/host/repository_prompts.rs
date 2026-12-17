@@ -379,7 +379,9 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(repo_id) = self.active_repo_id() else {
+        let (Some(PopoverKind::StashPrompt), Some(repo_id)) =
+            (&self.popover, self.active_repo_id())
+        else {
             return;
         };
         let message = self
@@ -416,6 +418,7 @@ impl PopoverHost {
         let new_branch = self.worktree_new_branch_input.read(cx).text().to_string();
         worktree_add_prompt::worktree_add_request(
             repo,
+            &self.state.repos,
             &worktree_add_prompt::WorktreeAddFields {
                 folder: &folder,
                 source: &self.worktree_ref_source_target,

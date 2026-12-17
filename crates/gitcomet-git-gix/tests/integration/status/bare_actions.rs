@@ -119,7 +119,8 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.reset_with_output("HEAD", ResetMode::Mixed));
     reject!(repo.reset_with_output("HEAD", ResetMode::Hard));
     reject!(repo.stash_create("blocked", true));
-    reject!(repo.stash_apply(0));
+    reject!(repo.stash_apply(&head));
+    reject!(repo.stash_apply_on_new_branch("restore", &head));
     reject!(repo.stash_drop(0));
     reject!(repo.apply_patch_with_output(Path::new("missing.patch")));
     reject!(repo.apply_unified_patch_to_index_with_output(b"", false));

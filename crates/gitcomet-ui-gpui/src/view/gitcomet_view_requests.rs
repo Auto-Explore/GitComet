@@ -93,7 +93,6 @@ pub(in crate::view) enum RootRequest {
         query: String,
         options: gitcomet_core::text_search::TextSearchOptions,
     },
-    MirrorCollapsedItems(BTreeMap<PathBuf, BTreeSet<String>>),
     MirrorPinnedBranches(BTreeMap<PathBuf, BTreeSet<String>>),
     OpenHostedMenu {
         id: u64,
@@ -380,9 +379,6 @@ impl GitCometView {
             RootRequest::MirrorBranchFilter { query, options } => self
                 .popover_host
                 .update(cx, |host, cx| host.set_branch_search(query, options, cx)),
-            RootRequest::MirrorCollapsedItems(collapsed) => self
-                .popover_host
-                .update(cx, |host, cx| host.set_collapsed_items(collapsed, cx)),
             RootRequest::MirrorPinnedBranches(pinned) => self
                 .popover_host
                 .update(cx, |host, cx| host.set_pinned_branches(pinned, cx)),

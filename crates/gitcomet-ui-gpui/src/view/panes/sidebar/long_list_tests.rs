@@ -174,7 +174,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
     let mut repo = RepoState::new_opening(
         RepoId(81),
         RepoSpec {
-            workdir: PathBuf::from("/tmp/gitcomet-long-sidebar"),
+            workdir: std::env::temp_dir().join("gitcomet-long-sidebar"),
         },
     );
     repo.open = Loadable::Ready(());

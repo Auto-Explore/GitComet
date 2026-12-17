@@ -1402,7 +1402,7 @@ fn reload_repo_reloads_requested_sidebar_data() {
         tags: false,
     });
     state.repos[0].set_worktrees(Loadable::Ready(Vec::new()));
-    state.repos[0].set_stashes(Loadable::Ready(Vec::new()));
+    state.repos[0].set_stashes(Loadable::Ready(Default::default()));
     state.active_repo = Some(repo_id);
 
     let effects = reduce(

@@ -814,7 +814,7 @@ fn shape_status_truncation_label(
         TextTruncationProfile::Path => {
             metrics.path_profile_shapes = metrics.path_profile_shapes.saturating_add(1);
         }
-        TextTruncationProfile::Middle => {
+        TextTruncationProfile::Middle | TextTruncationProfile::MiddleOrEnd { .. } => {
             metrics.middle_profile_shapes = metrics.middle_profile_shapes.saturating_add(1);
         }
         TextTruncationProfile::End | TextTruncationProfile::RefLeaf => {

@@ -96,6 +96,19 @@ fn commit_message_link_highlights(
 }
 
 impl DetailsPaneView {
+    /// The history card has its own demand for stash actions, independent
+    /// of whether the sidebar section is open or visible.
+    pub(in crate::view) fn request_selected_stash(&self) {
+        if let Some(repo) = self.active_repo()
+            && matches!(repo.open, Loadable::Ready(()))
+            && matches!(repo.stashes, Loadable::NotLoaded)
+            && let Some(id) = &repo.history_state.selected_commit
+            && self.commit_is_stash(id)
+        {
+            self.store.dispatch(Msg::LoadStashes { repo_id: repo.id });
+        }
+    }
+
     /// The listed stash whose commit is `id`.
     pub(super) fn listed_stash(&self, id: &CommitId) -> Option<&gitcomet_core::domain::StashEntry> {
         match &self.active_repo()?.stashes {

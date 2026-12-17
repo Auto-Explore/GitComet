@@ -281,11 +281,11 @@ pub(in crate::view) fn selected_remote_branch_is_missing(
 }
 
 pub(in crate::view) fn selected_branch_label_color(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.interaction.selected_foreground
+    theme.colors.sidebar.selected_foreground
 }
 
-pub(in crate::view) fn selected_branch_row_bg(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.interaction.selected_background
+pub(in crate::view) fn selected_row_bg(theme: AppTheme) -> gpui::Rgba {
+    theme.colors.sidebar.selected_background
 }
 
 /// Which ref a history row should mark as the one the sidebar selected.
@@ -1057,7 +1057,7 @@ pub struct GitCometView {
     pub(super) pre_palette_focus: Option<FocusHandle>,
     pub(super) focused_diff_pane: Option<FocusedDiffPane>,
     pub(super) focused_mergetool_bootstrap: Option<FocusedMergetoolBootstrap>,
-    pub(super) submodule_diff_bootstrap: Option<SubmoduleDiffBootstrap>,
+    pub(super) pending_submodule: Option<super::repo_open::PendingSubmoduleNavigation>,
     pub(super) deferred_repo_bootstrap: Option<DeferredRepoBootstrap>,
     pub(super) startup_repo_runtime_adoption: Option<gitcomet_core::process::GitRuntimeState>,
     pub(super) pending_repo_open_reservations: FxHashMap<std::path::PathBuf, PendingRepoOpen>,

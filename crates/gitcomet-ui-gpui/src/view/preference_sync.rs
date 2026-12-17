@@ -28,7 +28,7 @@ pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, c
         let _ = crate::session_writes::persist_ui_settings(settings);
     })
     .detach();
-    apply_to_main_windows_after_this_update(PreferenceChange::Fonts, cx);
+    apply_to_windows_after_this_update(PreferenceChange::Fonts, cx);
     cx.refresh_windows();
 }
 
@@ -43,21 +43,23 @@ fn appearance_ui_settings(appearance: crate::appearance::Appearance) -> session:
     }
 }
 
-pub(in crate::view) fn apply_to_main_windows_after_this_update(
-    change: PreferenceChange,
-    cx: &mut App,
-) {
-    let main_windows: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| window.downcast::<GitCometView>())
-        .collect();
+/// Sends `change` to every main window, and to the settings window for the
+/// changes a main window can make too, once the caller's update is over.
+pub(in crate::view) fn apply_to_windows_after_this_update(change: PreferenceChange, cx: &mut App) {
+    let windows = cx.windows();
     cx.spawn(async move |cx: &mut gpui::AsyncApp| {
         cx.update(move |cx| {
-            for main_window in main_windows {
-                let _ = main_window.update(cx, |view, window, cx| {
-                    view.apply_preference_change(&change, window, cx)
-                });
+            for window in windows {
+                if let Some(main_window) = window.downcast::<GitCometView>() {
+                    let _ = main_window.update(cx, |view, window, cx| {
+                        view.apply_preference_change(&change, window, cx)
+                    });
+                } else if let Some(settings) =
+                    window.downcast::<settings_window::SettingsWindowView>()
+                {
+                    let _ = settings
+                        .update(cx, |view, _, cx| view.apply_preference_change(&change, cx));
+                }
             }
         });
     })
@@ -394,8 +396,9 @@ impl GitCometView {
                 pane.set_date_settings(format, timezone, show_timezone, cx)
             });
         }
-        self.sidebar_pane
-            .update(cx, |pane, cx| pane.set_timezone(timezone, cx));
+        self.sidebar_pane.update(cx, |pane, cx| {
+            pane.set_date_settings(format, timezone, show_timezone, cx)
+        });
         self.popover_host.update(cx, |host, cx| {
             host.set_date_time_format(format, cx);
             host.set_timezone(timezone, cx);
@@ -446,6 +449,21 @@ impl GitCometView {
             preferences.appearance.show_timezone = enabled;
         });
         self.sync_date_preferences_to_children(cx);
+    }
+
+    pub(in crate::view) fn set_sidebar_hidden_sections_preference(
+        &mut self,
+        hidden: Arc<std::collections::BTreeSet<String>>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let preference = Arc::clone(&hidden);
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.sidebar.hidden_sections = preference;
+        });
+        self.sidebar_pane
+            .update(cx, |pane, cx| pane.set_hidden_sections(hidden, cx));
+        // Redraws the rail and closes the flyout of a section now hidden.
+        self.collapsed_rail_changed(cx);
     }
 
     pub(in crate::view) fn set_show_repo_tab_close_button_preference(
@@ -1249,6 +1267,11 @@ impl GitCometView {
             PreferenceChange::AutoFetch(settings) => self.set_auto_fetch_preference(settings, cx),
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)
+            }
+            PreferenceChange::SidebarHiddenSections => {
+                if let Some(hidden) = panes::hidden_sections::current_hidden_sections(cx) {
+                    self.set_sidebar_hidden_sections_preference(hidden, cx);
+                }
             }
             PreferenceChange::ResetHistoryColumnWidths => self.reset_history_column_widths(cx),
             PreferenceChange::GitRuntime(runtime) => {

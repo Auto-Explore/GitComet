@@ -1,5 +1,6 @@
 use super::*;
 use gitcomet_core::domain::SubmoduleStatus;
+pub(super) use gitcomet_state::model::StashKey;
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use std::{
@@ -26,7 +27,7 @@ const ANNEX_SECTION_KEY: &str = "section:annex";
 const STASH_SECTION_KEY: &str = "section:stash";
 const TAGS_SECTION_KEY: &str = "section:tags";
 const EXPANDED_DEFAULT_SECTION_PREFIX: &str = "expanded:";
-const TRAILING_BOTTOM_SPACERS: usize = 3;
+const FOLDED_SECTION_PREFIX: &str = "folded:";
 const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
 const REMOTE_GROUP_PREFIX: &str = "group:remote:";
@@ -39,6 +40,8 @@ pub(super) enum EmptySection {
     Worktrees,
     Submodules,
     Stashes,
+    /// Not a section: every section is hidden, and Settings brings them back.
+    AllHidden,
 }
 
 impl EmptySection {
@@ -52,14 +55,17 @@ impl EmptySection {
 /// How tall the sidebar list draws a row; the list turns it into pixels.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RowHeight {
-    /// One line. Only these rows may stick: the sticky layout stacks lines.
     Line,
-    /// A line plus a smaller detail line under it.
-    TwoLine,
+    Section,
+    SectionGap,
     /// An empty section's card: a title, a pitch and an action.
     Card,
     /// An empty section's card without an action: a title and a pitch.
     ShortCard,
+    /// An item's details: this many detail lines and the gap under them.
+    Details {
+        lines: u8,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,16 +76,21 @@ pub(super) enum BranchSection {
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum BranchMenuTarget {
-    Local { name: String },
-    Remote { remote: String, branch: String },
+    Local {
+        name: SharedString,
+    },
+    Remote {
+        remote: SharedString,
+        branch: SharedString,
+    },
 }
 
 impl BranchMenuTarget {
-    pub(super) fn local(name: impl Into<String>) -> Self {
+    pub(super) fn local(name: impl Into<SharedString>) -> Self {
         Self::Local { name: name.into() }
     }
 
-    pub(super) fn remote(remote: impl Into<String>, branch: impl Into<String>) -> Self {
+    pub(super) fn remote(remote: impl Into<SharedString>, branch: impl Into<SharedString>) -> Self {
         Self::Remote {
             remote: remote.into(),
             branch: branch.into(),
@@ -93,10 +104,56 @@ impl BranchMenuTarget {
         }
     }
 
+    pub(super) fn branch_name(&self) -> &str {
+        match self {
+            Self::Local { name } => name,
+            Self::Remote { branch, .. } => branch,
+        }
+    }
+
     pub(super) fn display_name(&self) -> String {
         match self {
-            Self::Local { name } => name.clone(),
+            Self::Local { name } => name.to_string(),
             Self::Remote { remote, branch } => format!("{remote}/{branch}"),
+        }
+    }
+
+    /// Slashes inside a remote name would otherwise run into the branch path.
+    pub(super) fn label(&self) -> String {
+        match self {
+            Self::Remote { remote, branch } if remote.contains('/') => {
+                format!("{remote} / {branch}")
+            }
+            _ => self.display_name(),
+        }
+    }
+
+    /// Tree labels show the leaf. Reuse the cached full name on pinned
+    /// and compact rows unless the remote name needs a visible boundary.
+    pub(super) fn row_label(&self, name: &SharedString, full: bool) -> SharedString {
+        if !full {
+            return SharedString::new(branch_sidebar_branch_label(name));
+        }
+        match self {
+            Self::Remote { remote, .. } if remote.contains('/') => self.label().into(),
+            _ => name.clone(),
+        }
+    }
+
+    /// A colon cannot occur in either ref component, unlike a slash.
+    pub(super) fn key(&self) -> String {
+        match self {
+            Self::Local { name } => format!("{PIN_LOCAL_PREFIX}{name}"),
+            Self::Remote { remote, branch } => format!("{PIN_REMOTE_PREFIX}{remote}:{branch}"),
+        }
+    }
+
+    pub(super) fn history_focus(&self) -> gitcomet_core::domain::HistoryFocus {
+        match self {
+            Self::Local { name } => gitcomet_core::domain::HistoryFocus::local_branch(name),
+            Self::Remote { remote, branch } => {
+                gitcomet_core::domain::HistoryFocus::remote_branch(remote, branch)
+            }
         }
     }
 
@@ -110,81 +167,77 @@ impl BranchMenuTarget {
 
 type BranchSidebarDepth = u16;
 
-/// Build the persisted key identifying a pinned branch (`local:<name>` or
-/// `remote:<remote>/<name>`).
+/// Pin spelling used before remote pins stored their slash boundary.
+#[cfg(test)]
 pub(super) fn branch_pin_storage_key(section: BranchSection, name: &str) -> String {
-    let prefix = match section {
-        BranchSection::Local => PIN_LOCAL_PREFIX,
-        BranchSection::Remote => PIN_REMOTE_PREFIX,
-    };
-    let mut key = String::with_capacity(prefix.len() + name.len());
-    key.push_str(prefix);
-    key.push_str(name);
-    key
+    match section {
+        BranchSection::Local => format!("{PIN_LOCAL_PREFIX}{name}"),
+        BranchSection::Remote => format!("{PIN_REMOTE_PREFIX}{name}"),
+    }
 }
 
-/// Whether a stored pin key would render a row in `section`.
-///
-/// The row builder drops a pin whose branch no longer exists and one the branch
-/// filter excludes, so anything reporting "how many are pinned" has to ask the
-/// same question or it disagrees with what is on screen.
 #[cfg(test)]
-pub(super) fn pinned_branch_renders(
+fn pinned_branch_renders(
     repo: &RepoState,
     key: &str,
     section: BranchSection,
     raw_filter: &str,
 ) -> bool {
-    if let Some((key_section, remote, path)) = parse_group_pin_key(key) {
-        if key_section != section {
-            return false;
-        }
-        let prefix = format!("{path}/");
-        return match section {
-            BranchSection::Local => repo.branches.ready().is_some_and(|branches| {
-                branches.iter().any(|branch| {
-                    branch.name.starts_with(&prefix)
-                        && branch_matches_raw_filter(&branch.name, raw_filter)
-                })
-            }),
-            BranchSection::Remote => repo.remote_branches.ready().is_some_and(|branches| {
-                branches.iter().any(|branch| {
-                    Some(branch.remote.as_str()) == remote
-                        && branch.name.starts_with(&prefix)
-                        && remote_branch_matches_raw_filter(
-                            &branch.remote,
-                            &branch.name,
-                            raw_filter,
-                        )
-                })
-            }),
-        };
-    }
-    let Some((key_section, name)) = parse_branch_pin_key(key) else {
-        return false;
-    };
-    if key_section != section {
-        return false;
-    }
-    if !branch_matches_raw_filter(name, raw_filter) {
-        return false;
-    }
+    pinned_root_rows(repo, &BTreeSet::from([key.to_owned()]), raw_filter)
+        .iter()
+        .filter_map(pinned_row_storage_key)
+        .any(|(candidate, _)| candidate == section)
+}
 
-    match section {
-        BranchSection::Local => matches!(
-            &repo.branches,
-            Loadable::Ready(branches) if branches.iter().any(|branch| branch.name == name)
-        ),
-        BranchSection::Remote => {
-            let Loadable::Ready(branches) = &repo.remote_branches else {
-                return false;
-            };
-            let mut matching = branches
-                .iter()
-                .filter(|branch| format!("{}/{}", branch.remote, branch.name) == name);
-            matching.next().is_some() && matching.next().is_none()
+/// Older sessions stored `remote:remote/name`. Only honor a flat pin if
+/// exactly one loaded ref has that spelling. Resolve all such pins in one
+/// pass and retain the saved keys so Unpin removes them from preferences.
+pub(super) fn legacy_remote_pins(
+    repo: &RepoState,
+    pins: &BTreeSet<String>,
+) -> FxHashMap<String, String> {
+    let mut matches = FxHashMap::default();
+    let has_flat_pins = pins.iter().any(|key| {
+        key.strip_prefix(PIN_REMOTE_PREFIX)
+            .is_some_and(|name| !name.contains(':'))
+    });
+    if has_flat_pins && let Some(branches) = repo.remote_branches.ready() {
+        let mut key = String::new();
+        for branch in branches.iter() {
+            key.clear();
+            key.push_str(PIN_REMOTE_PREFIX);
+            key.push_str(&branch.remote);
+            key.push('/');
+            key.push_str(&branch.name);
+            if let Some(saved) = pins.get(&key) {
+                matches
+                    .entry(saved)
+                    .and_modify(|candidate| *candidate = None)
+                    .or_insert(Some(branch));
+            }
         }
     }
+    matches
+        .into_iter()
+        .filter_map(|(saved, branch)| {
+            let branch = branch?;
+            let key = BranchMenuTarget::remote(&branch.remote, &branch.name).key();
+            Some((key, saved.clone()))
+        })
+        .collect()
+}
+
+/// Avoid walking remote refs on menu open unless there is a matching old pin.
+pub(super) fn legacy_pin_for_key(
+    repo: &RepoState,
+    pins: &BTreeSet<String>,
+    key: &str,
+) -> Option<String> {
+    let (remote, branch) = key.strip_prefix(PIN_REMOTE_PREFIX)?.split_once(':')?;
+    if !pins.contains(&format!("{PIN_REMOTE_PREFIX}{remote}/{branch}")) {
+        return None;
+    }
+    legacy_remote_pins(repo, pins).remove(key)
 }
 
 /// Parse a stored pin key back into its section and branch name. Unknown
@@ -213,10 +266,10 @@ pub(super) fn pinned_row_storage_key(row: &BranchSidebarRow) -> Option<(BranchSe
     match row {
         BranchSidebarRow::Branch {
             section,
-            name,
+            target,
             depth: 0,
             ..
-        } => Some((*section, branch_pin_storage_key(*section, name))),
+        } => Some((*section, target.key())),
         BranchSidebarRow::GroupHeader {
             section,
             collapse_key,
@@ -224,6 +277,16 @@ pub(super) fn pinned_row_storage_key(row: &BranchSidebarRow) -> Option<(BranchSe
             ..
         } => Some((*section, collapse_key.to_string())),
         _ => None,
+    }
+}
+
+/// Use the same Git directory as the preference store, including its
+/// canonicalization. Before discovery only the checkout path is known.
+pub(super) fn layout_path(repo: &RepoState) -> &std::path::Path {
+    use gitcomet_state::model::RepositoryKey;
+    match repo.shared_preferences.as_ref().map(|prefs| &prefs.key) {
+        Some(RepositoryKey::CommonDir(path) | RepositoryKey::Worktree(path)) => path,
+        None => repo.common_dir.as_deref().unwrap_or(&repo.spec.workdir),
     }
 }
 
@@ -278,14 +341,22 @@ pub(super) fn remote_group_storage_key(remote: &str, path: &str) -> String {
     key
 }
 
+pub(super) fn stash_row_key(key: &StashKey) -> String {
+    format!(
+        "stash:{}:{:?}:{}:{}",
+        key.id.0, key.created_at, key.older_copies, key.message
+    )
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum BranchSidebarRow {
-    /// An extension section's header. Like a built-in section's, it never
-    /// collapses in the sidebar: a click scrolls to it.
+    /// An extension section's header. It folds like a built-in section's.
     ContributionHeader {
         section: usize,
         title: SharedString,
+        collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     ContributionItem {
         section: usize,
@@ -296,7 +367,6 @@ pub(super) enum BranchSidebarRow {
         /// The label and the row's other text, which search matches.
         search_text: SharedString,
         key: SharedString,
-        two_line: bool,
     },
     /// A contributed section's collapsible line over some of its rows.
     ContributionGroup {
@@ -313,9 +383,10 @@ pub(super) enum BranchSidebarRow {
     },
     SectionHeader {
         section: BranchSection,
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        /// Items in the section once loaded; folders do not count.
+        count: Option<usize>,
     },
     SectionSpacer,
     /// An empty section's card, [`RowHeight::Card`] tall, or
@@ -329,12 +400,14 @@ pub(super) enum BranchSidebarRow {
     },
     RemoteHeader {
         name: SharedString,
+        count: usize,
         collapsed: bool,
         collapse_key: SharedString,
         hidden_in_history: bool,
     },
     GroupHeader {
         label: SharedString,
+        count: usize,
         /// The group's full slash path with no trailing separator (`feat`,
         /// `feat/sub`), which `label` alone cannot give: it is only the last
         /// segment. Everything acting on the group's members needs the whole
@@ -361,11 +434,12 @@ pub(super) enum BranchSidebarRow {
         upstream: SidebarUpstream,
         is_head: bool,
         is_upstream: bool,
+        committed_at: Option<i64>,
     },
     WorktreesHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     WorktreePlaceholder {
         message: SharedString,
@@ -377,9 +451,9 @@ pub(super) enum BranchSidebarRow {
         is_active: bool,
     },
     SubmodulesHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     SubmodulePlaceholder {
         message: SharedString,
@@ -397,6 +471,7 @@ pub(super) enum BranchSidebarRow {
     AnnexHeader {
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
         /// e.g. "numcopies 2" or "adjusted (unlocked)".
         summary: Option<SharedString>,
     },
@@ -416,28 +491,24 @@ pub(super) enum BranchSidebarRow {
         untrusted: bool,
     },
     StashHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     StashPlaceholder {
         message: SharedString,
     },
     StashItem {
-        id: CommitId,
-        index: usize,
-        /// The stash's whole message, for its menu and search.
-        message: SharedString,
+        stash: StashTarget,
         /// The message's one-line name, without git's "On main:" prefix.
         title: SharedString,
         /// The branch the stash was made on; `None` on a detached HEAD.
         branch: Option<SharedString>,
-        created_at: Option<std::time::SystemTime>,
     },
     TagsHeader {
-        top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     TagPlaceholder {
         message: SharedString,
@@ -447,30 +518,89 @@ pub(super) enum BranchSidebarRow {
         target: CommitId,
         created: Option<std::time::SystemTime>,
     },
+    /// The details open under the item row just before it.
+    ItemDetails {
+        lines: std::rc::Rc<[super::sidebar_details::DetailLine]>,
+    },
 }
 
 impl BranchSidebarRow {
+    /// Whether a branch-list row is something a search finds, rather than a
+    /// heading grouping what it found.
+    pub(super) fn searchable(&self) -> bool {
+        matches!(
+            self,
+            Self::Branch { .. }
+                | Self::ContributionItem { .. }
+                | Self::WorktreeItem { .. }
+                | Self::SubmoduleItem { .. }
+                | Self::AnnexRepositoryItem { .. }
+                | Self::StashItem { .. }
+                | Self::TagItem { .. }
+        )
+    }
+
+    pub(super) fn collapse(&mut self) {
+        if let Self::SectionHeader { collapsed, .. }
+        | Self::WorktreesHeader { collapsed, .. }
+        | Self::SubmodulesHeader { collapsed, .. }
+        | Self::AnnexHeader { collapsed, .. }
+        | Self::StashHeader { collapsed, .. }
+        | Self::TagsHeader { collapsed, .. }
+        | Self::ContributionHeader { collapsed, .. }
+        | Self::GroupHeader { collapsed, .. }
+        | Self::RemoteHeader { collapsed, .. }
+        | Self::ContributionGroup { collapsed, .. } = self
+        {
+            *collapsed = true;
+        }
+    }
+
     pub(super) fn height(&self) -> RowHeight {
         match self {
+            Self::SectionHeader { .. }
+            | Self::WorktreesHeader { .. }
+            | Self::SubmodulesHeader { .. }
+            | Self::AnnexHeader { .. }
+            | Self::StashHeader { .. }
+            | Self::TagsHeader { .. }
+            | Self::ContributionHeader { .. } => RowHeight::Section,
+            Self::SectionSpacer => RowHeight::SectionGap,
             Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
             Self::EmptyCard { .. } => RowHeight::ShortCard,
-            Self::WorktreeItem { .. }
-            | Self::StashItem { .. }
-            | Self::SubmoduleItem { .. }
-            | Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
+            Self::ItemDetails { lines } => RowHeight::Details {
+                lines: u8::try_from(lines.len()).unwrap_or(u8::MAX),
+            },
             _ => RowHeight::Line,
         }
+    }
+
+    /// A section header with its item count dropped; any other row as it is.
+    pub(super) fn without_count(mut self) -> Self {
+        if let Self::SectionHeader { count, .. }
+        | Self::WorktreesHeader { count, .. }
+        | Self::SubmodulesHeader { count, .. }
+        | Self::AnnexHeader { count, .. }
+        | Self::StashHeader { count, .. }
+        | Self::TagsHeader { count, .. }
+        | Self::ContributionHeader { count, .. } = &mut self
+        {
+            *count = None;
+        }
+        self
     }
 }
 
 #[derive(Clone, Copy, Default)]
 struct SlashTreeLeafMeta {
     marks: SidebarSyncMarks,
+    committed_at: Option<i64>,
     is_head: bool,
 }
 
 #[derive(Default)]
 struct SlashTree<'a> {
+    count: usize,
     is_leaf: bool,
     leaf_meta_index: Option<NonZeroU32>,
     children: BTreeMap<&'a str, SlashTree<'a>>,
@@ -481,8 +611,23 @@ impl<'a> SlashTree<'a> {
         self.insert_with_leaf_meta_index(name, None);
     }
 
-    fn insert_local(&mut self, name: &'a str, leaf_meta_index: NonZeroU32) {
-        self.insert_with_leaf_meta_index(name, Some(leaf_meta_index));
+    /// Pinned groups and the main tree use the same one-based metadata index.
+    fn insert_local(
+        &mut self,
+        branch: &'a Branch,
+        head: Option<&str>,
+        metadata: &mut Vec<SlashTreeLeafMeta>,
+    ) {
+        metadata.push(SlashTreeLeafMeta {
+            marks: branch_sidebar_sync_marks(branch),
+            committed_at: branch.committed_at,
+            is_head: head == Some(branch.name.as_str()),
+        });
+        let index = u32::try_from(metadata.len())
+            .ok()
+            .and_then(NonZeroU32::new)
+            .expect("branch sidebar local leaf meta index overflow");
+        self.insert_with_leaf_meta_index(&branch.name, Some(index));
     }
 
     fn insert_with_leaf_meta_index(&mut self, name: &'a str, leaf_meta_index: Option<NonZeroU32>) {
@@ -506,6 +651,7 @@ impl<'a> SlashTree<'a> {
                 .children
                 .entry(&name[segment_start..segment_end])
                 .or_default();
+            node.count += 1;
             segment_start = segment_end;
         }
         node.is_leaf = true;
@@ -648,45 +794,46 @@ pub(in crate::view) fn missing_worktree_tooltip_lines(
         )
 }
 
-/// A worktree's uncommitted changes as one tooltip line of modified, added and
-/// deleted counts in their status colours; nothing when it is clean.
-pub(in crate::view) fn changes_tooltip_line(
+pub(in crate::view) fn worktree_change_kinds(
     theme: AppTheme,
-    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
     (added, modified, deleted): (usize, usize, usize),
-) -> gitcomet_ui_kit::tooltip::RichTooltip {
-    use gitcomet_ui_kit::tooltip::TooltipTone;
-    let counts = [
+) -> impl Iterator<Item = (&'static str, gpui::Rgba, usize, &'static str)> {
+    [
         (
             "icons/pencil.svg",
-            theme.colors.status.warning.foreground,
+            theme.colors.sidebar.warning,
             modified,
             "modified",
         ),
         (
             "icons/plus.svg",
-            theme.colors.status.success.foreground,
+            theme.colors.sidebar.success,
             added,
             "added",
         ),
         (
             "icons/minus.svg",
-            theme.colors.status.danger.foreground,
+            theme.colors.sidebar.danger,
             deleted,
             "deleted",
         ),
-    ];
-    let mut first = true;
-    for (icon, color, count, what) in counts {
-        if count == 0 {
-            continue;
-        }
-        tooltip = if first {
+    ]
+    .into_iter()
+    .filter(|(_, _, count, _)| *count != 0)
+}
+
+pub(in crate::view) fn changes_tooltip_line(
+    theme: AppTheme,
+    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    changes: (usize, usize, usize),
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    for (ix, (icon, color, count, what)) in worktree_change_kinds(theme, changes).enumerate() {
+        tooltip = if ix == 0 {
             tooltip.line()
         } else {
             tooltip.text("  ", TooltipTone::Muted)
         };
-        first = false;
         tooltip = tooltip
             .icon(icon, color)
             .text(format!("{count} {what}"), TooltipTone::Color(color));
@@ -1071,6 +1218,7 @@ fn hash_branch_sidebar_local_source<H: Hasher>(repo: &RepoState, hasher: &mut H)
     if let Loadable::Ready(branches) = &repo.branches {
         for branch in branches.iter() {
             branch.name.hash(hasher);
+            branch.committed_at.hash(hasher);
             match branch.divergence {
                 Some(divergence) => {
                     true.hash(hasher);
@@ -1170,6 +1318,7 @@ fn hash_branch_sidebar_worktree_source<H: Hasher>(repo: &RepoState, hasher: &mut
             worktree.path.hash(hasher);
             worktree.branch.hash(hasher);
             worktree.detached.hash(hasher);
+            worktree.missing.hash(hasher);
         }
     }
 }
@@ -1221,13 +1370,8 @@ fn branch_sidebar_submodule_source_hash(repo: &RepoState) -> u64 {
 
 fn hash_branch_sidebar_stash_source<H: Hasher>(repo: &RepoState, hasher: &mut H) {
     fingerprint::hash_loadable_kind(&repo.stashes, hasher);
-    if let Loadable::Ready(stashes) = &repo.stashes {
-        for stash in stashes.iter() {
-            stash.id.hash(hasher);
-            stash.index.hash(hasher);
-            stash.message.hash(hasher);
-            stash.created_at.hash(hasher);
-        }
+    for stash in repo.stash_targets() {
+        stash.hash(hasher);
     }
 }
 
@@ -1243,6 +1387,7 @@ fn hash_branch_sidebar_tags_source<H: Hasher>(repo: &RepoState, hasher: &mut H) 
         for tag in tags.iter() {
             tag.name.hash(hasher);
             tag.target.hash(hasher);
+            tag.created.hash(hasher);
         }
     }
 }
@@ -1355,10 +1500,10 @@ fn branch_sidebar_depth(depth: usize) -> BranchSidebarDepth {
 /// and pull marks read.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) enum SidebarUpstream {
-    /// It tracks a live upstream: counts are against it, in colour.
+    /// Counts are relative to the branch's live upstream.
     Tracked,
-    /// No upstream: an ahead count is commits on no remote, in grey. Also a
-    /// branch nothing was measured for, as in a repository with no remote.
+    /// With no upstream, the ahead count covers commits on no remote branch.
+    /// Also used when nothing was measured, as in a repository with no remote.
     #[default]
     Untracked,
     /// No upstream, and every commit is on some remote: a disconnected cloud
@@ -1404,7 +1549,7 @@ pub(in crate::view) fn branch_sidebar_sync_marks(branch: &Branch) -> SidebarSync
     }
 }
 
-fn branch_sidebar_divergence_count(count: usize) -> Option<NonZeroU32> {
+pub(in crate::view) fn branch_sidebar_divergence_count(count: usize) -> Option<NonZeroU32> {
     if count == 0 {
         None
     } else {
@@ -1422,6 +1567,67 @@ fn defaults_to_collapsed(collapse_key: &str) -> bool {
 pub(super) fn expanded_default_section_storage_key(collapse_key: &str) -> Option<String> {
     defaults_to_collapsed(collapse_key)
         .then(|| format!("{EXPANDED_DEFAULT_SECTION_PREFIX}{collapse_key}"))
+}
+
+/// Key for a top-level section folded in the expanded sidebar. The section's
+/// own key belongs to the minimized rail and is never saved; this one is.
+pub(super) fn section_fold_storage_key(section_key: &str) -> String {
+    format!("{FOLDED_SECTION_PREFIX}{section_key}")
+}
+
+pub(super) fn is_section_folded(collapsed_items: &BTreeSet<String>, section_key: &str) -> bool {
+    !collapsed_items.is_empty()
+        && collapsed_items.contains(section_fold_storage_key(section_key).as_str())
+}
+
+/// Opens a top-level section for a navigation into it: clears its fold and
+/// drives the rail's key open. Returns whether anything changed.
+pub(super) fn unfold_section(collapsed_items: &mut BTreeSet<String>, section_key: &str) -> bool {
+    let folded = collapsed_items.remove(section_fold_storage_key(section_key).as_str());
+    let rail_closed = is_collapsed(collapsed_items, section_key);
+    set_collapse_state(collapsed_items, section_key, false);
+    folded || rail_closed
+}
+
+pub(super) fn any_section_folded(collapsed_items: &BTreeSet<String>) -> bool {
+    collapsed_items
+        .range::<str, _>((
+            std::ops::Bound::Included(FOLDED_SECTION_PREFIX),
+            std::ops::Bound::Unbounded,
+        ))
+        .next()
+        .is_some_and(|key| key.starts_with(FOLDED_SECTION_PREFIX))
+}
+
+/// How `sidebar_rows` decides which top-level sections are closed.
+#[derive(Clone, Copy)]
+enum SectionFolds {
+    /// The expanded sidebar: a section closes by its saved fold key.
+    Saved,
+    /// The minimized rail's flyout: every section stays open.
+    Open,
+    /// The rail's own unsaved keys, for tests and benchmarks.
+    #[cfg(any(test, feature = "benchmarks"))]
+    RailKeys,
+}
+
+impl SectionFolds {
+    fn closes(self, collapsed_items: &BTreeSet<String>, section_key: &str) -> bool {
+        match self {
+            Self::Saved => is_section_folded(collapsed_items, section_key),
+            Self::Open => false,
+            #[cfg(any(test, feature = "benchmarks"))]
+            Self::RailKeys => is_collapsed(collapsed_items, section_key),
+        }
+    }
+}
+
+/// A loaded list's item count, for its section header.
+fn loaded_count<T>(list: &Loadable<Arc<Vec<T>>>) -> Option<usize> {
+    match list {
+        Loadable::Ready(items) => Some(items.len()),
+        _ => None,
+    }
 }
 
 pub(super) fn is_collapsed(collapsed_items: &BTreeSet<String>, collapse_key: &str) -> bool {
@@ -1528,22 +1734,50 @@ pub(super) fn branch_sidebar_rows(
     rows.extend(sidebar_rows(
         repo,
         collapsed_items,
+        &BTreeSet::new(),
         branch_filter,
-        false,
+        SectionFolds::RailKeys,
         &mut SortedTagRows::default(),
     ));
     rows
 }
 
-/// Base tree with open top-level sections. The shared presentation adds pins,
-/// search results and an optional section scope for a minimized flyout.
+/// Base tree of the expanded sidebar: a folded section keeps only its header,
+/// and a section whose key is in `hidden_sections` has no rows at all.
+/// The shared presentation adds pins and search results.
 pub(super) fn expanded_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     branch_filter: &str,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
-    sidebar_rows(repo, collapsed_items, branch_filter, true, tag_rows)
+    sidebar_rows(
+        repo,
+        collapsed_items,
+        hidden_sections,
+        branch_filter,
+        SectionFolds::Saved,
+        tag_rows,
+    )
+}
+
+/// Base tree for the minimized rail's flyout, which shows one section's rows
+/// whether or not the expanded sidebar has it folded.
+pub(super) fn flyout_sidebar_rows(
+    repo: &RepoState,
+    collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
+    tag_rows: &mut SortedTagRows,
+) -> Vec<BranchSidebarRow> {
+    sidebar_rows(
+        repo,
+        collapsed_items,
+        hidden_sections,
+        "",
+        SectionFolds::Open,
+        tag_rows,
+    )
 }
 
 pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
@@ -1563,11 +1797,21 @@ pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
         )
 }
 
+/// Only expanded sections contribute item rows to the capacity estimate.
+fn visible_count<T>(list: &Loadable<Arc<Vec<T>>>, collapsed: bool) -> usize {
+    if collapsed {
+        0
+    } else {
+        loaded_count(list).unwrap_or_default()
+    }
+}
+
 fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     branch_filter: &str,
-    always_expanded: bool,
+    folds: SectionFolds,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
     let head = match &repo.head_branch {
@@ -1578,77 +1822,46 @@ fn sidebar_rows(
     // sections; a live query force-expands them so matches are always visible.
     let filter = branch_filter.trim().to_ascii_lowercase();
     let filtering = !filter.is_empty();
-    let local_collapsed = !always_expanded
-        && !filtering
-        && is_collapsed(collapsed_items, local_section_storage_key());
-    let remote_collapsed = !always_expanded
-        && !filtering
-        && is_collapsed(collapsed_items, remote_section_storage_key());
-    let worktrees_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, worktrees_section_storage_key());
-    let submodules_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, submodules_section_storage_key());
-    let stash_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, stash_section_storage_key());
-    let visible_rows = if local_collapsed {
-        0
-    } else {
-        match &repo.branches {
-            Loadable::Ready(branches) => branches.len(),
-            _ => 0,
-        }
-    } + if remote_collapsed {
-        0
-    } else {
-        match &repo.remote_branches {
-            Loadable::Ready(branches) => branches.len(),
-            _ => 0,
-        }
-    } + if worktrees_collapsed {
-        0
-    } else {
-        match &repo.worktrees {
-            Loadable::Ready(worktrees) => worktrees.len(),
-            _ => 0,
-        }
-    } + if submodules_collapsed {
-        0
-    } else {
-        match &repo.submodules {
-            Loadable::Ready(submodules) => submodules.len(),
-            _ => 0,
-        }
-    } + if stash_collapsed {
-        0
-    } else {
-        match &repo.stashes {
-            Loadable::Ready(stashes) => stashes.len(),
-            _ => 0,
-        }
-    };
+    let closes = |section_key: &str| folds.closes(collapsed_items, section_key);
+    // A hidden section builds like a closed one, and then has no header
+    // either; not even a search opens it.
+    let hidden = |section_key: &str| hidden_sections.contains(section_key);
+    let local_hidden = hidden(local_section_storage_key());
+    let remote_hidden = hidden(remote_section_storage_key());
+    let worktrees_hidden = hidden(worktrees_section_storage_key());
+    let submodules_hidden = hidden(submodules_section_storage_key());
+    let stash_hidden = hidden(stash_section_storage_key());
+    let tags_hidden = hidden(tags_section_storage_key());
+    let local_collapsed = local_hidden || (!filtering && closes(local_section_storage_key()));
+    let remote_collapsed = remote_hidden || (!filtering && closes(remote_section_storage_key()));
+    let worktrees_collapsed = worktrees_hidden || closes(worktrees_section_storage_key());
+    let submodules_collapsed = submodules_hidden || closes(submodules_section_storage_key());
+    let stash_collapsed = stash_hidden || closes(stash_section_storage_key());
+    let visible_rows = visible_count(&repo.branches, local_collapsed)
+        + visible_count(&repo.remote_branches, remote_collapsed)
+        + visible_count(&repo.worktrees, worktrees_collapsed)
+        + visible_count(&repo.submodules, submodules_collapsed)
+        + visible_count(&repo.stashes, stash_collapsed);
     let approx_rows = 16 + visible_rows + visible_rows / 8;
     let mut rows = Vec::with_capacity(approx_rows);
-    let mut head_upstream_full = None;
-
-    if local_collapsed && let Loadable::Ready(branches) = &repo.branches {
-        for branch in branches.iter() {
-            record_local_branch_sidebar_metadata(branch, head, &mut head_upstream_full);
-        }
-    }
+    let upstream = head_upstream(repo);
 
     // Worktrees come first: they are where the work happens.
-    rows.push(BranchSidebarRow::WorktreesHeader {
-        top_border: false,
-        collapsed: worktrees_collapsed,
-        collapse_key: worktrees_section_storage_key().into(),
-    });
+    if !worktrees_hidden {
+        rows.push(BranchSidebarRow::WorktreesHeader {
+            collapsed: worktrees_collapsed,
+            collapse_key: worktrees_section_storage_key().into(),
+            count: loaded_count(&repo.worktrees),
+        });
+    }
 
     if !worktrees_collapsed {
         match &repo.worktrees {
+            Loadable::Ready(worktrees) if worktrees.is_empty() => {
+                push_empty_card(&mut rows, EmptySection::Worktrees);
+            }
             Loadable::Ready(worktrees) => {
-                let mut any = false;
                 for worktree in worktrees.iter() {
-                    any = true;
                     rows.push(BranchSidebarRow::WorktreeItem {
                         path: worktree.path.clone(),
                         branch: worktree
@@ -1658,9 +1871,6 @@ fn sidebar_rows(
                         detached: worktree.detached,
                         is_active: worktree.path == repo.spec.workdir,
                     });
-                }
-                if !any {
-                    push_empty_card(&mut rows, EmptySection::Worktrees);
                 }
             }
             Loadable::Loading | Loadable::NotLoaded => {
@@ -1676,12 +1886,16 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SectionHeader {
-        section: BranchSection::Local,
-        top_border: true,
-        collapsed: local_collapsed,
-        collapse_key: local_section_storage_key().into(),
-    });
+    if !local_hidden {
+        rows.push(BranchSidebarRow::SectionHeader {
+            section: BranchSection::Local,
+            collapsed: local_collapsed,
+            collapse_key: local_section_storage_key().into(),
+            count: shown_branch_count(repo, &repo.branches, |branch| {
+                head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name)
+            }),
+        });
+    }
 
     if !local_collapsed {
         match &repo.branches {
@@ -1692,29 +1906,13 @@ fn sidebar_rows(
                 let mut tree = SlashTree::default();
                 let mut local_leaf_meta = Vec::with_capacity(branches.len());
                 for branch in branches.iter() {
-                    // Record the checked-out branch's upstream even when the
-                    // filter hides its local row, so a real matching remote row
-                    // retains its upstream tint.
-                    record_local_branch_sidebar_metadata(branch, head, &mut head_upstream_full);
                     if !matches_branch_filter(&branch.name, &filter) {
                         continue;
                     }
-                    if repo.annex_refs_hidden
-                        && head != Some(branch.name.as_str())
-                        && gitcomet_core::annex::is_annex_ref(&branch.name)
-                    {
+                    if head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name) {
                         continue;
                     }
-                    local_leaf_meta.push(SlashTreeLeafMeta {
-                        marks: branch_sidebar_sync_marks(branch),
-                        is_head: head.is_some_and(|current| current == branch.name.as_str()),
-                    });
-                    let leaf_meta_index = NonZeroU32::new(
-                        u32::try_from(local_leaf_meta.len())
-                            .expect("branch sidebar local leaf meta index overflow"),
-                    )
-                    .expect("branch sidebar local leaf meta index must be non-zero");
-                    tree.insert_local(branch.name.as_str(), leaf_meta_index);
+                    tree.insert_local(branch, head, &mut local_leaf_meta);
                 }
 
                 let mut name_prefix = String::new();
@@ -1723,7 +1921,7 @@ fn sidebar_rows(
                     &tree,
                     &mut rows,
                     Some(local_leaf_meta.as_slice()),
-                    head_upstream_full.as_deref(),
+                    upstream,
                     0,
                     false,
                     BranchSection::Local,
@@ -1750,12 +1948,16 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SectionHeader {
-        section: BranchSection::Remote,
-        top_border: true,
-        collapsed: remote_collapsed,
-        collapse_key: remote_section_storage_key().into(),
-    });
+    if !remote_hidden {
+        rows.push(BranchSidebarRow::SectionHeader {
+            section: BranchSection::Remote,
+            collapsed: remote_collapsed,
+            collapse_key: remote_section_storage_key().into(),
+            count: shown_branch_count(repo, &repo.remote_branches, |branch| {
+                repo.hides_annex_ref(&branch.name)
+            }),
+        });
+    }
 
     if !remote_collapsed {
         let known_remote_count = match &repo.remotes {
@@ -1777,7 +1979,7 @@ fn sidebar_rows(
                     ) {
                         continue;
                     }
-                    if repo.annex_refs_hidden && gitcomet_core::annex::is_annex_ref(&branch.name) {
+                    if repo.hides_annex_ref(&branch.name) {
                         continue;
                     }
                     let inserted = push_remote_group_branch(
@@ -1839,7 +2041,7 @@ fn sidebar_rows(
                         remote.name,
                         remote.branches,
                         &mut rows,
-                        head_upstream_full.as_deref(),
+                        upstream,
                         collapsed_items,
                         hidden_in_history.contains(remote.name),
                     );
@@ -1850,11 +2052,13 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SubmodulesHeader {
-        top_border: true,
-        collapsed: submodules_collapsed,
-        collapse_key: submodules_section_storage_key().into(),
-    });
+    if !submodules_hidden {
+        rows.push(BranchSidebarRow::SubmodulesHeader {
+            collapsed: submodules_collapsed,
+            collapse_key: submodules_section_storage_key().into(),
+            count: loaded_count(&repo.submodules),
+        });
+    }
 
     if !submodules_collapsed {
         match &repo.submodules {
@@ -1889,29 +2093,30 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    push_annex_section_rows(repo, collapsed_items, always_expanded, &mut rows);
+    if !hidden(annex_section_storage_key()) {
+        push_annex_section_rows(repo, closes(annex_section_storage_key()), &mut rows);
+    }
 
-    rows.push(BranchSidebarRow::StashHeader {
-        top_border: true,
-        collapsed: stash_collapsed,
-        collapse_key: stash_section_storage_key().into(),
-    });
+    if !stash_hidden {
+        rows.push(BranchSidebarRow::StashHeader {
+            collapsed: stash_collapsed,
+            collapse_key: stash_section_storage_key().into(),
+            count: loaded_count(&repo.stashes),
+        });
+    }
 
     if !stash_collapsed {
         match &repo.stashes {
             Loadable::Ready(stashes) if stashes.is_empty() => {
                 push_empty_card(&mut rows, EmptySection::Stashes);
             }
-            Loadable::Ready(stashes) => {
-                for stash in stashes.iter() {
-                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.message);
+            Loadable::Ready(_) => {
+                for stash in repo.stash_targets() {
+                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.key.message);
                     rows.push(BranchSidebarRow::StashItem {
-                        id: stash.id.clone(),
-                        index: stash.index,
-                        message: stash.message.clone().into(),
                         title: parsed.title().into(),
                         branch: parsed.branch.map(|branch| branch.to_owned().into()),
-                        created_at: stash.created_at,
+                        stash,
                     });
                 }
             }
@@ -1928,13 +2133,14 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
-    let tags_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, tags_section_storage_key());
-    rows.push(BranchSidebarRow::TagsHeader {
-        top_border: true,
-        collapsed: tags_collapsed,
-        collapse_key: tags_section_storage_key().into(),
-    });
+    let tags_collapsed = tags_hidden || closes(tags_section_storage_key());
+    if !tags_hidden {
+        rows.push(BranchSidebarRow::TagsHeader {
+            collapsed: tags_collapsed,
+            collapse_key: tags_section_storage_key().into(),
+            count: loaded_count(&repo.tags),
+        });
+    }
     if !tags_collapsed {
         match &repo.tags {
             Loadable::Ready(tags) if tags.is_empty() => {
@@ -1954,10 +2160,7 @@ fn sidebar_rows(
         }
     }
 
-    for _ in 0..TRAILING_BOTTOM_SPACERS {
-        rows.push(BranchSidebarRow::SectionSpacer);
-    }
-
+    rows.push(BranchSidebarRow::SectionSpacer);
     rows
 }
 
@@ -1966,7 +2169,7 @@ fn push_slash_tree_rows(
     tree: &SlashTree<'_>,
     out: &mut Vec<BranchSidebarRow>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     depth: usize,
     muted: bool,
     section: BranchSection,
@@ -1983,7 +2186,7 @@ fn push_slash_tree_rows(
             node,
             out,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             depth,
             muted,
             section,
@@ -2015,7 +2218,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2034,7 +2237,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2051,7 +2254,7 @@ fn push_slash_tree_rows(
                     node,
                     out,
                     local_leaf_meta,
-                    upstream_full,
+                    upstream,
                     depth,
                     muted,
                     section,
@@ -2083,7 +2286,7 @@ fn push_slash_tree_rows(
             node,
             out,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             depth,
             muted,
             section,
@@ -2195,22 +2398,10 @@ fn slash_tree_leaf_after_chain<'a>(name: &'a str, chain_segments: &[&str]) -> Op
     Some(&name[leaf_start..leaf_end])
 }
 
-fn record_local_branch_sidebar_metadata(
-    branch: &Branch,
-    head: Option<&str>,
-    head_upstream_full: &mut Option<String>,
-) {
-    let Some(upstream) = branch.upstream.as_ref() else {
-        return;
-    };
-
-    if head_upstream_full.is_none() && head.is_some_and(|current| current == branch.name.as_str()) {
-        let mut full = String::with_capacity(upstream.remote.len() + 1 + upstream.branch.len());
-        full.push_str(&upstream.remote);
-        full.push('/');
-        full.push_str(&upstream.branch);
-        *head_upstream_full = Some(full);
-    }
+/// Keep the remote and branch separate even when both contain slashes.
+fn head_upstream(repo: &RepoState) -> Option<(&str, &str)> {
+    let upstream = repo.current_local_branch()?.upstream.as_ref()?;
+    Some((&upstream.remote, &upstream.branch))
 }
 
 fn push_remote_group_branch<'a>(
@@ -2248,13 +2439,25 @@ fn ensure_remote_group<'a>(
     });
 }
 
-/// Only repositories that use git-annex get the section.
-fn push_annex_section_rows(
+/// A branch section's item count: the loaded branches, less the ones `hidden`.
+fn shown_branch_count<T>(
     repo: &RepoState,
-    collapsed_items: &BTreeSet<String>,
-    always_expanded: bool,
-    rows: &mut Vec<BranchSidebarRow>,
-) {
+    branches: &Loadable<Arc<Vec<T>>>,
+    hidden: impl Fn(&T) -> bool,
+) -> Option<usize> {
+    let Loadable::Ready(branches) = branches else {
+        return None;
+    };
+    // Nothing is hidden unless annex refs are, so the common case counts nothing.
+    Some(if repo.annex_refs_hidden {
+        branches.iter().filter(|branch| !hidden(branch)).count()
+    } else {
+        branches.len()
+    })
+}
+
+/// Only repositories that use git-annex get the section.
+fn push_annex_section_rows(repo: &RepoState, collapsed: bool, rows: &mut Vec<BranchSidebarRow>) {
     let Loadable::Ready(support) = &repo.large_file_support else {
         return;
     };
@@ -2262,7 +2465,6 @@ fn push_annex_section_rows(
     if !annex.in_use() {
         return;
     }
-    let collapsed = !always_expanded && is_collapsed(collapsed_items, annex_section_storage_key());
     let summary = match (repo.annex_adjusted_branch(), annex.numcopies) {
         (Some((_, mode)), _) => Some(format!("adjusted ({mode})").into()),
         (None, Some(copies)) => Some(format!("numcopies {copies}").into()),
@@ -2271,6 +2473,13 @@ fn push_annex_section_rows(
     rows.push(BranchSidebarRow::AnnexHeader {
         collapsed,
         collapse_key: annex_section_storage_key().into(),
+        count: annex.initialized().then(|| {
+            annex
+                .repositories
+                .iter()
+                .filter(|repository| !repository.is_builtin())
+                .count()
+        }),
         summary,
     });
     if collapsed {
@@ -2328,7 +2537,7 @@ fn push_remote_branch_sidebar_rows(
     remote: &str,
     branches: Vec<&str>,
     out: &mut Vec<BranchSidebarRow>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     collapsed_items: &BTreeSet<String>,
     hidden_in_history: bool,
 ) {
@@ -2336,6 +2545,7 @@ fn push_remote_branch_sidebar_rows(
     let remote_is_collapsed = is_collapsed(collapsed_items, &remote_collapse_key);
     out.push(BranchSidebarRow::RemoteHeader {
         name: SharedString::new(remote),
+        count: branches.len(),
         collapsed: remote_is_collapsed,
         collapse_key: remote_collapse_key.into(),
         hidden_in_history,
@@ -2351,7 +2561,7 @@ fn push_remote_branch_sidebar_rows(
             chain_segments.as_slice(),
             &mut leaf_labels,
             out,
-            upstream_full,
+            upstream,
             collapsed_items,
         );
         return;
@@ -2372,7 +2582,7 @@ fn push_remote_branch_sidebar_rows(
         &tree,
         out,
         None,
-        upstream_full,
+        upstream,
         1,
         true,
         BranchSection::Remote,
@@ -2388,7 +2598,7 @@ fn push_remote_linear_chain_rows(
     chain_segments: &[&str],
     leaf_labels: &mut Vec<&str>,
     out: &mut Vec<BranchSidebarRow>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     collapsed_items: &BTreeSet<String>,
 ) {
     let mut name_prefix = String::with_capacity(
@@ -2413,6 +2623,7 @@ fn push_remote_linear_chain_rows(
         group_label.push('/');
         out.push(BranchSidebarRow::GroupHeader {
             label: group_label.into(),
+            count: leaf_labels.len(),
             path: group_path_prefix.as_str().into(),
             remote: Some(remote.into()),
             section: BranchSection::Remote,
@@ -2448,7 +2659,7 @@ fn push_remote_linear_chain_rows(
             &mut name_prefix,
             None,
             None,
-            upstream_full,
+            upstream,
             BranchSection::Remote,
             Some(remote),
             depth,
@@ -2463,7 +2674,7 @@ fn push_slash_tree_child_rows(
     node: &SlashTree<'_>,
     out: &mut Vec<BranchSidebarRow>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     depth: usize,
     muted: bool,
     section: BranchSection,
@@ -2480,7 +2691,7 @@ fn push_slash_tree_child_rows(
                 name_prefix,
                 node.leaf_meta_index,
                 local_leaf_meta,
-                upstream_full,
+                upstream,
                 section,
                 remote_name,
                 depth,
@@ -2504,6 +2715,7 @@ fn push_slash_tree_child_rows(
     group_label.push('/');
     out.push(BranchSidebarRow::GroupHeader {
         label: group_label.into(),
+        count: node.count,
         path: group_path_prefix.as_str().into(),
         remote: remote_name.map(SharedString::from),
         section,
@@ -2523,7 +2735,7 @@ fn push_slash_tree_child_rows(
             name_prefix,
             node.leaf_meta_index,
             local_leaf_meta,
-            upstream_full,
+            upstream,
             section,
             remote_name,
             depth + 1,
@@ -2540,7 +2752,7 @@ fn push_slash_tree_child_rows(
         node,
         out,
         local_leaf_meta,
-        upstream_full,
+        upstream,
         depth + 1,
         muted,
         section,
@@ -2562,22 +2774,6 @@ fn matches_branch_filter(name: &str, filter: &str) -> bool {
         return true;
     }
     name.to_ascii_lowercase().contains(filter)
-}
-
-/// [`matches_branch_filter`] for callers holding a raw, un-normalised query.
-///
-/// The row builder lowercases and trims once up front; menus acting on the same
-/// rows get here instead of repeating that normalisation and drifting from it.
-#[cfg(test)]
-pub(super) fn branch_matches_raw_filter(name: &str, filter: &str) -> bool {
-    matches_branch_filter(name, &filter.trim().to_ascii_lowercase())
-}
-
-/// [`matches_remote_branch_filter`] for a raw query, matching against the full
-/// `remote/name` form the tree filters on.
-#[cfg(test)]
-pub(super) fn remote_branch_matches_raw_filter(remote: &str, branch: &str, filter: &str) -> bool {
-    matches_remote_branch_filter(remote, branch, &filter.trim().to_ascii_lowercase())
 }
 
 /// Matches a remote branch against the filter using its full `remote/name` form,
@@ -2641,7 +2837,12 @@ fn pinned_rows(
         Loadable::Ready(head) => Some(head.as_str()),
         _ => None,
     };
-    let (mut local, remote) = build_pinned_branch_rows(repo, head, pins, filter, collapsed_items);
+    let mut pins = std::borrow::Cow::Borrowed(pins);
+    for (key, saved) in legacy_remote_pins(repo, &pins) {
+        pins.to_mut().remove(&saved);
+        pins.to_mut().insert(key);
+    }
+    let (mut local, remote) = build_pinned_branch_rows(repo, head, &pins, filter, collapsed_items);
     local.extend(remote);
     local
 }
@@ -2658,37 +2859,32 @@ fn build_pinned_branch_rows(
         return (Vec::new(), Vec::new());
     }
 
-    // The upstream of HEAD, used to tint a pinned remote branch as "Upstream"
-    // exactly as the Remote section does.
-    let head_upstream_full: Option<String> =
-        head.and_then(|head| match &repo.branches {
-            Loadable::Ready(branches) => branches
-                .iter()
-                .find(|branch| branch.name == head)
-                .and_then(|branch| {
-                    branch
-                        .upstream
-                        .as_ref()
-                        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
-                }),
-            _ => None,
-        });
+    let upstream = head_upstream(repo);
 
-    // Resolve all pins in linear passes rather than scanning every branch for
-    // each pin. Remote spellings can be ambiguous in legacy persisted keys.
+    // Index only the sections the pins use, once per section.
     let local_index: FxHashMap<&str, _> = match &repo.branches {
-        Loadable::Ready(branches) => branches.iter().map(|b| (b.name.as_str(), b)).collect(),
+        Loadable::Ready(branches)
+            if pinned_branches.iter().any(|key| {
+                key.starts_with(PIN_LOCAL_PREFIX) || key.starts_with(LOCAL_GROUP_PREFIX)
+            }) =>
+        {
+            branches.iter().map(|b| (b.name.as_str(), b)).collect()
+        }
         _ => FxHashMap::default(),
     };
-    let mut remote_index = FxHashMap::default();
-    if let Loadable::Ready(branches) = &repo.remote_branches {
-        for branch in branches.iter() {
-            remote_index
-                .entry(format!("{}/{}", branch.remote, branch.name))
-                .and_modify(|value| *value = None)
-                .or_insert(Some(branch));
+    let remote_index: rustc_hash::FxHashSet<_> = match &repo.remote_branches {
+        Loadable::Ready(branches)
+            if pinned_branches
+                .iter()
+                .any(|key| key.starts_with(PIN_REMOTE_PREFIX)) =>
+        {
+            branches
+                .iter()
+                .map(|b| (b.remote.as_str(), b.name.as_str()))
+                .collect()
         }
-    }
+        _ => rustc_hash::FxHashSet::default(),
+    };
     let mut local_rows: Vec<BranchSidebarRow> = Vec::new();
     let mut remote_rows: Vec<BranchSidebarRow> = Vec::new();
 
@@ -2706,17 +2902,7 @@ fn build_pinned_branch_rows(
             if !matches_branch_filter(&branch.name, filter) {
                 continue;
             }
-            local_meta.push(SlashTreeLeafMeta {
-                marks: branch_sidebar_sync_marks(branch),
-                is_head: head == Some(branch.name.as_str()),
-            });
-            local_tree.insert_local(
-                &branch.name,
-                NonZeroU32::new(
-                    u32::try_from(local_meta.len()).expect("branch pin metadata index overflow"),
-                )
-                .unwrap(),
-            );
+            local_tree.insert_local(branch, head, &mut local_meta);
         }
     }
     let mut remote_trees: FxHashMap<&str, SlashTree<'_>> = pinned_branches
@@ -2763,6 +2949,7 @@ fn build_pinned_branch_rows(
             let Some(collapsed_items) = collapsed_items else {
                 out.push(BranchSidebarRow::GroupHeader {
                     label,
+                    count: node.count,
                     path: path.into(),
                     remote: remote.map(SharedString::from),
                     section,
@@ -2783,7 +2970,7 @@ fn build_pinned_branch_rows(
                 node,
                 out,
                 meta,
-                head_upstream_full.as_deref(),
+                upstream,
                 0,
                 section == BranchSection::Remote,
                 section,
@@ -2824,18 +3011,22 @@ fn build_pinned_branch_rows(
                     upstream,
                     is_head: head == Some(name),
                     is_upstream: false,
+                    committed_at: branch.committed_at,
                 });
             }
             BranchSection::Remote => {
-                if !matches_branch_filter(name, filter) {
-                    continue;
-                }
-                let Some(Some(branch)) = remote_index.get(name) else {
+                let Some((remote, name)) = name.split_once(':') else {
                     continue;
                 };
+                if !remote_index.contains(&(remote, name))
+                    || !matches_remote_branch_filter(remote, name, filter)
+                {
+                    continue;
+                }
+                let target = BranchMenuTarget::remote(remote, name);
                 remote_rows.push(BranchSidebarRow::Branch {
-                    name: SharedString::new(name),
-                    target: BranchMenuTarget::remote(&branch.remote, &branch.name),
+                    name: target.display_name().into(),
+                    target,
                     section: BranchSection::Remote,
                     depth: 0,
                     muted: false,
@@ -2843,7 +3034,8 @@ fn build_pinned_branch_rows(
                     divergence_behind: None,
                     upstream: SidebarUpstream::Untracked,
                     is_head: false,
-                    is_upstream: head_upstream_full.as_deref() == Some(name),
+                    is_upstream: upstream == Some((remote, name)),
+                    committed_at: None,
                 });
             }
         }
@@ -2859,15 +3051,13 @@ fn push_branch_sidebar_branch_row(
     name_prefix: &mut String,
     leaf_meta_index: Option<NonZeroU32>,
     local_leaf_meta: Option<&[SlashTreeLeafMeta]>,
-    upstream_full: Option<&str>,
+    upstream: Option<(&str, &str)>,
     section: BranchSection,
     remote: Option<&str>,
     depth: usize,
     muted: bool,
 ) {
     name_prefix.push_str(label);
-    let is_upstream = section == BranchSection::Remote
-        && upstream_full.is_some_and(|u| u == name_prefix.as_str());
     let leaf_meta = leaf_meta_index
         .and_then(|index| {
             local_leaf_meta.and_then(|meta| meta.get(index.get().saturating_sub(1) as usize))
@@ -2875,6 +3065,7 @@ fn push_branch_sidebar_branch_row(
         .copied()
         .unwrap_or_default();
     let full_name = name_prefix.as_str();
+    let name = SharedString::new(full_name);
     let target = match remote {
         Some(remote) => BranchMenuTarget::remote(
             remote,
@@ -2883,9 +3074,9 @@ fn push_branch_sidebar_branch_row(
                 .and_then(|name| name.strip_prefix('/'))
                 .unwrap_or(full_name),
         ),
-        None => BranchMenuTarget::local(full_name),
+        None => BranchMenuTarget::local(&name),
     };
-    let name = SharedString::new(full_name);
+    let is_upstream = upstream.is_some() && target.remote_parts() == upstream;
     name_prefix.truncate(name_prefix.len() - label.len());
     let (divergence_ahead, divergence_behind, upstream) = leaf_meta.marks;
     out.push(BranchSidebarRow::Branch {
@@ -2899,6 +3090,7 @@ fn push_branch_sidebar_branch_row(
         upstream,
         is_head: leaf_meta.is_head,
         is_upstream,
+        committed_at: leaf_meta.committed_at,
     });
 }
 
