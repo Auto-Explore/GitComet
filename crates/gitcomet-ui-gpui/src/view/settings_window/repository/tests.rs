@@ -225,18 +225,59 @@ fn temporarily_unavailable_checkout_keeps_the_draft_for_retry(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestAppContext) {
+    let (_dir, settings, mut target) = fixture();
+    let name = "Comet ".repeat(20);
+    target.custom_name = Some(name.trim().to_owned());
+    target.workdir = target.workdir.join("a-very-long-worktree-folder".repeat(4));
+    let path = crate::view::path_display::home_relative_display(&target.workdir);
+    cx.update(|app| show(settings, target, app));
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+    crate::view::test_support::redraw(&mut editor);
+    for (selector, expected) in [
+        ("repository_settings_name", name.trim()),
+        ("repository_settings_path", path.as_ref()),
+    ] {
+        let bounds = editor.debug_bounds(selector).unwrap();
+        assert!(bounds.right() <= px(MIN_WIDTH));
+        editor.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+        crate::view::tooltip::clear_visible_tooltip_text_for_test();
+        crate::view::test_support::wait_for_native_tooltip(&mut editor);
+        assert_eq!(
+            crate::view::tooltip::tooltip_text_for_test().as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[gpui::test]
 fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = fixture();
     cx.update(|app| show(settings.clone(), target, app));
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+    editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
     for (name, expected) in [("  Test name  ", Some("Test name")), ("   ", None)] {
         handle
-            .update(&mut editor, |view, _, cx| {
+            .update(&mut editor, |view, window, cx| {
                 view.input.update(cx, |input, cx| input.set_text(name, cx));
-                view.save(cx);
+                window.focus(&view.input.read(cx).focus_handle(), cx);
             })
             .unwrap();
+        editor.run_until_parked();
+        editor.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let save = editor.debug_bounds("repository_name_save").unwrap();
+        assert!(save.right() <= px(MIN_WIDTH) && save.bottom() <= px(MIN_HEIGHT));
+        if expected.is_some() {
+            editor.simulate_click(save.center(), gpui::Modifiers::default());
+        } else {
+            editor.simulate_keystrokes("enter");
+        }
         editor.run_until_parked();
         assert!(
             handle

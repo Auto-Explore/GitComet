@@ -188,6 +188,10 @@ impl PopoverHost {
             pinned_branches_by_repo,
             collapsed_items_by_repo,
         } = init;
+        cx.observe_global::<crate::view::repository_names::RepositoryNames>(
+            repo_picker::names_changed,
+        )
+        .detach();
         let preferences = ui_model.read(cx).preferences.clone();
         let theme_mode = preferences.appearance.theme_mode;
         let date_time_format = preferences.appearance.date_time_format;
@@ -197,10 +201,6 @@ impl PopoverHost {
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
-        cx.observe_global::<crate::view::repository_names::RepositoryNames>(
-            repo_picker::names_changed,
-        )
-        .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let hook_activity_repo_id = match this.popover.as_ref() {
                 Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),

@@ -495,6 +495,7 @@ mod tests {
                 std::slice::from_ref(&target),
                 None,
             );
+            assert_eq!(entry_action(&model, "Repository Settings…").0, disabled);
             assert_eq!(entry_action(&model, "Move to new window").0, disabled);
             assert_eq!(entry_action(&model, "Move to Target").0, disabled);
             assert!(!entry_action(&model, "Close").0);

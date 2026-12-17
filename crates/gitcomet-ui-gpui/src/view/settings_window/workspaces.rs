@@ -422,7 +422,7 @@ impl SettingsWindowView {
                 scale.px(28.),
                 "icons/cog.svg",
                 scale.px(16.),
-                theme.colors.foreground.secondary,
+                theme.disabled_color_if(unavailable, theme.colors.foreground.secondary),
                 !unavailable,
             )
             .debug_selector(move || format!("workspace_repository_settings_{index}"))

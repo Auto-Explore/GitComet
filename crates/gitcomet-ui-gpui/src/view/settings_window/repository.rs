@@ -6,7 +6,7 @@ const TITLE: &str = "Repository Settings";
 const DEFAULT_WIDTH: f32 = 560.0;
 const DEFAULT_HEIGHT: f32 = 340.0;
 const MIN_WIDTH: f32 = 360.0;
-const MIN_HEIGHT: f32 = 240.0;
+const MIN_HEIGHT: f32 = 320.0;
 
 #[cfg(test)]
 mod tests;
@@ -321,13 +321,49 @@ impl RepositoryWindow {
                     )
                 },
             );
-        div().id("repository_settings_content").flex_1().min_h(px(0.0)).overflow_y_scroll()
-            .child(div().p_4().w_full().flex().flex_col().gap_5()
-                .child(div().px_2().flex().flex_col().gap_1()
-                    .child(div().text_size(theme.ui_text(18.0)).font_weight(FontWeight::BOLD).truncate().child(name))
-                    .child(secondary().child(path))
-                    .child(secondary().pt_1().child("The display name is shared across all workspaces and linked worktrees on this computer.")))
-                .child(general))
+        let header =
+            div()
+                .px_2()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .id("repository_settings_name")
+                        .debug_selector(|| "repository_settings_name".into())
+                        .text_size(theme.ui_text(18.0))
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .child(name.clone())
+                        .gitcomet_tooltip(theme, name),
+                )
+                .child(
+                    secondary()
+                        .id("repository_settings_path")
+                        .debug_selector(|| "repository_settings_path".into())
+                        .truncate()
+                        .text_ellipsis_start()
+                        .child(path.clone())
+                        .gitcomet_tooltip(theme, path),
+                )
+                .child(secondary().pt_1().child(
+                    "All workspaces and linked worktrees on this computer share this name.",
+                ));
+        let content = div()
+            .p_4()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(header)
+            .child(general);
+        div()
+            .id("repository_settings_content")
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .child(content)
     }
 }
 
