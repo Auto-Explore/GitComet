@@ -483,21 +483,25 @@ impl DetailsPaneView {
 
     /// Keep the full names beside the parents when they fit. Otherwise
     /// start a fresh line before the badges begin sharing the available width.
-    fn commit_card_ref_list(
+    fn append_commit_refs(
         &self,
+        parents: Div,
         commit: &CommitId,
         repo_id: RepoId,
         current: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<Div> {
+    ) -> AnyElement {
         let mut refs = self.commit_card_refs(commit);
         if refs.is_empty() {
-            return None;
+            return parents.into_any_element();
         }
         let hidden = refs.len().saturating_sub(MAX_REF_PILLS);
-        let expanded = self.commit_refs_expanded.as_ref() == Some(commit);
-        if !expanded {
+        let expanded = self
+            .commit_refs_expanded
+            .as_ref()
+            .filter(|(id, shown, _)| hidden > 0 && *id == repo_id && shown == commit);
+        if expanded.is_none() {
             refs.truncate(MAX_REF_PILLS);
         }
         let gap = REF_GAP.to_pixels(window.rem_size());
@@ -515,8 +519,13 @@ impl DetailsPaneView {
             list = list.child(badge);
         }
         if hidden > 0 {
-            let (toggle, width) =
-                self.commit_card_refs_toggle(commit.clone(), expanded, hidden, window, cx);
+            let (toggle, width) = self.commit_card_refs_toggle(
+                (repo_id, commit.clone()),
+                expanded.is_some(),
+                hidden,
+                window,
+                cx,
+            );
             natural += gap + width;
             list = list.child(toggle);
         }
@@ -536,18 +545,34 @@ impl DetailsPaneView {
                     .h(px(REF_DIVIDER_HEIGHT_PX))
                     .bg(AppTheme::current(cx).colors.stroke.default),
             );
-        Some(
+        let row = parents.child(
             list.flex_basis(natural)
                 .flex_grow(1.0)
                 .flex_shrink(1.0)
                 .child(divider),
+        );
+        let Some((_, _, scroll)) = expanded else {
+            return row.into_any_element();
+        };
+        // Leave the message and changed files reachable in short windows.
+        let max_height = self
+            .ui_scale()
+            .px(160.0)
+            .min(window.viewport_size().height / 3.);
+        components::ScrollContainer::vertical(
+            ("commit_card_refs", repo_id.0),
+            ("commit_card_refs_scrollbar", repo_id.0),
+            scroll.clone(),
+            max_height,
         )
+        .debug_selector("commit_card_refs_scroll")
+        .render(AppTheme::current(cx), row)
     }
 
     /// Show every ref on the commit or fold the list back to the first four.
     fn commit_card_refs_toggle(
         &self,
-        commit: CommitId,
+        target: (RepoId, CommitId),
         expanded: bool,
         hidden_refs: usize,
         window: &Window,
@@ -599,7 +624,8 @@ impl DetailsPaneView {
                     if !e.standard_click() {
                         return;
                     }
-                    this.commit_refs_expanded = (!expanded).then(|| commit.clone());
+                    this.commit_refs_expanded =
+                        (!expanded).then(|| (target.0, target.1.clone(), ScrollHandle::new()));
                     cx.notify();
                 }),
             )
@@ -742,8 +768,7 @@ impl DetailsPaneView {
                 cx,
             ));
         }
-        bottom =
-            bottom.children(self.commit_card_ref_list(&details.id, repo_id, current, window, cx));
+        let bottom = self.append_commit_refs(bottom, &details.id, repo_id, current, window, cx);
 
         div()
             .id("commit_details_card")

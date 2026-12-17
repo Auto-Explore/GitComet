@@ -166,9 +166,8 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_details_delay_seq: u64,
 
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
-    /// The commit whose card lists every ref past the cap; any other commit
-    /// shows its card folded.
-    pub(in super::super) commit_refs_expanded: Option<CommitId>,
+    /// The repository, commit and scroll position of the expanded ref list.
+    pub(in super::super) commit_refs_expanded: Option<(RepoId, CommitId, ScrollHandle)>,
     /// Comparison cards memoized on the revs that feed them; they walked
     /// the whole log page and cloned every selected commit 2-3 times per frame.
     pub(in super::super) range_comparison_commits_cache:

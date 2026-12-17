@@ -3010,6 +3010,76 @@ fn show_card_branches(
     draw_and_drain_test_window(cx);
 }
 
+fn toggle_card_refs(cx: &mut gpui::VisualTestContext) {
+    let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
+    simulate_counted_click(cx, toggle.center(), 1);
+    draw_and_drain_test_window(cx);
+}
+
+#[gpui::test]
+fn commit_card_with_many_refs_can_be_collapsed_in_a_short_pane(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    cx.simulate_resize(gpui::size(px(1260.), px(600.)));
+    let names = (0..80)
+        .map(|i| format!("long-name-of-branch-{i}"))
+        .collect::<Vec<_>>();
+    show_card_branches(
+        cx,
+        &view,
+        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        340.,
+    );
+    toggle_card_refs(cx);
+    let card = cx.debug_bounds("commit_details_card").unwrap();
+    let scroll = cx.debug_bounds("commit_card_refs_scroll").unwrap();
+    assert!(scroll.bottom() <= card.bottom() && card.bottom() < px(600.));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-3000.))),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+    });
+    draw_and_drain_test_window(cx);
+    let toggle = cx.debug_bounds("commit_card_refs_toggle").unwrap();
+    let last = cx
+        .debug_bounds("commit_card_ref_badge_local:long-name-of-branch-79")
+        .unwrap();
+    for control in [toggle, last] {
+        assert!(
+            control.top() >= scroll.top() && control.bottom() <= scroll.bottom(),
+            "{control:?} outside {scroll:?}"
+        );
+    }
+    toggle_card_refs(cx);
+    assert!(
+        cx.debug_bounds("commit_card_ref_badge_local:long-name-of-branch-4")
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn commit_card_expansion_stays_in_its_repository(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    show_card_branches(cx, &view, &["main", "one", "two", "three", "other"], 500.);
+    let last = "commit_card_ref_badge_local:other";
+    toggle_card_refs(cx);
+    assert!(cx.debug_bounds(last).is_some());
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            let mut state = (*this.state).clone();
+            let mut sibling = state.repos[0].clone();
+            sibling.id = gitcomet_state::model::RepoId(42);
+            sibling.spec.workdir = "/tmp/repo-other-card".into();
+            state.active_repo = Some(sibling.id);
+            state.repos.push(sibling);
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("commit_card_refs_toggle").is_some());
+    assert!(cx.debug_bounds(last).is_none());
+}
+
 /// A branch badge's left and right edges and its top.
 fn branch_badge_bounds(cx: &mut gpui::VisualTestContext, name: &str) -> (Pixels, Pixels, Pixels) {
     let badge: &'static str =
