@@ -280,9 +280,7 @@ impl IndexedFileDiffSource {
         let line_capacity_hint = file_diff_index_line_capacity_hint(source_len_hint);
         let mut line_starts = Vec::with_capacity(line_capacity_hint);
         let mut line_flags = Vec::with_capacity(line_capacity_hint);
-        let mut validation_buffer =
-            Vec::with_capacity(FILE_DIFF_INDEX_SCAN_BUFFER_BYTES.saturating_add(4));
-        let mut utf8_tail = Vec::with_capacity(4);
+        let mut utf8 = gitcomet_core::text_format::Utf8Validator::default();
         let mut scan_buffer = vec![0u8; FILE_DIFF_INDEX_SCAN_BUFFER_BYTES];
         let mut source_len = 0usize;
         let mut line_ascii_only = true;
@@ -305,7 +303,9 @@ impl IndexedFileDiffSource {
                 line_starts.push(0);
             }
             let chunk = &scan_buffer[..read_len];
-            validate_file_diff_utf8_chunk_streaming(&mut utf8_tail, &mut validation_buffer, chunk)?;
+            if !utf8.feed(chunk) {
+                return Err(IndexedSourceError::NotUtf8);
+            }
 
             for &byte in chunk {
                 ended_with_newline = byte == b'\n';
@@ -334,7 +334,7 @@ impl IndexedFileDiffSource {
             }
         }
 
-        if !utf8_tail.is_empty() {
+        if !utf8.is_complete() {
             return Err(IndexedSourceError::NotUtf8);
         }
         if source_len > 0 && !ended_with_newline {
@@ -469,34 +469,6 @@ impl std::fmt::Display for FileDiffCacheError {
             Self::NotText { .. } => f.write_str("file diff source is not valid UTF-8"),
             Self::Message(message) => f.write_str(message),
             Self::Cancelled => f.write_str("file diff build was cancelled"),
-        }
-    }
-}
-
-fn validate_file_diff_utf8_chunk_streaming(
-    utf8_tail: &mut Vec<u8>,
-    validation_buffer: &mut Vec<u8>,
-    chunk: &[u8],
-) -> Result<(), IndexedSourceError> {
-    validation_buffer.clear();
-    if !utf8_tail.is_empty() {
-        validation_buffer.extend_from_slice(utf8_tail.as_slice());
-    }
-    validation_buffer.extend_from_slice(chunk);
-
-    match std::str::from_utf8(validation_buffer.as_slice()) {
-        Ok(_) => {
-            utf8_tail.clear();
-            Ok(())
-        }
-        Err(error) => {
-            if error.error_len().is_some() {
-                return Err(IndexedSourceError::NotUtf8);
-            }
-            let valid_up_to = error.valid_up_to();
-            utf8_tail.clear();
-            utf8_tail.extend_from_slice(&validation_buffer[valid_up_to..]);
-            Ok(())
         }
     }
 }

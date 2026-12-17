@@ -966,6 +966,25 @@ fn resolved_lfs_diff_uses_content_changes_instead_of_pointer_hunks() {
 }
 
 #[test]
+fn indexed_file_diff_rejects_truncated_and_broken_characters_across_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken");
+    let prefix = vec![b'a'; FILE_DIFF_INDEX_SCAN_BUFFER_BYTES - 1];
+    for tail in [
+        &b"\xe2\x82"[..],
+        b"\xe2x",
+        b"\xf0\x80\x80\x80",
+        b"\xed\xa0\x80",
+    ] {
+        std::fs::write(&path, [prefix.as_slice(), tail].concat()).unwrap();
+        assert!(matches!(
+            IndexedFileDiffSource::from_file(&path),
+            Err(IndexedSourceError::NotUtf8)
+        ));
+    }
+}
+
+#[test]
 fn indexed_file_diff_source_accepts_utf8_split_at_scan_boundary() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let source_path = tmp.path().join("split-utf8.txt");
