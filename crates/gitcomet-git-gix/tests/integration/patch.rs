@@ -366,3 +366,38 @@ fn export_patch_series_stops_at_shallow_history_but_requires_each_base() {
     assert!(opened.export_patch_with_output(&boundary, &dest).is_err());
     assert_eq!(fs::read(&dest).unwrap(), patch);
 }
+
+#[test]
+fn export_includes_gitlink_changes_even_when_the_worktree_ignores_submodules() {
+    use gitcomet_core::domain::DiffTarget;
+    use gitcomet_core::services::CancellationToken;
+
+    let dir = patch_repository();
+    let repo = dir.path();
+    let base = commit_file(repo, "root", b"root\n");
+    run_git(repo, &["config", "diff.ignoreSubmodules", "all"]);
+    run_git(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{base},vendor/lib"),
+        ],
+    );
+    run_git(repo, &["commit", "-m", "add submodule"]);
+    let id = CommitId(git_stdout(repo, &["rev-parse", "HEAD"]).into());
+    let opened = GixBackend.open(repo).unwrap();
+    let dest = repo.join("submodule.patch");
+    opened.export_patch_with_output(&id, &dest).unwrap();
+    let patch = fs::read_to_string(dest).unwrap();
+    assert!(patch.contains(&format!("+Subproject commit {base}")));
+    let target = DiffTarget::commit_range(base.clone(), Some(id), None);
+    let diff = opened
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(
+        gitcomet_core::diff::changed_lines_text(&diff).unwrap(),
+        format!("vendor/lib\n@@ -0,0 +1 @@\n+Subproject commit {base}\n")
+    );
+}

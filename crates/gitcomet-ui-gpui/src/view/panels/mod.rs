@@ -341,6 +341,10 @@ pub(in crate::view) enum ContextMenuAction {
         commit_id: CommitId,
         multiple: bool,
     },
+    CopyCommitChanges {
+        repo_id: RepoId,
+        commit_id: CommitId,
+    },
     MarkForComparison {
         repo_id: RepoId,
         commit_id: CommitId,

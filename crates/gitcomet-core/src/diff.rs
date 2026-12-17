@@ -1,4 +1,7 @@
+mod changed_lines;
+
 use crate::domain::{Diff, DiffLineKind, SharedLineText, parse_unified_hunk_header};
+pub use changed_lines::changed_lines_text;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnnotatedDiffLine {

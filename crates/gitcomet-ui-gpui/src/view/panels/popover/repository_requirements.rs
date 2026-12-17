@@ -337,6 +337,7 @@ impl PopoverHost {
             | ContextMenuAction::ForgetRecentRepository { .. }
             | ContextMenuAction::OpenSubmoduleDiffInTab { .. }
             | ContextMenuAction::ExportPatch { .. }
+            | ContextMenuAction::CopyCommitChanges { .. }
             | ContextMenuAction::MarkForComparison { .. }
             | ContextMenuAction::CompareWithMarked { .. }
             | ContextMenuAction::CompareWithMergeBase { .. }

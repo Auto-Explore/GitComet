@@ -103,7 +103,14 @@ fn patch_series_needs_the_clicked_commit_and_another_even_outside_loaded_history
     for file in [true, false] {
         let model = fixture.menu(cx, 2, file);
         let export = model.submenu("Export");
-        assert_eq!(export.entry_labels(), ["Patch…", "Patch multiple commits…"]);
+        assert_eq!(
+            export.entry_labels(),
+            [
+                "Patch…",
+                "Patch multiple commits…",
+                "Copy changes to clipboard"
+            ]
+        );
         assert!(export.is_selectable(0));
         assert!(export.is_selectable(1));
         let outside = fixture.menu(cx, 1, file);
@@ -163,4 +170,92 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
     assert!(series.contains(&format!("\nFrom {} ", fixture.ids[2])));
     assert!(!series.contains(fixture.ids[1].as_ref()));
     assert!(!series.contains("omit.txt"));
+}
+
+#[gpui::test]
+fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut fixture, cx) = Fixture::new(cx);
+    let copy = "Copy changes to clipboard";
+    let clipboard = |cx: &mut gpui::VisualTestContext| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap()
+    };
+    fixture.activate(cx, 0, copy);
+    assert_eq!(
+        clipboard(cx),
+        "readme.txt\n@@ -0,0 +1,3 @@\n+first\n+old\n+last\n"
+    );
+    fixture.activate(cx, 2, copy);
+    let expected = "readme.txt\n@@ -2 +2 @@\n-old\n+new\n";
+    assert_eq!(clipboard(cx), expected);
+    fixture.ids[2] = CommitId("missing".into());
+    fixture.activate(cx, 2, copy);
+    assert_eq!(clipboard(cx), expected);
+    assert!(cx.update(|_, app| {
+        fixture
+            .view
+            .read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .iter()
+            .any(|(_, text)| text.contains("Could not copy changes"))
+    }));
+}
+
+#[gpui::test]
+fn copying_a_merge_compares_it_with_its_first_parent(cx: &mut gpui::TestAppContext) {
+    let (mut fixture, cx) = Fixture::new(cx);
+    let root = fixture.dir.path();
+    git(root, &["checkout", "-qb", "side", fixture.ids[1].as_ref()]);
+    fs::write(root.join("side.txt"), "from side\n").unwrap();
+    git(root, &["add", "side.txt"]);
+    git(root, &["commit", "-qm", "side"]);
+    git(root, &["checkout", "-q", "-"]);
+    git(root, &["merge", "--no-ff", "-m", "merge", "side"]);
+    let id = String::from_utf8(git(root, &["rev-parse", "HEAD"])).unwrap();
+    fixture.ids[2] = CommitId(id.trim().into());
+    fixture.activate(cx, 2, "Copy changes to clipboard");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("side.txt\n@@ -0,0 +1 @@\n+from side\n"),
+    );
+}
+
+#[gpui::test]
+fn the_latest_copy_request_wins_when_the_previous_one_is_still_queued(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = Fixture::new(cx);
+    cx.update(|window, app| {
+        fixture
+            .view
+            .read(app)
+            .popover_host
+            .clone()
+            .update(app, |host, cx| {
+                for id in [&fixture.ids[0], &fixture.ids[2]] {
+                    host.context_menu_activate_action(
+                        ContextMenuAction::CopyCommitChanges {
+                            repo_id: REPO,
+                            commit_id: id.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("readme.txt\n@@ -2 +2 @@\n-old\n+new\n"),
+    );
 }

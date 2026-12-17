@@ -150,6 +150,8 @@ impl GixRepo {
             "format-patch",
             "--stdout",
             "--binary",
+            "--ignore-submodules=none",
+            "--submodule=short",
             "--no-walk=unsorted",
             "--stdin",
             "--root",

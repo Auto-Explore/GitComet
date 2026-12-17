@@ -630,6 +630,9 @@ impl PopoverHost {
             } => {
                 self.prompt_export_patch(repo_id, commit_id, multiple, window, cx);
             }
+            ContextMenuAction::CopyCommitChanges { repo_id, commit_id } => {
+                self.copy_commit_changes(repo_id, commit_id, cx);
+            }
             ContextMenuAction::CheckoutCommit { repo_id, commit_id } => {
                 self.store
                     .dispatch(Msg::CheckoutCommit { repo_id, commit_id });
