@@ -163,8 +163,9 @@ fn branches_to_prune(
 }
 
 /// The branch `refs/remotes/<remote>/HEAD` points at, as `git remote set-head`
-/// records it. An unreadable HEAD reads as none: only the Add-worktree dialog's
-/// preselection depends on it, never the remote itself.
+/// records it. An unreadable HEAD reads as none: only presentation depends on
+/// it (the Add-worktree dialog's preselection and the commit card's badge
+/// order), never the remote itself.
 fn remote_default_branch(refs: &crate::refs::RefsView<'_>, remote: &str) -> Option<String> {
     let head = refs
         .find(format!("refs/remotes/{remote}/HEAD"))

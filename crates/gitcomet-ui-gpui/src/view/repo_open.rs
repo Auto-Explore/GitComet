@@ -1,5 +1,181 @@
 use super::*;
 
+pub(super) fn submodule_can_open(status: gitcomet_core::domain::SubmoduleStatus) -> bool {
+    use gitcomet_core::domain::SubmoduleStatus;
+    !matches!(
+        status,
+        SubmoduleStatus::NotInitialized
+            | SubmoduleStatus::MergeConflict
+            | SubmoduleStatus::MissingMapping
+    )
+}
+
+/// A submodule can have only one pending destination. Both entry paths
+/// yield to a newer navigation while the repository opens.
+pub(super) struct PendingSubmoduleNavigation {
+    path: std::path::PathBuf,
+    destination: SubmoduleDestination,
+    failure_revision: u64,
+    navigation_epoch: u64,
+}
+
+enum SubmoduleDestination {
+    Log {
+        commit: CommitId,
+        focus: Option<gpui::FocusHandle>,
+    },
+    Diff(DiffTarget),
+}
+
+impl GitCometView {
+    pub(super) fn open_submodule_log(
+        &mut self,
+        path: std::path::PathBuf,
+        commit: CommitId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_submodule(
+            path,
+            SubmoduleDestination::Log {
+                commit,
+                focus: window.focused(cx),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn open_submodule_diff(
+        &mut self,
+        path: std::path::PathBuf,
+        target: DiffTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_submodule(path, SubmoduleDestination::Diff(target), cx);
+    }
+
+    fn open_submodule(
+        &mut self,
+        path: std::path::PathBuf,
+        destination: SubmoduleDestination,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let path = normalize_bootstrap_repo_path(path);
+        if let gitcomet_extension_api::GateDecision::Deny { reason } =
+            extension_host::entry_decision(&path, gitcomet_extension_api::EntryOrigin::Chooser, cx)
+        {
+            self.show_repository_entry_denial(reason, cx);
+            return;
+        }
+        let failure_revision = self.store.snapshot().repo_open_failure_revision;
+        self.activate_or_open_repo_path(path.clone(), cx);
+        self.pending_submodule = Some(PendingSubmoduleNavigation {
+            path,
+            destination,
+            failure_revision,
+            navigation_epoch: self.store.navigation_input_epoch(),
+        });
+        // An already active child won't produce another tab-change event.
+        self.reveal_submodule_when_ready(false, cx);
+    }
+
+    pub(super) fn reveal_submodule_when_ready(
+        &mut self,
+        switched: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(target) = self.pending_submodule.take() else {
+            return;
+        };
+        if self.store.navigation_input_epoch() != target.navigation_epoch {
+            return;
+        }
+        let Some(repo) = self
+            .active_repo()
+            .filter(|repo| repo.spec.workdir == target.path)
+        else {
+            if !switched
+                && self
+                    .state
+                    .repo_open_failures
+                    .get(&target.path)
+                    .is_none_or(|rev| *rev <= target.failure_revision)
+            {
+                self.pending_submodule = Some(target);
+            }
+            return;
+        };
+        let repo_id = repo.id;
+        match &repo.open {
+            Loadable::Loading | Loadable::NotLoaded => {
+                self.pending_submodule = Some(target);
+                return;
+            }
+            Loadable::Error(_) => return,
+            Loadable::Ready(()) => {}
+        }
+        let (commit, focus) = match target.destination {
+            SubmoduleDestination::Diff(diff) => {
+                let target = normalize_bootstrap_diff_target(&target.path, diff);
+                if repo.diff_state.diff_target.as_ref() != Some(&target) {
+                    self.store.dispatch(Msg::SelectDiff { repo_id, target });
+                }
+                return;
+            }
+            SubmoduleDestination::Log { commit, focus } => (commit, focus),
+        };
+        let root = cx.weak_entity();
+        let handle = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    if root.active_repo_id() == Some(repo_id)
+                        && root.store.navigation_input_epoch() == target.navigation_epoch
+                    {
+                        root.finish_submodule_log(repo_id, commit, focus, window, cx);
+                    }
+                });
+            });
+        });
+    }
+
+    fn finish_submodule_log(
+        &mut self,
+        repo_id: RepoId,
+        commit: CommitId,
+        initial_focus: Option<gpui::FocusHandle>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let keep_focus = window.focused(cx).filter(|focus| {
+            Some(focus) != initial_focus.as_ref()
+                && !self.repository_view_focus.contains_focused(window, cx)
+                && !self.canvas_overlay_focus.contains_focused(window, cx)
+        });
+        self.show_history_view(window, cx);
+        let unborn = gitcomet_core::domain::is_uncommitted_commit_id(commit.as_ref());
+        if !unborn {
+            self.main_pane.update(cx, |pane, cx| {
+                pane.reveal_history_commit(
+                    repo_id,
+                    commit,
+                    Some(gitcomet_core::domain::LogScope::AllBranches),
+                    cx,
+                );
+            });
+        }
+        if let Some(focus) = keep_focus {
+            window.focus(&focus, cx);
+        } else {
+            self.navigate_review(
+                review_navigation::ReviewNavigation::Graph { close_diff: unborn },
+                window,
+                cx,
+            );
+        }
+    }
+}
+
 fn initialize_repository_command(path: &std::path::Path) -> std::process::Command {
     let mut command = gitcomet_core::process::git_command();
     command.arg("-C").arg(path).args(["init", "--quiet"]);

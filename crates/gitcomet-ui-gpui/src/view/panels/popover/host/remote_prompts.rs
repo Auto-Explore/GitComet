@@ -107,7 +107,7 @@ impl PopoverHost {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let local_branch_is_current = match self.popover.as_ref() {
+        let local_branch_exists = match self.popover.as_ref() {
             Some(PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
                 configure_only_for: Some(branch),
@@ -118,15 +118,12 @@ impl PopoverHost {
                 .iter()
                 .find(|repo| repo.id == *repo_id)
                 .is_some_and(|repo| {
-                    matches!(&repo.head_branch, Loadable::Ready(head) if head == branch)
-                        && repo.branches.ready().is_some_and(|branches| {
-                            branches.iter().any(|candidate| candidate.name == *branch)
-                        })
+                    super::super::upstream_picker::local_branch_exists(repo, branch)
                 }),
             Some(PopoverKind::PushSetUpstreamPrompt { .. }) => true,
             _ => false,
         };
-        local_branch_is_current
+        local_branch_exists
             && self.selected_push_upstream_remote().is_some()
             && self
                 .push_upstream_branch_input

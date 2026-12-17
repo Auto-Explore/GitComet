@@ -373,20 +373,20 @@ pub enum Effect {
     },
     ApplyStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     PopStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     DropStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     StashBranch {
         repo_id: RepoId,
         name: String,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
 }
 

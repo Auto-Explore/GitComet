@@ -1405,22 +1405,22 @@ pub enum Msg {
     },
     ApplyStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     PopStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     DropStash {
         repo_id: RepoId,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
-    /// `git stash branch`: branch `name` from where stash `index` was made,
+    /// `git stash branch`: branch `name` from where the stash was made,
     /// with the stash applied there and dropped.
     StashBranch {
         repo_id: RepoId,
         name: String,
-        index: usize,
+        stash: crate::model::StashTarget,
     },
     Internal(InternalMsg),
 }
@@ -1596,7 +1596,7 @@ pub enum InternalMsg {
     },
     StashesLoaded {
         repo_id: RepoId,
-        result: Result<Vec<StashEntry>, Error>,
+        result: Result<crate::model::LoadedStashes, Error>,
     },
     ReflogLoaded {
         repo_id: RepoId,

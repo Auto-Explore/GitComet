@@ -650,6 +650,37 @@ impl GitCometView {
         }
     }
 
+    fn sync_pending_prompts(&mut self, previous: &AppState, cx: &mut gpui::Context<Self>) {
+        if previous.auth_prompt != self.state.auth_prompt {
+            self.reset_auth_prompt_input(previous.auth_prompt.as_ref(), cx);
+        }
+        if previous.branch_exists_prompt != self.state.branch_exists_prompt {
+            self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
+        }
+        if previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt {
+            self.pending_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
+        }
+        if previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt {
+            self.pending_force_remove_worktree_prompt =
+                self.state.force_remove_worktree_prompt.clone();
+        }
+        if previous.submodule_trust_prompt != self.state.submodule_trust_prompt {
+            self.pending_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
+        }
+        if previous.submodule_trust_check_pending != self.state.submodule_trust_check_pending {
+            // A newly-started check opens the spinner popover on the next render.
+            if self.state.submodule_trust_check_pending.is_some() {
+                self.pending_submodule_trust_check = self.state.submodule_trust_check_pending;
+            } else if let Some(prev) = previous.submodule_trust_check_pending.as_ref()
+                && self.state.submodule_trust_prompt.is_none()
+            {
+                // The check resolved without a prompt (silent proceed or error),
+                // so dismiss the spinner popover if it is still the one showing.
+                self.close_submodule_trust_spinner(prev.repo_id, cx);
+            }
+        }
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -673,12 +704,6 @@ impl GitCometView {
         let prev_git_runtime_available = self.state.git_runtime.is_available();
         let prev_had_repos = !self.state.repos.is_empty();
         let prev_annex_rail = CollapsedSidebarSection::Annex.is_available(self.active_repo());
-        let prev_auth_prompt = self.state.auth_prompt.clone();
-        let prev_branch_exists_prompt = self.state.branch_exists_prompt.clone();
-        let prev_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        let prev_force_remove_worktree_prompt = self.state.force_remove_worktree_prompt.clone();
-        let prev_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
-        let prev_submodule_trust_check = self.state.submodule_trust_check_pending;
         let merge_view_active = self
             .repositories
             .active
@@ -849,34 +874,7 @@ impl GitCometView {
         if !self.state.repos.is_empty() || repo_open_failed {
             self.startup_repo_bootstrap_pending = false;
         }
-        if prev_auth_prompt != self.state.auth_prompt {
-            self.reset_auth_prompt_input(prev_auth_prompt.as_ref(), cx);
-        }
-        if prev_branch_exists_prompt != self.state.branch_exists_prompt {
-            self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
-        }
-        if prev_force_delete_branch_prompt != self.state.force_delete_branch_prompt {
-            self.pending_force_delete_branch_prompt = self.state.force_delete_branch_prompt.clone();
-        }
-        if prev_force_remove_worktree_prompt != self.state.force_remove_worktree_prompt {
-            self.pending_force_remove_worktree_prompt =
-                self.state.force_remove_worktree_prompt.clone();
-        }
-        if prev_submodule_trust_prompt != self.state.submodule_trust_prompt {
-            self.pending_submodule_trust_prompt = self.state.submodule_trust_prompt.clone();
-        }
-        if prev_submodule_trust_check != self.state.submodule_trust_check_pending {
-            // A newly-started check opens the spinner popover on the next render.
-            if self.state.submodule_trust_check_pending.is_some() {
-                self.pending_submodule_trust_check = self.state.submodule_trust_check_pending;
-            } else if let Some(prev) = prev_submodule_trust_check.as_ref()
-                && self.state.submodule_trust_prompt.is_none()
-            {
-                // The check resolved without a prompt (silent proceed or error),
-                // so dismiss the spinner popover if it is still the one showing.
-                self.close_submodule_trust_spinner(prev.repo_id, cx);
-            }
-        }
+        self.sync_pending_prompts(&previous, cx);
         if prev_had_repos && self.state.repos.is_empty() {
             self.popover_host
                 .update(cx, |host, cx| host.close_popover(cx));
@@ -891,7 +889,7 @@ impl GitCometView {
         self.refresh_collapsed_rail(cx);
         self.sync_title_bar_repo_tab_actions(cx);
         self.drive_focused_mergetool_bootstrap();
-        self.drive_submodule_diff_bootstrap();
+        self.reveal_submodule_when_ready(previous.active_repo != self.state.active_repo, cx);
 
         if workspace_membership_changed {
             self.startup_work
@@ -903,10 +901,10 @@ impl GitCometView {
 
         git_runtime_changed
             || prev_annex_rail != annex_rail
-            || prev_auth_prompt != self.state.auth_prompt
-            || prev_branch_exists_prompt != self.state.branch_exists_prompt
-            || prev_force_delete_branch_prompt != self.state.force_delete_branch_prompt
-            || prev_force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
+            || previous.auth_prompt != self.state.auth_prompt
+            || previous.branch_exists_prompt != self.state.branch_exists_prompt
+            || previous.force_delete_branch_prompt != self.state.force_delete_branch_prompt
+            || previous.force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
     }
 }
 

@@ -1,7 +1,9 @@
 //! Shared sidebar matching. The owner caches this object across paints; all
 //! projections, highlights and bulk actions use the same compiled expression.
 use super::branch_sidebar::BranchSidebarRow;
+use super::worktree_checkouts::WorktreeCheckouts;
 use gitcomet_core::text_search::{TextSearchMatcher, TextSearchOptions};
+use std::collections::BTreeSet;
 
 pub(super) struct SidebarSearch {
     pub query: String,
@@ -30,9 +32,87 @@ impl SidebarSearch {
         self.matches_ref(&format!("{remote}/{name}"))
     }
 
+    fn level(row: &BranchSidebarRow) -> (usize, bool) {
+        match row {
+            BranchSidebarRow::SectionHeader { .. }
+            | BranchSidebarRow::ContributionHeader { .. }
+            | BranchSidebarRow::WorktreesHeader { .. }
+            | BranchSidebarRow::SubmodulesHeader { .. }
+            | BranchSidebarRow::AnnexHeader { .. }
+            | BranchSidebarRow::StashHeader { .. }
+            | BranchSidebarRow::TagsHeader { .. } => (0, true),
+            BranchSidebarRow::RemoteHeader { .. } | BranchSidebarRow::ContributionGroup { .. } => {
+                (1, true)
+            }
+            BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
+            BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
+            BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
+            _ => (1, false),
+        }
+    }
+
+    pub(super) fn fold_results(rows: &mut Vec<BranchSidebarRow>, folded: &BTreeSet<String>) {
+        let mut hidden_below = None;
+        rows.retain_mut(|row| {
+            let (level, _) = Self::level(row);
+            if hidden_below.is_some_and(|parent| level > parent) {
+                return false;
+            }
+            hidden_below = None;
+            let Some(key) = super::sidebar_sticky::header_key(row) else {
+                return true;
+            };
+            let closed = if level == 0 {
+                super::branch_sidebar::is_section_folded(folded, key)
+            } else {
+                folded.contains(key.as_ref())
+            };
+            if closed {
+                row.collapse();
+                hidden_below = Some(level);
+            }
+            true
+        });
+    }
+
     /// Input rows have expanded ancestors. Retain only matches and their
     /// context, preserving loading/error rows rather than reporting no results.
     pub fn project(&self, rows: &[BranchSidebarRow]) -> Vec<BranchSidebarRow> {
+        self.project_tree(rows, &WorktreeCheckouts::default())
+    }
+
+    pub(super) fn same_worktree_matches(
+        &self,
+        old: &WorktreeCheckouts,
+        new: &WorktreeCheckouts,
+    ) -> bool {
+        if std::ptr::eq(old, new) || self.matcher.is_empty() {
+            return true;
+        }
+        old.heads.len() == new.heads.len()
+            && old.heads.iter().all(|(path, head)| {
+                new.heads.get(path).is_some_and(|next| {
+                    head == next
+                        || self.matches_worktree(path, head.branch())
+                            == self.matches_worktree(path, next.branch())
+                })
+            })
+    }
+
+    fn matches_worktree(
+        &self,
+        path: &std::path::Path,
+        branch: Option<&gpui::SharedString>,
+    ) -> bool {
+        self.matcher.is_match(&path.to_string_lossy())
+            || branch.is_some_and(|branch| self.matcher.is_match(branch))
+    }
+
+    pub(super) fn project_tree(
+        &self,
+        rows: &[BranchSidebarRow],
+        checkouts: &WorktreeCheckouts,
+    ) -> Vec<BranchSidebarRow> {
         if self.matcher.is_empty() {
             return rows
                 .iter()
@@ -46,22 +126,10 @@ impl SidebarSearch {
         let mut keep = vec![false; rows.len()];
         let mut ancestors: Vec<(usize, usize)> = Vec::new();
         for (ix, row) in rows.iter().enumerate() {
-            let (level, header) = match row {
-                BranchSidebarRow::SectionHeader { .. }
-                | BranchSidebarRow::ContributionHeader { .. }
-                | BranchSidebarRow::WorktreesHeader { .. }
-                | BranchSidebarRow::SubmodulesHeader { .. }
-                | BranchSidebarRow::AnnexHeader { .. }
-                | BranchSidebarRow::StashHeader { .. }
-                | BranchSidebarRow::TagsHeader { .. } => (0, true),
-                BranchSidebarRow::RemoteHeader { .. }
-                | BranchSidebarRow::ContributionGroup { .. } => (1, true),
-                BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
-                BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
-                BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
-                BranchSidebarRow::SectionSpacer => continue,
-                _ => (1, false),
-            };
+            if matches!(row, BranchSidebarRow::SectionSpacer) {
+                continue;
+            }
+            let (level, header) = Self::level(row);
             while ancestors.last().is_some_and(|(depth, _)| *depth >= level) {
                 ancestors.pop();
             }
@@ -72,17 +140,14 @@ impl SidebarSearch {
             let matched = match row {
                 BranchSidebarRow::Branch { name, .. } => self.matches_ref(name),
                 BranchSidebarRow::WorktreeItem { path, branch, .. } => {
-                    self.matcher.is_match(&path.to_string_lossy())
-                        || branch
-                            .as_ref()
-                            .is_some_and(|branch| self.matcher.is_match(branch))
+                    self.matches_worktree(path, checkouts.branch_at(path, branch.as_ref()))
                 }
                 BranchSidebarRow::SubmoduleItem { path, .. } => {
                     self.matcher.is_match(&path.to_string_lossy())
                 }
-                BranchSidebarRow::StashItem { index, message, .. } => self
+                BranchSidebarRow::StashItem { stash, .. } => self
                     .matcher
-                    .is_match(&format!("stash@{{{index}}}: {message}")),
+                    .is_match(&format!("stash@{{{}}}: {}", stash.index, stash.key.message)),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::ContributionItem { search_text, .. } => {
                     self.matches_ref(search_text)
@@ -128,6 +193,7 @@ mod tests {
             upstream: crate::view::branch_sidebar::SidebarUpstream::Untracked,
             is_head: false,
             is_upstream: false,
+            committed_at: None,
         }
     }
 
@@ -200,12 +266,14 @@ mod tests {
                 branch: None,
             },
             BranchSidebarRow::StashItem {
-                id: gitcomet_core::domain::CommitId("s".into()),
-                index: 12,
-                message: "On main: release work".into(),
+                stash: crate::view::test_support::stash_target(
+                    12,
+                    "s",
+                    "On main: release work",
+                    None,
+                ),
                 title: "release work".into(),
                 branch: Some("main".into()),
-                created_at: None,
             },
         ];
         assert_eq!(

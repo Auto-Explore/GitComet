@@ -180,8 +180,6 @@ fn selecting_the_working_tree_preserves_a_file_preview_when_following(
                 history.select_working_tree_summary_row(repo_id, cx);
             });
         });
-        // This message is processed after both selection messages, including
-        // any ClearDiffSelection, so observing it makes the assertion stable.
         store.dispatch(Msg::SetRemoteSettings(RemoteSettings {
             prune_deleted_remote_branches_on_fetch: false,
             ..RemoteSettings::default()
@@ -285,11 +283,10 @@ fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::
             );
 
             history.pending_history_reveal = Some(PendingHistoryReveal {
-                worktree_path: Some(worktree_path.clone()),
+                target: HistoryRevealTarget::LinkedWorktree(worktree_path.clone()),
                 repo_id,
                 commit_id: CommitId("tip".into()),
                 fallback_scope: None,
-                missing_tag: None,
             });
             history.drive_pending_history_reveal(cx);
 
@@ -653,7 +650,7 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     let (after, after_fresh) = selected_lane_colour(cx, &view);
     let after_fresh = after_fresh.expect("the selected commit is still on a lane");
     assert_ne!(
-        before.primary.color_ix, after_fresh.primary.color_ix,
+        before.color_ix, after_fresh.color_ix,
         "fixture must actually recolour the selected lane, or this test proves \
              nothing about the memo"
     );
@@ -716,7 +713,15 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
     });
     ensure_history_cache_for_tests(cx, &view, state_for(RepoId(1)));
 
-    cx.update(|_window, app| {
+    let node_colours = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            let rows = &history.history_cache.as_ref().unwrap().base.graph_rows;
+            rows.iter().map(|row| row.node_color_ix).collect::<Vec<_>>()
+        })
+    };
+    let main_colours = node_colours(cx);
+    let main_lane = cx.update(|_window, app| {
         let history_view = view.read(app).main_pane.read(app).history_view.clone();
         history_view.update(app, |history, _cx| {
             history
@@ -763,13 +768,18 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
     assert_eq!(cached_repo_id, RepoId(2));
     assert_eq!(
         memo_anchor,
-        Some(HistoryLaneAnchor::Commit(CommitId("feature-tip".into()))),
+        Some(HistoryLaneAnchor {
+            head: CommitId("feature-tip".into()),
+            worktree_color: None,
+        }),
         "the lane memo must be anchored to the newly active workspace's HEAD"
     );
     assert_eq!(
         feature_lane, expected_feature_lane,
         "the sibling workspace must not reuse the previous tab's lane"
     );
+    assert_eq!(node_colours(cx), main_colours);
+    assert_ne!(feature_lane.unwrap().color_ix, main_lane.color_ix);
 }
 
 #[gpui::test]
@@ -1069,10 +1079,21 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         redraw(cx);
     };
 
-    // The first chip represents both `main` and `origin/main`. A direct
-    // right-click must disambiguate those exact refs rather than silently
-    // choosing whichever one happened to be inserted first.
+    // The first chip represents both `main` and `origin/main`. It stays
+    // highlighted while the menu offers the commit's full set of refs.
     let combined_chip_point = refs_column_point(cx, 0);
+    let chip_is_open = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let open = crate::view::lane_colors::ChipColors::menu_open(view.read(app).theme);
+            let at = combined_chip_point.scale(window.scale_factor());
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds.contains(&at)
+                    && quad.background == open.bg.into()
+                    && quad.border_color == open.border.into()
+            })
+        })
+    };
+    assert!(!chip_is_open(cx));
     cx.simulate_mouse_move(combined_chip_point, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
         combined_chip_point,
@@ -1087,17 +1108,12 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     );
     redraw(cx);
     cx.simulate_mouse_up(moved, gpui::MouseButton::Right, gpui::Modifiers::default());
+    let away = away_from_refs_column_point(cx);
+    cx.simulate_mouse_move(away, None, gpui::Modifiers::default());
     cx.run_until_parked();
     redraw(cx);
+    assert!(chip_is_open(cx));
     cx.update(|_window, app| {
-        assert_eq!(
-            view.read(app)
-                .active_context_menu_invoker
-                .as_ref()
-                .map(|invoker| invoker.as_ref()),
-            Some("history_commit_menu_1_tip"),
-            "every chip opens the same commit-row menu"
-        );
         assert_eq!(
             crate::view::test_support::popover_kind(view.read(app), app),
             Some(PopoverKind::CommitMenu {
@@ -1113,6 +1129,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     });
     cx.run_until_parked();
     redraw(cx);
+    assert!(!chip_is_open(cx));
 
     move_to_refs_column(cx);
     assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
@@ -1520,6 +1537,16 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
             app
         ));
     });
+
+    open_refs_hover(cx);
+    assert!(cx.debug_bounds("history_refs_hover_panel").is_some());
+    let source = refs_column_point(cx, 0);
+    let forward = gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward);
+    cx.simulate_mouse_down(source, forward, gpui::Modifiers::default());
+    cx.simulate_mouse_up(source, forward, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(cx.debug_bounds("history_refs_hover_panel").is_none());
 }
 
 #[gpui::test]

@@ -598,6 +598,78 @@ fn finish_removal(
     )
 }
 
+#[test]
+fn worktree_removal_tracks_only_pending_paths_through_failure_and_force() {
+    let mut state = state_with_origin_repo();
+    let mut repos = RepositoryRuntimes::default();
+    let id_alloc = AtomicU64::new(1);
+    let repo_id = RepoId(1);
+    let first = PathBuf::from("/tmp/feature");
+    let second = PathBuf::from("/tmp/fix");
+    for path in [&first, &second] {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::RemoveWorktree {
+                repo_id,
+                path: path.clone(),
+                delete_branch: None,
+            },
+        );
+    }
+    assert_eq!(
+        state.repos[0].worktree_removals_in_flight,
+        [first.clone(), second.clone()]
+    );
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: first.clone(),
+            delete_branch: None,
+        },
+        Err(removal_blocked_by_submodules("/tmp/feature")),
+    );
+    assert_eq!(
+        state.repos[0].worktree_removals_in_flight,
+        std::slice::from_ref(&second)
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::ForceRemoveWorktree {
+            repo_id,
+            path: first.clone(),
+            delete_branch: None,
+        },
+    );
+    finish_removal(
+        &mut state,
+        RepoCommandKind::RemoveWorktree {
+            path: second,
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success("git worktree remove /tmp/fix")),
+    );
+    assert_eq!(
+        state.repos[0].worktree_removals_in_flight,
+        std::slice::from_ref(&first)
+    );
+    finish_removal(
+        &mut state,
+        RepoCommandKind::ForceRemoveWorktree {
+            path: first,
+            delete_branch: None,
+        },
+        Ok(CommandOutput::empty_success(
+            "git worktree remove --force /tmp/feature",
+        )),
+    );
+    assert!(state.repos[0].worktree_removals_in_flight.is_empty());
+    assert_eq!(state.repos[0].worktrees_in_flight, 0);
+}
+
 /// The prompt keeps the removal as data: a path ending in a space is still
 /// the one forced, and the branch ticked in the first dialog still goes.
 #[test]

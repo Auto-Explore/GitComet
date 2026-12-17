@@ -4,6 +4,21 @@
 use super::*;
 
 impl PopoverHost {
+    pub(super) fn focus_branch_name(
+        &self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let focus = self.create_branch_input.update(cx, |input, cx| {
+            input.clear_transient_key_presses();
+            input.set_text(name.to_owned(), cx);
+            cx.notify();
+            input.focus_handle()
+        });
+        window.focus(&focus, cx);
+    }
+
     pub(in crate::view::panels::popover) fn resolve_open_branch_exists_prompt(
         &self,
         choice: BranchExistsChoice,
@@ -49,37 +64,28 @@ impl PopoverHost {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        match &self.popover {
+        let source = match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
-                self.branch_picker_selected_index = None;
-                if let Some(input) = &self.branch_picker_search_input {
-                    let target = self.create_branch_source_target.clone();
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(target, cx);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
+                branch_picker::source_label(&self.create_branch_source_target).to_owned()
             }
             Some(PopoverKind::Repo {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
-            }) => {
-                self.branch_picker_selected_index = None;
-                if let Some(input) = &self.branch_picker_search_input {
-                    let target = self.worktree_ref_source_target.clone();
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(target, cx);
-                        cx.notify();
-                    });
-                }
+            }) => self.worktree_ref_source_target.label(),
+            _ => return self.close_popover(cx),
+        };
+        self.show_source_label(source, cx);
+        self.branch_picker_selected_index = None;
+        cx.notify();
+    }
+
+    fn show_source_label(&self, label: String, cx: &mut gpui::Context<Self>) {
+        if let Some(input) = &self.branch_picker_search_input {
+            input.update(cx, |input, cx| {
+                input.clear_transient_key_presses();
+                input.set_text(label, cx);
                 cx.notify();
-            }
-            _ => {
-                self.close_popover(cx);
-            }
+            });
         }
     }
 
@@ -92,14 +98,8 @@ impl PopoverHost {
     ) {
         match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
+                self.show_source_label(branch_picker::source_label(&name).to_owned(), cx);
                 self.create_branch_source_target = name;
-                if let Some(input) = &self.branch_picker_search_input {
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(self.create_branch_source_target.clone(), cx);
-                        cx.notify();
-                    });
-                }
                 self.branch_picker_selected_index = None;
                 cx.defer_in(window, |this, window, cx| {
                     if matches!(
@@ -119,14 +119,8 @@ impl PopoverHost {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
             }) => {
-                self.worktree_ref_source_target = name;
-                if let Some(input) = &self.branch_picker_search_input {
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(self.worktree_ref_source_target.clone(), cx);
-                        cx.notify();
-                    });
-                }
+                self.show_source_label(branch_picker::source_label(&name).to_owned(), cx);
+                self.worktree_ref_source_target = WorktreeSource::Revision(name);
                 self.branch_picker_selected_index = None;
                 // Hand focus to Add once the keystroke that picked the ref has
                 // finished dispatching, so it cannot land on the button it just
@@ -174,7 +168,7 @@ impl PopoverHost {
                 self.open_popover_centered(
                     PopoverKind::RebaseOntoConfirm {
                         repo_id,
-                        onto: name,
+                        onto: format!("refs/heads/{name}"),
                     },
                     window,
                     cx,
@@ -308,25 +302,32 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
+    /// Keep the typed name while the reflog is loading. The host dismisses
+    /// the prompt if the next complete list no longer identifies the stash.
+    fn stash_branch_target(&self) -> Option<(RepoId, StashTarget)> {
+        let PopoverKind::StashBranchPrompt { repo_id, stash } = self.popover.as_ref()? else {
+            return None;
+        };
+        let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
+        Some((*repo_id, repo.resolve_stash(stash)?))
+    }
+
     pub(in crate::view::panels::popover) fn can_submit_stash_branch(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        matches!(self.popover, Some(PopoverKind::StashBranchPrompt { .. }))
+        self.stash_branch_target().is_some()
             && self.create_branch_input.read_with(cx, |input, _| {
                 is_submittable_branch_name(input.text().trim())
             })
     }
 
-    /// Branches from the prompt's stash, found again by its commit: popping
-    /// or dropping another stash since the prompt opened renumbers it.
     pub(in crate::view::panels::popover) fn submit_stash_branch(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(PopoverKind::StashBranchPrompt { repo_id, stash, .. }) = self.popover.clone()
-        else {
+        let Some((repo_id, stash)) = self.stash_branch_target() else {
             return;
         };
         let name = self
@@ -335,33 +336,11 @@ impl PopoverHost {
         if !is_submittable_branch_name(&name) {
             return;
         }
-        let index = self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .and_then(|repo| repo.stashes.ready())
-            .and_then(|stashes| stashes.iter().find(|entry| entry.id == stash))
-            .map(|entry| entry.index);
         self.dismiss_inline_popover(window, cx);
-        let Some(index) = index else {
-            let root = self.root_view.clone();
-            cx.defer(move |cx| {
-                let _ = root.request(
-                    RootRequest::Toast(
-                        components::ToastKind::Warning,
-                        "This stash no longer exists.".to_owned(),
-                    ),
-                    None,
-                    cx,
-                );
-            });
-            return;
-        };
         self.store.dispatch(Msg::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         });
     }
 

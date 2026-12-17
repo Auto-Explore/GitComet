@@ -286,8 +286,22 @@ fn cherry_pick_colours(
 
 #[gpui::test]
 fn multi_cherry_pick_colours_match_a_head_only_graph(cx: &mut gpui::TestAppContext) {
-    // `topic` sits on the merged side; a HEAD-only graph draws no branch
-    // heads, so it does not change that commit's colour.
+    // `topic` sits on the merged side. A HEAD-only graph forks no lane at
+    // a branch head, but the lane through `topic`'s tip still takes its
+    // colour, as in the log.
+    let lanes = crate::view::lane_colors::BranchLaneColors::new(
+        &[("main", "m"), ("topic", "b")].map(|(name, target)| gitcomet_core::domain::Branch {
+            name: name.into(),
+            target: CommitId(target.into()),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+            committed_at: None,
+        }),
+        &[],
+    );
+    let main = lanes.local("main").unwrap();
+    let topic = lanes.local("topic").unwrap();
     let colours = cherry_pick_colours(
         cx,
         gitcomet_core::domain::LogScope::FullReachable,
@@ -302,7 +316,7 @@ fn multi_cherry_pick_colours_match_a_head_only_graph(cx: &mut gpui::TestAppConte
         None,
         ["b", "a"],
     );
-    assert_eq!(colours, [("a".to_string(), 0), ("b".to_string(), 1)]);
+    assert_eq!(colours, [("a".to_string(), main), ("b".to_string(), topic)]);
 }
 
 #[gpui::test]
@@ -340,7 +354,6 @@ fn multi_cherry_pick_colours_skip_stash_helper_commits(cx: &mut gpui::TestAppCon
             branch("other", "u"),
         ],
         &[],
-        Some("main"),
     );
     assert_eq!(
         colours,

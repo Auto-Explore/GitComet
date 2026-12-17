@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::view::caches::{
-    HistoryListPlan, HistoryListPlanCache, HistoryRemoteRefs, HistoryShortShaVm,
+    HistoryGraphStyle, HistoryListPlan, HistoryListPlanCache, HistoryShortShaVm,
     HistoryVisibleIndices, HistoryWhenVm, HistoryWorktreeChipsCache, HistoryWorktreeRowAnchor,
     analyze_history_stashes, build_history_branch_chips_by_target,
     build_history_branch_containment_bits, build_history_branch_ref_items_by_target,
@@ -21,6 +21,7 @@ pub(in crate::view) mod annotations;
 mod cache_build;
 mod columns;
 pub(in crate::view) mod find;
+mod graph_refs;
 mod history_panel;
 mod indexed;
 pub(in crate::view) mod indexed_graph;
@@ -32,13 +33,6 @@ mod viewport;
 pub(in crate::view) use cache_build::build_history_page_graph;
 use cache_build::*;
 pub(in crate::view) use columns::*;
-
-struct HistoryLineTipsCache {
-    repo_id: RepoId,
-    remotes_rev: u64,
-    lifetime: u64,
-    refs: Arc<HistoryRemoteRefs>,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HistorySelectedListIndexCache {
@@ -54,42 +48,50 @@ struct HistorySelectedListIndexCache {
     list_ix: usize,
 }
 
-/// Memo for [`HistoryView::history_selected_lane_color_ix`].
-/// What the lane highlight is anchored to.
+/// A worktree can have its own colour even when other branches share its HEAD.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum HistoryLaneAnchor {
-    /// A commit, highlighting the lane it is drawn on.
-    Commit(CommitId),
-    /// A linked worktree. Its HEAD locates the row, but the lane is the
-    /// *branch's* — which for a branch that has fallen behind is the fork lane
-    /// beside that commit rather than the commit's own.
-    Worktree { head: CommitId, on_branch: bool },
+struct HistoryLaneAnchor {
+    head: CommitId,
+    worktree_color: Option<history_graph::LaneColorIx>,
 }
 
-/// What the selection anchors the lane highlight to; `None` highlights nothing.
-fn history_lane_anchor(repo: &RepoState) -> Option<HistoryLaneAnchor> {
+fn history_lane_anchor(
+    repo: &RepoState,
+    colors: &lane_colors::BranchLaneColors,
+    displayed: Option<&HistoryBaseCacheRequest>,
+) -> Option<HistoryLaneAnchor> {
     if repo.history_state.multi_selection.row_count() > 1 {
         return None;
     }
-    match history_primary_selection(repo)? {
-        // A selected worktree row highlights that worktree's branch, not the
-        // commit underneath it -- the two differ whenever the branch is behind
-        // and has been given a lane of its own.
+    let (head, worktree_color) = match history_primary_selection(repo)? {
         HistoryPrimarySelection::Worktree(path) => {
-            let Loadable::Ready(dirty) = &repo.worktree_dirty else {
-                return None;
-            };
-            let summary = dirty.iter().find(|summary| summary.path == path)?;
-            Some(HistoryLaneAnchor::Worktree {
-                head: summary.head.clone()?,
-                on_branch: summary.branch.is_some() && !summary.detached,
-            })
+            let summary = repo
+                .worktree_dirty
+                .ready()?
+                .iter()
+                .find(|summary| summary.path == path)?;
+            (summary.head.clone()?, colors.linked_worktree(summary))
         }
         HistoryPrimarySelection::WorkingTree => {
-            Some(HistoryLaneAnchor::Commit(repo.head_commit_id()?))
+            // The synthetic summary row sits on the displayed graph's HEAD
+            // until the replacement graph is ready. A clean checkout instead
+            // selects the new HEAD commit as soon as the store publishes it.
+            if let Some(request) = displayed {
+                let head = request
+                    .head_branch_target
+                    .as_ref()
+                    .or(request.detached_head_commit.as_ref())?;
+                (head.clone(), request.graph_style.tip_colors.worktree)
+            } else {
+                (history_head(repo)?, colors.current_worktree(repo))
+            }
         }
-        HistoryPrimarySelection::Commit(commit_id) => Some(HistoryLaneAnchor::Commit(commit_id)),
-    }
+        HistoryPrimarySelection::Commit(commit_id) => (commit_id, None),
+    };
+    Some(HistoryLaneAnchor {
+        head,
+        worktree_color,
+    })
 }
 
 /// The lane the log highlights, once the log can say.
@@ -112,15 +114,11 @@ impl HistoryLaneHighlight {
     }
 }
 
-/// Keyed on the base cache's whole request rather than its `log_source`:
-/// the answer is read out of `graph_rows`, which is recomputed for every field
-/// of that request. Creating, deleting or checking out a branch changes which
-/// rows `force_branch_head_lane` fires on and so which colour index each lane
-/// draws, all without touching the fingerprint — a fingerprint-only key would
-/// keep saturating the lane the selection used to be on.
+/// Lane geometry comes from the base cache. Its owner also depends on the
+/// decorations, which can change independently in Current Branch mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HistorySelectedLaneColorCache {
-    base_request: HistoryBaseCacheRequest,
+    decoration_request: HistoryDecorationCacheRequest,
     anchor: HistoryLaneAnchor,
     /// `None` when the anchor is not on screen — then no lane is highlighted.
     selection: Option<HistoryLaneSelection>,
@@ -134,28 +132,35 @@ pub(in crate::view) struct HistoryLaneSelection {
 
 fn history_lane_selection<'a>(
     lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
-    head: Option<&str>,
+    reserved_head: Option<&str>,
     decoration: impl FnOnce(usize) -> Option<&'a HistoryDecorationRowVm>,
 ) -> Option<HistoryLaneSelection> {
     use crate::view::caches::HistoryRefListItemKind as Kind;
     let lane = lane?;
-    let primary = lane.primary;
-    let branch = if primary.from_merge {
-        None
-    } else if primary.col == 0 && primary.first_row == 0 {
-        head.filter(|name| *name != "HEAD").map(SharedString::new)
-    } else {
-        decoration(primary.first_row)
-            .into_iter()
-            .flat_map(|row| row.ref_items.iter())
+    let branch = lane.origin().and_then(|(first, col)| {
+        // Row zero's decorations identify its lane unless the graph
+        // reserved column zero for a HEAD further down the log.
+        if col == 0
+            && first == 0
+            && let Some(head) = reserved_head
+        {
+            return (head != "HEAD").then(|| SharedString::new(head));
+        }
+        let items = decoration(first).map_or(&[][..], |row| row.ref_items.as_ref());
+        items
+            .iter()
             .filter_map(|item| match &item.kind {
-                Kind::LocalBranch { name } => Some((false, name)),
-                Kind::RemoteBranch { branch, .. } => Some((true, branch)),
+                Kind::AttachedHead { branch: name } | Kind::LocalBranch { name } => {
+                    Some(lane_colors::tip_owner_rank(false, name))
+                }
+                Kind::RemoteBranch { branch, .. } => {
+                    Some(lane_colors::tip_owner_rank(true, branch))
+                }
                 _ => None,
             })
             .min()
-            .map(|(_, name)| SharedString::new(name))
-    };
+            .map(|(_, _, name)| SharedString::new(name))
+    });
     Some(HistoryLaneSelection { lane, branch })
 }
 
@@ -164,13 +169,60 @@ struct PendingHistoryReveal {
     repo_id: RepoId,
     commit_id: CommitId,
     fallback_scope: Option<LogScope>,
-    /// Set when the reveal is aimed at a linked worktree's row rather than the
-    /// commit itself. The commit is still what gets located — the row sits
-    /// directly above it — but the selection and the scroll land on the row.
-    worktree_path: Option<PathBuf>,
-    /// The tag the reveal is for. The log leaves tags out, so a tag on no
-    /// branch is in no scope; the reveal then says so rather than nothing.
-    missing_tag: Option<SharedString>,
+    target: HistoryRevealTarget,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HistoryRevealTarget {
+    Commit,
+    Tag(SharedString),
+    LinkedWorktree(PathBuf),
+    OpeningTip,
+}
+
+impl PendingHistoryReveal {
+    fn is_known_log_tip(&self, repo: &RepoState) -> bool {
+        let history = &repo.history_state;
+        if !history.history_focus.is_empty() {
+            return false;
+        }
+        let all_branches = history.history_scope.is_all_branches();
+        if (all_branches || history.history_scope.guarantees_head_visibility())
+            && history_head(repo).as_ref() == Some(&self.commit_id)
+        {
+            return true;
+        }
+        if !all_branches {
+            return false;
+        }
+        let hidden = &history.hidden_refs;
+        repo.branches.ready().is_some_and(|branches| {
+            branches.iter().any(|branch| {
+                branch.target == self.commit_id
+                    && !hidden.excludes(format!("refs/heads/{}", branch.name))
+            })
+        }) || repo.history_remote_branches_iter().any(|branch| {
+            branch.target == self.commit_id
+                && !hidden.excludes(format!("refs/remotes/{}/{}", branch.remote, branch.name))
+        }) || (!hidden.excludes("refs/stash")
+            && repo
+                .stashes
+                .ready()
+                .is_some_and(|stashes| stashes.iter().any(|stash| stash.id == self.commit_id)))
+    }
+
+    fn worktree_path(&self) -> Option<&std::path::Path> {
+        match &self.target {
+            HistoryRevealTarget::LinkedWorktree(path) => Some(path),
+            _ => None,
+        }
+    }
+}
+
+enum OpeningTab {
+    New,
+    Loading(Option<FocusHandle>),
+    Worktree,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -320,6 +372,25 @@ impl PendingHistoryMembers {
     }
 }
 
+fn waiting_for_history_head(repo: &RepoState) -> bool {
+    if repo.is_bare() || repo.detached_head_commit.is_some() {
+        return false;
+    }
+    match &repo.head_branch {
+        Loadable::Loading | Loadable::NotLoaded => true,
+        Loadable::Ready(name) if name == "HEAD" => {
+            matches!(repo.worktrees, Loadable::Loading | Loadable::NotLoaded)
+        }
+        Loadable::Ready(_) => matches!(repo.branches, Loadable::Loading | Loadable::NotLoaded),
+        Loadable::Error(_) => false,
+    }
+}
+
+fn history_head(repo: &RepoState) -> Option<CommitId> {
+    repo.head_commit_id()
+        .or_else(|| lane_colors::detached_head(repo).cloned())
+}
+
 pub(in crate::view) fn history_primary_selection(
     repo: &RepoState,
 ) -> Option<HistoryPrimarySelection> {
@@ -331,7 +402,7 @@ pub(in crate::view) fn history_primary_selection(
     }
     match repo.shown_working_tree_selection() {
         Some(SelectedWorkingTree::Own) => Some(HistoryPrimarySelection::WorkingTree),
-        None => repo.head_commit_id().map(HistoryPrimarySelection::Commit),
+        None => history_head(repo).map(HistoryPrimarySelection::Commit),
     }
 }
 
@@ -448,12 +519,11 @@ fn worktree_reveal_target(
     let Some(head) = head else {
         return WorktreeRevealTarget::Nothing;
     };
-    // A linked worktree's branch need not be in the current scope -- the same
-    // reason a non-HEAD branch row falls back to all branches. It applies to the
-    // row as much as to the commit: the row is anchored to the same commit, and
-    // without the fallback a dirty worktree on an out-of-scope branch had
-    // nothing to scroll to.
-    let fallback_scope = (!is_current).then_some(LogScope::AllBranches);
+    let fallback_scope = Some(if is_current {
+        LogScope::FullReachable
+    } else {
+        LogScope::AllBranches
+    });
     if !is_current && worktree_is_dirty != Some(false) {
         return WorktreeRevealTarget::WorktreeRow {
             head,
@@ -630,6 +700,13 @@ pub(super) enum HistoryStep {
     CommitRow,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RowScroll {
+    Nearest,
+    CenterIfHidden,
+    Center,
+}
+
 pub(in super::super) struct HistoryView {
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
@@ -644,6 +721,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_relative_dates: bool,
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
+    selected_lanes: Entity<lane_colors::SelectedLaneColors>,
     root_view: WeakEntity<GitCometView>,
     /// Read for whether the diff sits below History in the split.
     diff_renderer: WeakEntity<DiffRenderer>,
@@ -687,12 +765,13 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    opening_tab: Option<OpeningTab>,
     pending_commit_step: Option<PendingCommitStep>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
     last_browse_commit: Option<CommitId>,
-    pub(in super::super) history_worktree_summary_cache: Option<HistoryWorktreeSummaryCache>,
+    worktree_summary_cache: WorktreeSummaryCache,
     history_list_plan_cache: Option<HistoryListPlanCache>,
     presented_history: Option<viewport::PresentedHistory>,
     scroll_interaction: scroll::SharedScrollInteraction,
@@ -701,7 +780,7 @@ pub(in super::super) struct HistoryView {
     pub(in crate::view) loading: loading::HistoryLoading,
     history_selected_lane_color_cache: Option<HistorySelectedLaneColorCache>,
     pub(in super::super) history_stash_ids_cache: Option<HistoryStashIdsCache>,
-    history_line_tips_cache: std::cell::RefCell<Option<HistoryLineTipsCache>>,
+    pub(in crate::view) graph_refs: graph_refs::GraphRefsCache,
     history_worktree_chips_cache: Option<HistoryWorktreeChipsCache>,
     pub(in super::super) history_scroll: UniformListScrollHandle,
     pub(in super::super) history_panel_focus_handle: FocusHandle,
@@ -949,7 +1028,28 @@ impl HistoryView {
         let selection_ack = next_repo.and_then(|repo| repo.history_state.selection_ack);
         let selection_ack_changed =
             previous_repo.and_then(|repo| repo.history_state.selection_ack) != selection_ack;
+        if changed && self.opening_tip_pending() {
+            self.pending_history_reveal = None;
+            self.opening_tab = Some(OpeningTab::Worktree);
+        }
         if switched_repo {
+            if self
+                .pending_history_reveal
+                .as_ref()
+                .is_some_and(|reveal| Some(reveal.repo_id) != next.active_repo)
+            {
+                self.retire_history_reveal();
+            }
+            self.opening_tab = next_repo
+                .filter(|repo| {
+                    self.state.active_repo.is_some()
+                        && self
+                            .state
+                            .repos
+                            .iter()
+                            .all(|previous| previous.id != repo.id)
+                })
+                .map(|_| OpeningTab::New);
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
             self.pending_commit_step = None;
@@ -1086,6 +1186,7 @@ impl HistoryView {
             history_relative_dates,
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
+            selected_lanes: ui_model.read(cx).selected_lanes.clone(),
             root_view,
             diff_renderer,
             tooltip_host,
@@ -1123,10 +1224,11 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            opening_tab: None,
             pending_commit_step: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
-            history_worktree_summary_cache: None,
+            worktree_summary_cache: WorktreeSummaryCache::default(),
             history_list_plan_cache: None,
             presented_history: None,
             scroll_interaction: Default::default(),
@@ -1135,7 +1237,9 @@ impl HistoryView {
             loading: Default::default(),
             history_selected_lane_color_cache: None,
             history_stash_ids_cache: None,
-            history_line_tips_cache: Default::default(),
+            graph_refs: graph_refs::GraphRefsCache::new(
+                ui_model.read(cx).branch_lane_colors.clone(),
+            ),
             history_worktree_chips_cache: None,
             history_scroll: UniformListScrollHandle::default(),
             history_panel_focus_handle,
@@ -1247,71 +1351,18 @@ impl HistoryView {
         }
     }
 
-    fn attached_head_target_for_repo(repo: &RepoState) -> Option<CommitId> {
-        let Loadable::Ready(head_branch) = &repo.head_branch else {
-            return None;
-        };
-        if head_branch == "HEAD" {
-            return None;
-        }
-        let Loadable::Ready(branches) = &repo.branches else {
-            return None;
-        };
-        branches
-            .iter()
-            .find(|branch| branch.name == *head_branch)
-            .map(|branch| branch.target.clone())
-    }
-
-    pub(in crate::view) fn history_remote_refs(&self, repo: &RepoState) -> Arc<HistoryRemoteRefs> {
-        let mut cache = self.history_line_tips_cache.borrow_mut();
-        if let Some(cached) = cache.as_ref()
-            && cached.repo_id == repo.id
-            && cached.lifetime == repo.lifetime()
-            && cached.remotes_rev == repo.remote_branches_rev
-        {
-            return cached.refs.clone();
-        }
-        let remotes = repo
-            .remote_branches
-            .ready()
-            .map_or(&[][..], |rows| rows.as_slice());
-        let refs = Arc::new(HistoryRemoteRefs::new(remotes));
-        *cache = Some(HistoryLineTipsCache {
-            repo_id: repo.id,
-            lifetime: repo.lifetime(),
-            remotes_rev: repo.remote_branches_rev,
-            refs: refs.clone(),
-        });
-        refs
-    }
-
     fn history_base_cache_request_for_repo(
         &self,
         repo: &RepoState,
         page: &LogPage,
     ) -> HistoryBaseCacheRequest {
-        let current_branch = repo.history_state.history_scope.is_current_branch_mode();
-        HistoryBaseCacheRequest {
-            repo_id: repo.id,
-            history_scope: repo.history_state.history_scope,
-            // The cache owns the Arc, so the source's address cannot be reused
-            // while this key is live. A mutation must copy a shared page first.
-            log_source: std::ptr::from_ref(page) as usize,
-            history_author_filter: repo.history_state.history_author_filter.clone(),
-            history_focus: repo.history_state.history_focus.clone(),
-            head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: repo.detached_head_commit.clone(),
-            head_branch_target: Self::attached_head_target_for_repo(repo),
-            branches_rev: if current_branch { 0 } else { repo.branches_rev },
-            remote_branches: if current_branch {
-                HistoryRemoteBranchesKey::default()
-            } else {
-                HistoryRemoteBranchesKey::of(repo)
-            },
-            stashes_rev: repo.stashes_rev,
-            line_tips: self.history_remote_refs(repo).tips.clone(),
-        }
+        // The cache owns the Arc, so the source's address cannot be reused
+        // while this key is live. A mutation must copy a shared page first.
+        self.graph_refs.get(repo).base_request(
+            repo,
+            std::ptr::from_ref(page) as usize,
+            !repo.history_state.history_scope.is_current_branch_mode(),
+        )
     }
 
     pub(in crate::view) fn ui_scale(&self) -> ui_scale::UiScale {
@@ -1344,9 +1395,10 @@ impl HistoryView {
         page: &LogPage,
     ) -> HistoryDecorationCacheRequest {
         HistoryDecorationCacheRequest {
+            branch_colors: self.graph_refs.get(repo).colors.clone(),
             base_request: self.history_base_cache_request_for_repo(repo, page),
             head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: repo.detached_head_commit.clone(),
+            detached_head_commit: lane_colors::detached_head(repo).cloned(),
             branches_rev: repo.branches_rev,
             remote_branches: HistoryRemoteBranchesKey::of(repo),
             tags_rev: if self.history_show_tags {
@@ -1364,7 +1416,13 @@ impl HistoryView {
         fallback_scope: Option<LogScope>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.request_reveal_commit_inner(repo_id, commit_id, fallback_scope, None, None, cx);
+        self.request_reveal_commit_inner(
+            repo_id,
+            commit_id,
+            fallback_scope,
+            HistoryRevealTarget::Commit,
+            cx,
+        );
     }
 
     /// Reveal tag `name`'s commit in any branch's history, and say so when no
@@ -1380,8 +1438,7 @@ impl HistoryView {
             repo_id,
             commit_id,
             Some(LogScope::AllBranches),
-            None,
-            Some(name),
+            HistoryRevealTarget::Tag(name),
             cx,
         );
     }
@@ -1444,12 +1501,7 @@ impl HistoryView {
             close_diff: !shown_beside_diff,
         });
         self.dismiss_history_refs_hover(cx);
-        if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
-            logical.set_position(0.0);
-        } else {
-            self.history_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Center);
-        }
+        self.scroll_to_history_row(0, RowScroll::Center);
         cx.notify();
     }
 
@@ -1472,8 +1524,7 @@ impl HistoryView {
             repo_id,
             commit_id,
             fallback_scope,
-            Some(worktree_path),
-            None,
+            HistoryRevealTarget::LinkedWorktree(worktree_path),
             cx,
         );
     }
@@ -1483,16 +1534,16 @@ impl HistoryView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
-        worktree_path: Option<PathBuf>,
-        missing_tag: Option<SharedString>,
+        target: HistoryRevealTarget,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.cancel_history_find_navigation();
+        self.opening_tab = None;
         let next = PendingHistoryReveal {
             repo_id,
             commit_id,
             fallback_scope,
-            worktree_path,
-            missing_tag,
+            target,
         };
         if self.pending_history_reveal.as_ref() != Some(&next) {
             self.pending_history_reveal = Some(next);
@@ -1991,6 +2042,36 @@ impl HistoryView {
         self.finish_pending_history_reveal(decision, pending, cache_meta, &plan, cx);
     }
 
+    fn retry_missed_reveal(
+        &self,
+        pending: &PendingHistoryReveal,
+        next_scope: Option<LogScope>,
+    ) -> bool {
+        let Some(repo) = self.active_repo().filter(|repo| repo.id == pending.repo_id) else {
+            return false;
+        };
+        if pending.fallback_scope.is_some() && repo.history_state.history_author_filter.is_some() {
+            if pending.is_known_log_tip(repo) {
+                self.store.dispatch(HistoryFilterMsg::SetAuthorFilter {
+                    repo_id: repo.id,
+                    author: None,
+                });
+                return true;
+            }
+            if waiting_for_history_head(repo) {
+                return true;
+            }
+        }
+        if let Some(scope) = next_scope {
+            self.store.dispatch(HistoryFilterMsg::SetScope {
+                repo_id: repo.id,
+                scope,
+            });
+            return true;
+        }
+        false
+    }
+
     fn finish_pending_history_reveal(
         &mut self,
         decision: PendingHistoryRevealDecision,
@@ -2006,26 +2087,24 @@ impl HistoryView {
             });
             return;
         }
-        if let Some(scope) = decision.set_scope {
-            self.store.dispatch(HistoryFilterMsg::SetScope {
-                repo_id: pending.repo_id,
-                scope,
-            });
+        if (decision.not_found || decision.set_scope.is_some())
+            && self.retry_missed_reveal(&pending, decision.set_scope)
+        {
             return;
         }
         if decision.not_found
-            && let Some(tag) = &pending.missing_tag
+            && let HistoryRevealTarget::Tag(tag) = &pending.target
         {
             self.note_tag_not_in_log(tag, cx);
         }
 
-        match (&pending.worktree_path, decision.select_commit) {
+        match (&pending.target, decision.select_commit) {
             // A reveal aimed at a worktree row selects the row, not the commit
             // that located it -- and only when the row is not already selected.
             // This runs on every render of the history panel and the reveal
             // stays pending for as long as pagination takes, so dispatching
             // unconditionally would ask for the same selection every frame.
-            (Some(path), _) => {
+            (HistoryRevealTarget::LinkedWorktree(path), _) => {
                 let already_selected = self.active_repo().is_some_and(|repo| {
                     repo.history_state.worktree_selection.as_deref() == Some(path.as_path())
                 });
@@ -2037,12 +2116,13 @@ impl HistoryView {
                     });
                 }
             }
-            (None, Some(commit_id)) => self.store.dispatch(Msg::SelectCommit {
+            (HistoryRevealTarget::OpeningTip, _) => {}
+            (_, Some(commit_id)) => self.store.dispatch(Msg::SelectCommit {
                 request_id: None,
                 repo_id: pending.repo_id,
                 commit_id,
             }),
-            (None, None) => {}
+            (_, None) => {}
         }
 
         // The worktree row sits one line above the commit that located it, so
@@ -2052,8 +2132,7 @@ impl HistoryView {
         // line above it.
         let reveal_rows = decision.scroll_to_list_ix.map(|commit_list_ix| {
             let scroll_to = pending
-                .worktree_path
-                .as_deref()
+                .worktree_path()
                 .and_then(|path| worktree_row_list_ix(plan, self.active_repo(), path))
                 .unwrap_or(commit_list_ix);
             (commit_list_ix, scroll_to)
@@ -2094,11 +2173,8 @@ impl HistoryView {
         }
 
         if decision.clear_pending {
-            self.pending_history_reveal = None;
             // The target no longer needs shielding from page reconciliation.
-            self.store.dispatch(Msg::FinishCommitReveal {
-                repo_id: pending.repo_id,
-            });
+            self.retire_history_reveal();
             cx.notify();
         }
     }
@@ -2111,75 +2187,153 @@ impl HistoryView {
 use gitcomet_core::domain::{LogPage, LogScope, RemoteBranch, StashEntry};
 
 impl HistoryView {
-    /// The sidebar's lane for a tab whose log has not published one: HEAD's,
-    /// while the selection is a checked-out branch's tip, which the log draws
-    /// in the HEAD colour; otherwise every lane washes until the log says.
-    /// Either way the badges never flash to full colour before the log is
-    /// built. Set here rather than mid-render, so the sidebar's first frame of
-    /// the tab already reads it.
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
+        use crate::view::lane_colors::LaneFocus;
         if !self.history_highlight_commit_chain {
             return;
         }
         let Some(repo) = self.active_repo() else {
             return;
         };
-        if cx
-            .try_global::<SelectedLaneColors>()
-            .is_some_and(|colors| colors.is_settled(repo.id))
-        {
+        if self.selected_lanes.read(cx).is_settled(repo.id) {
             return;
         }
-        let branch = repo.head_branch.ready().filter(|head| *head != "HEAD");
-        let head_selected = repo
-            .head_commit_id()
-            .filter(|_| branch.is_some())
-            .is_some_and(|head| history_lane_anchor(repo) == Some(HistoryLaneAnchor::Commit(head)));
-        let focus = if head_selected {
-            LaneFocus::Lane(branch.map(SharedString::new))
+        let refs = self.graph_refs.get(repo);
+        let focus = history_lane_anchor(repo, &refs.colors, None)
+            .and_then(|anchor| {
+                anchor.worktree_color.or_else(|| {
+                    refs.style
+                        .tip_colors
+                        .by_commit
+                        .get(anchor.head.as_ref())
+                        .copied()
+                })
+            })
+            .map_or(LaneFocus::Unknown, LaneFocus::Lane);
+        self.selected_lanes.update(cx, |colors, cx| {
+            if colors.set(
+                repo.id,
+                lane_colors::LaneSelection {
+                    focus,
+                    ..Default::default()
+                },
+            ) {
+                cx.notify();
+            }
+        });
+    }
+
+    fn displayed_cache(&self, repo_id: RepoId) -> Option<&HistoryCache> {
+        let cache = if self.indexed.presentation.is_some() {
+            self.indexed.window.as_ref().map(|window| &window.cache)
         } else {
-            LaneFocus::Unknown
+            self.history_cache.as_ref()
         };
-        let mut colors = cx
-            .try_global::<SelectedLaneColors>()
-            .cloned()
-            .unwrap_or_default();
-        if colors.set(repo.id, focus) {
-            cx.set_global(colors);
+        cache.filter(|cache| cache.base.request.repo_id == repo_id)
+    }
+
+    fn worktree_lane_selection(
+        cache: &HistoryCache,
+        repo: &RepoState,
+        lane: &crate::view::rows::history_graph_paint::SelectedLane,
+    ) -> lane_colors::LaneSelection {
+        use lane_colors::{LaneFocus, LaneSelection, LaneTone};
+        let base = &cache.base;
+        let tone_at = |head: &CommitId, color| {
+            if color != lane.color_ix {
+                return Some(LaneTone::Washed);
+            }
+            Some(if base.commit_lanes.on_lane(head, lane)? {
+                LaneTone::Full
+            } else {
+                LaneTone::Washed
+            })
+        };
+        let colors = &cache.decorations.request.branch_colors;
+        let worktree = base
+            .request
+            .graph_style
+            .tip_colors
+            .worktree
+            .and_then(|color| {
+                if repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own) {
+                    return Some(LaneTone::Full);
+                }
+                if repo.shows_uncommitted_changes_row() {
+                    return Some(if lane.on_summary(color) {
+                        LaneTone::Full
+                    } else {
+                        LaneTone::Washed
+                    });
+                }
+                let request = &base.request;
+                let head = request
+                    .head_branch_target
+                    .as_ref()
+                    .or(request.detached_head_commit.as_ref())?;
+                tone_at(head, color)
+            });
+        let mut washed_worktrees = Vec::new();
+        if let Some(trees) = repo.worktrees.ready() {
+            for tree in trees.iter() {
+                if tree.path != repo.spec.workdir
+                    && colors.listed_worktree(Some(tree), None) == Some(lane.color_ix)
+                    && let Some(head) = &tree.head
+                    && tone_at(head, lane.color_ix) == Some(LaneTone::Washed)
+                {
+                    washed_worktrees.push(tree.path.clone());
+                }
+            }
+        }
+        LaneSelection {
+            focus: LaneFocus::Lane(lane.color_ix),
+            worktree,
+            washed_worktrees,
+            ..Default::default()
         }
     }
 
-    /// Tells the sidebar which lane the active repository's log highlights.
+    /// Tells the sidebar and top bar which lane the active log highlights.
     /// Called on every render, rows or not, so a log without rows still
-    /// settles a guessed `Unknown`. Deferred: a global set mid-render would not
-    /// reach the sidebar's observer. A pending log keeps what was recorded, so
-    /// a tab switch does not flash the badges to full colour.
+    /// settles a guessed lane. Publish once after rendering. A pending log
+    /// keeps the previous selection so badges stay steady during a tab switch.
     pub(in super::super) fn publish_lane_focus(&mut self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
-        let Some(repo_id) = self.active_repo_id() else {
-            return;
-        };
         let HistoryLaneHighlight::Resolved(selected_lane) = self.history_lane_highlight() else {
             return;
         };
-        let focus = selected_lane.map_or(LaneFocus::Nothing, |selection| {
-            LaneFocus::Lane(selection.branch)
-        });
-        if cx
-            .try_global::<SelectedLaneColors>()
-            .is_some_and(|current| current.holds(repo_id, &focus))
-        {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let repo_id = repo.id;
+        let selection = self
+            .displayed_cache(repo_id)
+            .map(|cache| {
+                let mut selection = selected_lane
+                    .as_ref()
+                    .map(|selected| {
+                        let mut selection =
+                            Self::worktree_lane_selection(cache, repo, &selected.lane);
+                        selection.branch = selected.branch.clone();
+                        selection
+                    })
+                    .unwrap_or_default();
+                selection.commits = cache.base.commit_lanes.select(
+                    selected_lane.as_ref().map(|s| &s.lane),
+                    &cache.decorations.request.branch_colors,
+                );
+                selection
+            })
+            .unwrap_or_default();
+        if self.selected_lanes.read(cx).holds(repo_id, &selection) {
             return;
         }
+        let colors = self.selected_lanes.clone();
         cx.defer(move |cx| {
-            let mut colors = cx
-                .try_global::<SelectedLaneColors>()
-                .cloned()
-                .unwrap_or_default();
-            if colors.set(repo_id, focus) {
-                cx.set_global(colors);
-            }
+            colors.update(cx, |colors, cx| {
+                if colors.set(repo_id, selection) {
+                    cx.notify();
+                }
+            });
         });
     }
 
@@ -2209,8 +2363,16 @@ impl HistoryView {
         let Some(repo) = self.active_repo() else {
             return HistoryLaneHighlight::Resolved(None);
         };
+        // A complete, empty log already has its answer. Waiting for the
+        // background graph would repaint the tab during the next refresh.
+        if !self.indexed_is_building()
+            && let Loadable::Ready(page) = &repo.history_state.log
+            && page.commits.is_empty()
+            && page.next_cursor.is_none()
+        {
+            return HistoryLaneHighlight::Resolved(None);
+        }
         let repo_id = repo.id;
-        let anchor = history_lane_anchor(repo);
         let log_failed = matches!(repo.history_state.log, Loadable::Error(_));
         let Some(cache) = self
             .history_cache
@@ -2223,43 +2385,42 @@ impl HistoryView {
                 HistoryLaneHighlight::Pending
             };
         };
-        let Some(anchor) = anchor else {
+        let decoration_request = &cache.decorations.request;
+        let Some(anchor) = history_lane_anchor(
+            repo,
+            &decoration_request.branch_colors,
+            Some(&cache.base.request),
+        ) else {
             return HistoryLaneHighlight::Resolved(None);
         };
-        let base_request = &cache.base.request;
 
         if let Some(memo) = &self.history_selected_lane_color_cache
-            && memo.base_request == *base_request
+            && memo.decoration_request == *decoration_request
             && memo.anchor == anchor
         {
             return HistoryLaneHighlight::Resolved(memo.selection.clone());
         }
 
-        let (head, on_branch) = match &anchor {
-            HistoryLaneAnchor::Commit(head) => (head, None),
-            HistoryLaneAnchor::Worktree { head, on_branch } => (head, Some(*on_branch)),
-        };
         let lane = cache
             .base
             .visible_ix_by_commit
-            .get(head)
+            .get(&anchor.head)
             .copied()
             .and_then(|anchor_row| {
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
                     &cache.base.graph_routes,
                     anchor_row,
-                    on_branch,
+                    anchor.worktree_color,
                 )
             });
 
         let selection =
-            history_lane_selection(lane, repo.head_branch.ready().map(String::as_str), |row| {
+            history_lane_selection(lane, cache.decorations.reserved_head.as_deref(), |row| {
                 cache.decorations.row_vms.get(row)
             });
-        let base_request = base_request.clone();
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
-            base_request,
+            decoration_request: decoration_request.clone(),
             anchor,
             selection: selection.clone(),
         });
@@ -2346,95 +2507,15 @@ impl HistoryView {
     }
 
     pub(in super::super) fn ensure_history_worktree_summary_cache(
-        &mut self,
+        &self,
     ) -> (bool, (usize, usize, usize)) {
-        enum Action {
-            Clear,
-            CacheOk {
-                show_row: bool,
-                counts: (usize, usize, usize),
-            },
-            Rebuild {
-                repo_id: RepoId,
-                worktree_status_rev: u64,
-                staged_status_rev: u64,
-                show_row: bool,
-                counts: (usize, usize, usize),
-            },
-        }
-
-        let action = (|| {
-            let Some(repo) = self.active_repo() else {
-                return Action::Clear;
-            };
-            let worktree = repo.worktree_status_entries();
-            let staged = repo.staged_status_entries();
-            if worktree.is_none() && staged.is_none() {
-                return Action::Clear;
-            }
-
-            if repo.is_bare() {
-                return Action::Clear;
-            }
-            let worktree_status_rev = repo.worktree_status_cache_rev();
-            let staged_status_rev = repo.staged_status_cache_rev();
-
-            if let Some(cache) = &self.history_worktree_summary_cache
-                && cache.repo_id == repo.id
-                && cache.worktree_status_rev == worktree_status_rev
-                && cache.staged_status_rev == staged_status_rev
-            {
-                return Action::CacheOk {
-                    show_row: cache.show_row,
-                    counts: cache.counts,
-                };
-            }
-
-            // Shared with the per-worktree scan so the two rows can never
-            // report the same tree differently.
-            let count_for = gitcomet_core::domain::count_file_statuses;
-
-            let unstaged_counts = worktree.map_or((0, 0, 0), count_for);
-            let staged_counts = staged.map_or((0, 0, 0), count_for);
-            let show_row = repo.shows_uncommitted_changes_row();
-            let counts = (
-                unstaged_counts.0 + staged_counts.0,
-                unstaged_counts.1 + staged_counts.1,
-                unstaged_counts.2 + staged_counts.2,
-            );
-
-            Action::Rebuild {
-                repo_id: repo.id,
-                worktree_status_rev,
-                staged_status_rev,
-                show_row,
-                counts,
-            }
-        })();
-
-        match action {
-            Action::Clear => {
-                self.history_worktree_summary_cache = None;
-                (false, (0, 0, 0))
-            }
-            Action::CacheOk { show_row, counts } => (show_row, counts),
-            Action::Rebuild {
-                repo_id,
-                worktree_status_rev,
-                staged_status_rev,
-                show_row,
-                counts,
-            } => {
-                self.history_worktree_summary_cache = Some(HistoryWorktreeSummaryCache {
-                    repo_id,
-                    worktree_status_rev,
-                    staged_status_rev,
-                    show_row,
-                    counts,
-                });
-                (show_row, counts)
-            }
-        }
+        let Some(repo) = self.active_repo().filter(|repo| !repo.is_bare()) else {
+            return Default::default();
+        };
+        (
+            repo.shows_uncommitted_changes_row(),
+            self.worktree_summary_cache.counts(repo).unwrap_or_default(),
+        )
     }
 
     pub(in super::super) fn ensure_history_stash_ids_cache(

@@ -5,19 +5,49 @@ use crate::view::components::{QuickSearchBar, QuickSearchStatus};
 pub(super) const FILE_SEARCH_LINE_HEIGHT_PX: f32 = 18.0;
 const FILE_SEARCH_MAX_LINES: f32 = 3.0;
 
-/// Whether a branch-list row is something a search finds, rather than a
-/// heading grouping what it found.
-fn is_searchable_branch_row(row: &BranchSidebarRow) -> bool {
-    matches!(
-        row,
-        BranchSidebarRow::Branch { .. }
-            | BranchSidebarRow::ContributionItem { .. }
-            | BranchSidebarRow::WorktreeItem { .. }
-            | BranchSidebarRow::SubmoduleItem { .. }
-            | BranchSidebarRow::AnnexRepositoryItem { .. }
-            | BranchSidebarRow::StashItem { .. }
-            | BranchSidebarRow::TagItem { .. }
-    )
+pub(super) struct SteppedMatch {
+    pub(super) index: usize,
+    position: usize,
+    row_keys: Rc<[SharedString]>,
+    last_layout: Option<(Rc<[Pixels]>, f32)>,
+}
+
+impl SteppedMatch {
+    pub(super) fn follow_after_layout(
+        &mut self,
+        tops: &sidebar_sticky::RowTops,
+        viewport: Range<f32>,
+    ) -> bool {
+        let offsets = tops.offsets();
+        if self
+            .last_layout
+            .as_ref()
+            .is_some_and(|(old, _)| Rc::ptr_eq(old, &offsets))
+        {
+            return false;
+        }
+        let center = tops.top(self.index) + tops.line() / 2.0;
+        self.last_layout
+            .replace((offsets, center))
+            .is_none_or(|(_, previous)| viewport.contains(&previous))
+    }
+
+    pub(super) fn restore(&mut self, list: &SidebarPresentation) -> bool {
+        if Rc::ptr_eq(&self.row_keys, &list.row_keys) {
+            return true;
+        }
+        let key = &self.row_keys[self.index];
+        let Some(index) = list.row_keys.iter().position(|row| row == key) else {
+            return false;
+        };
+        self.index = index;
+        self.position = list.rows[..index]
+            .iter()
+            .filter(|row| row.searchable())
+            .count();
+        self.row_keys = Rc::clone(&list.row_keys);
+        true
+    }
 }
 
 pub(super) struct SectionLocatorCache {
@@ -114,6 +144,7 @@ impl SidebarPaneView {
     pub(super) fn render_search_toggle(
         &self,
         id: &'static str,
+        tool_size: Pixels,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
@@ -126,14 +157,25 @@ impl SidebarPaneView {
             "Search branches"
         };
         let (tooltip, keys) = components::quick_search_toggle_tooltip(label, open);
-        components::quick_search_toggle(id, open, scale.px(13.0), theme)
+        components::Button::new(id, "")
+            .open(open)
+            .selection_outline(false)
+            .selected_bg(with_alpha(theme.colors.sidebar.foreground, 0.08))
+            .start_slot(crate::view::icons::svg_icon(
+                components::QUICK_SEARCH_ICON,
+                if open {
+                    theme.colors.sidebar.foreground
+                } else {
+                    theme.colors.foreground.secondary
+                },
+                scale.px(14.0),
+            ))
             .borderless()
+            .square(tool_size)
             .style(components::ButtonStyle::Subtle)
             .on_click(theme, cx, |this, _, window, cx| {
                 this.toggle_search(window, cx)
             })
-            .w(components::control_height(scale))
-            .h(components::control_height(scale))
             .gitcomet_tooltip_keyed(theme, tooltip, keys)
             .debug_selector(move || id.to_owned())
             .into_any_element()
@@ -171,7 +213,14 @@ impl SidebarPaneView {
             self.branch_search_bar.dismiss_menu();
         }
         self.clear_sidebar_search(files, cx);
-        self.focus_after_search(window, cx);
+        window.focus(
+            if files {
+                &self.explorer_focus
+            } else {
+                &self.sidebar_focus
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -212,19 +261,30 @@ impl SidebarPaneView {
         }
     }
 
-    /// Keep focus in the sidebar: Escape can then dismiss a flyout, and
-    /// Cmd/Ctrl-F routes back to this pane's search.
-    fn focus_after_search(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        window.focus(&self.sidebar_focus, cx);
-    }
-
     pub(super) fn on_sidebar_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if event.keystroke.key == "/"
+            && (self.sidebar_focus.is_focused(window) || self.explorer_focus.is_focused(window))
+            && (self.collapsed_popover_section.is_some()
+                || (!self.file_history_shown(cx)
+                    && self
+                        .extension_tabs
+                        .as_ref()
+                        .and_then(SidebarExtensionTabs::showing)
+                        .is_none()))
+        {
+            self.open_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.key != "escape" {
             return;
         }
         let files = self.search_targets_files();
@@ -262,23 +322,26 @@ impl SidebarPaneView {
     }
 
     /// The path a file-browser row shows, for matching and selecting it.
-    fn file_browser_row_path(&self, row: &FileBrowserVisibleRow) -> Option<std::path::PathBuf> {
+    fn file_browser_row_path<'a>(
+        &'a self,
+        row: &'a FileBrowserVisibleRow,
+    ) -> Option<&'a std::path::Path> {
         match row {
-            FileBrowserVisibleRow::FileSetFile { path, .. } => Some(path.to_path_buf()),
+            FileBrowserVisibleRow::FileSetFile { path, .. } => Some(path.as_path()),
             FileBrowserVisibleRow::Entry { entry_index, .. } => self
                 .active_repo()
                 .and_then(|repo| repo.file_browser.entries.ready())
                 .and_then(|entries| entries.get(*entry_index))
-                .map(|entry| entry.path.to_path_buf()),
+                .map(|entry| entry.path.as_path()),
             FileBrowserVisibleRow::FileSetHeader { .. }
             | FileBrowserVisibleRow::NameEntry { .. } => None,
         }
     }
 
-    /// Indices of the visible file rows the search matches, cached per row
+    /// Indices of the file rows the search matches, cached per row
     /// list (the list is rebuilt whenever the query or options change).
     fn file_search_match_rows(&self, cx: &gpui::App) -> Rc<[usize]> {
-        let rows = self.file_browser_visible_rows(cx);
+        let rows = self.file_rows_before_search_folds(cx);
         if let Some((_, matches)) = self
             .file_match_count_cache
             .borrow()
@@ -288,29 +351,31 @@ impl SidebarPaneView {
             return Rc::clone(matches);
         }
         let matchers = self.cached_file_matchers();
-        let entries = self
-            .active_repo()
-            .and_then(|repo| repo.file_browser.entries.ready());
-        let matches: Rc<[usize]> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match row {
-                FileBrowserVisibleRow::FileSetFile { path, .. } => {
-                    file_search_matches(&matchers, &path.to_string_lossy())
-                }
-                FileBrowserVisibleRow::Entry { entry_index, .. } => {
-                    entries.is_some_and(|entries| {
-                        file_search_matches(
-                            &matchers,
-                            &entries[*entry_index].path.to_string_lossy(),
-                        )
-                    })
-                }
-                FileBrowserVisibleRow::FileSetHeader { .. }
-                | FileBrowserVisibleRow::NameEntry { .. } => false,
-            })
-            .map(|(ix, _)| ix)
-            .collect();
+        // Selection is a path. Stepping from an unsaved file to its copy
+        // in the tree would land on the same match forever. Prefer the
+        // tree, where the selection is drawn. Keep unsaved-only matches
+        // in the same path order as the pinned section.
+        let mut unsaved = std::collections::BTreeMap::new();
+        let mut tree = Vec::new();
+        for (ix, row) in rows.iter().enumerate() {
+            let Some(path) = self.file_browser_row_path(row) else {
+                continue;
+            };
+            if !file_search_matches(&matchers, &path.to_string_lossy()) {
+                continue;
+            }
+            if matches!(row, FileBrowserVisibleRow::FileSetFile { .. }) {
+                unsaved.insert(path, ix);
+            } else {
+                unsaved.remove(path);
+                tree.push(ix);
+            }
+        }
+        let matches: Rc<[usize]> = if unsaved.is_empty() {
+            tree.into()
+        } else {
+            unsaved.into_values().chain(tree).collect()
+        };
         *self.file_match_count_cache.borrow_mut() = Some((rows, Rc::clone(&matches)));
         matches
     }
@@ -328,25 +393,37 @@ impl SidebarPaneView {
             .rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| is_searchable_branch_row(row))
+            .filter(|(_, row)| row.searchable())
             .map(|(ix, _)| ix)
             .collect()
     }
 
     /// The zero-based position of the current match among all matches.
-    fn sidebar_search_current(&mut self, files: bool, cx: &gpui::App) -> Option<usize> {
+    fn sidebar_search_current(&self, files: bool, cx: &gpui::App) -> Option<usize> {
         if files {
-            let focused = self.explorer_focused_path()?.to_path_buf();
-            let rows = self.file_browser_visible_rows(cx);
-            self.file_search_match_rows(cx).iter().position(|&ix| {
-                self.file_browser_row_path(&rows[ix]).as_deref() == Some(focused.as_path())
-            })
-        } else {
-            let cursor = self.branch_search_cursor?;
-            self.branch_search_match_rows()
+            let focused = self.explorer_focused_path()?;
+            let rows = self.file_rows_before_search_folds(cx);
+            self.file_search_match_rows(cx)
                 .iter()
-                .position(|&ix| ix == cursor)
+                .position(|&ix| self.file_browser_row_path(&rows[ix]) == Some(focused))
+        } else {
+            self.branch_search_cursor
+                .as_ref()
+                .map(|cursor| cursor.position)
         }
+    }
+
+    pub(in crate::view) fn stepped_search_row(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<usize> {
+        let cursor = self.branch_search_cursor.as_ref()?;
+        self.branch_filter_input
+            .read(cx)
+            .focus_handle()
+            .is_focused(window)
+            .then_some(cursor.index)
     }
 
     /// ↑/↓ (and Enter, F2/F3) in the bar: move to the previous or next
@@ -358,7 +435,11 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let current = self.sidebar_search_current(files, cx);
+        if files {
+            self.file_search_folds = Default::default();
+        } else {
+            self.sidebar_presentation_cache.clear_search_folds();
+        }
         let matches: Vec<usize> = if files {
             self.file_search_match_rows(cx).to_vec()
         } else {
@@ -367,7 +448,7 @@ impl SidebarPaneView {
         if matches.is_empty() {
             return;
         }
-        let next = match (current, forward) {
+        let next = match (self.sidebar_search_current(files, cx), forward) {
             (None, true) => 0,
             (None, false) => matches.len() - 1,
             (Some(ix), true) => (ix + 1) % matches.len(),
@@ -375,19 +456,24 @@ impl SidebarPaneView {
         };
         let row_ix = matches[next];
         let input = if files {
-            let rows = self.file_browser_visible_rows(cx);
+            let rows = self.file_rows_before_search_folds(cx);
             if let Some(path) = self.file_browser_row_path(&rows[row_ix]) {
-                self.explorer_select(path, gpui::Modifiers::default(), false, window, cx);
+                self.explorer_select(
+                    path.to_owned(),
+                    gpui::Modifiers::default(),
+                    false,
+                    window,
+                    cx,
+                );
             }
             self.file_browser_scroll
                 .scroll_to_item(row_ix, gpui::ScrollStrategy::Center);
             self.file_browser_search_input.clone()
         } else {
-            self.branch_search_cursor = Some(row_ix);
-            self.select_branch_search_row(row_ix, cx);
+            self.select_branch_search_row(row_ix, next, cx);
+            self.sticky_context = None;
+            self.pending_sidebar_navigation = None;
             self.sidebar_scroll_animation = None;
-            self.branches_scroll
-                .scroll_to_item(row_ix, gpui::ScrollStrategy::Center);
             self.branch_filter_input.clone()
         };
         // Keep typing in the bar while stepping.
@@ -397,13 +483,24 @@ impl SidebarPaneView {
 
     /// Select a matched branch row the way a click does; other rows (a
     /// worktree, a stash) are only scrolled to.
-    fn select_branch_search_row(&mut self, row_ix: usize, cx: &mut gpui::Context<Self>) {
+    fn select_branch_search_row(
+        &mut self,
+        row_ix: usize,
+        position: usize,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
         let Some(presentation) = self.branch_sidebar_presentation_cached() else {
             return;
         };
+        self.branch_search_cursor = Some(SteppedMatch {
+            index: row_ix,
+            last_layout: None,
+            position,
+            row_keys: Rc::clone(&presentation.row_keys),
+        });
         let BranchSidebarRow::Branch {
             target, is_head, ..
         } = &presentation.rows[row_ix]
@@ -431,56 +528,41 @@ impl SidebarPaneView {
     /// Whether every row the branch search covers has loaded, so no more
     /// matches can arrive.
     fn branch_search_rows_loaded(&self) -> bool {
-        self.active_repo()
-            .is_some_and(|repo| match &self.collapsed_popover_section {
-                // An extension's rows are whole when it hands them over.
-                Some(CollapsedSidebarSection::Contributed(_)) => true,
-                Some(CollapsedSidebarSection::Local) => {
-                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Remote) => {
-                    matches!(
-                        repo.remote_branches,
-                        Loadable::Ready(_) | Loadable::Error(_)
-                    )
-                }
-                Some(CollapsedSidebarSection::Worktrees) => {
-                    matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Submodules) => {
-                    matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Stashes) => {
-                    matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Tags) => {
-                    matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
-                }
-                Some(CollapsedSidebarSection::Annex) => matches!(
-                    repo.large_file_support,
-                    Loadable::Ready(_) | Loadable::Error(_)
-                ),
-                _ => {
-                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(
-                            repo.remote_branches,
-                            Loadable::Ready(_) | Loadable::Error(_)
-                        )
-                        && matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                        && matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
-                }
-            })
+        fn loaded<T>(source: &Loadable<T>) -> bool {
+            matches!(source, Loadable::Ready(_) | Loadable::Error(_))
+        }
+
+        let Some(repo) = self.active_repo() else {
+            return false;
+        };
+        use CollapsedSidebarSection as Section;
+        let ready = |section: &Section| match section {
+            Section::Local => loaded(&repo.branches),
+            Section::Remote => loaded(&repo.remote_branches),
+            Section::Worktrees => loaded(&repo.worktrees),
+            Section::Submodules => loaded(&repo.submodules),
+            Section::Stashes => loaded(&repo.stashes),
+            Section::Tags => loaded(&repo.tags),
+            Section::Annex => loaded(&repo.large_file_support),
+            Section::Contributed(_) | Section::Files => true,
+        };
+        if let Some(section) = &self.collapsed_popover_section {
+            return ready(section);
+        }
+        Section::ALL.iter().all(|section| {
+            // Pinned branches remain searchable even when their section is hidden.
+            let pinned_source = matches!(section, Section::Local | Section::Remote);
+            ready(section)
+                || !section.is_available(Some(repo))
+                || (!pinned_source
+                    && (self.section_is_hidden(section)
+                        || section
+                            .builtin_section()
+                            .is_some_and(|builtin| self.section_overridden(builtin))))
+        })
     }
 
-    pub(super) fn render_sidebar_search(
-        &mut self,
-        files: bool,
-        theme: AppTheme,
-        cx: &mut gpui::Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let scale = ui_scale::UiScale::current(cx);
+    fn sidebar_search_status(&mut self, files: bool, cx: &gpui::App) -> (QuickSearchStatus, usize) {
         let (empty, invalid, total, complete) = if files {
             let matchers = self.cached_file_matchers();
             let count = self.file_search_match_rows(cx).len();
@@ -507,7 +589,12 @@ impl SidebarPaneView {
                 )
             })
         };
-        let status = if invalid {
+        let status = if files
+            && empty
+            && file_browser_search_is_active(self.file_browser_search_input.read(cx).text())
+        {
+            QuickSearchStatus::Searching
+        } else if invalid {
             QuickSearchStatus::InvalidRegex
         } else if empty {
             QuickSearchStatus::Empty
@@ -522,6 +609,17 @@ impl SidebarPaneView {
         } else {
             QuickSearchStatus::Searching
         };
+        (status, total)
+    }
+
+    pub(super) fn render_sidebar_search(
+        &mut self,
+        files: bool,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let scale = ui_scale::UiScale::current(cx);
+        let (status, total) = self.sidebar_search_status(files, cx);
         let (input, options, bar) = if files {
             (
                 self.file_browser_search_input.clone(),
@@ -535,16 +633,17 @@ impl SidebarPaneView {
                 Rc::clone(&self.branch_search_bar),
             )
         };
-        // Pad the first line onto the centre of the bar's control row.
-        let file_line = scale.px(FILE_SEARCH_LINE_HEIGHT_PX);
-        let file_pad =
-            ((components::quick_search_row_height(scale) - file_line) / 2.0).max(px(0.0));
-        // An explicit height: the multi-line input fills its parent, so an
-        // auto height would take the bar's row instead of the text's lines.
-        let file_lines = input.read(cx).text().matches('\n').count() + 1;
-        let file_input_height =
-            file_line * (file_lines as f32).min(FILE_SEARCH_MAX_LINES) + file_pad * 2.0;
+        let input_focus = input.read(cx).focus_handle();
         let input: AnyElement = if files {
+            // Pad the first line onto the centre of the bar's control row.
+            let file_line = scale.px(FILE_SEARCH_LINE_HEIGHT_PX);
+            let file_pad =
+                ((components::quick_search_row_height(scale) - file_line) / 2.0).max(px(0.0));
+            // An explicit height: the multi-line input fills its parent, so an
+            // auto height would take the bar's row instead of the text's lines.
+            let file_lines = input.read(cx).text().matches('\n').count() + 1;
+            let file_input_height =
+                file_line * (file_lines as f32).min(FILE_SEARCH_MAX_LINES) + file_pad * 2.0;
             // The multi-line file query grows to three lines, then scrolls.
             div()
                 .id("file_search_input_scroll")
@@ -574,6 +673,7 @@ impl SidebarPaneView {
             &bar,
             status,
         )
+        .sidebar(input_focus)
         .input(input)
         .options(
             components::search_toggles(options),
@@ -581,6 +681,7 @@ impl SidebarPaneView {
                 let options = components::search_options(toggles);
                 if files {
                     this.file_search_options = options;
+                    this.file_search_folds = Default::default();
                     this.file_browser_scroll
                         .scroll_to_item(0, gpui::ScrollStrategy::Top);
                 } else {
@@ -599,25 +700,20 @@ impl SidebarPaneView {
         .navigation(total > 0, step(false), step(true))
         .on_close(move |this, window, cx| this.close_sidebar_search(files, window, cx))
         .render(theme, scale, cx);
+        let id = if files {
+            "sidebar_files_search"
+        } else {
+            "sidebar_branches_search"
+        };
         div()
-            .id(if files {
-                "sidebar_files_search"
-            } else {
-                "sidebar_branches_search"
-            })
-            .debug_selector(move || {
-                if files {
-                    "sidebar_files_search"
-                } else {
-                    "sidebar_branches_search"
-                }
-                .to_owned()
-            })
+            .id(id)
+            .debug_selector(move || id.to_owned())
             .flex_none()
             .w_full()
             .min_w(px(0.0))
-            .px(scale.px(8.0))
-            .py(scale.px(6.0))
+            .px(scale.px(components::SIDEBAR_INPUT_INSET_PX))
+            .pt(scale.px(6.0))
+            .pb(scale.px(4.0))
             .on_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
@@ -645,6 +741,9 @@ impl SidebarPaneView {
         &self,
         section: CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
+        if self.section_is_hidden(&section) {
+            return None;
+        }
         let mut cache = self.section_locator_cache.borrow_mut();
         if let Some(cached) = cache.as_ref()
             && cached.section == section
@@ -667,34 +766,48 @@ impl SidebarPaneView {
         &self,
         section: &CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
+        use gitcomet_extension_api::{BranchRowOverride, BuiltinRowKey, SidebarRowOverride};
         let repo = self.active_repo()?;
+        let overrides = self.sidebar_overrides();
+        if let Some(builtin) = section.builtin_section()
+            && overrides
+                .as_ref()
+                .is_some_and(|o| o.sections.contains_key(&builtin))
+        {
+            return None;
+        }
+        let row_available = |key| {
+            !matches!(
+                overrides.as_ref().and_then(|o| o.rows.get(&key)),
+                Some(SidebarRowOverride::Hide | SidebarRowOverride::Replace(_))
+            )
+        };
+        let branch_target = |target| {
+            if let Some(o) = overrides.as_ref()
+                && matches!(
+                    o.branches
+                        .get(&sidebar_presentation::branch_row_key(&target)),
+                    Some(BranchRowOverride::Hide | BranchRowOverride::Replace(_))
+                )
+            {
+                return None;
+            }
+            Some(sticky::NavigationTarget::Branch(target))
+        };
         match section {
-            CollapsedSidebarSection::Local => active_local_branch_target(repo)
-                .map(|(name, _)| sticky::NavigationTarget::Branch(BranchMenuTarget::local(name))),
-            CollapsedSidebarSection::Remote => {
+            CollapsedSidebarSection::Local => {
                 let (name, _) = active_local_branch_target(repo)?;
-                let Loadable::Ready(branches) = &repo.branches else {
-                    return None;
-                };
-                let upstream = branches
-                    .iter()
-                    .find(|branch| branch.name == name)?
-                    .upstream
-                    .as_ref()?;
+                branch_target(BranchMenuTarget::local(name))
+            }
+            CollapsedSidebarSection::Remote => {
+                let upstream = repo.current_local_branch()?.upstream.as_ref()?;
                 let Loadable::Ready(remotes) = &repo.remote_branches else {
                     return None;
                 };
-                remotes
-                    .iter()
-                    .any(|branch| {
-                        branch.remote == upstream.remote && branch.name == upstream.branch
-                    })
-                    .then(|| {
-                        sticky::NavigationTarget::Branch(BranchMenuTarget::remote(
-                            &upstream.remote,
-                            &upstream.branch,
-                        ))
-                    })
+                remotes.iter().find(|branch| {
+                    branch.remote == upstream.remote && branch.name == upstream.branch
+                })?;
+                branch_target(BranchMenuTarget::remote(&upstream.remote, &upstream.branch))
             }
             CollapsedSidebarSection::Worktrees => {
                 let Loadable::Ready(worktrees) = &repo.worktrees else {
@@ -703,6 +816,7 @@ impl SidebarPaneView {
                 worktrees
                     .iter()
                     .find(|tree| tree.path == repo.spec.workdir)
+                    .filter(|tree| row_available(BuiltinRowKey::Worktree(tree.path.clone())))
                     .map(|tree| {
                         sticky::NavigationTarget::RowKey(
                             format!("tree:worktree:{}", tree.path.display()).into(),
@@ -722,23 +836,27 @@ impl SidebarPaneView {
                 let Loadable::Ready(submodules) = &repo.submodules else {
                     return None;
                 };
-                submodules
-                    .iter()
-                    .any(|module| &module.path == path)
-                    .then(|| {
-                        sticky::NavigationTarget::RowKey(
-                            format!("tree:submodule:{}", path.display()).into(),
-                        )
-                    })
+                (row_available(BuiltinRowKey::Submodule(path.clone()))
+                    && submodules.iter().any(|module| &module.path == path))
+                .then(|| {
+                    sticky::NavigationTarget::RowKey(
+                        format!("tree:submodule:{}", path.display()).into(),
+                    )
+                })
             }
             CollapsedSidebarSection::Stashes => {
                 let selected = repo.history_state.selected_commit.as_ref()?;
-                let Loadable::Ready(stashes) = &repo.stashes else {
+                let key = repo
+                    .stash_targets()
+                    .find(|stash| &stash.key.id == selected)?
+                    .key;
+                if !row_available(BuiltinRowKey::Stash(key.id.clone())) {
                     return None;
-                };
-                stashes.iter().any(|stash| &stash.id == selected).then(|| {
-                    sticky::NavigationTarget::RowKey(format!("tree:stash:{}", selected.0).into())
-                })
+                }
+                let key = branch_sidebar::stash_row_key(&key);
+                Some(sticky::NavigationTarget::RowKey(
+                    format!("tree:{key}").into(),
+                ))
             }
             CollapsedSidebarSection::Annex
             | CollapsedSidebarSection::Tags
@@ -788,28 +906,71 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
+    pub(super) fn locate_active_worktree(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let section = CollapsedSidebarSection::Worktrees;
+        let Some(target) = self.section_locator_target(section.clone()) else {
+            return;
+        };
+        self.reveal_locator_target(section, target, cx);
+        let Some(list) = self.branch_sidebar_presentation_cached() else {
+            return;
+        };
+        let Some(ix) = list.rows.iter().position(|row| {
+            matches!(
+                row,
+                BranchSidebarRow::WorktreeItem {
+                    is_active: true,
+                    ..
+                }
+            )
+        }) else {
+            return;
+        };
+        self.focus_sidebar_row(ix, list.row_keys[ix].clone(), window, cx);
+        let navigation = self.reveal_sidebar_item(&list.rows[ix], None, cx);
+        if let crate::view::review_navigation::ReviewNavigation::Graph { close_diff } = navigation {
+            let root = self.root_view.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = root.update(cx, |root, cx| {
+                    root.show_history_view(window, cx);
+                    root.show_review_graph(close_diff, cx);
+                });
+            });
+        }
+    }
+
     fn locate_sidebar_section(
         &mut self,
         section: CollapsedSidebarSection,
         cx: &mut gpui::Context<Self>,
     ) {
-        if section == CollapsedSidebarSection::Local {
-            self.locate_active_local_branch(cx);
-            return;
-        }
         if section == CollapsedSidebarSection::Files {
             self.locate_open_file(cx);
             return;
         }
-        let Some(target) = self.section_locator_target(section) else {
-            return;
-        };
+        if let Some(target) = self.section_locator_target(section.clone()) {
+            if section == CollapsedSidebarSection::Local {
+                self.locate_active_local_branch(cx);
+            } else {
+                self.reveal_locator_target(section, target, cx);
+            }
+        }
+    }
+
+    fn reveal_locator_target(
+        &mut self,
+        section: CollapsedSidebarSection,
+        target: sticky::NavigationTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.clear_branch_filter(cx);
-        if let sticky::NavigationTarget::Branch(BranchMenuTarget::Remote { remote, branch }) =
-            &target
-            && let Some((repo_id, path)) = self
-                .active_repo()
-                .map(|repo| (repo.id, repo.spec.workdir.clone()))
+        if let Some((repo_id, path)) = self
+            .active_repo()
+            .map(|repo| (repo.id, branch_sidebar::layout_path(repo).to_owned()))
         {
             let before = self
                 .sidebar_collapsed_items_by_repo
@@ -818,27 +979,38 @@ impl SidebarPaneView {
                 .unwrap_or_default();
             let collapsed = self
                 .sidebar_collapsed_items_by_repo
-                .entry(path)
+                .entry(path.clone())
                 .or_default();
-            branch_sidebar::set_collapse_state(
-                collapsed,
-                &branch_sidebar::remote_header_storage_key(remote),
-                false,
-            );
-            for end in branch
-                .match_indices('/')
-                .map(|(ix, _)| ix)
-                .chain(std::iter::once(branch.len()))
+            // A folded section hides the row this scrolls to.
+            if let Some(section_key) = section.storage_key() {
+                branch_sidebar::unfold_section(collapsed, section_key);
+            }
+            if let sticky::NavigationTarget::Branch(BranchMenuTarget::Remote { remote, branch }) =
+                &target
             {
                 branch_sidebar::set_collapse_state(
                     collapsed,
-                    &branch_sidebar::remote_group_storage_key(remote, &branch[..end]),
+                    &branch_sidebar::remote_header_storage_key(remote),
                     false,
                 );
+                for end in branch
+                    .match_indices('/')
+                    .map(|(ix, _)| ix)
+                    .chain(std::iter::once(branch.len()))
+                {
+                    branch_sidebar::set_collapse_state(
+                        collapsed,
+                        &branch_sidebar::remote_group_storage_key(remote, &branch[..end]),
+                        false,
+                    );
+                }
+            }
+            if collapsed.is_empty() {
+                self.sidebar_collapsed_items_by_repo.remove(&path);
             }
             self.sidebar_presentation_cache = SidebarPresentationCache::default();
             self.publish_sidebar_collapse_changes(repo_id, &before);
-            self.sync_popover_collapsed_items(cx);
+            self.dispatch_sidebar_data_request_if_needed(cx);
         }
         self.pending_sidebar_navigation = Some(target);
         cx.notify();
@@ -850,7 +1022,109 @@ mod tests {
     use super::*;
     use crate::view::test_support::{self, TestBackend};
 
-    /// The production keymap, so Cmd/Ctrl-F and Escape route as in the app.
+    #[gpui::test]
+    fn search_excludes_a_section_superseded_by_a_decorator(cx: &mut gpui::TestAppContext) {
+        use gitcomet_extension_api::{
+            BuiltinSection, Extension, ExtensionId, Registrar, Registry, SectionOverride,
+            SidebarDecorator, SidebarOverrides, SlotSignal,
+        };
+        struct HideStashes(SlotSignal);
+        impl Extension for HideStashes {
+            fn id(&self) -> ExtensionId {
+                ExtensionId::new("com.example.hide-stashes").unwrap()
+            }
+            fn register(&self, registrar: &mut Registrar) {
+                let signal = self.0.clone();
+                registrar.sidebar_decorator(
+                    "stashes",
+                    SidebarDecorator::new(signal.clone(), move |_, _| {
+                        let overrides = SidebarOverrides::new();
+                        if signal.revision() == 1 {
+                            overrides.with_section(BuiltinSection::Stashes, SectionOverride::Hide)
+                        } else {
+                            overrides
+                        }
+                    }),
+                );
+            }
+        }
+        let signal = SlotSignal::default();
+        cx.update(|app| {
+            crate::view::extension_host::install(
+                Registry::build(vec![Box::new(HideStashes(signal.clone()))]).unwrap(),
+                app,
+            )
+        });
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        Arc::make_mut(&mut state).repos[0].stashes = Loadable::NotLoaded;
+        let (pane, view, cx) = mount_sidebar(cx, state);
+        cx.update(|_, app| crate::view::extension_host::window_opened(&view, app));
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
+                signal.bump();
+                assert!(pane.sync_contributed_rows(cx));
+                assert_eq!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::NoMatches, 0)
+                );
+            })
+        });
+        let store = cx.update(|_, app| view.read(app).store.clone());
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
+        signal.bump();
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                assert!(pane.sync_contributed_rows(cx));
+            })
+        });
+        test_support::drain_store_worker(&view, cx);
+        assert!(store.snapshot().repos[0].sidebar_data_request.stashes);
+    }
+
+    #[gpui::test]
+    fn search_waits_only_for_visible_lazy_sections(cx: &mut gpui::TestAppContext) {
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::NotLoaded;
+        repo.stashes = Loadable::NotLoaded;
+        repo.submodules = Loadable::NotLoaded;
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                let mut hidden = BTreeSet::from([
+                    branch_sidebar::tags_section_storage_key().to_owned(),
+                    branch_sidebar::stash_section_storage_key().to_owned(),
+                    branch_sidebar::submodules_section_storage_key().to_owned(),
+                ]);
+                pane.set_hidden_sections(Arc::new(hidden.clone()), cx);
+                pane.set_extension_branch_search("nothing-here".into(), Default::default(), cx);
+                assert_eq!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::NoMatches, 0)
+                );
+                pane.set_extension_branch_search("topic".into(), Default::default(), cx);
+                assert!(matches!(
+                    pane.sidebar_search_status(false, cx),
+                    (QuickSearchStatus::Position { complete: true, .. }, 2)
+                ));
+                hidden.remove(branch_sidebar::tags_section_storage_key());
+                pane.set_hidden_sections(Arc::new(hidden), cx);
+                assert!(matches!(
+                    pane.sidebar_search_status(false, cx),
+                    (
+                        QuickSearchStatus::Position {
+                            complete: false,
+                            ..
+                        },
+                        2
+                    )
+                ));
+            });
+        });
+    }
+
     /// The match count includes an extension's rows, so stepping through the
     /// matches has to stop on them too; in a contributed section's rail
     /// popover they are the only rows there are.
@@ -863,16 +1137,18 @@ mod tests {
             label: "session".into(),
             search_text: "session".into(),
             key: "section:extension:test/sessions/session".into(),
-            two_line: false,
         };
-        assert!(is_searchable_branch_row(&item));
-        assert!(!is_searchable_branch_row(
-            &BranchSidebarRow::ContributionHeader {
+        assert!(item.searchable());
+        assert!(
+            !BranchSidebarRow::ContributionHeader {
                 section: 0,
                 title: "Sessions".into(),
+                collapsed: false,
                 collapse_key: "section:extension:test/sessions".into(),
+                count: None,
             }
-        ));
+            .searchable()
+        );
     }
 
     fn bind_keys(app: &mut gpui::App) {
@@ -910,7 +1186,9 @@ mod tests {
         cx.simulate_keystrokes("secondary-f");
         test_support::redraw(cx);
         test_support::redraw(cx);
+        assert!(cx.debug_bounds("file_search_match_case").is_none());
         cx.simulate_keystrokes("f i l e _ 0 0 0 0 0 3");
+        test_support::redraw(cx);
         for id in [
             "file_search_match_case",
             "file_search_whole_word",
@@ -948,10 +1226,7 @@ mod tests {
         let close = cx.debug_bounds("file_search_close").unwrap();
         cx.simulate_click(close.center(), gpui::Modifiers::default());
         test_support::drain_store_worker(&view, cx);
-        cx.update(|_, app| {
-            view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-        });
-        test_support::redraw(cx);
+        test_support::redraw_from_store(&view, cx);
         assert!(cx.debug_bounds("sidebar_files_search").is_none());
         cx.update(|window, app| {
             let pane = pane.read(app);
@@ -973,10 +1248,7 @@ mod tests {
         test_support::drain_store_worker(&view, cx);
         cx.simulate_keystrokes("escape");
         test_support::drain_store_worker(&view, cx);
-        cx.update(|_, app| {
-            view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-        });
-        test_support::redraw(cx);
+        test_support::redraw_from_store(&view, cx);
         assert!(cx.debug_bounds("sidebar_files_search").is_none());
         cx.update(|_, app| {
             let pane = pane.read(app);
@@ -1155,6 +1427,7 @@ mod tests {
                 view.sidebar_pane.update(cx, |pane, cx| {
                     pane.branch_search_open = true;
                     pane.file_search_open = true;
+                    pane.branch_search_options.match_case = true;
                     cx.notify();
                 });
             })
@@ -1186,7 +1459,7 @@ mod tests {
                 for id in [
                     "sidebar_tab_branches",
                     "sidebar_tab_files",
-                    "sidebar_locate_active_branch",
+                    "sidebar_locate_active_worktree",
                 ] {
                     let bounds = cx.debug_bounds(id).unwrap();
                     assert!(
@@ -1202,6 +1475,9 @@ mod tests {
                 assert!(input.size.width > px(80.0));
                 // At this width the toggles live in the "⋮" menu.
                 assert!(cx.debug_bounds("branch_filter_match_case").is_none());
+                let slot = cx.debug_bounds("branch_filter_more_slot").unwrap();
+                assert_eq!(cx.debug_bounds("branch_filter_more"), Some(slot));
+                assert!(slot.bottom() <= bar.bottom());
                 for id in ["branch_filter_more", "branch_filter_close"] {
                     let bounds = cx.debug_bounds(id).unwrap();
                     assert!(
@@ -1346,11 +1622,438 @@ mod tests {
     }
 
     #[gpui::test]
+    fn slash_opens_sidebar_search_and_can_be_typed_in_a_branch_name(cx: &mut gpui::TestAppContext) {
+        let (pane, _view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        cx.update(|window, app| {
+            let focus = pane.read(app).sidebar_focus.clone();
+            window.focus(&focus, app);
+        });
+        cx.simulate_keystrokes("/");
+        test_support::redraw(cx);
+        cx.update(|window, app| {
+            let input = pane.read(app).branch_filter_input.read(app);
+            assert!(input.focus_handle().is_focused(window));
+            assert_eq!(input.text(), "");
+        });
+        cx.simulate_keystrokes("f e a t / t e s t");
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            assert_eq!(
+                pane.read(app).branch_filter_input.read(app).text(),
+                "feat/test"
+            )
+        });
+    }
+
+    #[gpui::test]
+    fn invalid_sidebar_regex_leaves_room_to_edit_the_query(cx: &mut gpui::TestAppContext) {
+        gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+        let (pane, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        click(cx, "sidebar_search_toggle");
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.branch_search_options.regex = true;
+                cx.notify();
+            })
+        });
+        cx.simulate_keystrokes("a b [");
+        test_support::redraw(cx);
+        for size in [14, 24] {
+            for width in [200., 260., 319., 320., 360., 500.] {
+                cx.update(|_, app| {
+                    app.set_global(crate::appearance::Appearance {
+                        ui_font_size_px: size,
+                        ..Default::default()
+                    });
+                    view.update(app, |view, cx| {
+                        view.notify_font_preferences_changed(cx);
+                        test_support::set_sidebar_width_for_test(view, px(width), cx);
+                    });
+                    pane.update(app, |pane, cx| {
+                        assert_eq!(
+                            pane.sidebar_search_status(false, cx).0,
+                            QuickSearchStatus::InvalidRegex
+                        )
+                    });
+                });
+                test_support::redraw(cx);
+                test_support::redraw(cx);
+                let input = cx.debug_bounds("branch_filter_input_slot").unwrap();
+                let label = cx.debug_bounds("branch_filter_match_label").unwrap();
+                let close = cx.debug_bounds("branch_filter_close").unwrap();
+                let bar = cx.debug_bounds("branch_filter_slot").unwrap();
+                assert!(
+                    input.size.width >= px(size as f32 * 2.5),
+                    "unreadable input {input:?} at {size}/{width}"
+                );
+                assert!(input.right() <= label.left() && label.right() <= close.left());
+                assert!(close.right() <= bar.right());
+            }
+        }
+        cx.simulate_keystrokes("backspace");
+        test_support::redraw(cx);
+        cx.update(|_, app| assert_eq!(pane.read(app).branch_filter_query, "ab"));
+    }
+
+    #[gpui::test]
+    fn sidebar_search_keeps_the_input_surface_and_lines_up_with_the_tree(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::kit::test_support::painted_control_quads as paint;
+
+        let (_, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.set_theme(AppTheme::gitcomet_dark(), cx);
+                test_support::set_sidebar_width_for_test(view, px(501.0), cx);
+            })
+        });
+        test_support::redraw(cx);
+        click(cx, "sidebar_search_toggle");
+        test_support::redraw(cx);
+        let panel = cx.debug_bounds("sidebar_pane").unwrap();
+        let header = cx.debug_bounds("sidebar_header").unwrap();
+        let field = cx.debug_bounds("branch_filter_slot").unwrap();
+        assert_eq!(field.left() - panel.left(), px(12.0));
+        assert_eq!(panel.right() - field.right(), px(12.0));
+        assert_eq!(field.top() - header.top(), px(43.0));
+        assert_eq!(field.size.height, px(32.0));
+        assert_eq!(
+            cx.debug_bounds("branch_filter_input_slot").unwrap().left() - field.left(),
+            px(30.0)
+        );
+        assert!(
+            paint(cx, "branch_filter_slot")
+                .iter()
+                .any(|(fill, _)| *fill == gpui::rgb(0x2a2d37).into())
+        );
+        assert!(
+            paint(cx, "sidebar_search_toggle")
+                .iter()
+                .any(|(fill, _)| { *fill == with_alpha(gpui::rgb(0xeff1f5), 0.08).into() })
+        );
+        assert!(cx.debug_bounds("branch_filter_key_hint").is_some());
+        assert!(cx.debug_bounds("branch_filter_match_case").is_none());
+        assert!(cx.debug_bounds("branch_filter_match_label").is_none());
+
+        cx.simulate_keystrokes("t o p i c");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("branch_filter_key_hint").is_none());
+        let count = cx.debug_bounds("branch_filter_match_label").unwrap();
+        let options = cx.debug_bounds("branch_filter_match_case").unwrap();
+        assert!(count.right() <= options.left());
+        assert_eq!(cx.debug_bounds("branch_filter_slot"), Some(field));
+    }
+
+    #[gpui::test]
+    fn the_filtered_group_menu_toggles_the_visible_folder_and_preserves_its_saved_fold(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (pane, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        let key = branch_sidebar::local_group_storage_key("shared");
+        cx.update(|_, app| pane.update(app, |pane, _| pane.set_collapsed_keys_for_test(&[&key])));
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c");
+        test_support::redraw(cx);
+        for (command, closed) in [
+            ("context_menu_collapse", true),
+            ("context_menu_expand", false),
+        ] {
+            let group = cx.update(|_, app| {
+                pane.update(app, |pane, _| {
+                    pane.branch_sidebar_presentation_cached()
+                        .unwrap()
+                        .structure
+                        .headers[key.as_str()]
+                })
+            });
+            assert!(
+                test_support::right_click_menu(cx, &view, format!("branch_group_{group}").leak())
+                    .is_some()
+            );
+            click(cx, command);
+            cx.update(|_, app| {
+                pane.update(app, |pane, _| {
+                    let list = pane.branch_sidebar_presentation_cached().unwrap();
+                    assert_eq!(
+                        crate::view::sidebar_sticky::header_fold(&list.rows[group])
+                            .unwrap()
+                            .1,
+                        closed
+                    );
+                    assert!(pane.collapsed_items_for_test().contains(&key));
+                })
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn stepping_through_matches_reopens_folded_results_and_leaves_saved_groups_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (pane, _view, cx) =
+            mount_sidebar(cx, super::super::long_list_tests::branch_fixture(100));
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c");
+        test_support::redraw(cx);
+        let rows = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                pane.update(app, |pane, _| {
+                    pane.branch_sidebar_presentation_cached().unwrap()
+                })
+            })
+        };
+        let list = rows(cx);
+        let key = branch_sidebar::local_group_storage_key("shared");
+        let group = list.structure.headers[key.as_str()];
+        assert_eq!(list.match_count, 200);
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.toggle_active_repo_collapse_key(key.clone().into(), cx);
+                assert!(!pane.collapsed_items_for_test().contains(&key));
+            })
+        });
+        let folded = rows(cx);
+        assert_eq!(folded.match_count, list.match_count);
+        assert_eq!(folded.rows.len() + 100, list.rows.len());
+
+        let first: &'static str = format!("sidebar_branch_label_{}", group + 1).leak();
+        let scroll = cx.update(|_, app| pane.read(app).list_scroll_for_test());
+        test_support::redraw(cx);
+        scroll.set_offset(point(px(0.), px(-1900.)));
+        test_support::redraw(cx);
+        assert!(scroll.offset().y < px(-1000.));
+        assert!(cx.debug_bounds(first).is_none());
+        cx.update(|window, app| {
+            pane.update(app, |pane, cx| {
+                assert!(pane.step_search(true, window, cx));
+                assert_eq!(pane.stepped_search_row(window, cx), Some(group + 1));
+            })
+        });
+        test_support::redraw(cx);
+        assert_eq!(rows(cx).rows.len(), list.rows.len());
+        let target = cx
+            .debug_bounds(first)
+            .expect("the next match must be visible after its folder opens");
+        assert!(scroll.bounds().contains(&target.center()));
+        cx.update(|window, app| {
+            let pane = pane.read(app);
+            assert!(
+                pane.branch_filter_input
+                    .read(app)
+                    .focus_handle()
+                    .is_focused(window)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn stepping_marks_the_same_result_as_more_matching_rows_load(cx: &mut gpui::TestAppContext) {
+        let with_tags = |branches| {
+            let mut state = super::super::long_list_tests::branch_fixture(branches);
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.branches_rev = branches as u64;
+            repo.remote_branches_rev = branches as u64;
+            repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+                name: "release-topic".into(),
+                target: CommitId("b".into()),
+                created: None,
+            }]));
+            state
+        };
+        let (pane, view, cx) = mount_sidebar(cx, with_tags(0));
+        let input = cx.update(|_, app| pane.read(app).branch_filter_input.clone());
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c f3");
+        test_support::redraw(cx);
+        let assert_tag = |cx: &mut gpui::VisualTestContext, expected| {
+            let index = cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    let list = pane.branch_sidebar_presentation_cached().unwrap();
+                    assert_eq!(pane.sidebar_search_current(false, cx), Some(expected));
+                    list.rows
+                        .iter()
+                        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+                        .unwrap()
+                })
+            });
+            assert!(
+                cx.debug_bounds(format!("sidebar_keyboard_focus_{index}").leak())
+                    .is_some()
+            );
+            assert_eq!(input_state(cx, &input), (true, "topic".to_owned()));
+            index
+        };
+        let original = assert_tag(cx, 0);
+        let update = |cx: &mut gpui::VisualTestContext, n| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    let state = with_tags(n);
+                    view.store.replace_snapshot_for_test(state.clone());
+                    test_support::push_test_state(view, state, cx);
+                })
+            });
+            test_support::redraw(cx);
+        };
+        update(cx, 100);
+        let moved = assert_tag(cx, 200);
+        assert!(moved > original);
+        assert!(
+            cx.debug_bounds(format!("sidebar_keyboard_focus_{original}").leak())
+                .is_none()
+        );
+        let scroll = cx.update(|_, app| pane.read(app).list_scroll_for_test());
+        let target = cx
+            .debug_bounds(format!("sidebar_keyboard_focus_{moved}").leak())
+            .unwrap();
+        assert!(scroll.bounds().contains(&target.center()));
+        scroll.set_offset(point(px(0.), px(0.)));
+        test_support::redraw(cx);
+        update(cx, 110);
+        assert_eq!(scroll.offset().y, px(0.0), "keep the user's new position");
+        cx.simulate_keystrokes("s");
+        test_support::redraw(cx);
+        assert!(
+            cx.debug_bounds(format!("sidebar_keyboard_focus_{moved}").leak())
+                .is_none()
+        );
+        assert_eq!(input_state(cx, &input), (true, "topics".to_owned()));
+    }
+
+    #[gpui::test]
+    fn a_new_sticky_section_does_not_cover_the_last_search_result(cx: &mut gpui::TestAppContext) {
+        let mut state = super::super::long_list_tests::branch_fixture(100);
+        Arc::make_mut(&mut state).repos[0].stashes =
+            Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+                index: 0,
+                id: CommitId("abc123".into()),
+                message: "On main: topic".into(),
+                created_at: None,
+            }]));
+        let (pane, view, cx) = mount_sidebar(cx, state.clone());
+        click(cx, "sidebar_search_toggle");
+        cx.simulate_keystrokes("t o p i c f2");
+        test_support::redraw(cx);
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
+                    .unwrap()
+            })
+        });
+        let marker: &'static str = format!("sidebar_keyboard_focus_{ix}").leak();
+        assert!(cx.debug_bounds(marker).is_some());
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+            name: "release-topic".into(),
+            target: CommitId("b".into()),
+            created: None,
+        }]));
+        repo.tags_rev += 1;
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            })
+        });
+        test_support::redraw(cx);
+        let tags = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .structure
+                    .headers[branch_sidebar::tags_section_storage_key()]
+            })
+        });
+        let header = cx
+            .debug_bounds(format!("tags_section_{tags}").leak())
+            .unwrap();
+        let outline = cx.debug_bounds(marker).unwrap();
+        assert!(
+            outline.bottom() <= header.top(),
+            "{outline:?} under {header:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn search_marks_one_stash_in_the_flyout_even_when_two_share_an_id(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = super::super::long_list_tests::branch_fixture(1);
+        let entries = |ids: &[&str]| {
+            Loadable::Ready(Arc::new(
+                ids.iter()
+                    .enumerate()
+                    .map(|(index, id)| gitcomet_core::domain::StashEntry {
+                        index,
+                        id: CommitId((*id).into()),
+                        message: "shared stash".into(),
+                        created_at: None,
+                    })
+                    .collect(),
+            ))
+        };
+        Arc::make_mut(&mut state).repos[0].stashes = entries(&["abc123", "abc123"]);
+        let (pane, view, cx) = mount_sidebar(cx, state.clone());
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.set_sidebar_collapsed(true, cx);
+                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            })
+        });
+        test_support::redraw(cx);
+        click(cx, "collapsed_popover_search_toggle");
+        cx.simulate_keystrokes("s t a s h f3");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_0").is_some());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_none());
+        cx.simulate_keystrokes("f3");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_0").is_none());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_some());
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.stashes = entries(&["def456", "abc123", "abc123"]);
+        repo.stashes_rev += 1;
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+            })
+        });
+        test_support::redraw(cx);
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                assert_eq!(pane.sidebar_search_current(false, cx), Some(2));
+            })
+        });
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_1").is_none());
+        assert!(cx.debug_bounds("sidebar_keyboard_focus_2").is_some());
+    }
+
+    #[gpui::test]
     fn the_branches_search_icon_opens_the_search_and_closes_it_again(
         cx: &mut gpui::TestAppContext,
     ) {
         let state = super::super::long_list_tests::branch_fixture(100);
-        let (pane, _view, cx) = mount_sidebar(cx, state);
+        let (pane, view, cx) = mount_sidebar(cx, state);
+        let store = cx.update(|_, app| view.read(app).store.clone());
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                let path = branch_sidebar::layout_path(pane.active_repo().unwrap()).to_owned();
+                pane.sidebar_collapsed_items_by_repo
+                    .entry(path)
+                    .or_default()
+                    .insert(branch_sidebar::section_fold_storage_key(
+                        branch_sidebar::stash_section_storage_key(),
+                    ));
+                pane.dispatch_sidebar_data_request_if_needed(cx);
+            })
+        });
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
         let input = cx.update(|_, app| pane.read(app).branch_filter_input.clone());
         assert!(cx.debug_bounds("sidebar_branches_search").is_none());
 
@@ -1361,14 +2064,251 @@ mod tests {
         cx.simulate_keystrokes("t o p i c");
         test_support::redraw(cx);
         assert_eq!(input_state(cx, &input), (true, "topic".to_owned()));
+        test_support::drain_store_worker(&view, cx);
+        assert!(store.snapshot().repos[0].sidebar_data_request.stashes);
 
         click(cx, "sidebar_search_toggle");
         assert!(cx.debug_bounds("sidebar_branches_search").is_none());
         assert_eq!(input_state(cx, &input), (false, String::new()));
+        test_support::drain_store_worker(&view, cx);
+        assert!(!store.snapshot().repos[0].sidebar_data_request.stashes);
         cx.update(|window, app| {
             let pane = pane.read(app);
             assert!(pane.branch_filter_query.is_empty());
             assert!(pane.contains_focus(window, app));
+        });
+    }
+
+    fn nested_files() -> Arc<AppState> {
+        let mut state = super::super::long_list_tests::file_fixture(0);
+        let seed = Arc::make_mut(&mut state);
+        seed.sidebar_mode = SidebarMode::Files;
+        let browser = &mut seed.repos[0].file_browser;
+        browser.entries = Loadable::Ready(Arc::new(
+            [
+                ("src", 0, FileEntryKind::Directory),
+                ("src/core", 1, FileEntryKind::Directory),
+                ("src/core/lib.rs", 2, FileEntryKind::File),
+                ("src2", 0, FileEntryKind::Directory),
+                ("src2/main.rs", 1, FileEntryKind::File),
+            ]
+            .into_iter()
+            .map(|(path, depth, kind)| FileEntry {
+                name: path.rsplit('/').next().unwrap().into(),
+                path: Arc::new(path.into()),
+                depth,
+                kind,
+                ignored: false,
+            })
+            .collect(),
+        ));
+        browser.bump_rev();
+        state
+    }
+
+    #[gpui::test]
+    fn stepping_file_matches_visits_an_unsaved_path_once(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::filesystem::DocumentIdentity;
+        let mut state = nested_files();
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        let id = repo.id;
+        let document = DocumentIdentity(repo.spec.workdir.join("src/core/lib.rs"));
+        repo.file_browser.search_query = "rs".into();
+        repo.file_browser.bump_rev();
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        cx.update(|window, app| {
+            pane.update(app, |pane, cx| {
+                let buffer = pane.documents.create(document, Some(id));
+                buffer.seat_text(1, None, cx);
+                buffer.edit(2, None, cx);
+                let rows = pane.file_rows_before_search_folds(cx);
+                let first = std::path::Path::new("src/core/lib.rs");
+                let second = std::path::Path::new("src2/main.rs");
+                assert_eq!(
+                    rows.iter()
+                        .filter(|row| pane.file_browser_row_path(row) == Some(first))
+                        .count(),
+                    2,
+                    "visible in both Unsaved and the tree"
+                );
+                for (forward, expected) in [
+                    (true, first),
+                    (true, second),
+                    (true, first),
+                    (false, second),
+                ] {
+                    pane.sidebar_search_step(true, forward, window, cx);
+                    assert_eq!(pane.explorer_focused_path(), Some(expected));
+                }
+                let matches = pane.file_search_match_rows(cx);
+                assert_eq!(matches.len(), 2);
+                assert!(
+                    rows[matches[0]].entry_index().is_some(),
+                    "prefer the tree copy"
+                );
+                let extra =
+                    DocumentIdentity(pane.active_repo().unwrap().spec.workdir.join("lost.rs"));
+                let missing = pane.documents.create(extra, Some(id));
+                missing.seat_text(1, None, cx);
+                missing.edit(2, None, cx);
+                let rows = pane.file_rows_before_search_folds(cx);
+                let matches = pane.file_search_match_rows(cx);
+                assert_eq!(matches.len(), 3);
+                assert_eq!(
+                    pane.file_browser_row_path(&rows[matches[0]]),
+                    Some(std::path::Path::new("lost.rs"))
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn slash_search_returns_keyboard_navigation_to_the_files_list(cx: &mut gpui::TestAppContext) {
+        let (pane, view, cx) = mount_sidebar(cx, nested_files());
+        click(cx, "file_browser_row_0");
+        test_support::drain_store_worker(&view, cx);
+        test_support::redraw_from_store(&view, cx);
+        let visible = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| pane.read(app).file_browser_visible_rows(app).len())
+        };
+        assert_eq!(visible(cx), 3);
+        cx.simulate_keystrokes("/");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_files_search").is_some());
+        cx.simulate_keystrokes("escape");
+        test_support::redraw(cx);
+        assert!(cx.debug_bounds("sidebar_files_search").is_none());
+        cx.simulate_keystrokes("space");
+        test_support::drain_store_worker(&view, cx);
+        test_support::redraw_from_store(&view, cx);
+        assert_eq!(visible(cx), 2);
+    }
+
+    #[gpui::test]
+    fn renaming_in_file_results_only_opens_the_ancestors_of_the_edited_item(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = nested_files();
+        let browser = &mut Arc::make_mut(&mut state).repos[0].file_browser;
+        browser.search_query = "rs".into();
+        browser.bump_rev();
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        click(cx, "explorer_chevron_0");
+        for (path, expected) in [
+            ("src2", &["src", "<edit>", "src2/main.rs"][..]),
+            ("src", &["<edit>", "src2", "src2/main.rs"][..]),
+            (
+                "src/core/lib.rs",
+                &["src", "src/core", "<edit>", "src2", "src2/main.rs"][..],
+            ),
+        ] {
+            cx.update(|window, app| {
+                pane.update(app, |pane, cx| {
+                    pane.explorer_action(ExplorerAction::Rename, Some(path.into()), window, cx);
+                })
+            });
+            test_support::redraw(cx);
+            let visible = cx.update(|_, app| {
+                let pane = pane.read(app);
+                pane.file_browser_visible_rows(app)
+                    .iter()
+                    .map(|row| match row {
+                        FileBrowserVisibleRow::NameEntry { .. } => "<edit>".to_owned(),
+                        row => pane
+                            .file_browser_row_path(row)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(visible, expected, "{path}");
+            assert!(cx.debug_bounds("explorer_inline_name").is_some());
+            cx.simulate_keystrokes("escape");
+            test_support::redraw(cx);
+        }
+    }
+
+    #[gpui::test]
+    fn folders_toggle_within_file_results_and_stepping_reaches_hidden_matches(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (pane, view, cx) = mount_sidebar(cx, nested_files());
+        click(cx, "sidebar_search_toggle");
+        let sync = |cx: &mut gpui::VisualTestContext| {
+            test_support::drain_store_worker(&view, cx);
+            test_support::redraw_from_store(&view, cx);
+        };
+        cx.simulate_keystrokes("r s");
+        sync(cx);
+        let paths = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let pane = pane.read(app);
+                assert!(
+                    pane.active_repo()
+                        .unwrap()
+                        .file_browser
+                        .expanded_dirs
+                        .is_empty()
+                );
+                assert_eq!(pane.file_search_match_rows(app).len(), 2);
+                let rows = pane.file_browser_visible_rows(app);
+                assert!(Rc::ptr_eq(&rows, &pane.file_browser_visible_rows(app)));
+                rows.iter()
+                    .filter_map(|row| {
+                        pane.file_browser_row_path(row)
+                            .map(std::path::Path::to_path_buf)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let visible = paths(cx);
+        assert_eq!(visible.len(), 5);
+        click(cx, "explorer_chevron_0");
+        assert_eq!(
+            paths(cx),
+            [
+                PathBuf::from("src"),
+                PathBuf::from("src2"),
+                PathBuf::from("src2/main.rs")
+            ]
+        );
+        for (key, n) in [("space", 5), ("enter", 3), ("right", 5), ("left", 3)] {
+            cx.simulate_keystrokes(key);
+            test_support::redraw(cx);
+            assert_eq!(paths(cx).len(), n, "{key}");
+        }
+        assert!(test_support::right_click_menu(cx, &view, "file_browser_row_0").is_some());
+        click(cx, "context_menu_expand");
+        assert_eq!(paths(cx), visible);
+        click(cx, "file_browser_row_1");
+        assert_eq!(paths(cx).len(), 4);
+        cx.update(|window, app| {
+            pane.update(app, |pane, cx| assert!(pane.step_search(true, window, cx)));
+        });
+        test_support::redraw(cx);
+        assert_eq!(paths(cx), visible);
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            assert_eq!(
+                pane.explorer_focused_path(),
+                Some(std::path::Path::new("src/core/lib.rs"))
+            );
+        });
+        click(cx, "file_browser_row_0");
+        assert_eq!(paths(cx).len(), 3);
+        click(cx, "sidebar_search_toggle");
+        sync(cx);
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            assert_eq!(pane.file_browser_visible_rows(app).len(), 2);
+            assert!(
+                pane.active_repo()
+                    .unwrap()
+                    .file_browser
+                    .expanded_dirs
+                    .is_empty()
+            );
         });
     }
 

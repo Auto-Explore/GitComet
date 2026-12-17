@@ -135,22 +135,7 @@ fn dispatch_to_root(
         DiffCommand::Error(report) => root.report_error(report, cx),
         DiffCommand::Toast(kind, message) => root.push_toast(kind, message.to_string(), cx),
         DiffCommand::OpenExternal(path) => root.open_path_in_external_code_editor(path, cx),
-        DiffCommand::OpenSubmodule { path, target } => {
-            let bootstrap = SubmoduleDiffBootstrap::new(path, target);
-            if let gitcomet_extension_api::GateDecision::Deny { reason } =
-                super::extension_host::entry_decision(
-                    &bootstrap.repo_path,
-                    gitcomet_extension_api::EntryOrigin::Chooser,
-                    cx,
-                )
-            {
-                root.show_repository_entry_denial(reason, cx);
-                return;
-            }
-            root.submodule_diff_bootstrap = Some(bootstrap);
-            root.drive_submodule_diff_bootstrap();
-            cx.notify();
-        }
+        DiffCommand::OpenSubmodule { path, target } => root.open_submodule_diff(path, target, cx),
         DiffCommand::ClearStatusSelection { repo, multi_only } => {
             root.details_pane.update(cx, |pane, cx| {
                 if multi_only {

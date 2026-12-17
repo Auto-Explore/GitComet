@@ -1,32 +1,5 @@
 use super::*;
-use crate::perf_alloc::measure_allocations;
-
-// The allocator is process-global. Run this guard alone so other tests cannot
-// hide a regression in noise or cause a false positive.
-fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
-    const CHILD: &str = "GITCOMET_DISPLAY_ALLOCATION_TEST_CHILD";
-    let (_, test_name) = full_name.split_once("::").expect("qualified test name");
-    let completed = format!("allocation guard completed: {test_name}");
-    if let Some(child_name) = std::env::var_os(CHILD) {
-        assert_eq!(child_name, std::ffi::OsStr::new(test_name));
-        guard();
-        eprintln!("{completed}");
-        return;
-    }
-
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
-        .env(CHILD, test_name)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1,
-        "allocation guard {test_name} did not complete: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        output.status,
-    );
-}
+use crate::perf_alloc::{in_allocation_test_process, measure_allocations};
 
 fn prepare_rows(rows: &[(SharedString, CachedDiffStyledText)]) {
     for (source, styled) in rows {

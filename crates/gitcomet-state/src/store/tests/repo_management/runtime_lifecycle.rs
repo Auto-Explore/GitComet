@@ -101,8 +101,8 @@ impl GitRepository for BlockedStatusRepository {
         self.inner.stash_list(cancellation)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
-        self.inner.stash_apply(_index)
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
+        self.inner.stash_apply(_commit)
     }
 
     fn stash_drop(&self, _index: usize) -> Result<()> {

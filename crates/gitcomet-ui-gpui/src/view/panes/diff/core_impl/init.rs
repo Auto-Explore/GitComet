@@ -51,7 +51,6 @@ impl DiffRenderer {
             focused_mergetool_exit_code,
         } = init;
         Self::register_renderer(&services, cx);
-        let date_time_format = preferences.appearance.date_time_format;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
         let default_tab_size = preferences.diff.tab_size;
@@ -286,7 +285,7 @@ impl DiffRenderer {
             focused_mergetool_labels,
             focused_mergetool_exit_code,
             theme,
-            date_time_format,
+            date_time_format: preferences.appearance.date_time_format,
             _text_selection_owner_subscription: text_selection_owner_subscription,
             extension_editor_available: false,
             notify_fingerprint: initial_fingerprint,

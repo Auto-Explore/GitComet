@@ -1,5 +1,11 @@
 use super::*;
 
+fn newest_stash(repo: &dyn gitcomet_core::services::GitRepository) -> CommitId {
+    repo.stash_list(&CancellationToken::new()).unwrap()[0]
+        .id
+        .clone()
+}
+
 #[test]
 fn stash_create_list_apply_and_drop_work() {
     test_git_env::ensure_initialized();
@@ -33,7 +39,10 @@ fn stash_create_list_apply_and_drop_work() {
     assert_eq!(stashes[0].index, 0);
     assert!(stashes[0].message.contains("wip"));
 
-    opened.stash_apply(0).unwrap();
+    for invalid in ["--index", "stash@{0}", &stashes[0].id.as_ref()[..8]] {
+        assert!(opened.stash_apply(&CommitId(invalid.into())).is_err());
+    }
+    opened.stash_apply(&stashes[0].id).unwrap();
     assert_eq!(
         fs::read_to_string(repo.join("a.txt")).unwrap(),
         "one\ntwo\n"
@@ -71,8 +80,14 @@ fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
     run_git(repo, &["add", "b.txt"]);
     run_git(repo, &["commit", "-m", "later"]);
 
-    assert!(opened.stash_branch("-bad", 0).is_err());
-    opened.stash_branch("from-stash", 0).unwrap();
+    let id = newest_stash(opened.as_ref());
+    assert!(opened.stash_apply_on_new_branch("-bad", &id).is_err());
+    assert!(
+        opened
+            .stash_apply_on_new_branch("restore", &CommitId("stash@{0}".into()))
+            .is_err()
+    );
+    opened.stash_apply_on_new_branch("from-stash", &id).unwrap();
 
     assert_eq!(
         run_git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
@@ -83,12 +98,7 @@ fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
         fs::read_to_string(repo.join("a.txt")).unwrap(),
         "one\nstashed\n"
     );
-    assert!(
-        opened
-            .stash_list(&gitcomet_core::services::CancellationToken::new())
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(newest_stash(opened.as_ref()), id);
 }
 
 #[test]
@@ -129,7 +139,7 @@ fn stash_apply_conflict_is_mergeable() {
     );
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply conflict should report failure");
     assert_git_failure(&err, "git stash apply", GitFailureId::StashApplyConflict);
     assert!(
@@ -184,7 +194,7 @@ fn stash_apply_still_errors_when_merge_does_not_start() {
     write(repo, "a.txt", "base\nlocal-uncommitted-change\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should fail when local edits would be overwritten");
     assert_git_failure(
         &err,
@@ -235,9 +245,11 @@ fn stash_apply_tracked_payload_overwriting_untracked_file_is_worktree_overwrite(
 
     write(repo, "new.txt", "local untracked\n");
 
-    let err = opened.stash_apply(0).expect_err(
-        "stash apply should fail when tracked stash payload would overwrite an untracked file",
-    );
+    let err = opened
+        .stash_apply(&newest_stash(opened.as_ref()))
+        .expect_err(
+            "stash apply should fail when tracked stash payload would overwrite an untracked file",
+        );
     assert_git_failure(
         &err,
         "git stash apply",
@@ -292,7 +304,7 @@ fn stash_apply_staged_overlap_still_merges_into_conflict() {
     run_git(repo, &["add", "a.txt"]);
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report a conflict when only the index overlaps");
     assert_git_failure(&err, "git stash apply", GitFailureId::StashApplyConflict);
 
@@ -349,7 +361,7 @@ fn stash_apply_never_merges_an_untracked_file_through_a_symlink() {
         run_git(repo, &["commit", "-m", "upstream adds a symlink"]);
 
         let err = opened
-            .stash_apply(0)
+            .stash_apply(&newest_stash(opened.as_ref()))
             .expect_err("the untracked file cannot be restored over the symlink");
         assert_git_failure(
             &err,
@@ -396,11 +408,17 @@ fn stash_apply_allows_merge_when_only_untracked_restore_fails() {
     write(repo, "Cargo.toml.orig", "from stash\n");
     opened.stash_create("wip", true).unwrap();
 
+    let captured = newest_stash(opened.as_ref());
+    // Another client replaces slot zero. Both the apply and the conflict
+    // markers must still use the captured stash and its untracked parent.
+    write(repo, "a.txt", "intervening client\n");
+    opened.stash_create("intervening", false).unwrap();
+
     // Existing untracked file blocks restoration of untracked payload from stash.
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&captured)
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,
@@ -469,7 +487,7 @@ fn stash_apply_preserves_original_error_when_untracked_merge_markers_fail() {
     write(repo, "Cargo.toml.orig", local_binary);
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should still report the original untracked restore failure");
     assert_git_failure(
         &err,
@@ -531,7 +549,7 @@ fn stash_apply_allows_untracked_restore_failure_when_stash_has_tracked_payload()
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,
@@ -598,7 +616,7 @@ fn stash_apply_merges_when_only_untracked_restore_fails_without_tracked_changes(
     write(repo, "Cargo.toml.orig", "local copy\n");
 
     let err = opened
-        .stash_apply(0)
+        .stash_apply(&newest_stash(opened.as_ref()))
         .expect_err("stash apply should report untracked restore failure");
     assert_git_failure(
         &err,

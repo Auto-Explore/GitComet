@@ -554,7 +554,7 @@ fn going_to_the_graph_keeps_the_external_diff(cx: &mut gpui::TestAppContext) {
 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let window = fixture.open_external(cx, 0);
-    fixture.navigate(cx, ReviewNavigation::Graph);
+    fixture.navigate(cx, ReviewNavigation::Graph { close_diff: true });
     assert_eq!(fixture.focused_stop(cx), MainStop::History);
     assert!(fixture.shown_diff().is_some(), "the diff stays open");
     assert_eq!(fixture.external_window(cx), Some(window));

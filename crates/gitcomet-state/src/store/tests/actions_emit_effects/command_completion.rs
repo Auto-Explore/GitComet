@@ -193,15 +193,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::ApplyStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         apply.as_slice(),
         [Effect::ApplyStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let pop = reduce(
@@ -210,15 +210,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::PopStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         pop.as_slice(),
         [Effect::PopStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let drop = reduce(
@@ -227,15 +227,15 @@ fn apply_pop_and_drop_stash_emit_effects() {
         &mut state,
         Msg::DropStash {
             repo_id: RepoId(1),
-            index: 0,
+            stash: stash_target(0),
         },
     );
     assert!(matches!(
         drop.as_slice(),
         [Effect::DropStash {
             repo_id: RepoId(1),
-            index: 0
-        }]
+            stash
+        }] if *stash == stash_target(0)
     ));
 
     let branch = reduce(
@@ -245,7 +245,7 @@ fn apply_pop_and_drop_stash_emit_effects() {
         Msg::StashBranch {
             repo_id: RepoId(1),
             name: "from-stash".into(),
-            index: 2,
+            stash: stash_target(2),
         },
     );
     assert!(matches!(
@@ -253,8 +253,8 @@ fn apply_pop_and_drop_stash_emit_effects() {
         [Effect::StashBranch {
             repo_id: RepoId(1),
             name,
-            index: 2
-        }] if name == "from-stash"
+            stash
+        }] if name == "from-stash" && *stash == stash_target(2)
     ));
 }
 
@@ -929,6 +929,10 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         })] if path == &PathBuf::from("/tmp/repo/nested/worktree")
     ));
     assert_eq!(state.repos[0].worktrees_in_flight, 2);
+    assert_eq!(
+        state.repos[0].worktree_removals_in_flight,
+        [PathBuf::from("/tmp/repo/nested/worktree")]
+    );
 
     let effects = reduce(
         &mut repos,

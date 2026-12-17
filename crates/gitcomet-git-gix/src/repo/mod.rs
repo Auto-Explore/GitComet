@@ -1557,10 +1557,10 @@ impl GitRepository for GixRepo {
         Ok(stashes)
     }
 
-    fn stash_apply(&self, index: usize) -> Result<()> {
+    fn stash_apply(&self, commit: &CommitId) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.stash_apply_impl(index)
+        self.stash_apply_impl(commit)
     }
 
     fn stash_drop(&self, index: usize) -> Result<()> {
@@ -1569,10 +1569,10 @@ impl GitRepository for GixRepo {
         self.stash_drop_impl(index)
     }
 
-    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
+    fn stash_apply_on_new_branch(&self, name: &str, commit: &CommitId) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.stash_branch_impl(name, index)
+        self.stash_apply_on_new_branch_impl(name, commit)
     }
 
     fn stage(&self, paths: &[&Path]) -> Result<()> {

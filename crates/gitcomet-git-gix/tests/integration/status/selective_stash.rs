@@ -169,7 +169,7 @@ fn only_untracked_files_are_restorable_through_the_existing_stash_action() {
         .unwrap()
         .unwrap();
     assert_eq!(fs::read(preview.path.as_path()).unwrap(), b"contents\n");
-    opened.stash_apply(0).unwrap();
+    opened.stash_apply(&details.id).unwrap();
     assert_eq!(run_git_output(repo, &["show", ":file"]), "staged");
     assert_eq!(fs::read(repo.join("file")).unwrap(), b"unstaged\n");
     assert_eq!(fs::read(repo.join("new")).unwrap(), b"contents\n");

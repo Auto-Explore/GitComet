@@ -1,10 +1,18 @@
 //! What follows a worktree removal: the force prompt a refusal calls for, and
 //! deleting the branch the user asked to remove with the worktree.
 
-use crate::model::{ForceRemoveWorktreePrompt, RepoId};
+use crate::model::{AppState, ForceRemoveWorktreePrompt, RepoId};
 use crate::msg::RepoCommandKind;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::services::CommandOutput;
+use std::path::Path;
+
+pub(super) fn start(state: &mut AppState, repo_id: RepoId, path: &Path) {
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
+        repo.worktree_removals_in_flight.push(path.to_owned());
+    }
+}
 
 /// A plain removal Git refused for a reason `--force` overrides.
 pub(super) fn force_prompt(

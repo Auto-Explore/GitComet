@@ -1,0 +1,346 @@
+//! Settings > Sidebar: the switches that hide and restore sidebar sections.
+
+use super::*;
+use crate::view::branch_sidebar::{self, BranchSidebarRow, EmptySection};
+use crate::view::panes::hidden_sections;
+use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use std::collections::BTreeSet;
+
+fn repo_state() -> Arc<AppState> {
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        gitcomet_core::domain::RepoSpec {
+            workdir: "/tmp/settings-sidebar-sections".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.stashes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+        index: 0,
+        id: gitcomet_core::domain::CommitId("a".into()),
+        message: "On main: wip".into(),
+        created_at: None,
+    }]));
+    Arc::new(AppState {
+        active_repo: Some(RepoId(1)),
+        repos: vec![repo],
+        ..AppState::test_default()
+    })
+}
+
+/// A main window showing [`repo_state`] in an expanded sidebar.
+fn main_window(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        main_view.update(app, |view, cx| {
+            crate::view::test_support::push_test_state(view, repo_state(), cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    (main_view, cx)
+}
+
+fn settings_window(cx: &mut gpui::VisualTestContext) -> gpui::WindowHandle<SettingsWindowView> {
+    cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    })
+}
+
+/// Whether the window's branch list has a Stashes section, and its rows.
+fn sidebar_rows(
+    cx: &mut gpui::VisualTestContext,
+    main_view: &Entity<GitCometView>,
+) -> (bool, Vec<BranchSidebarRow>) {
+    cx.update(|_window, app| {
+        let pane = main_view.read(app).sidebar_pane.clone();
+        pane.update(app, |pane, _| {
+            let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+            (
+                presentation
+                    .structure
+                    .headers
+                    .contains_key(branch_sidebar::stash_section_storage_key()),
+                presentation.rows.to_vec(),
+            )
+        })
+    })
+}
+
+#[gpui::test]
+fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::TestAppContext) {
+    let (other_store, other_events) = AppStore::new_test(Arc::new(TestBackend));
+    let other =
+        cx.add_window(|window, cx| GitCometView::new(other_store, other_events, None, window, cx));
+    let (main_view, cx) = main_window(cx);
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    let stash_key = branch_sidebar::stash_section_storage_key();
+    let hidden_everywhere = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = (**main_view.read(app).sidebar_pane.read(app).hidden_sections()).clone();
+            let other = other
+                .read_with(app, |view, app| {
+                    (**view.sidebar_pane.read(app).hidden_sections()).clone()
+                })
+                .unwrap();
+            let settings = settings
+                .read_with(app, |view, _| (*view.sidebar_hidden_sections).clone())
+                .unwrap();
+            assert_eq!(main, other, "both main windows agree");
+            assert_eq!(main, settings, "and Settings shows what they have");
+            main
+        })
+    };
+    assert_eq!(hidden_everywhere(cx), BTreeSet::new());
+    assert!(sidebar_rows(cx, &main_view).0);
+
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
+    settings
+        .update(&mut settings_cx, |view, _, cx| {
+            view.select_category(SettingsCategory::Sidebar, cx)
+        })
+        .unwrap();
+    crate::view::test_support::redraw(&mut settings_cx);
+    // The page lists every built-in section, each with its own switch.
+    let sections = hidden_sections::builtin_hideable_sections();
+    assert_eq!(
+        sections
+            .iter()
+            .map(|section| section.title.to_string())
+            .collect::<Vec<_>>(),
+        [
+            "Worktrees",
+            "Local Branches",
+            "Remote Branches",
+            "Submodules",
+            "git-annex",
+            "Stashes",
+            "Tags"
+        ]
+    );
+    for section in &sections {
+        let selector: &'static str =
+            format!("settings_window_sidebar_section_{}", section.key).leak();
+        assert!(settings_cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    let toggle = |settings_cx: &mut gpui::VisualTestContext| {
+        crate::view::test_support::redraw(settings_cx);
+        let row = settings_cx
+            .debug_bounds(format!("settings_window_sidebar_section_{stash_key}").leak())
+            .expect("the Stashes switch");
+        settings_cx.simulate_click(row.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+    };
+
+    toggle(&mut settings_cx);
+    assert_eq!(
+        hidden_everywhere(cx),
+        BTreeSet::from([stash_key.to_string()])
+    );
+    let (has_stashes, rows) = sidebar_rows(cx, &main_view);
+    assert!(!has_stashes);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
+    );
+    cx.update(|_window, app| {
+        assert_eq!(
+            *main_view
+                .read(app)
+                .ui_model
+                .read(app)
+                .preferences
+                .sidebar
+                .hidden_sections,
+            BTreeSet::from([stash_key.to_string()])
+        );
+        // Another preference's save does not write a stale hidden set.
+        let saved = settings
+            .read_with(app, |view, _| view.preference_settings())
+            .unwrap();
+        assert_eq!(saved.sidebar_hidden_sections, None);
+    });
+
+    // The same switch brings the section back.
+    toggle(&mut settings_cx);
+    assert_eq!(hidden_everywhere(cx), BTreeSet::new());
+    let (has_stashes, rows) = sidebar_rows(cx, &main_view);
+    assert!(has_stashes);
+    assert!(
+        rows.iter()
+            .any(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
+    );
+}
+
+#[gpui::test]
+fn a_section_hidden_from_its_menu_is_off_in_the_open_settings_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (main_view, cx) = main_window(cx);
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    let tags_key = branch_sidebar::tags_section_storage_key();
+    cx.update(|_window, app| {
+        let pane = main_view.read(app).sidebar_pane.clone();
+        pane.update(app, |pane, cx| pane.hide_section(tags_key, cx));
+    });
+    cx.run_until_parked();
+    cx.update(|_window, app| {
+        assert_eq!(
+            settings
+                .read_with(app, |view, _| (*view.sidebar_hidden_sections).clone())
+                .unwrap(),
+            BTreeSet::from([tags_key.to_string()])
+        );
+    });
+}
+
+#[gpui::test]
+fn the_all_hidden_card_opens_settings_on_the_sidebar_page(cx: &mut gpui::TestAppContext) {
+    let (main_view, cx) = main_window(cx);
+    let every: BTreeSet<String> = hidden_sections::builtin_hideable_sections()
+        .into_iter()
+        .map(|section| section.key.to_string())
+        .collect();
+    cx.update(|_window, app| {
+        hidden_sections::publish_hidden_sections(Arc::new(every.clone()), app)
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    assert_eq!(
+        sidebar_rows(cx, &main_view).1,
+        [BranchSidebarRow::EmptyCard {
+            section: EmptySection::AllHidden
+        }]
+    );
+    cx.update(|_window, app| {
+        assert!(
+            !app.windows()
+                .into_iter()
+                .any(|window| window.downcast::<SettingsWindowView>().is_some())
+        );
+    });
+
+    let button = cx
+        .debug_bounds("empty_card_action_0")
+        .expect("the card's Settings button");
+    cx.simulate_click(button.center(), Modifiers::default());
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    cx.update(|_window, app| {
+        assert_eq!(
+            settings
+                .read_with(app, |view, _| view.selected_category)
+                .unwrap(),
+            SettingsCategory::Sidebar
+        );
+        assert_eq!(
+            settings
+                .read_with(app, |view, _| (*view.sidebar_hidden_sections).clone())
+                .unwrap(),
+            every,
+            "a newly opened settings window can restore the sections"
+        );
+    });
+}
+
+#[gpui::test]
+fn sidebar_changes_are_cumulative_before_the_window_broadcast(cx: &mut gpui::TestAppContext) {
+    let (main, cx) = main_window(cx);
+    let stashes = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    cx.update(|_, app| {
+        main.read(app).sidebar_pane.clone().update(app, |pane, cx| {
+            pane.hide_section(stashes, cx);
+            pane.hide_section(tags, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let hidden = main.read(app).sidebar_pane.read(app).hidden_sections();
+        assert_eq!(
+            **hidden,
+            BTreeSet::from([tags.to_owned(), stashes.to_owned()])
+        );
+    });
+}
+
+#[gpui::test]
+fn newly_opened_windows_use_unpersisted_sidebar_changes(cx: &mut gpui::TestAppContext) {
+    let key = branch_sidebar::stash_section_storage_key();
+    cx.update(|app| {
+        hidden_sections::publish_hidden_sections(Arc::new(BTreeSet::from([key.to_owned()])), app)
+    });
+    let (main, cx) = main_window(cx);
+    assert!(!sidebar_rows(cx, &main).0);
+}
+
+#[test]
+fn the_sidebar_page_is_found_by_searching_for_a_section() {
+    assert!(SettingsCategory::ALL.contains(&SettingsCategory::Sidebar));
+    for word in ["sidebar", "stashes", "hide"] {
+        assert!(
+            SettingsCategory::Sidebar.search_haystack().contains(word),
+            "{word}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_hidden_section_of_an_unloaded_extension_is_listed_by_its_key(cx: &mut gpui::TestAppContext) {
+    let (main_view, cx) = main_window(cx);
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings = settings_window(cx);
+    let key = "section:extension:com.example.gone/agents";
+    cx.update(|_window, app| {
+        hidden_sections::publish_hidden_sections(Arc::new(BTreeSet::from([key.to_string()])), app)
+    });
+    cx.run_until_parked();
+
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    settings_cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
+    settings
+        .update(&mut settings_cx, |view, _, cx| {
+            view.select_category(SettingsCategory::Sidebar, cx)
+        })
+        .unwrap();
+    crate::view::test_support::redraw(&mut settings_cx);
+    let row = settings_cx
+        .debug_bounds(format!("settings_window_sidebar_section_{key}").leak())
+        .expect("a switch for the section no open window can name");
+    // Its switch shows it again, like any other.
+    settings_cx.simulate_click(row.center(), Modifiers::default());
+    settings_cx.run_until_parked();
+    cx.update(|_window, app| {
+        assert!(
+            main_view
+                .read(app)
+                .sidebar_pane
+                .read(app)
+                .hidden_sections()
+                .is_empty()
+        );
+    });
+}

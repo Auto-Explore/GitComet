@@ -41,6 +41,23 @@ impl LogicalViewport {
         self.top = (position / self.height).floor() as usize;
         self.within = position - self.top as f64 * self.height;
     }
+    fn scroll_to_row(&mut self, row: usize, placement: RowScroll) {
+        let top = row as f64 * self.height;
+        let bottom = top + self.height;
+        let current = self.position();
+        if placement != RowScroll::Center && top >= current && bottom <= current + self.viewport {
+            return;
+        }
+        let position = match placement {
+            RowScroll::Nearest if top < current => top,
+            RowScroll::Nearest => bottom - self.viewport,
+            RowScroll::CenterIfHidden | RowScroll::Center => {
+                top - (self.viewport - self.height) / 2.0
+            }
+        };
+        self.set_position(position);
+    }
+
     pub fn visible_range(&self) -> std::ops::Range<usize> {
         self.top
             ..(self.top + ((self.viewport + self.within) / self.height).ceil() as usize + 1)
@@ -146,9 +163,35 @@ impl ScrollbarDriver for HistoryScrollDriver {
 }
 
 impl HistoryView {
+    /// Apply the same placement to the indexed viewport and the paged list.
+    pub(super) fn scroll_to_history_row(&self, row: usize, placement: RowScroll) {
+        if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
+            logical.scroll_to_row(row, placement);
+            return;
+        }
+        match placement {
+            RowScroll::Nearest => self
+                .history_scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Nearest),
+            RowScroll::CenterIfHidden => self
+                .history_scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Center),
+            RowScroll::Center => self
+                .history_scroll
+                .scroll_to_item_strict(row, gpui::ScrollStrategy::Center),
+        }
+    }
+
     pub(super) fn cancel_history_scroll_reveal(&mut self) {
+        self.opening_tab = None;
         self.history_scroll.0.borrow_mut().deferred_scroll_to_item = None;
-        if let Some(pending) = self.pending_history_reveal.take() {
+        self.retire_history_reveal();
+    }
+
+    pub(super) fn retire_history_reveal(&mut self) {
+        if let Some(pending) = self.pending_history_reveal.take()
+            && pending.target != HistoryRevealTarget::OpeningTip
+        {
             self.store.dispatch(Msg::FinishCommitReveal {
                 repo_id: pending.repo_id,
             });

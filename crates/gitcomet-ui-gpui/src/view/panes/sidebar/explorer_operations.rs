@@ -263,7 +263,7 @@ impl SidebarPaneView {
         }
         // A plain click makes the folder the selection, then opens or closes it.
         self.explorer_select(path.clone(), gpui::Modifiers::default(), false, window, cx);
-        self.toggle_explorer_dir(path);
+        self.toggle_explorer_dir(path, cx);
     }
 
     /// The chevron only opens or closes the folder; the selection stays, so a
@@ -275,7 +275,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.explorer_focus_path(path.clone(), window, cx);
-        self.toggle_explorer_dir(path);
+        self.toggle_explorer_dir(path, cx);
     }
 
     pub(super) fn explorer_background_click(
@@ -397,11 +397,14 @@ impl SidebarPaneView {
                     .flatten()
                     .filter(|relative| {
                         !relative.as_os_str().is_empty()
-                            && !repo.file_browser.expanded_dirs.contains(relative)
+                            && !self.explorer_dir_expanded(repo, relative)
                     });
                 // A second edit settles the first rather than discarding it.
                 if self.explorer_name_edit.is_some() {
                     self.commit_explorer_name_edit(NameEditTrigger::Blur, window, cx);
+                }
+                if let Ok(relative) = path.strip_prefix(&root) {
+                    self.file_search_folds.reveal_parents(relative);
                 }
                 self.start_explorer_name_edit(
                     repo_id,
@@ -413,7 +416,7 @@ impl SidebarPaneView {
                     cx,
                 );
                 if let Some(relative) = expand {
-                    self.toggle_explorer_dir(relative);
+                    self.toggle_explorer_dir(relative, cx);
                 }
                 return;
             }
@@ -533,17 +536,17 @@ impl SidebarPaneView {
                     cx.notify();
                     None
                 }
-                "enter" | "right" | "left" => {
+                "enter" | "space" | "right" | "left" => {
                     if let (Some(repo), Some(path)) = (self.active_repo(), path.clone()) {
                         let directory = matches!(&repo.file_browser.entries, Loadable::Ready(entries) if entries.iter().any(|e| e.path.as_path() == path && e.kind == FileEntryKind::Directory));
-                        let expanded = repo.file_browser.expanded_dirs.contains(&path);
+                        let expanded = self.explorer_dir_expanded(repo, &path);
                         let key = event.keystroke.key.as_str();
                         if directory
-                            && (key == "enter"
+                            && (matches!(key, "enter" | "space")
                                 || (key == "right" && !expanded)
                                 || (key == "left" && expanded))
                         {
-                            self.toggle_explorer_dir(path);
+                            self.toggle_explorer_dir(path, cx);
                         } else if key == "left" {
                             if let Some(parent) =
                                 path.parent().filter(|p| !p.as_os_str().is_empty())
@@ -598,11 +601,30 @@ impl SidebarPaneView {
         }
     }
 
-    fn toggle_explorer_dir(&self, path: PathBuf) {
-        if let Some(repo_id) = self.active_repo_id() {
-            // The reducer keeps a filtered tree's forced expansion.
-            self.store
-                .dispatch(Msg::ToggleFileBrowserDir { repo_id, path });
+    fn explorer_dir_expanded(&self, repo: &RepoState, path: &PathBuf) -> bool {
+        if file_browser_search_is_active(&repo.file_browser.search_query) {
+            self.file_search_folds.expanded(path)
+        } else {
+            repo.file_browser.expanded_dirs.contains(path)
+        }
+    }
+
+    pub(in crate::view) fn toggle_explorer_dir(
+        &mut self,
+        path: PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if file_browser_search_is_active(&repo.file_browser.search_query) {
+            self.file_search_folds.toggle(path);
+            cx.notify();
+        } else {
+            self.store.dispatch(Msg::ToggleFileBrowserDir {
+                repo_id: repo.id,
+                path,
+            });
         }
     }
 
@@ -1150,9 +1172,7 @@ impl SidebarPaneView {
         let Some(repo) = self.active_repo() else {
             return;
         };
-        if repo.file_browser.expanded_dirs.contains(&path)
-            || file_browser_search_is_active(&repo.file_browser.search_query)
-        {
+        if self.explorer_dir_expanded(repo, &path) {
             return;
         }
         let repo_id = repo.id;
@@ -1175,14 +1195,11 @@ impl SidebarPaneView {
                     this.explorer_hover_at(window.mouse_position(), window, cx);
                     return;
                 }
-                if this.active_repo().is_some_and(|repo| {
-                    !repo.file_browser.expanded_dirs.contains(&path)
-                        && !file_browser_search_is_active(&repo.file_browser.search_query)
-                }) {
-                    this.store.dispatch(Msg::ToggleFileBrowserDir {
-                        repo_id,
-                        path: path.as_ref().clone(),
-                    });
+                if this
+                    .active_repo()
+                    .is_some_and(|repo| !this.explorer_dir_expanded(repo, &path))
+                {
+                    this.toggle_explorer_dir(path.as_ref().clone(), cx);
                 }
             });
         }));

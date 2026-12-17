@@ -254,6 +254,7 @@ fn repo_for_popover<'a>(
         | PopoverKind::BranchGroupMenu { repo_id, .. }
         | PopoverKind::SidebarPinnedOverflow { repo_id, .. }
         | PopoverKind::SidebarAncestorMenu { repo_id, .. }
+        | PopoverKind::SidebarSectionMenu { repo_id, .. }
         | PopoverKind::DeleteBranchesConfirm { repo_id, .. }
         | PopoverKind::ChangeFileMenu { repo_id, .. }
         | PopoverKind::WorktreeFileMenu { repo_id, .. }
@@ -523,6 +524,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::FileBrowserFolderMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::StashMenu { .. }

@@ -31,6 +31,7 @@ benchmarks = [
 
 [dependencies]
 alacritty_terminal = { workspace = true }
+fnv = { workspace = true }
 futures = { workspace = true }
 gitcomet-conflict-resolver = { workspace = true }
 gitcomet-core = { workspace = true }

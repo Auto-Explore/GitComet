@@ -7,12 +7,11 @@ use std::rc::Rc;
 /// this one, so a navigation assuming another would scroll to the wrong place.
 pub(super) const STASH_PICKER_LIST_MAX_HEIGHT_PX: f32 = 240.0;
 
-/// What a stash row acts on: the git stash index, and the message the drop
-/// confirmation quotes back.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct StashRow {
-    pub(super) index: usize,
-    pub(super) message: String,
+fn picker_repo(this: &PopoverHost) -> Option<&RepoState> {
+    let PopoverKind::StashPickerPrompt { repo_id, .. } = this.popover.as_ref()? else {
+        return None;
+    };
+    this.state.repos.iter().find(|repo| repo.id == *repo_id)
 }
 
 /// Everything the rows below read.
@@ -20,7 +19,7 @@ fn rows_signature(this: &PopoverHost) -> u64 {
     use std::hash::Hash;
 
     super::rows_cache::signature(|hasher| {
-        let Some(repo) = this.active_repo() else {
+        let Some(repo) = picker_repo(this) else {
             return;
         };
         repo.id.hash(hasher);
@@ -35,26 +34,22 @@ fn rows_signature(this: &PopoverHost) -> u64 {
 pub(super) fn cached(
     this: &PopoverHost,
     query: &str,
-) -> Rc<super::rows_cache::CachedRows<StashRow>> {
+) -> Rc<super::rows_cache::CachedRows<StashTarget>> {
     let key = super::rows_cache::RowsCacheKey::new(
         super::rows_cache::RowsCacheOwner::Stash,
         rows_signature(this),
         query,
     );
     super::rows_cache::get_or_build(&this.stash_picker_rows_cache, key, |_now| {
-        let Some(Loadable::Ready(stashes)) = this.active_repo().map(|repo| &repo.stashes) else {
+        let Some(repo) = picker_repo(this) else {
             return (Vec::new(), Vec::new(), None);
         };
-        let (items, payloads) = stashes
-            .iter()
+        let (items, payloads) = repo
+            .stash_targets()
             .map(|stash| {
-                let message = stash.message.to_string();
                 (
-                    components::PickerPromptItem::plain(message.clone()),
-                    StashRow {
-                        index: stash.index,
-                        message,
-                    },
+                    components::PickerPromptItem::plain(stash.key.message.to_string()),
+                    stash,
                 )
             })
             .unzip();
@@ -62,7 +57,7 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<StashRow> {
+pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<StashTarget> {
     cached(this, query).filtered_payloads()
 }
 
@@ -72,7 +67,7 @@ pub(super) fn activate(
     this: &mut PopoverHost,
     repo_id: RepoId,
     purpose: StashPickerPurpose,
-    row: StashRow,
+    row: StashTarget,
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
@@ -80,25 +75,22 @@ pub(super) fn activate(
         StashPickerPurpose::Pop => {
             this.store.dispatch(Msg::PopStash {
                 repo_id,
-                index: row.index,
+                stash: row,
             });
-            this.store.dispatch(Msg::LoadStashes { repo_id });
             this.close_popover(cx);
         }
         StashPickerPurpose::Apply => {
             this.store.dispatch(Msg::ApplyStash {
                 repo_id,
-                index: row.index,
+                stash: row,
             });
-            this.store.dispatch(Msg::LoadStashes { repo_id });
             this.close_popover(cx);
         }
         StashPickerPurpose::Drop => {
             this.open_popover_centered(
                 PopoverKind::StashDropConfirm {
                     repo_id,
-                    index: row.index,
-                    message: row.message,
+                    stash: row,
                 },
                 window,
                 cx,
@@ -131,11 +123,8 @@ pub(super) fn panel(
         .child(super::popover_rule(theme));
 
     if let Some(search) = this.stash_picker_search_input.clone() {
-        match this
-            .active_repo()
-            .map(|r| matches!(&r.stashes, Loadable::Ready(_)))
-        {
-            Some(true) => {
+        match picker_repo(this).map(|repo| &repo.stashes) {
+            Some(Loadable::Ready(_)) => {
                 let query = search.read_with(cx, |i, _| i.text().trim().to_string());
                 let built = cached(this, &query);
                 let rows = Rc::clone(&built.payloads);
@@ -159,15 +148,10 @@ pub(super) fn panel(
                         ),
                 );
             }
-            _ => {
-                let is_loading = this
-                    .active_repo()
-                    .map(|r| matches!(&r.stashes, Loadable::Loading))
-                    .unwrap_or(false);
-                let text = if is_loading {
-                    "Loading…"
-                } else {
-                    "No stashes"
+            state => {
+                let text = match state {
+                    Some(Loadable::NotLoaded | Loadable::Loading) => "Loading…",
+                    _ => "Couldn’t load stashes. Reopen the picker to retry.",
                 };
                 menu = menu.child(components::context_menu_label(
                     theme,

@@ -331,7 +331,7 @@ impl GitRepository for SubmoduleTestRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Self::unsupported()
     }
 
@@ -525,7 +525,7 @@ impl GitRepository for StashTestRepo {
         Ok(result)
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
         Self::unsupported()
     }
 

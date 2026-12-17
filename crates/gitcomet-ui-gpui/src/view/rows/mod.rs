@@ -1206,6 +1206,18 @@ impl CommitCard {
     }
 }
 
+/// The current checkout in the sidebar and its HEAD in the log. Overlay the
+/// edge so changing worktrees never moves the row's icon or graph.
+fn head_marker(theme: AppTheme, scale: ui_scale::UiScale) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(scale.px(3.0))
+        .bg(with_alpha(theme.colors.accent.foreground, 0.90))
+}
+
 mod diff_canvas;
 mod file_list;
 pub(in crate::view) use file_list::{
@@ -1276,11 +1288,6 @@ pub(in crate::view) use self::markdown_flow_text::test_support::{
 pub(in crate::view) use self::markdown_flow_text::{
     markdown_flow_painted_offset, markdown_flow_range_rects, markdown_flow_row_offset,
 };
-pub(in crate::view) use self::sidebar::active_worktree_paths_by_branch;
-pub(in crate::view) use self::sidebar::{
-    branch_checked_out_at, branch_held_elsewhere, listed_worktree_paths_by_branch,
-};
-
 #[cfg(any(test, feature = "benchmarks"))]
 pub(in crate::view) use diff_text::has_pending_prepared_diff_syntax_chunk_builds_for_document;
 // Every pair kind is painted alike, so only assertions name one; see

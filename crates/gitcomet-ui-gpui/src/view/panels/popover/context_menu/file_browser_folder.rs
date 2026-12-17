@@ -9,28 +9,12 @@ pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
     path: &std::path::Path,
+    is_expanded: bool,
 ) -> ContextMenuModel {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let source = repo
         .map(|repo| repo.file_browser.source.clone())
         .unwrap_or_default();
-    // `Arc<PathBuf>` borrows as `PathBuf` but not as `Path`, so a caller holding
-    // a `&Path` has to hand the set an owned copy. Only the `PathBuf` though —
-    // wrapping it in an `Arc` as well would allocate a control block per repaint
-    // to answer one lookup, and the set never sees the `Arc`.
-    let is_expanded = repo.is_some_and(|repo| {
-        repo.file_browser
-            .expanded_dirs
-            .contains(&path.to_path_buf())
-    });
-    // While a search filters the tree, every directory renders force-expanded
-    // and `expanded_dirs` is ignored entirely — the reducer freezes the set for
-    // exactly that reason. Offer the toggles as unavailable rather than as
-    // controls that silently do nothing.
-    //
-    // The predicate has to be the tree's own: a whitespace-only query is stored
-    // verbatim but produces no matchers, so the tree is *not* filtered and the
-    // toggles must stay live.
     let filtered_by_search = repo.is_some_and(|repo| {
         crate::view::panes::file_browser_search_is_active(&repo.file_browser.search_query)
     });
@@ -53,7 +37,7 @@ pub(super) fn model(
                     .into(),
                 ),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled: false,
                 action: Box::new(ContextMenuAction::ToggleFileBrowserDir {
                     repo_id,
                     path: path.to_path_buf(),
