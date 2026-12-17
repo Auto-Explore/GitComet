@@ -1092,7 +1092,7 @@ fn background_hosted_use_keeps_the_budget_warm_without_skipping_the_switch_refre
     repo.set_tags(Loadable::Ready(Vec::new()));
     repo.set_remotes(Loadable::Ready(Vec::new()));
     repo.set_remote_branches(Loadable::Ready(Vec::new()));
-    repo.set_stashes(Loadable::Ready(Vec::new()));
+    repo.set_stashes(Loadable::Ready(Default::default()));
     repo.set_rebase_in_progress(Loadable::Ready(false));
     repo.set_merge_commit_message(Loadable::Ready(None));
     let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);

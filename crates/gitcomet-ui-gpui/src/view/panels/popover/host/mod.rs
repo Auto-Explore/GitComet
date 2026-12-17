@@ -33,12 +33,10 @@ fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&Popo
         PopoverKind::StashBranchPrompt { stash, .. } => current
             .stashes
             .ready()
-            .is_some_and(|entries| stash.resolve(entries).is_none()),
+            .is_some_and(|_| current.resolve_stash(stash).is_none()),
         PopoverKind::StashMenu { stash, .. } | PopoverKind::StashDropConfirm { stash, .. } => {
             current
-                .stashes
-                .ready()
-                .and_then(|entries| stash.resolve(entries))
+                .resolve_stash(stash)
                 .is_none_or(|entry| entry.index != stash.index)
         }
         _ => false,

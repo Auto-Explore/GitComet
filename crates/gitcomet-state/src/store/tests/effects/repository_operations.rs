@@ -1881,7 +1881,7 @@ fn load_stashes_effect_truncates_results_to_limit() {
                 repo_id: got_repo_id,
                 result,
             }) if got_repo_id == repo_id => {
-                let entries = result.expect("expected stash list Ok");
+                let entries = result.expect("expected stash list Ok").entries;
                 assert_eq!(entries.len(), 2);
                 assert_eq!(entries[0].index, 0);
                 assert_eq!(entries[1].index, 1);

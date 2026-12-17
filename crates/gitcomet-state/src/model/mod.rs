@@ -31,7 +31,7 @@ pub use repository::*;
 pub use repository_preferences::*;
 pub use reword::*;
 pub use signature_map::CommitSignatureMap;
-pub use stash::{StashKey, StashTarget};
+pub use stash::{LoadedStashes, StashKey, StashTarget};
 pub use watch::{RepoWatchCoverage, WatchDisabledReason};
 
 pub type Shared<T> = Arc<T>;

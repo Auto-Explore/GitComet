@@ -166,6 +166,7 @@ pub struct RepoState {
     /// `set_worktree_status` and `set_status`.
     pub has_unstaged_conflicts: bool,
     pub stashes: Loadable<Arc<Vec<StashEntry>>>,
+    pub(super) stash_older_copies: Option<Arc<[usize]>>,
     pub stashes_rev: u64,
     pub reflog: Loadable<Arc<Vec<ReflogEntry>>>,
     pub reflog_rev: u64,
@@ -452,6 +453,7 @@ impl RepoState {
             head_gitlink_paths: FxHashSet::default(),
             has_unstaged_conflicts: false,
             stashes: Loadable::NotLoaded,
+            stash_older_copies: None,
             stashes_rev: 0,
             reflog: Loadable::NotLoaded,
             reflog_rev: 0,
@@ -685,11 +687,21 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
-    pub(crate) fn set_stashes(&mut self, stashes: Loadable<Vec<StashEntry>>) {
-        let stashes = loadable_into_arc(stashes);
-        if self.stashes == stashes {
+    pub(crate) fn set_stashes(&mut self, loaded: Loadable<super::LoadedStashes>) {
+        let mut older_copies = None;
+        let stashes = match loaded {
+            Loadable::Ready(page) => {
+                older_copies = page.older_copies;
+                Loadable::Ready(Arc::new(page.entries))
+            }
+            Loadable::NotLoaded => Loadable::NotLoaded,
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Error(error) => Loadable::Error(error),
+        };
+        if self.stashes == stashes && self.stash_older_copies == older_copies {
             return;
         }
+        self.stash_older_copies = older_copies;
         self.stashes = stashes;
         self.stashes_rev = self.stashes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();

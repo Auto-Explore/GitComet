@@ -14,7 +14,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
     FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
-    RepoStatus, StashEntry, Submodule, Tag, UpstreamDivergence, Worktree, WorktreeDirtySummary,
+    RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, WorktreeDirtySummary,
     empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
@@ -2871,7 +2871,7 @@ pub(super) fn stashes_loaded(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    result: std::result::Result<Vec<StashEntry>, Error>,
+    result: std::result::Result<crate::model::LoadedStashes, Error>,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {

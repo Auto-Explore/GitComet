@@ -1597,7 +1597,7 @@ pub enum InternalMsg {
     },
     StashesLoaded {
         repo_id: RepoId,
-        result: Result<Vec<StashEntry>, Error>,
+        result: Result<crate::model::LoadedStashes, Error>,
     },
     ReflogLoaded {
         repo_id: RepoId,

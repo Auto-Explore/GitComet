@@ -173,9 +173,8 @@ impl DetailsPaneView {
             return Vec::new();
         };
         let mut refs = commit_refs(repo, commit);
-        if let Some(stashes) = repo.stashes.ready()
-            && let Some(entry) = self.listed_stash(commit)
-            && let Some(stash) = StashTarget::at(stashes, entry.index)
+        if self.listed_stash(commit).is_some()
+            && let Some(stash) = repo.stash_targets().find(|stash| &stash.key.id == commit)
         {
             refs.insert(0, CardRef::Stash(stash));
         }

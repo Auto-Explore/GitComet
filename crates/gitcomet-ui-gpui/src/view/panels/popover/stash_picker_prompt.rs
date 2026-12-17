@@ -41,10 +41,11 @@ pub(super) fn cached(
         query,
     );
     super::rows_cache::get_or_build(&this.stash_picker_rows_cache, key, |_now| {
-        let Some(Loadable::Ready(stashes)) = picker_repo(this).map(|repo| &repo.stashes) else {
+        let Some(repo) = picker_repo(this) else {
             return (Vec::new(), Vec::new(), None);
         };
-        let (items, payloads) = StashTarget::list(stashes)
+        let (items, payloads) = repo
+            .stash_targets()
             .map(|stash| {
                 (
                     components::PickerPromptItem::plain(stash.key.message.to_string()),

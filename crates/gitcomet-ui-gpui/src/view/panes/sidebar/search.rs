@@ -853,10 +853,10 @@ impl SidebarPaneView {
             }
             CollapsedSidebarSection::Stashes => {
                 let selected = repo.history_state.selected_commit.as_ref()?;
-                let Loadable::Ready(stashes) = &repo.stashes else {
-                    return None;
-                };
-                let key = branch_sidebar::StashKey::find(stashes, |entry| &entry.id == selected)?;
+                let key = repo
+                    .stash_targets()
+                    .find(|stash| &stash.key.id == selected)?
+                    .key;
                 if !row_available(BuiltinRowKey::Stash(key.id.clone())) {
                     return None;
                 }

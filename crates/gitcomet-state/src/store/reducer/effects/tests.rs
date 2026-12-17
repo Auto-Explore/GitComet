@@ -339,7 +339,7 @@ fn unknown_repo_handlers_are_noops() {
             &crate::store::reducer::test_inputs::clock(),
             &mut state,
             repo_id,
-            Ok(Vec::new())
+            Ok(Default::default())
         )
         .is_empty()
     );
@@ -2036,7 +2036,7 @@ fn loaded_handlers_reschedule_when_pending() {
         &crate::store::reducer::test_inputs::clock(),
         &mut state,
         repo_id,
-        Ok(Vec::new()),
+        Ok(Default::default()),
     );
     assert_eq!(effects.len(), 1);
     assert!(matches!(

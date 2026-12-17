@@ -1334,13 +1334,8 @@ fn branch_sidebar_submodule_source_hash(repo: &RepoState) -> u64 {
 
 fn hash_branch_sidebar_stash_source<H: Hasher>(repo: &RepoState, hasher: &mut H) {
     fingerprint::hash_loadable_kind(&repo.stashes, hasher);
-    if let Loadable::Ready(stashes) = &repo.stashes {
-        for stash in stashes.iter() {
-            stash.id.hash(hasher);
-            stash.index.hash(hasher);
-            stash.message.hash(hasher);
-            stash.created_at.hash(hasher);
-        }
+    for stash in repo.stash_targets() {
+        stash.hash(hasher);
     }
 }
 
@@ -2089,8 +2084,8 @@ fn sidebar_rows(
             Loadable::Ready(stashes) if stashes.is_empty() => {
                 push_empty_card(&mut rows, EmptySection::Stashes);
             }
-            Loadable::Ready(stashes) => {
-                for stash in StashTarget::list(stashes) {
+            Loadable::Ready(_) => {
+                for stash in repo.stash_targets() {
                     let parsed = gitcomet_core::domain::StashMessage::parse(&stash.key.message);
                     rows.push(BranchSidebarRow::StashItem {
                         title: parsed.title().into(),

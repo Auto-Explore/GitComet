@@ -342,8 +342,7 @@ impl PopoverHost {
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
-            .and_then(|repo| repo.stashes.ready())
-            .and_then(|stashes| stash.resolve(stashes))
+            .and_then(|repo| repo.resolve_stash(&stash))
             .map(|entry| entry.index);
         self.dismiss_inline_popover(window, cx);
         let Some(index) = index else {
