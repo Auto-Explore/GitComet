@@ -79,7 +79,10 @@ fn bare_worktree_commands_refuse_without_mutating_operation_counters() {
                 hooks: gitcomet_core::services::GitHooks::Run,
             },
         },
-        Msg::DropStash { repo_id, index: 0 },
+        Msg::DropStash {
+            repo_id,
+            stash: stash_target(0),
+        },
         Msg::Reset {
             repo_id,
             mode: ResetMode::Mixed,
@@ -926,8 +929,8 @@ fn filesystem_repository_lease_lives_through_the_actual_write() {
         fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>> {
             self.inner.stash_list(cancellation)
         }
-        fn stash_apply(&self, index: usize) -> Result<()> {
-            self.inner.stash_apply(index)
+        fn stash_apply(&self, commit: &CommitId) -> Result<()> {
+            self.inner.stash_apply(commit)
         }
         fn stash_drop(&self, index: usize) -> Result<()> {
             self.inner.stash_drop(index)

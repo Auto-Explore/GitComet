@@ -62,6 +62,7 @@ mod tests {
                     "view/panes/history/history_panel.rs",
                     "view/panes/main/split.rs",
                     "view/panes/reflog/columns.rs",
+                    "view/panes/sidebar/keyboard.rs",
                     "view/rows/conflict_resolver.rs",
                     "view/rows/conflict_resolver/three_way_rows.rs",
                     "view/rows/diff_text/build.rs",

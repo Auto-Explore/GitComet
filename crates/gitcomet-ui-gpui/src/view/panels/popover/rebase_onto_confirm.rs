@@ -21,8 +21,9 @@ pub(super) fn panel(
     // open); git would refuse the rebase, so hold the button too.
     let history_rewrite_busy = repo.is_some_and(|r| r.history_rewrite_busy());
 
+    let label = branch_picker::source_label(&onto);
     ConfirmDialog::new("Rebase", DIALOG_380_WIDTH)
-        .text(theme, format!("Rebase {current_branch} onto {onto}"))
+        .text(theme, format!("Rebase {current_branch} onto {label}"))
         .note(
             theme,
             "This rewrites commit history. Avoid rebasing commits already pushed to a shared branch.",

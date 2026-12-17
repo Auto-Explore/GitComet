@@ -1538,17 +1538,10 @@ fn reduce_inner(
             path,
             delete_branch,
         } => {
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
                 repo_id,
-                path: normalized_path,
+                path,
                 delete_branch,
             })]
         }
@@ -1565,18 +1558,11 @@ fn reduce_inner(
             {
                 state.force_remove_worktree_prompt = None;
             }
-            let normalized_path = if let Some(repo_state) =
-                state.repos.iter_mut().find(|r| r.id == repo_id)
-            {
-                repo_state.worktrees_in_flight = repo_state.worktrees_in_flight.saturating_add(1);
-                path
-            } else {
-                path
-            };
+            worktree_removal::start(state, repo_id, &path);
             vec![Effect::RepoCommand(
                 RepoCommandEffect::ForceRemoveWorktree {
                     repo_id,
-                    path: normalized_path,
+                    path,
                     delete_branch,
                 },
             )]
@@ -2326,22 +2312,22 @@ fn reduce_inner(
                 include_untracked,
             }]
         }
-        Msg::ApplyStash { repo_id, index } => {
+        Msg::ApplyStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, index }]
+            vec![Effect::ApplyStash { repo_id, stash }]
         }
-        Msg::PopStash { repo_id, index } => {
+        Msg::PopStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, index }]
+            vec![Effect::PopStash { repo_id, stash }]
         }
-        Msg::DropStash { repo_id, index } => {
+        Msg::DropStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, index }]
+            vec![Effect::DropStash { repo_id, stash }]
         }
         Msg::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         } => {
             // The branch is checked out before the stash is applied, so HEAD
             // moves even when the apply then fails.
@@ -2352,7 +2338,7 @@ fn reduce_inner(
             vec![Effect::StashBranch {
                 repo_id,
                 name,
-                index,
+                stash,
             }]
         }
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),

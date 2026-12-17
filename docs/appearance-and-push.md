@@ -83,13 +83,100 @@ borders, branch colors, and history mode intact.
 When on, the gradient follows each window's effective theme. Theme authors can
 adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
+GitComet gives checked-out branches and detached worktrees first choice of
+lane colours. It spreads their colours across the palette so you can tell
+them apart even in a repository with hundreds of branches. Switching
+between worktrees can move a branch to the leftmost lane without changing
+its colour. Local and remote branches of the same name share a colour.
+
+When several branches point to one commit, each branch badge in the log
+keeps its own colour. The commit dot keeps the same colour whichever
+worktree is active. Selecting any of those branches in the sidebar gives
+its icon the colour of that dot.
+A detached worktree uses the checked-out commit ID in place of a branch
+name. Colours can repeat when the palette fills up. Highlighting a
+commit still follows its lane even when another lane has the same colour.
+
+With **Settings → Git Log → Highlight selected commit lane** enabled,
+selecting a merge also highlights each direct parent and the line to it.
+Lines from other merges into the same parent stay dim. Selecting an
+ordinary commit highlights only its own lane.
+
+The sidebar names each worktree after its checked-out branch. The worktree
+icon and the badge beside its local branch match the lane colour in the
+log. Both fade when you highlight another lane. The top bar’s worktree
+and branch icons follow the current worktree’s lane.
+
+Inactive branch and tag icons stay grey. When you select a row, its icon
+and the arrow that replaces it on hover or keyboard focus match the commit
+colour in the log. The current local branch keeps its accent colour on both
+the check mark and the arrow. Stash icons and the Upstream badge keep their
+lane colours and fade with the log.
+
+The same stripe that marks HEAD in the log runs down the left edge of
+the current worktree and its expanded details. It stays visible when
+you select another row. The current worktree’s arrow keeps the icon’s
+colour on hover and keyboard focus. While GitComet removes a worktree,
+a spinner takes the place of its icon and arrow.
+
+The folder name follows the branch name unless it repeats it. A detached
+worktree uses the folder as its name and shows **· detached**. A missing
+worktree shows **· folder missing**. The row ends with uncommitted changes,
+push and pull arrows and the time since the worktree was last used. Open the
+worktree's details to move these below its name. Hover **Last activity** to
+see the full date and time.
+
+When you open a linked worktree in a new tab, the Git log takes keyboard
+focus and scrolls to the worktree’s uncommitted changes. For a clean
+worktree it shows the checked-out commit. Lane highlighting follows the
+same selection. If the checked-out commit is hidden, GitComet can clear
+the branch focus or author filter or widen the history view. If the
+commit is already visible, the filters stay in place. Scrolling by hand
+or selecting another row cancels a jump while Git is still loading.
+
+### Rows in a narrow sidebar
+
+Items in the Branches tab stay on one line. As you narrow the sidebar,
+folder and branch notes shorten and then disappear. State labels disappear
+as a whole before the name shortens. The commit icon still marks a detached
+worktree and a warning triangle marks a missing folder or a submodule problem.
+The current worktree keeps its worktree icon even with a detached HEAD.
+Hover it to see the full state.
+
+| Row | What gives way first, in order | What happens in less space |
+| --- | --- | --- |
+| Worktree with details closed | Folder, state label, name | The change counts combine into a total. The arrows disappear next, then the total. |
+| Branch | Name | The worktree badge shrinks to its icon, which keeps its menu and folder tooltip. The icon disappears before the arrows. |
+| Stash | Branch, title | The age stays at the right. |
+| Submodule | Branch, parent folder, state label, name | The short SHA stays at the right. |
+| Tag | Name | The age or date stays at the right. |
+
+Branch, tag and worktree names shorten in the middle when at least three
+letters fit on each side of the ellipsis. For example,
+`feat/keyboard-navigation-for-collapsed-sidebar-sections` becomes
+`feat/keyboard-na…ebar-sections`. With less space, the ellipsis moves to the
+end. Hover the row to read the full name.
+
+A branch icon marks a local branch and a cloud marks a remote branch.
+The sidebar heading, section headers, pinned items and list share one
+background. In the built-in themes, the tabs sit on a darker strip and
+the active tab has an outline. The selected row and its open details
+share the Git log's selection background.
+
+The active repository tab’s initials match the current worktree icon.
+Inactive tabs show a faded version of their own worktree colour.
+
+Commits on no remote branch have dashed lanes and hollow dots. Commits on a
+remote branch have solid dots.
+
 ### Push and pull counts on branch pills
 
 A local branch shows an arrow and a count when it has commits to push or pull,
 on its pill in the log and on its sidebar row. Hover either to read the same
-state in words. Counts above 99 show as 99+.
+state in words. Log pills show counts above 99 as 99+. The sidebar shows
+the full number.
 
-| Branch state | Shows |
+| Branch state | Log pill |
 | --- | --- |
 | Ahead of its upstream | Green ↑ and the commits to push |
 | Behind its upstream | Orange ↓ and the commits to pull |
@@ -99,17 +186,26 @@ state in words. Counts above 99 show as 99+.
 | In sync, or nothing to push | The computer or cloud icon |
 
 A repository with no remote shows no counts. A local branch on the same commit
-as a remote branch of the same name shows as in sync. A worktree row in the
-sidebar shows its branch's arrows too.
+as a remote branch of the same name shows as in sync.
 
-In the sidebar, a branch with no upstream whose commits are all on a remote
-shows a struck-through cloud where the ↑ would be.
+In the sidebar, branch rows and collapsed worktrees show grey arrows and
+counts. Expand a worktree to see **green ↑** for commits to push and
+**orange ↓** for commits to pull. Beside **No upstream**, the green ↑ counts
+commits that are on no remote branch.
 
-Lanes from commits that are on no remote branch are dashed, and their commit
-dots are hollow rings; a commit a remote has keeps a solid dot. Each branch
-keeps one lane colour, picked from its name, so its log lane and its sidebar
-badges match before the log has loaded. A remote branch shares its local
-branch's colour.
+When a branch has no upstream and all its commits are on remote branches,
+the sidebar shows a struck-through cloud in place of ↑.
+
+### Badges in Commit details
+
+The Commit details panel uses neutral badges for branches, tags and stashes
+on the displayed commit. A remote branch appears once if it points to that
+commit, even if several local branches track it. Use the sidebar or the
+toolbar to check upstream status.
+
+The card shows up to four refs at first. Select **+N** to see the rest.
+Long lists scroll inside the card. Select **Show less** to return to the
+first four refs. The arrow on a branch or stash badge opens its actions.
 
 ## History context menu
 
@@ -121,26 +217,180 @@ only one group opens at a time. Sidebar ref menus remain specific to their ref.
 Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
 activate and Escape to close and return focus.
 
+## Folding sidebar sections
+
+Each section of the Branches tab folds: Worktrees, Local Branches, Remote
+Branches, Submodules, git-annex, Stashes, Tags and the sections extensions
+add. Click a section's header to fold it down to that one row, and again to
+unfold it. The chevron after the title and item count points right when
+the section is folded and down when it is open.
+
+The count appears once the list loads. For example, **Local Branches 5**
+counts the five branches, excluding their folders. A section in which an
+extension hides rows shows no count.
+
+Clicking a folded header opens the section and scrolls to its rows in one
+step, even when the header is stuck to the top or bottom of the list. If the
+section is already open, clicking its stuck header scrolls to its rows and
+leaves it open.
+
+Opening or folding a section or branch folder updates all linked worktrees,
+including those in other windows. GitComet remembers the layout when you
+reopen the repository. The sidebar requests the Submodules, Stashes and
+Tags lists when you unfold those sections or search across them. Search
+looks inside folded sections too. Within results, click a header or
+press Space to fold it temporarily. Changing the query or stepping through
+matches reopens the results. Clearing the search restores saved folds.
+The menu commands to expand or collapse all folders still update the
+repository's saved layout.
+
+On the **Branches** tab, the locate button beside Search selects the current
+worktree, even with a detached HEAD. It clears the search, unfolds Worktrees
+and moves keyboard focus to that row. The log shows the worktree’s changes
+or, for a clean worktree, its HEAD commit.
+
+The minimized sidebar's section popovers show the rows of folded sections.
+The locate buttons unfold the section that holds the item they scroll to.
+
+## Hiding sidebar sections
+
+While the pointer is on a section's header, a **⋮** button shows at the
+header's right end. It opens the section's menu, the one a right-click on the
+header opens, and it stays while that menu is open. The title and the count do
+not move.
+
+The last entry of each section menu, such as **Hide Worktrees** or **Hide
+Tags**, hides that section in every repository and window. This also works for
+sections added by extensions. Hiding a section removes its header, rows and
+minimized sidebar icon and excludes it from sidebar search.
+
+The sidebar stops requesting a hidden section’s list. Other views can still
+load the data they need. For example, the stash picker can load stashes and
+branch rows still show worktree badges. Pinned branches stay visible when
+you hide Local Branches or Remote Branches.
+
+GitComet distinguishes remotes whose names include slashes. For example,
+`team/alice / main` is the branch `main` on the remote `team/alice`. If an
+older pin could refer to two different branches, GitComet hides that pin.
+Pin the branch you want from its remote’s section.
+
+**Settings → Sidebar** lists the sections with a switch each. Turn a switch on
+to show its section again, or off to hide it. When every section is hidden,
+the sidebar says so and offers a button that opens that page.
+
 ## Stashes, submodules and tags in the sidebar
 
-Stash and submodule rows have a second line, as worktree rows do. A stash shows
-the branch it was made on and its age. A submodule shows its
-folder, the short SHA of its checked-out commit, in the warning colour when it
-differs from the recorded one, and its branch. Hover a row for the rest, such
-as a stash's base commit or a submodule's recorded commit and URL.
+A stash shows its title, the branch it came from (such as **· main**) and
+its age. Hover the row to see its base commit.
+
+A submodule shows any state label immediately after its name, followed by
+its parent folder and branch. An amber **· head mismatch** means the checked-out
+commit differs from the recorded commit. A red warning marks a conflict or a
+missing entry in `.gitmodules`. An unloaded submodule keeps its box icon and
+has a dimmed name. The short SHA at the right shows the checked-out commit
+when available, otherwise the recorded commit. Hover for the recorded commit
+and URL.
+
+Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
+The button opens the same menu as a right-click. It replaces the time or
+SHA and stays visible while the menu or details are open. Branch rows reserve
+this space beside the worktree badge so the badge stays put.
 
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
-compare, copy or drop it. **Create branch from stash…** runs `git stash
-branch`: the branch starts at the commit the stash was made on and is checked
-out with the stash applied, and the stash is dropped once it applies cleanly.
+compare, copy or drop it. If a refresh changes which stash occupies that
+slot, GitComet closes the menu or drop confirmation. A picker with actionable
+rows also closes if the list changes. Select the stash again to continue.
+
+**Create branch from stash…** follows the selected stash even if a newer
+stash changes its number while you name the branch. If GitComet can no
+longer identify the stash, it closes the prompt. GitComet runs
+`git stash branch` to check out a new branch at the stash’s base commit.
+GitComet applies the stash by commit ID, then checks the stash list again
+before dropping it. If a checkout hook or another Git client moves the
+stash during the operation, GitComet leaves it in the list and warns you.
 
 Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
 local tags. Fetching tags never moves a local tag that differs from the
 remote's.
 
 Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
-holds the stash's actions.
+holds the stash's actions. If several entries reference the same commit, each
+gets a separate menu labeled with its number, such as `stash@{1}`.
+
+## Rows that extensions add
+
+Each row an extension adds fits on one line. The icon and name come first,
+followed by a note such as **· Stopped · Claude Code · ~/git/app**. As the
+sidebar narrows, the note shortens and then disappears before the name
+shortens.
+
+Marks and buttons the extension puts after the name, such as a pull request
+number, stay whole at the right, and go once the name is at its shortest. A
+time in the row ends it in the short form other rows use, such as **5m**.
+While the pointer is on a row that has a menu, a **⋮** button takes the place
+of the time, or shows at the row's end if it has none.
+
+On a built-in row an extension's note follows the name and any state label.
+In **feature · merged · folder**, the folder disappears before **merged**.
+The extension note disappears before the state label. On a branch row,
+extension marks sit between the push and pull counts and the worktree badge.
+They disappear before the counts.
+
+## Item details in the sidebar
+
+Click a worktree, branch, stash, submodule or tag to open its details. Click
+the row again to fold them. For items with a history entry, opening the row
+or clicking inside its details also reveals the item in the history. A
+double-click still runs the row's action, such as checking out a branch or
+applying a stash.
+
+In the focused Branches list, use **Up** and **Down** to move between rows.
+**Space** toggles details without changing the Git log selection. **Enter**
+on a worktree, branch, stash or tag moves focus to its row in the Git log.
+On a loaded submodule, **Enter** opens its own Git log at the checked-out
+commit. It leaves unloaded submodules alone. See
+[Sidebar navigation](shortcuts.md#sidebar-navigation) for the other keys.
+
+Several rows can stay open at once. Each open item shares a background with
+its details. Hovering an open item highlights just its top line.
+Right-click the top line or anywhere in the details to open the row’s menu
+at the pointer. The part you clicked stays highlighted while the menu is
+open. For a worktree with a local branch, the menu includes that branch’s
+actions.
+
+When you hover over a row or reach it with the keyboard, a chevron
+replaces its icon. It points right for a closed row and down for an open row.
+
+Each detail fits on one line. Long paths and branch names shorten with an
+ellipsis. Dates have their own line so the commit ID stays readable.
+When space is tight, **Tracks** and **uncommitted** disappear to keep the
+counts visible. Hover the arrows to read the full upstream and counts.
+
+| Row | Details |
+| --- | --- |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree…** |
+| Local branch | Its upstream with ↓ and ↑ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
+| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
+| Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
+| Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |
+| Tag | Its commit with a copy button, and the full date |
+
+Each button runs a command from the row's menu. Hover a button to see its
+full command name. For example, **Use recorded** runs **Check out recorded
+commit**. Hover **Folder missing** or **Checked out ≠ recorded** for an
+explanation.
+
+- The full date follows the date format and timezone in Settings.
+- Details hold no commit message or author: the commit details pane shows
+  those for the selected row.
+- A search shows the details of open rows it matches. A folded section hides
+  them until it opens.
+- Linked worktrees in the same window share open details. Each tab shows the
+  status and actions for its own checkout. A pinned branch opens separately
+  from its copy in the tree. Closing the window clears open details.
+- The minimized sidebar's section popovers open no details, and neither does
+  a row held at the top or bottom edge of the list.
 
 ## Push with tags
 

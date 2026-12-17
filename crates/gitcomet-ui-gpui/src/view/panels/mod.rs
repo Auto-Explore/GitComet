@@ -206,19 +206,15 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         path: std::path::PathBuf,
     },
-    /// Flip one sidebar collapse key — the branch tree's counterpart to
-    /// clicking a group chevron or a rail section header.
-    ToggleSidebarCollapseKey {
-        collapse_key: SharedString,
-    },
     /// Drive one sidebar collapse key to an explicit state.
-    ///
-    /// For rows whose rendered state can diverge from the stored key — a live
-    /// branch filter force-expands groups — where a flip would
-    /// move the key the opposite way from what the entry's label promised.
     SetSidebarCollapseKey {
         collapse_key: SharedString,
         collapsed: bool,
+    },
+    /// Hide a sidebar section, by its header's key, in every repository.
+    /// Settings > Sidebar shows it again.
+    HideSidebarSection {
+        section_key: SharedString,
     },
     /// Open or close a branch group together with every group beneath it.
     SetBranchGroupCollapsedRecursive {
@@ -413,15 +409,10 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         name: String,
     },
-    /// Pins/unpins a branch in the sidebar's dedicated "Pinned" section.
-    ToggleBranchPin {
+    /// A branch or group, addressed by its exact sidebar key.
+    ToggleSidebarPin {
         repo_id: RepoId,
-        section: BranchSection,
-        name: String,
-    },
-    ToggleBranchGroupPin {
-        repo_id: RepoId,
-        group_key: String,
+        key: String,
     },
     /// The message itself: the store filters the history as asked.
     HistoryFilter(gitcomet_state::history_filter::HistoryFilterMsg),
@@ -577,16 +568,15 @@ pub(in crate::view) enum ContextMenuAction {
     },
     ApplyStash {
         repo_id: RepoId,
-        index: usize,
+        stash: StashTarget,
     },
     PopStash {
         repo_id: RepoId,
-        index: usize,
+        stash: StashTarget,
     },
     DropStashConfirm {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     PushWithTags {
         repo_id: RepoId,
@@ -836,6 +826,26 @@ impl ContextMenuModel {
             groups: Vec::new(),
             extension_slot: None,
         }
+    }
+
+    /// Ends the menu with "Hide <title>", under a separator when the menu
+    /// has other entries.
+    fn with_hide_section(mut self, section_key: SharedString, title: &str) -> Self {
+        if self
+            .items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { .. }))
+        {
+            self.items.push(ContextMenuItem::Separator);
+        }
+        self.items.push(ContextMenuItem::Entry {
+            label: crate::view::panes::hidden_sections::hide_section_label(title),
+            icon: Some("icons/eye_off.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::HideSidebarSection { section_key }),
+        });
+        self
     }
 
     fn has_icons(&self) -> bool {

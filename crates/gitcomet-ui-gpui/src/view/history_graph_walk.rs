@@ -30,7 +30,6 @@ pub(in crate::view) struct GraphCheckpoint {
     colors: Box<[LaneColorIx]>,
     main_col: Option<u16>,
     next_id: u32,
-    next_color: usize,
     main: Option<u32>,
     main_target: Option<usize>,
     pending: bool,
@@ -62,7 +61,6 @@ impl GraphCheckpoint {
             .count();
         let mut walk = GraphWalk {
             next_id: self.next_id,
-            next_color: self.next_color,
             main: self.main,
             main_target: self.main_target,
             pending: self.pending,
@@ -121,7 +119,6 @@ pub(in crate::view) struct GraphWalk {
     free: BTreeSet<usize>,
     colors: [u32; LANE_COLOR_PALETTE_SIZE],
     next_id: u32,
-    next_color: usize,
     main: Option<u32>,
     main_target: Option<usize>,
     pending: bool,
@@ -131,34 +128,33 @@ pub(in crate::view) struct GraphWalk {
 }
 
 impl GraphWalk {
-    pub fn new(main_target: Option<usize>) -> Self {
+    pub fn new(main: Option<(usize, LaneColorIx)>) -> Self {
+        let main_target = main.map(|(row, _)| row);
         let mut walk = Self {
             lanes: Vec::new(),
             targets: FxHashMap::default(),
             free: BTreeSet::new(),
             colors: [0; LANE_COLOR_PALETTE_SIZE],
             next_id: 1,
-            next_color: 0,
             main: None,
             main_target,
             pending: main_target.is_some(),
             // HEAD on the first row has no run above it.
             reserved: main_target.is_some_and(|target| target > 0),
         };
-        if let Some(target) = main_target {
+        if let Some((target, color)) = main {
             walk.place(
                 0,
                 LiveLane {
                     id: 1,
                     target: target as u32,
-                    color: 0,
+                    color,
                     dotted: false,
                     born: usize::MAX,
                 },
             );
             walk.main = Some(1);
             walk.next_id = 2;
-            walk.next_color = 1;
         }
         walk
     }
@@ -190,7 +186,6 @@ impl GraphWalk {
             colors,
             main_col,
             next_id: self.next_id,
-            next_color: self.next_color,
             main: self.main,
             main_target: self.main_target,
             pending: self.pending,
@@ -208,17 +203,6 @@ impl GraphWalk {
         self.targets.entry(lane.target).or_default().push(col);
         self.colors[usize::from(lane.color)] += 1;
     }
-    fn take(&mut self, col: usize) -> Option<LiveLane> {
-        let lane = self.lanes.get_mut(col)?.take()?;
-        let targets = self.targets.get_mut(&lane.target).unwrap();
-        targets.retain(|target| *target != col);
-        if targets.is_empty() {
-            self.targets.remove(&lane.target);
-        }
-        self.free.insert(col);
-        self.colors[usize::from(lane.color)] -= 1;
-        Some(lane)
-    }
     fn alloc(&self, prefer: usize) -> usize {
         self.free
             .range(prefer..)
@@ -227,17 +211,13 @@ impl GraphWalk {
             .copied()
             .unwrap_or(self.lanes.len())
     }
-    fn color(&mut self, avoid: &[LaneColorIx]) -> LaneColorIx {
-        let start = self.next_color;
-        for offset in 0..LANE_COLOR_PALETTE_SIZE {
-            let color = ((start + offset) % LANE_COLOR_PALETTE_SIZE) as LaneColorIx;
-            if self.colors[usize::from(color)] == 0 && !avoid.contains(&color) {
-                self.next_color = start + offset + 1;
-                return color;
-            }
-        }
-        self.next_color = start + 1;
-        (start % LANE_COLOR_PALETTE_SIZE) as LaneColorIx
+    fn color(&self, seed: LaneSeed, priority: &LanePriority, avoid: &[LaneColorIx]) -> LaneColorIx {
+        // Until an edge reaches HEAD, column zero is only a placeholder.
+        let reserved = self.reserved.then(|| self.lanes[0].unwrap().color);
+        priority.assign(seed, |color| {
+            self.colors[usize::from(color)] == u32::from(reserved == Some(color))
+                && !avoid.contains(&color)
+        })
     }
     fn birth(&mut self, col: usize, target: usize, row: usize, color: LaneColorIx, dotted: bool) {
         let id = self.next_id;
@@ -266,7 +246,23 @@ impl GraphWalk {
         head: bool,
         materialize: bool,
     ) -> GraphTransition {
-        self.styled_transition(row, parents, merge, head, materialize, false, None)
+        let main = self.main_target.zip(self.lanes.first().copied().flatten());
+        self.styled_transition(
+            row,
+            parents,
+            merge,
+            materialize,
+            GraphRowStyle {
+                branch_head: head,
+                dotted: false,
+                tip_color: None,
+            },
+            &LanePriority::default(),
+            |ix| match main {
+                Some((target, lane)) if target == ix => LaneSeed::Branch(lane.color),
+                _ => LaneSeed::Commit((ix % LANE_COLOR_PALETTE_SIZE) as LaneColorIx),
+            },
+        )
     }
 
     pub fn styled_transition(
@@ -274,17 +270,21 @@ impl GraphWalk {
         row: usize,
         parents: &[usize],
         merge: bool,
-        head: bool,
         materialize: bool,
-        dotted: bool,
-        // The colour the branch at this tip owns; its new lane takes it even
-        // while another lane shows the same colour, so the log matches the
-        // branch's badges everywhere.
-        tip_color: Option<LaneColorIx>,
+        style: GraphRowStyle,
+        priority: &LanePriority,
+        seed: impl Fn(usize) -> LaneSeed,
     ) -> GraphTransition {
+        let GraphRowStyle {
+            branch_head: head,
+            dotted,
+            tip_color,
+        } = style;
         if materialize {
             gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintRow);
-        } else if !head && let Some(transition) = self.plain_transition(row, parents, merge, dotted)
+        } else if !head
+            && tip_color.is_none()
+            && let Some(transition) = self.plain_transition(row, parents, merge, dotted)
         {
             return transition;
         }
@@ -294,24 +294,36 @@ impl GraphWalk {
         let had_hits = !hits.is_empty();
         let mut now = SmallVec::new();
         if hits.is_empty() {
-            let color = tip_color.unwrap_or_else(|| self.color(&[]));
+            let color = self.color(seed(row), priority, &[]);
             let col = self.alloc(0);
             self.birth(col, row, row, color, false);
             hits.push(col);
             now.push((col, LanePaint::lane(color, false, false)));
         }
         let only_main = hits.len() == 1 && self.main == self.lanes[hits[0]].map(|lane| lane.id);
-        let force = head
-            && had_hits
-            && hits.len() == 1
-            && parents.len() <= 1
-            && !(self.main_target == Some(row) && only_main);
         let node = hits
             .iter()
             .copied()
             .find(|&col| self.main == self.lanes[col].map(|lane| lane.id))
             .unwrap_or(hits[0]);
-        let fork_color = force.then(|| tip_color.unwrap_or_else(|| self.color(&[])));
+        let node_is_main = self.main == self.lanes[node].map(|lane| lane.id);
+        let placeholder = self.reserved && node_is_main;
+        let incoming = self.lanes[node].unwrap().color;
+        let node_color = tip_color.unwrap_or_else(|| {
+            hits.iter()
+                .filter(|&&col| !placeholder || col != node)
+                .map(|&col| self.lanes[col].unwrap().color)
+                .min_by_key(|&color| priority.rank(color))
+                .unwrap_or_else(|| self.color(seed(row), priority, &[]))
+        });
+        let recolor = node_color != incoming;
+        let force = head
+            && had_hits
+            && hits.len() == 1
+            && parents.len() <= 1
+            && !(only_main && recolor)
+            && !(self.main_target == Some(row) && only_main);
+        let fork_color = force.then(|| self.color(seed(row), priority, &[]));
         let fork = fork_color.and_then(|color| {
             self.lanes
                 .get(node + 1)
@@ -327,7 +339,7 @@ impl GraphWalk {
         let node_color = if adopt {
             fork_color.unwrap()
         } else {
-            self.lanes[node].unwrap().color
+            node_color
         };
         let reserved_id = self.main.filter(|_| self.reserved);
         let lanes_now = if materialize {
@@ -352,46 +364,16 @@ impl GraphWalk {
                 color_ix: color,
             });
         }
-        let mut changed: SmallVec<[usize; 4]> = hits.iter().copied().collect();
-        let mut ended: SmallVec<[LaneColorIx; 4]> = SmallVec::new();
-        for (ix, &col) in hits.iter().enumerate() {
-            if let Some(&parent) = parents.get(ix) {
-                let lane = self.lanes[col].as_mut().unwrap();
-                let old_target = lane.target;
-                lane.target = parent as u32;
-                lane.dotted = dotted;
-                let targets = self.targets.get_mut(&old_target).unwrap();
-                targets.retain(|target| *target != col);
-                if targets.is_empty() {
-                    self.targets.remove(&old_target);
-                }
-                self.targets.entry(parent as u32).or_default().push(col);
-            } else {
-                ended.push(self.take(col).unwrap().color);
-            }
-        }
-        if adopt && let Some(lane) = self.lanes.get_mut(node).and_then(Option::as_mut) {
-            ended.push(lane.color);
-            self.colors[usize::from(lane.color)] -= 1;
-            lane.color = fork_color.unwrap();
-            self.colors[usize::from(lane.color)] += 1;
-            lane.id = self.next_id;
-            self.next_id += 1;
-            lane.born = row;
-        }
-        for &parent in parents.iter().skip(parents.len().min(hits.len())) {
-            if self.targets.contains_key(&(parent as u32)) {
-                continue;
-            }
-            let color = self.color(&ended);
-            let col = self.alloc(node + 1);
-            self.birth(col, parent, row, color, dotted);
-            changed.push(col);
-        }
-        while self.lanes.last().is_some_and(Option::is_none) {
-            self.free.remove(&(self.lanes.len() - 1));
-            self.lanes.pop();
-        }
+        let mut changed = self.advance_lanes(
+            row,
+            &hits,
+            parents,
+            dotted,
+            node_color,
+            adopt || (recolor && tip_color.is_some()),
+            priority,
+            seed,
+        );
         if let Some((col, _)) = fork {
             changed.push(col);
         }
@@ -429,7 +411,10 @@ impl GraphWalk {
             if let Some(col) = self.targets.get(&(parent as u32)).and_then(|cols| {
                 cols.iter()
                     .copied()
-                    .filter(|&col| self.lanes[col].unwrap().born != row)
+                    .filter(|&col| {
+                        let lane = self.lanes[col].unwrap();
+                        lane.born != row && !(self.reserved && self.main == Some(lane.id))
+                    })
                     .min()
             }) {
                 edges.push(GraphEdge {
@@ -439,10 +424,6 @@ impl GraphWalk {
                 });
             }
         }
-        self.reserved = reserved_id.is_some()
-            && !edges.iter().any(|edge| {
-                self.lanes[usize::from(edge.to_col)].map(|lane| lane.id) == reserved_id
-            });
         self.pending = false;
         GraphTransition {
             paint: GraphRow {
@@ -460,6 +441,82 @@ impl GraphWalk {
             next,
             next_len: self.lanes.len(),
         }
+    }
+
+    /// The first hit continues down the first parent. At a join the colour
+    /// that survives can come from another column, regardless of HEAD.
+    fn advance_lanes(
+        &mut self,
+        row: usize,
+        hits: &[usize],
+        parents: &[usize],
+        dotted: bool,
+        node_color: LaneColorIx,
+        starts_here: bool,
+        priority: &LanePriority,
+        seed: impl Fn(usize) -> LaneSeed,
+    ) -> SmallVec<[usize; 4]> {
+        let node = hits[0];
+        let mut changed = SmallVec::from_slice(hits);
+        let mut ended: SmallVec<[LaneColorIx; 4]> = SmallVec::new();
+        // A reserved column positions HEAD without adding an incoming edge.
+        let at_reserved = self.reserved && self.main_target == Some(row);
+        self.reserved &= !at_reserved;
+        let incoming_count = hits.len() - usize::from(at_reserved);
+        self.targets.remove(&(row as u32));
+        for &col in hits {
+            if let Some(&parent) = parents.first().filter(|_| col == node) {
+                let lane = self.lanes[node].as_mut().unwrap();
+                lane.target = parent as u32;
+                lane.dotted = dotted;
+                self.targets.entry(lane.target).or_default().push(node);
+                if lane.color != node_color {
+                    if !at_reserved {
+                        ended.push(lane.color);
+                    }
+                    self.colors[usize::from(lane.color)] -= 1;
+                    self.colors[usize::from(node_color)] += 1;
+                    lane.color = node_color;
+                }
+                if starts_here {
+                    lane.born = row;
+                }
+            } else {
+                let lane = self.lanes[col].take().unwrap();
+                self.colors[usize::from(lane.color)] -= 1;
+                self.free.insert(col);
+                ended.push(lane.color);
+            }
+        }
+        for (ix, &parent) in parents.iter().enumerate().skip(1) {
+            if self.reserved && self.main_target == Some(parent) {
+                if ix >= incoming_count && self.targets[&(parent as u32)].len() > 1 {
+                    continue;
+                }
+                let color = self.color(seed(parent), priority, &ended);
+                let lane = self.lanes[0].as_mut().unwrap();
+                self.colors[usize::from(lane.color)] -= 1;
+                lane.color = color;
+                lane.dotted = dotted;
+                self.colors[usize::from(color)] += 1;
+                self.reserved = false;
+                changed.push(0);
+                continue;
+            }
+            let (col, born) = match hits[..incoming_count].get(ix) {
+                Some(&col) => (col, usize::MAX),
+                None if self.targets.contains_key(&(parent as u32)) => continue,
+                None => (self.alloc(node + 1), row),
+            };
+            let color = self.color(seed(parent), priority, &ended);
+            self.birth(col, parent, born, color, dotted);
+            changed.push(col);
+        }
+        while self.lanes.last().is_some_and(Option::is_none) {
+            self.free.remove(&(self.lanes.len() - 1));
+            self.lanes.pop();
+        }
+        changed
     }
 
     /// The lanes as they arrive at `row`, beside the lane a branch head
@@ -543,6 +600,9 @@ impl GraphWalk {
         let &[col] = self.targets.get(&(row as u32))?.as_slice() else {
             return None;
         };
+        if self.reserved && self.main_target == Some(row) {
+            return None;
+        }
         #[cfg(test)]
         if PLAIN_STEPS_OFF.get() {
             return None;
@@ -554,9 +614,6 @@ impl GraphWalk {
         let color = lane.color;
         self.targets.remove(&(row as u32));
         self.targets.entry(parent as u32).or_default().push(col);
-        // No edge joins the main lane here, so its reservation ends only at
-        // its own row.
-        self.reserved &= self.main_target != Some(row);
         self.pending = false;
         Some((col, color))
     }
@@ -609,7 +666,7 @@ mod tests {
         // and is only re-born six rows later, so the checkpoints at rows 12 and
         // 24 are taken while the frontier has an interior hole. Every eleventh
         // row is a branch head, so head handling crosses restores too.
-        let mut walk = GraphWalk::new(Some(3));
+        let mut walk = GraphWalk::new(Some((3, 0)));
         let mut original = super::super::oracle::OracleGraphWalk::new(Some(3));
         let parents = |row: usize| -> SmallVec<[usize; 4]> {
             let mut parents = SmallVec::new();
@@ -682,8 +739,8 @@ mod tests {
             for (width, main) in [(1, None), (2, Some(0)), (6, Some(7)), (40, Some(301))] {
                 let count = 3_000;
                 let mut random = (seed * 8 + width as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-                let mut walk = GraphWalk::new(main);
-                let mut general = GraphWalk::new(main);
+                let mut walk = GraphWalk::new(main.map(|row| (row, 0)));
+                let mut general = GraphWalk::new(main.map(|row| (row, 0)));
                 for row in 0..count {
                     let (parents, merge, head) = mixed_row(&mut random, row, count, width);
                     // Painted rows among the others, as a window is among
@@ -725,9 +782,9 @@ mod tests {
     fn transitions_and_restored_checkpoints_match_original_frontier() {
         for width in [1, 8, 64, 512, 5261] {
             let count = width * 3 + 2200;
-            let mut walk = GraphWalk::new(Some(width / 2));
+            let mut walk = GraphWalk::new(Some((width / 2, 0)));
             let mut original = super::super::oracle::OracleGraphWalk::new(Some(width / 2));
-            let mut no_paint = GraphWalk::new(Some(width / 2));
+            let mut no_paint = GraphWalk::new(Some((width / 2, 0)));
             let mut random = 0x92e2a972u64;
             for row in 0..count {
                 random ^= random << 13;

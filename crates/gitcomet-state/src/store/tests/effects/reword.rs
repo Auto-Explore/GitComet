@@ -112,7 +112,7 @@ impl GitRepository for RecordingRewordRepo {
     fn stash_list(&self, _: &CancellationToken) -> Result<Vec<StashEntry>> {
         unsupported_repo_result()
     }
-    fn stash_apply(&self, _: usize) -> Result<()> {
+    fn stash_apply(&self, _: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
     fn stash_drop(&self, _: usize) -> Result<()> {

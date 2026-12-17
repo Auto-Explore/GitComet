@@ -181,7 +181,7 @@ These shortcuts apply while the commit history list is showing.
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Previous / next row | `Up`, `Down` | `Up`, `Down` | While the history list has focus. |
+| Previous / next row | `Up`, `Down` | `Up`, `Down` | While the history list has focus. When the next row would be partly or fully out of view, the list scrolls to put it near the center. |
 | Previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | While the history list has focus. Moves selection by one visible page, updates the selected row's details, and stops at the first / last available row. With nothing selected, selects the first row. |
 | First / last row | `Home`, `End` | `Home`, `End` | While the history list has focus. Also with nothing selected. |
 | Add or remove a row | `Cmd-Click` | `Ctrl-Click` | Two selected rows compare directly; consecutive rows show their combined changes. "Uncommitted changes" counts as the newest row, even when it is selected only by default. |
@@ -191,6 +191,31 @@ These shortcuts apply while the commit history list is showing.
 | Next match | `Enter`, `F3` | `Enter`, `F3` | Selects the next match below the selected commit, wrapping to the top. `Enter` only from the find bar; `F3` also from the list. Also the ↓ button. |
 | Previous match | `Shift-Enter`, `F2` | `Shift-Enter`, `F2` | Selects the previous match above the selected commit, wrapping to the bottom. `Shift-Enter` only from the find bar; `F2` also from the list. Also the ↑ button. |
 | Close the find bar | `Escape` | `Escape` | Also the × button, or the search icon in the MESSAGE column header. Focus returns to the history list. |
+
+## Sidebar navigation
+
+With the Branches list focused, the outline follows the keyboard. Moving
+the outline or expanding an item leaves the Git log selection in place.
+
+| Key | Branches tab |
+| --- | --- |
+| `Up`, `Down` | Move to the previous or next header, folder or item. Skip open details and folded children. When the row would go out of view, the sidebar centers it and its open details between the sticky headers where space allows. |
+| `Home`, `End` | Move to the first or last row. |
+| `Space` | Toggle a section, folder or item's details. |
+| `Right`, `Left` | Expand or collapse the focused row. |
+| `Enter` | Focus the matching Git log row for a worktree, local or remote branch, stash or tag. On a header or folder, perform its click action. |
+
+On a loaded submodule, `Enter` opens its own Git log at the checked-out
+commit. This can differ from the commit recorded in the parent repository.
+An unloaded submodule stays unloaded and the sidebar keeps focus.
+
+A search opens sections and folders to show matches. You can fold them
+with `Space` or a click. Changing the query or stepping through matches
+reopens them. The current result has an outline while you step with
+`F2` or `F3` in the Branches search field. You can keep typing in the
+field. Clearing the search restores the repository's saved folds.
+
+On the Files tab, `Space` and `Enter` toggle folders. Only `Enter` opens a file.
 
 ## Review navigation
 

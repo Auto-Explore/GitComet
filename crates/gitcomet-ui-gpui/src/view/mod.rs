@@ -23,7 +23,7 @@ use gitcomet_state::model::{
     AppNotificationKind, AppState, AuthPromptKind, AuthPromptStatus, BranchExistsPromptOperation,
     BranchExistsPromptState, CloneOpState, CloneOpStatus, DefaultTagType, DiagnosticKind,
     FileBrowserSettings, GitHookOperation, GitHookOperationStatus, GitHookRunStatus, Loadable,
-    MaintenanceSettings, RepoId, RepoState, SubmoduleTrustPromptOperation,
+    MaintenanceSettings, RepoId, RepoState, StashTarget, SubmoduleTrustPromptOperation,
 };
 use gitcomet_state::msg::{BranchExistsChoice, Msg, StoreEvent};
 use gitcomet_state::session;
@@ -345,6 +345,7 @@ pub(crate) mod settings_window;
 mod shell_policy;
 pub(crate) mod shortcut_labels;
 mod side_panels;
+mod sidebar_details;
 mod sidebar_presentation;
 mod sidebar_search;
 mod sidebar_sticky;
@@ -363,6 +364,7 @@ mod toast_host;
 mod ui_persistence;
 pub(crate) mod window_bootstrap;
 mod window_gates;
+mod worktree_checkouts;
 #[cfg(target_os = "linux")]
 pub(crate) mod wslg;
 use gitcomet_ui_kit::zoom_wheel;
@@ -384,7 +386,7 @@ use caches::{
     HistoryBranchChipKind, HistoryBranchChipVm, HistoryCache, HistoryCacheBuildRequest,
     HistoryDecorationCache, HistoryDecorationCacheRequest, HistoryDecorationRowVm,
     HistoryDisplayKey, HistoryRefListItem, HistoryRefListItemKind, HistoryRemoteBranchesKey,
-    HistoryStashIdsCache, HistoryTextVm, HistoryWorktreeSummaryCache,
+    HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;
 use conflict_resolver::{ConflictPickSide, ConflictResolverViewMode};

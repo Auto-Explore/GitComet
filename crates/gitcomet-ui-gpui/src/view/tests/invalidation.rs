@@ -157,6 +157,25 @@ fn active_repository_lookup_handles_reordered_and_lagging_panes(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn replacing_a_tab_between_snapshots_releases_its_lane_colors(cx: &mut gpui::TestAppContext) {
+    let first = Arc::new(view_state_with_active_ready_repo(RepoId(1)));
+    let model = cx.new(|cx| AppUiModel::new(first, Default::default(), cx));
+    model.update(cx, |model, cx| {
+        let palette = Arc::downgrade(&model.branch_lane_colors.get(&model.state.repos[0]));
+        model.selected_lanes.update(cx, |colors, _| {
+            colors.set(RepoId(1), Default::default());
+        });
+        assert!(palette.upgrade().is_some());
+
+        let replacement = view_state_with_active_ready_repo(RepoId(2));
+        model.set_state(Arc::new(replacement), cx);
+
+        assert!(palette.upgrade().is_none());
+        assert!(!model.selected_lanes.read(cx).is_settled(RepoId(1)));
+    });
+}
+
+#[gpui::test]
 fn matching_selected_commit_details_end_the_idle_batch(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let source = Arc::new(store.clone());

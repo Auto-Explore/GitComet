@@ -751,9 +751,8 @@ pub(super) fn log_loaded(
 }
 
 fn reconcile_detached_head_from_log(repo_state: &mut crate::model::RepoState, scope: LogScope) {
-    if repo_state.history_state.history_focus.head_is_first(scope)
-        && matches!(repo_state.head_branch, Loadable::Ready(ref head) if head == "HEAD")
-        && let Loadable::Ready(page) = &repo_state.history_state.log
+    if matches!(repo_state.head_branch, Loadable::Ready(ref head) if head == "HEAD")
+        && let Some(page) = repo_state.history_state.head_first_page(scope)
     {
         repo_state.set_detached_head_commit(page.commits.first().map(|c| c.id.clone()));
     }

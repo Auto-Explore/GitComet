@@ -134,7 +134,7 @@ impl RepositoryWindow {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let theme_mode = UiPreferences::from_session(&session::load())
+        let theme_mode = UiPreferences::for_window(&session::load(), cx)
             .appearance
             .theme_mode;
         let theme = theme_mode.resolve_theme(window.appearance());

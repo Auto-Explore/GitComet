@@ -16,7 +16,7 @@ pub struct SidebarStickyFrameFixture {
 struct SidebarBenchView {
     _root: Entity<GitCometView>,
     pane: Entity<SidebarPaneView>,
-    rows: Rc<[BranchSidebarRow]>,
+    rows: Rc<Vec<BranchSidebarRow>>,
     pins: Rc<[BranchSidebarRow]>,
 }
 
@@ -42,10 +42,7 @@ impl SidebarStickyFrameFixture {
         let mut pinned = BTreeSet::new();
         if let Loadable::Ready(branches) = &repo.branches {
             for branch in branches.iter().take(pins / 2) {
-                pinned.insert(branch_sidebar::branch_pin_storage_key(
-                    BranchSection::Local,
-                    &branch.name,
-                ));
+                pinned.insert(BranchMenuTarget::local(&branch.name).key());
             }
             if let Some(branch) = branches.get(1) {
                 repo.head_branch = Loadable::Ready(branch.name.clone());
@@ -53,10 +50,7 @@ impl SidebarStickyFrameFixture {
         }
         if let Loadable::Ready(branches) = &repo.remote_branches {
             for branch in branches.iter().take(pins / 2) {
-                pinned.insert(branch_sidebar::branch_pin_storage_key(
-                    BranchSection::Remote,
-                    &format!("{}/{}", branch.remote, branch.name),
-                ));
+                pinned.insert(BranchMenuTarget::remote(&branch.remote, &branch.name).key());
             }
         }
         let selected = repo.remote_branches.ready().and_then(|branches| {
@@ -195,12 +189,8 @@ impl SidebarStickyGeometry {
     /// Arithmetic only: no view update, row construction, or heap allocation.
     pub fn step(&self, scroll: f32) -> f32 {
         let headers = [0, 1, 25, 1_200, 1_201, 3_000, 9_000, 18_000];
-        headers
-            .into_iter()
-            .enumerate()
-            .map(|(rank, row)| {
-                crate::view::sidebar_sticky::row_y(&self.0, row, rank, headers.len(), scroll, 640.0)
-            })
+        self.0
+            .sticky_positions(headers.into_iter(), scroll, 640.0)
             .sum()
     }
 }

@@ -133,13 +133,11 @@ pub fn open_stage_commit_and_uncommitted_blame(hash: &str, refs: &str) {
         .is_some()
     );
     repo.stash_create("sha256 stash", false).unwrap();
-    assert_eq!(
-        repo.stash_list(&gitcomet_core::services::CancellationToken::new())
-            .unwrap()
-            .len(),
-        1
-    );
-    repo.stash_apply(0).unwrap();
+    let stashes = repo
+        .stash_list(&gitcomet_core::services::CancellationToken::new())
+        .unwrap();
+    assert_eq!(stashes.len(), 1);
+    repo.stash_apply(&stashes[0].id).unwrap();
     repo.stash_drop(0).unwrap();
     assert!(
         repo.stash_list(&gitcomet_core::services::CancellationToken::new())

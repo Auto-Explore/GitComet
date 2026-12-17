@@ -875,7 +875,7 @@ impl GitCometView {
                 cx,
             );
             pane.set_expanded_branches_visible(!restored_sidebar_collapsed, cx);
-            pane.set_timezone(timezone, cx);
+            pane.set_date_settings(date_time_format, timezone, show_timezone, cx);
             pane
         });
         let diff_renderer = cx.new(|cx| {
@@ -982,7 +982,6 @@ impl GitCometView {
                     reflog_pane: reflog_pane.clone(),
                     sidebar_pane: sidebar_pane.clone(),
                     pinned_branches_by_repo: ui_session.repo_sidebar_pinned_branches.clone(),
-                    collapsed_items_by_repo: ui_session.repo_sidebar_collapsed_items.clone(),
                 },
                 window,
                 cx,
@@ -1289,7 +1288,7 @@ impl GitCometView {
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,
-            submodule_diff_bootstrap: None,
+            pending_submodule: None,
             deferred_repo_bootstrap,
             startup_repo_runtime_adoption,
             pending_repo_open_reservations,
@@ -1428,7 +1427,6 @@ impl GitCometView {
         view.maybe_auto_install_linux_desktop_integration(cx);
 
         view.drive_focused_mergetool_bootstrap();
-        view.drive_submodule_diff_bootstrap();
         runtime_probe::request(cx, false);
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
@@ -1852,7 +1850,7 @@ impl GitCometView {
 
     /// The rail's sections changed: draw them, and close the popover of a
     /// section that is no longer one.
-    fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(open) = &self.sidebar_collapsed_popover
             && !self
                 .sidebar_pane
@@ -2030,34 +2028,6 @@ impl GitCometView {
             }
             FocusedMergetoolBootstrapAction::Complete => {
                 self.focused_mergetool_bootstrap = None;
-            }
-        }
-    }
-
-    pub(super) fn drive_submodule_diff_bootstrap(&mut self) {
-        if !self.state.git_runtime.is_available() {
-            return;
-        }
-
-        let Some(bootstrap) = self.submodule_diff_bootstrap.as_ref() else {
-            return;
-        };
-        let Some(action) = submodule_diff_bootstrap_action(&self.state, bootstrap) else {
-            return;
-        };
-
-        match action {
-            SubmoduleDiffBootstrapAction::OpenRepo(path) => {
-                self.store.dispatch(Msg::OpenRepo(path))
-            }
-            SubmoduleDiffBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
-            }
-            SubmoduleDiffBootstrapAction::SelectDiff { repo_id, target } => {
-                self.store.dispatch(Msg::SelectDiff { repo_id, target });
-            }
-            SubmoduleDiffBootstrapAction::Complete => {
-                self.submodule_diff_bootstrap = None;
             }
         }
     }

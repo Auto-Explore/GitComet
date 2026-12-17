@@ -1332,7 +1332,8 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
 
     let repo_id = RepoId(22);
-    let branch_name = "feature/awesome".to_string();
+    let branch_name = "refs/heads/feature".to_string();
+    let full = format!("refs/heads/{branch_name}");
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_local_branch_menu_merge",
         std::process::id()
@@ -1422,7 +1423,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
@@ -1437,7 +1438,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == full
                     )
         )));
 
@@ -1460,11 +1461,16 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, full);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
         }
+
+        assert!(model.items.iter().any(|entry| matches!(entry,
+            ContextMenuItem::Entry { action, .. } if matches!(&**action,
+                ContextMenuAction::OpenPopover { kind: PopoverKind::RebaseOntoConfirm { onto, .. } } if onto == &full)
+        )));
 
         let create_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Create branch" => {
@@ -1480,7 +1486,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == format!("refs/heads/{branch_name}")
         ));
 
         let has_pull_into_current = model.items.iter().any(|item| match item {
@@ -1513,6 +1519,16 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches = Loadable::Ready(Arc::new(
+                [("team", "alice/main"), ("team/alice", "main")]
+                    .into_iter()
+                    .map(|(remote, name)| gitcomet_core::domain::RemoteBranch {
+                        remote: remote.into(),
+                        name: name.into(),
+                        target: gitcomet_core::domain::CommitId("aaaaaaaa".into()),
+                    })
+                    .collect(),
+            ));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1531,17 +1547,11 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     // click path never does.
     let host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let pin_entry = |cx: &mut gpui::VisualTestContext| {
+    let pin_entry = |cx: &mut gpui::VisualTestContext, target: BranchMenuTarget| {
         cx.update(|_window, app| {
             let model = host
                 .update(app, |host, cx| {
-                    host.context_menu_model(
-                        &PopoverKind::BranchMenu {
-                            repo_id,
-                            target: BranchMenuTarget::local(branch_name.clone()),
-                        },
-                        cx,
-                    )
+                    host.context_menu_model(&PopoverKind::BranchMenu { repo_id, target }, cx)
                 })
                 .expect("expected branch context menu model");
 
@@ -1550,7 +1560,7 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 .iter()
                 .find_map(|item| match item {
                     ContextMenuItem::Entry { label, action, .. }
-                        if matches!(**action, ContextMenuAction::ToggleBranchPin { .. }) =>
+                        if matches!(**action, ContextMenuAction::ToggleSidebarPin { .. }) =>
                     {
                         Some((label.to_string(), (**action).clone()))
                     }
@@ -1560,15 +1570,14 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
         })
     };
 
-    let (label, action) = pin_entry(cx);
+    let (label, action) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(label, "Pin branch");
     assert!(matches!(
         action,
-        ContextMenuAction::ToggleBranchPin {
+        ContextMenuAction::ToggleSidebarPin {
             repo_id: rid,
-            section: BranchSection::Local,
-            ref name,
-        } if rid == repo_id && *name == branch_name
+            ref key,
+        } if rid == repo_id && *key == format!("local:{branch_name}")
     ));
 
     cx.update(|window, app| {
@@ -1578,11 +1587,29 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
 
-    let (label, _) = pin_entry(cx);
+    let (label, _) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(
         label, "Unpin branch",
         "expected the pin entry to flip once the branch is pinned"
     );
+    let first = BranchMenuTarget::remote("team", "alice/main");
+    let other = BranchMenuTarget::remote("team/alice", "main");
+    for target in [first.clone(), other.clone()] {
+        let (label, action) = pin_entry(cx, target.clone());
+        assert_eq!(label, "Pin branch", "{target:?} has its own pin");
+        cx.update(|window, app| {
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(action, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(pin_entry(cx, target).0, "Unpin branch");
+    }
+    let count = cx.update(|_, app| {
+        host.read(app)
+            .pinned_branch_count(repo_id, BranchSection::Remote)
+    });
+    assert_eq!(count, 2, "both pinned rows must be visible");
 }
 
 #[gpui::test]
@@ -1592,7 +1619,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
 
     let repo_id = RepoId(23);
-    let branch_name = "origin/feature/awesome".to_string();
+    let tip = "cafebabe";
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_remote_branch_menu_merge",
         std::process::id()
@@ -1607,6 +1634,12 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1682,7 +1715,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
@@ -1697,7 +1730,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == tip
                     )
         )));
 
@@ -1720,7 +1753,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
@@ -1740,7 +1773,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == tip
         ));
     });
 }
@@ -1905,6 +1938,12 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1977,19 +2016,6 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 publication: Default::default(),
                 committed_at: None,
             }]));
-            repo.remote_branches = Loadable::Ready(Arc::new(vec![
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "feature/awesome".to_string(),
-                    target: CommitId("cafebabe".into()),
-                },
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "main".to_string(),
-                    target: CommitId("deadbeef".into()),
-                },
-            ]));
-
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
                     remote: "origin".to_string(),

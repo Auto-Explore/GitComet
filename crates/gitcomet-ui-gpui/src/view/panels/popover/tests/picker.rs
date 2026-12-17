@@ -2691,7 +2691,7 @@ fn rebase_onto_picker_excludes_current_branch_and_opens_confirm(cx: &mut gpui::T
         match &host.popover {
             Some(PopoverKind::RebaseOntoConfirm { repo_id: rid, onto }) => {
                 assert_eq!(*rid, repo_id);
-                assert_eq!(onto, "feature");
+                assert_eq!(onto, "refs/heads/feature");
             }
             other => panic!("expected RebaseOntoConfirm popover, got {other:?}"),
         }

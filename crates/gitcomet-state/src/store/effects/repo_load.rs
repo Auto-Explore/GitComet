@@ -194,10 +194,9 @@ pub(super) fn schedule_load_stashes(
         repo_id,
         msg_tx,
         move |repo, msg_tx| {
-            let mut entries = repo.stash_list(&cancellation);
-            if let Ok(v) = &mut entries {
-                v.truncate(limit);
-            }
+            let entries = repo
+                .stash_list(&cancellation)
+                .map(|entries| crate::model::LoadedStashes::new(entries, limit));
             send_or_log(
                 &msg_tx,
                 Msg::Internal(crate::msg::InternalMsg::StashesLoaded {

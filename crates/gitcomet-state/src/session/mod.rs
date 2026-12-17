@@ -28,6 +28,9 @@ pub struct UiSession {
     /// Storage keys of the repository picker sections the user folded away.
     /// Every section defaults to expanded, so this only ever holds deviations.
     pub repo_picker_collapsed_sections: BTreeSet<String>,
+    /// Keys of the sidebar sections hidden in every repository. A section is
+    /// shown unless its key is here, so one added later starts visible.
+    pub sidebar_hidden_sections: BTreeSet<String>,
     pub repo_sidebar_collapsed_items: BTreeMap<PathBuf, BTreeSet<String>>,
     pub repo_sidebar_pinned_branches: BTreeMap<PathBuf, BTreeSet<String>>,
     pub window_width: Option<u32>,
@@ -198,6 +201,8 @@ pub(crate) struct UiSessionFile {
     repo_picker_sort: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     repo_picker_collapsed_sections: Option<BTreeSet<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    sidebar_hidden_sections: Option<BTreeSet<String>>,
     #[serde(default, deserialize_with = "lenient")]
     repo_sidebar_collapsed_items: Option<BTreeMap<String, BTreeSet<String>>>,
     #[serde(default, deserialize_with = "lenient")]
@@ -496,23 +501,17 @@ pub fn load_from_path(path: &Path) -> UiSession {
         .take()
         .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
     let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
-    let (legacy_open_repos, legacy_active_repo) = parse_repos(file.open_repos, file.active_repo);
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
-    let (open_repos, active_repo) = restored_workspace.map_or_else(
-        || {
-            if workspaces.is_empty() {
-                (legacy_open_repos, legacy_active_repo)
-            } else {
-                (Vec::new(), None)
-            }
-        },
-        |workspace| {
-            (
-                workspace.repositories.clone(),
-                workspace.active_repository.clone(),
-            )
-        },
-    );
+    let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
+        (
+            workspace.repositories.clone(),
+            workspace.active_repository.clone(),
+        )
+    } else if workspaces.is_empty() {
+        parse_repos(file.open_repos, file.active_repo)
+    } else {
+        (Vec::new(), None)
+    };
     let saved_layout = restored_workspace.map(|workspace| &workspace.layout);
     let sidebar_collapsed = saved_layout
         .map(|layout| layout.sidebar_collapsed)
@@ -540,6 +539,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .any(|prefs| prefs.custom_name.is_some()),
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
+        sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
         repo_sidebar_collapsed_items,
         repo_sidebar_pinned_branches,
         window_width: restored_frame

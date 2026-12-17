@@ -12,8 +12,8 @@ use super::{
     build_history_visible_indices, history_graph, history_ref_items_from_displayed_refs,
     next_history_stash_tip_for_commit_ix, related_commit_contains,
 };
-use crate::view::caches::HistoryRemoteRefs;
-use crate::view::caches::HistoryStashTip;
+use crate::view::caches::{HistoryGraphStyle, HistoryStashTip};
+use crate::view::lane_colors::INTEGRATION_BRANCH_NAMES;
 
 #[cfg(test)]
 pub(super) fn is_probable_stash_tip(commit: &Commit) -> bool {
@@ -27,26 +27,12 @@ pub(super) fn stash_summary_from_log_summary(summary: &str) -> Option<&str> {
 }
 
 pub(super) fn resolve_history_head_target<'a>(
-    history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
     detached_head_commit: Option<&'a CommitId>,
     head_branch: Option<&'a str>,
     branches: &'a [Branch],
-    visible_indices: &HistoryVisibleIndices,
-    commits: &'a [Commit],
 ) -> Option<&'a str> {
     match head_branch {
-        Some("HEAD") => detached_head_commit.map(AsRef::as_ref).or_else(|| {
-            history_focus
-                .head_is_first(history_scope)
-                .then(|| {
-                    visible_indices
-                        .first()
-                        .and_then(|ix| commits.get(ix))
-                        .map(|commit| commit.id.as_ref())
-                })
-                .flatten()
-        }),
+        Some("HEAD") => detached_head_commit.map(AsRef::as_ref),
         Some(head) => branches
             .iter()
             .find(|branch| branch.name == head)
@@ -91,68 +77,29 @@ impl HistoryPageGraph<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn build_history_page_graph<'a>(
     history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
     detached_head_commit: Option<&'a CommitId>,
     head_branch: Option<&'a str>,
     branches: &'a [Branch],
     remote_branches: &'a [RemoteBranch],
     stashes: &'a [StashEntry],
     commits: &'a [Commit],
-) -> HistoryPageGraph<'a> {
-    build_history_page_graph_styled(
-        history_scope,
-        history_focus,
-        detached_head_commit,
-        head_branch,
-        branches,
-        remote_branches,
-        stashes,
-        commits,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_history_page_graph_styled<'a>(
-    history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
-    detached_head_commit: Option<&'a CommitId>,
-    head_branch: Option<&'a str>,
-    branches: &'a [Branch],
-    remote_branches: &'a [RemoteBranch],
-    stashes: &'a [StashEntry],
-    commits: &'a [Commit],
-    line_refs: Option<&FxHashSet<CommitId>>,
+    style: &HistoryGraphStyle,
 ) -> HistoryPageGraph<'a> {
     let stash_analysis = analyze_history_stashes(commits, stashes);
     let stash_helper_ids = stash_analysis.stash_helper_ids;
     let visible_indices = build_history_visible_indices(commits, &stash_helper_ids);
-    let head_target = resolve_history_head_target(
-        history_scope,
-        history_focus,
-        detached_head_commit,
-        head_branch,
-        branches,
-        &visible_indices,
-        commits,
-    );
+    let head_target = resolve_history_head_target(detached_head_commit, head_branch, branches);
     let branch_heads = graph_branch_heads(history_scope, branches, remote_branches);
-    let dotted = line_refs
-        .map(|tips| HistoryRemoteRefs::dotted_page(tips, commits, &visible_indices))
-        .unwrap_or_default();
-    let tip_colors =
-        crate::view::lane_colors::BranchLaneColors::new(branches, remote_branches, head_branch)
-            .tip_colors(branches, remote_branches, head_branch);
+    let dotted = style.dotted_page(commits, &visible_indices);
     let (rows, routes) = if stash_helper_ids.is_empty() {
         history_graph::compute_graph_lanes_styled(
             commits,
             branch_heads,
             head_target,
             &dotted,
-            &tip_colors,
+            &style.tip_colors,
         )
     } else {
         let visible_commit_refs = visible_indices
@@ -164,7 +111,7 @@ fn build_history_page_graph_styled<'a>(
             branch_heads,
             head_target,
             &dotted,
-            &tip_colors,
+            &style.tip_colors,
         )
     };
     HistoryPageGraph {
@@ -186,7 +133,7 @@ pub(super) fn build_history_base_cache(
     remote_branches: &[RemoteBranch],
     stashes: &[StashEntry],
 ) -> HistoryBaseCache {
-    request.line_tips = HistoryRemoteRefs::new(remote_branches).tips;
+    request.graph_style = Arc::new(HistoryGraphStyle::for_branches(branches, remote_branches));
     build_history_base_cache_styled(
         request,
         page,
@@ -211,16 +158,15 @@ pub(super) fn build_history_base_cache_styled(
         head_target,
         rows: graph_rows,
         routes: graph_routes,
-    } = build_history_page_graph_styled(
+    } = build_history_page_graph(
         request.history_scope,
-        &request.history_focus,
         request.detached_head_commit.as_ref(),
         head_branch,
         branches,
         remote_branches,
         stashes,
         &page.commits,
-        Some(&request.line_tips),
+        &request.graph_style,
     );
     let has_stash_tips = !stash_tips.is_empty();
     let mut author_cache: FxHashMap<&str, HistoryAuthorVm> =
@@ -293,10 +239,15 @@ pub(super) fn build_history_base_cache_styled(
         }
     }
 
+    let visible_ix_by_commit = Arc::new(visible_ix_by_commit);
     let mut base = HistoryBaseCache {
         request,
         visible_indices,
-        visible_ix_by_commit: Arc::new(visible_ix_by_commit),
+        commit_lanes: Arc::new(crate::view::lane_colors::CommitLanes::Paged {
+            positions: visible_ix_by_commit.clone(),
+            rows: graph_rows.clone(),
+        }),
+        visible_ix_by_commit,
         graph_rows,
         graph_routes,
         row_vms,
@@ -314,15 +265,8 @@ pub(super) fn build_history_decoration_cache(
     remote_branches: &[RemoteBranch],
     tags: &[Tag],
 ) -> HistoryDecorationCache {
-    let head_target = resolve_history_head_target(
-        request.base_request.history_scope,
-        &request.base_request.history_focus,
-        request.detached_head_commit.as_ref(),
-        head_branch,
-        branches,
-        &base.visible_indices,
-        &page.commits,
-    );
+    let head_target =
+        resolve_history_head_target(request.detached_head_commit.as_ref(), head_branch, branches);
     let (mut branch_text_by_target, head_branches_text) =
         build_history_branch_text_by_target(branches, remote_branches, head_branch, head_target);
     let (mut branch_chips_by_target, head_branch_chips) =
@@ -357,7 +301,7 @@ pub(super) fn build_history_decoration_cache(
         .collect();
     // Index into `branch_names`, plus the row its branch head was seen on. The
     // row is what breaks ties where several branches contain the same commit.
-    let mut lane_branch_by_col: SmallVec<[Option<(u16, usize)>; 8]> = SmallVec::new();
+    let mut lane_branch_by_col = LaneLabels::new();
 
     // Integration branches present in this repo, each with the set of commits it
     // contains. A commit that is *in* `dev` is dev's, however the graph happens
@@ -415,29 +359,6 @@ pub(super) fn build_history_decoration_cache(
         let graph_row = base.graph_rows.get(visible_ix);
         let node_col = graph_row.map_or(0, |row| usize::from(row.node_col));
 
-        // Where lanes converge -- a fork point, where a feature branch rejoins
-        // the branch it was cut from -- the commit is contained by every
-        // converging branch, and taking whichever lane happens to own the node
-        // is arbitrary. Prefer the branch head seen *nearest above* this commit,
-        // which for the usual "feature cut from dev" shape is the base branch:
-        // the feature's head sits further up the log, dev's nearer the shared
-        // history. Both answers are true -- git would list both -- but this is
-        // the one that matches how people read the graph.
-        let mut resolved = lane_branch_by_col.get(node_col).copied().flatten();
-        if let Some(graph_row) = graph_row {
-            for edge in graph_row.joins_in.iter() {
-                let candidate = lane_branch_by_col
-                    .get(usize::from(edge.from_col))
-                    .copied()
-                    .flatten();
-                if let Some(candidate) = candidate
-                    && resolved.is_none_or(|(_, seeded_at)| candidate.1 > seeded_at)
-                {
-                    resolved = Some(candidate);
-                }
-            }
-        }
-
         // Containment in an integration branch outranks everything: the commit
         // genuinely belongs to that branch, whatever lane it is drawn on. The
         // name is already interned, so the common case allocates nothing.
@@ -452,33 +373,16 @@ pub(super) fn build_history_decoration_cache(
             let name = history_row_attribution_branch(&ref_items, &tracked_local_branches)?;
             intern_branch_name(&mut branch_names, &mut branch_name_ix, name)
         });
-        if let Some(ix) = attributed {
-            resolved = Some((ix, visible_ix));
-        }
-
-        // The surviving lane carries whatever the convergence resolved to, so
-        // the rest of the shared history follows the same branch.
-        if lane_branch_by_col.len() <= node_col {
-            lane_branch_by_col.resize(node_col + 1, None);
-        }
-        lane_branch_by_col[node_col] = resolved;
-
-        let lane_branch = resolved.map(|(ix, _)| ix);
-
-        // Carry the attribution into the next row: a lane born at this node
-        // inherits the node's branch, and a column left empty forgets its own.
-        if let Some(graph_row) = graph_row {
-            if lane_branch_by_col.len() < graph_row.lanes_next.len() {
-                lane_branch_by_col.resize(graph_row.lanes_next.len(), None);
-            }
-            for (col, lane) in graph_row.lanes_next.iter().enumerate() {
-                if !lane.is_active() {
-                    lane_branch_by_col[col] = None;
-                } else if lane.starts_at_node() {
-                    lane_branch_by_col[col] = resolved;
-                }
-            }
-        }
+        let joins = graph_row.map_or(&[][..], |r| r.joins_in.as_slice());
+        let next = graph_row.map_or(&[][..], |r| r.lanes_next.as_slice());
+        let lane_branch = advance_lane_labels(
+            &mut lane_branch_by_col,
+            attributed.map(|ix| (ix, visible_ix as u32)),
+            node_col,
+            joins,
+            next.len(),
+            next.iter().copied().enumerate(),
+        );
 
         row_vms.push(HistoryDecorationRowVm {
             branches_text,
@@ -489,11 +393,62 @@ pub(super) fn build_history_decoration_cache(
         });
     }
 
+    let reserved_head = base
+        .graph_rows
+        .first()
+        .and_then(|row| row.lanes_now.first())
+        .filter(|lane| lane.reserved())
+        .and(head_branch)
+        .map(str::to_owned);
     HistoryDecorationCache {
         request,
+        reserved_head,
         row_vms: row_vms.into(),
         branch_names: branch_names.into(),
     }
+}
+
+/// Each column holds a branch name index and the graph row that supplied it.
+pub(super) type LaneLabels = SmallVec<[Option<(u16, u32)>; 8]>;
+
+/// Carry branch names down the graph. The paged log supplies every outgoing
+/// column and the indexed log supplies just the ones that changed.
+pub(super) fn advance_lane_labels(
+    labels: &mut LaneLabels,
+    direct: Option<(u16, u32)>,
+    node: usize,
+    joins: &[history_graph::GraphEdge],
+    width: usize,
+    next: impl Iterator<Item = (usize, history_graph::LanePaint)>,
+) -> Option<u16> {
+    // At a fork the nearest branch head above the join usually identifies
+    // the base branch. Explicit containment or a ref on this row wins.
+    let resolved = direct.or_else(|| {
+        let mut nearest = labels.get(node).copied().flatten();
+        for edge in joins {
+            if let Some(candidate) = labels.get(usize::from(edge.from_col)).copied().flatten()
+                && nearest.is_none_or(|(_, seeded)| candidate.1 > seeded)
+            {
+                nearest = Some(candidate);
+            }
+        }
+        nearest
+    });
+    labels.resize(width, None);
+    if let Some(column) = labels.get_mut(node) {
+        *column = resolved;
+    }
+    for (col, lane) in next {
+        let Some(column) = labels.get_mut(col) else {
+            continue;
+        };
+        if !lane.is_active() {
+            *column = None;
+        } else if lane.starts_at_node() {
+            *column = resolved;
+        }
+    }
+    resolved.map(|(label, _)| label)
 }
 
 /// Records `name` in the decoration cache's shared name table and returns its
@@ -554,12 +509,6 @@ pub(super) fn integration_branch_tips(
     }
     found
 }
-
-/// Branch names that conventionally carry shared history. A commit sitting on
-/// one of these belongs to it, not to whatever short-lived branch happens to be
-/// parked on the same commit.
-pub(super) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
-    ["main", "master", "dev", "develop", "trunk"];
 
 /// Which of several branch refs on one commit names the history *below* it.
 ///

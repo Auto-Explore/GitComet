@@ -96,6 +96,7 @@ pub struct RepoState {
     pub worktree_pull_in_flight: u32,
     pub push_in_flight: u32,
     pub worktrees_in_flight: u32,
+    pub worktree_removals_in_flight: Vec<PathBuf>,
     pub local_actions_in_flight: u32,
     /// Commands that write sequencer state or move HEAD. Continue and Abort
     /// wait for these alone, so a merge tool cannot lock them out.
@@ -166,6 +167,7 @@ pub struct RepoState {
     /// `set_worktree_status` and `set_status`.
     pub has_unstaged_conflicts: bool,
     pub stashes: Loadable<Arc<Vec<StashEntry>>>,
+    pub(super) stash_older_copies: Option<Arc<[usize]>>,
     pub stashes_rev: u64,
     pub reflog: Loadable<Arc<Vec<ReflogEntry>>>,
     pub reflog_rev: u64,
@@ -404,6 +406,7 @@ impl RepoState {
             worktree_pull_in_flight: 0,
             push_in_flight: 0,
             worktrees_in_flight: 0,
+            worktree_removals_in_flight: Vec::new(),
             local_actions_in_flight: 0,
             sequencer_actions_in_flight: 0,
             commit_in_flight: 0,
@@ -452,6 +455,7 @@ impl RepoState {
             head_gitlink_paths: FxHashSet::default(),
             has_unstaged_conflicts: false,
             stashes: Loadable::NotLoaded,
+            stash_older_copies: None,
             stashes_rev: 0,
             reflog: Loadable::NotLoaded,
             reflog_rev: 0,
@@ -685,11 +689,21 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
-    pub(crate) fn set_stashes(&mut self, stashes: Loadable<Vec<StashEntry>>) {
-        let stashes = loadable_into_arc(stashes);
-        if self.stashes == stashes {
+    pub(crate) fn set_stashes(&mut self, loaded: Loadable<super::LoadedStashes>) {
+        let mut older_copies = None;
+        let stashes = match loaded {
+            Loadable::Ready(page) => {
+                older_copies = page.older_copies;
+                Loadable::Ready(Arc::new(page.entries))
+            }
+            Loadable::NotLoaded => Loadable::NotLoaded,
+            Loadable::Loading => Loadable::Loading,
+            Loadable::Error(error) => Loadable::Error(error),
+        };
+        if self.stashes == stashes && self.stash_older_copies == older_copies {
             return;
         }
+        self.stash_older_copies = older_copies;
         self.stashes = stashes;
         self.stashes_rev = self.stashes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
@@ -1204,20 +1218,47 @@ impl RepoState {
                 && matches!(self.status, Loadable::Loading))
     }
 
-    /// Resolves the commit HEAD points at: the current branch's target when
-    /// attached, else the detached HEAD commit.
+    /// Git normally returns local refs in name order. Other backends can
+    /// return unsorted refs, so a failed binary search still needs a scan.
+    pub fn local_branch(&self, name: &str) -> Option<&Branch> {
+        let branches = self.branches.ready()?;
+        branches
+            .binary_search_by(|branch| branch.name.as_str().cmp(name))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| branches.iter().find(|branch| branch.name == name))
+    }
+
+    /// Tracking refs are ordered by remote, then branch. Both names can contain
+    /// slashes, so their combined display label isn't a reliable identifier.
+    pub fn remote_branch(&self, remote: &str, branch: &str) -> Option<&RemoteBranch> {
+        let branches = self.remote_branches.ready()?;
+        let key = (remote, branch);
+        branches
+            .binary_search_by_key(&key, |b| (b.remote.as_str(), b.name.as_str()))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| {
+                branches
+                    .iter()
+                    .find(|b| (b.remote.as_str(), b.name.as_str()) == key)
+            })
+    }
+
+    /// The currently attached branch, once both HEAD and the refs have loaded.
+    pub fn current_local_branch(&self) -> Option<&Branch> {
+        let head = self.head_branch.ready().filter(|name| *name != "HEAD")?;
+        self.local_branch(head)
+    }
+
+    /// Resolves HEAD to a commit in a working tree or bare repository.
     pub fn head_commit_id(&self) -> Option<CommitId> {
         if self.is_bare() {
             return self.head_commit.clone();
         }
-        if let Loadable::Ready(head_branch) = &self.head_branch
-            && head_branch != "HEAD"
-            && let Loadable::Ready(branches) = &self.branches
-            && let Some(branch) = branches.iter().find(|b| b.name == *head_branch)
-        {
-            return Some(branch.target.clone());
-        }
-        self.detached_head_commit.clone()
+        self.current_local_branch()
+            .map(|branch| branch.target.clone())
+            .or_else(|| self.detached_head_commit.clone())
     }
 
     pub fn shows_uncommitted_changes_row(&self) -> bool {

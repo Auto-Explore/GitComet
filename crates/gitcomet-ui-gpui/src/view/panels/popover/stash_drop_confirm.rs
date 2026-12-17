@@ -3,11 +3,12 @@ use super::*;
 pub(super) fn panel(
     _this: &mut PopoverHost,
     repo_id: RepoId,
-    index: usize,
-    message: String,
+    stash: StashTarget,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
+    let index = stash.index;
+    let message = &stash.key.message;
     let reference = format!("stash@{{{index}}}");
     let label = if message.is_empty() {
         reference.clone()
@@ -25,15 +26,16 @@ pub(super) fn panel(
                 theme,
                 cx,
                 move |this, _e, _w, cx| {
-                    this.store.dispatch(Msg::LoadStashes { repo_id });
                     this.close_popover(cx);
                 },
             ),
             components::Button::new("stash_drop_confirm_go", "Drop")
                 .style(components::ButtonStyle::Danger)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
-                    this.store.dispatch(Msg::DropStash { repo_id, index });
-                    this.store.dispatch(Msg::LoadStashes { repo_id });
+                    this.store.dispatch(Msg::DropStash {
+                        repo_id,
+                        stash: stash.clone(),
+                    });
                     this.close_popover(cx);
                 }),
             cx,

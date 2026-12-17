@@ -1,4 +1,5 @@
 use super::super::host::upstream_prompt_submission;
+use super::super::picker_nav::PickerNavRows as _;
 use super::super::upstream_picker::{self, UpstreamNavTarget, UpstreamTarget};
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
@@ -182,7 +183,7 @@ fn upstream_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAppCont
 
     let targets = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        upstream_picker::nav_targets(host, repo_id, &branch, "mirror/feature")
+        upstream_picker::nav_targets(host, repo_id, &branch, "mirror/feature").to_vec()
     });
     assert_eq!(
         targets,
@@ -213,7 +214,7 @@ fn untracked_upstream_picker_offers_create_new_instead_of_unlink(cx: &mut gpui::
     let targets = cx.update(|_window, app| {
         upstream_picker::nav_targets(view.read(app).popover_host.read(app), repo_id, &branch, "")
     });
-    assert_eq!(targets.first(), Some(&UpstreamNavTarget::CreateNew));
+    assert_eq!(targets.get(0), Some(UpstreamNavTarget::CreateNew));
     assert!(cx.debug_bounds("upstream_create_new").is_some());
     assert!(cx.debug_bounds("upstream_unlink").is_none());
     let create = cx
@@ -283,6 +284,86 @@ fn set_only_prompt_builds_a_config_action_without_a_push() {
             && remote == "mirror"
             && remote_branch == "review/current"
     ));
+}
+
+/// Open the picker for the untracked branch `topic` with `feature/current`
+/// checked out. The store runs its commands on `tracking`.
+fn open_picker_for_a_branch_not_checked_out(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    Arc<super::branch::TrackingRepo>,
+) {
+    let repo_id = RepoId(1);
+    let mut repo = untracked_repo(repo_id);
+    let tracking = Arc::new(super::branch::TrackingRepo::new(repo.spec.workdir.clone()));
+    repo.branches = Loadable::Ready(Arc::new(
+        ["feature/current", "topic"]
+            .into_iter()
+            .map(|name| Branch {
+                name: name.to_string(),
+                target: oid("1111111111111111111111111111111111111111"),
+                upstream: None,
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            })
+            .collect(),
+    ));
+    let state = app_state_with_repo(repo.clone(), repo_id);
+    let (view, cx) = open_popover(
+        cx,
+        repo,
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: "topic".to_string(),
+        },
+    );
+    cx.update(|_window, app| {
+        let store = &view.read(app).store;
+        store.replace_snapshot_for_test(state);
+        store.insert_repo_for_test(repo_id, tracking.clone());
+    });
+    (view, cx, tracking)
+}
+
+/// Picking a remote branch sets the upstream of the branch the picker
+/// names, though another branch is checked out.
+#[gpui::test]
+fn upstream_picker_sets_the_upstream_of_a_branch_not_checked_out(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, tracking) = open_picker_for_a_branch_not_checked_out(cx);
+
+    click(cx, "picker_prompt_item_0");
+
+    super::branch::wait_until("the upstream to be set", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["set-upstream:topic:origin/main"]);
+}
+
+/// Create new on a branch that is not checked out configures that branch,
+/// through the same set-only prompt the action bar opens.
+#[gpui::test]
+fn upstream_create_new_configures_a_branch_not_checked_out(cx: &mut gpui::TestAppContext) {
+    let (view, cx, tracking) = open_picker_for_a_branch_not_checked_out(cx);
+
+    click(cx, "upstream_create_new");
+    assert_eq!(
+        cx.update(|_window, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        }),
+        Some(PopoverKind::PushSetUpstreamPrompt {
+            repo_id: RepoId(1),
+            remote: "origin".to_string(),
+            configure_only_for: Some("topic".to_string()),
+        })
+    );
+    click(cx, "push_upstream_go");
+
+    super::branch::wait_until("the upstream to be set", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["set-upstream:topic:origin/topic"]);
 }
 
 #[gpui::test]
@@ -449,6 +530,140 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
     );
     assert_eq!(labels, vec!["team/alice / main", "team / alice/main"]);
     assert_eq!(marked, Some(0));
+}
+
+#[gpui::test]
+fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::TestAppContext) {
+    use super::super::branch_picker;
+
+    const N: usize = 4096;
+    let repo_id = RepoId(1);
+    let branch = "feature/current";
+    let mut repo = tracked_repo(repo_id);
+    repo.remote_branches = Loadable::Ready(Arc::new(
+        (0..N)
+            .map(|i| RemoteBranch {
+                name: format!("topic/{i:04}"),
+                remote: "origin".into(),
+                target: oid("4444444444444444444444444444444444444444"),
+            })
+            .collect(),
+    ));
+    let (view, cx) = open_popover(
+        cx,
+        repo,
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: branch.into(),
+        },
+    );
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        let navigate = || {
+            let upstream = upstream_picker::nav_targets(host, repo_id, branch, "");
+            let checkout = branch_picker::nav_targets(host, "");
+            assert_eq!(upstream.len(), N + 1);
+            assert_eq!(checkout.len(), N + 1);
+            assert!(matches!(
+                upstream.get(N),
+                Some(UpstreamNavTarget::Branch(_))
+            ));
+            assert!(matches!(
+                checkout.get(N),
+                Some(branch_picker::BranchPickerNavTarget::RemoteBranch { .. })
+            ));
+        };
+        navigate();
+        // Allocation tracking is process-wide. Concurrent tests can
+        // inflate a sample, so use the quietest of several warm passes.
+        let mut fewest = u64::MAX;
+        for _ in 0..5 {
+            let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
+            fewest = fewest.min(metrics.alloc_ops);
+        }
+        assert!(fewest < 200, "{fewest} allocations to navigate one row");
+    });
+}
+
+#[gpui::test]
+fn upstream_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let branch = "feature/current".to_string();
+    let mut repo = tracked_repo(repo_id);
+    let (view, cx) = open_popover(
+        cx,
+        repo.clone(),
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: branch.clone(),
+        },
+    );
+    let selected = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            let targets = upstream_picker::nav_targets(host, repo_id, &branch, "");
+            host.upstream_picker_selected_index
+                .and_then(|index| targets.get(index))
+        })
+    };
+    simulate_key_press(cx, "down");
+    redraw(cx);
+    let target = UpstreamNavTarget::Branch(UpstreamTarget {
+        remote: "origin".into(),
+        branch: "main".into(),
+    });
+    assert_eq!(selected(cx), Some(target.clone()));
+    let mut after = (**repo.remote_branches.ready().unwrap()).clone();
+    after.insert(
+        0,
+        RemoteBranch {
+            remote: "origin".into(),
+            name: "added".into(),
+            target: oid("4444444444444444444444444444444444444444"),
+        },
+    );
+    repo.remote_branches = Loadable::Ready(Arc::new(after));
+    repo.remote_branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_eq!(selected(cx), Some(target));
+}
+
+#[gpui::test]
+fn upstream_selection_cannot_turn_create_into_unlink(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let branch = "feature/current".to_string();
+    let (view, cx) = open_popover(
+        cx,
+        untracked_repo(repo_id),
+        PopoverKind::UpstreamPicker { repo_id, branch },
+    );
+    simulate_key_press(cx, "up");
+    let selection = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.upstream_picker_selected_index
+                .filter(|_| host.is_open())
+        })
+    };
+    assert_eq!(selection(cx), Some(0));
+    let mut repo = tracked_repo(repo_id);
+    repo.branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_ne!(
+        selection(cx),
+        Some(0),
+        "Enter must not unlink the new upstream"
+    );
 }
 
 #[gpui::test]

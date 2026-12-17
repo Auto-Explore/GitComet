@@ -131,6 +131,7 @@ impl PopoverKind {
             | Self::BranchGroupMenu { .. }
             | Self::SidebarPinnedOverflow { .. }
             | Self::SidebarAncestorMenu { .. }
+            | Self::SidebarSectionMenu { .. }
             | Self::DeleteBranchesConfirm { .. }
             | Self::ChangeFileMenu { .. }
             | Self::WorktreeFileMenu { .. }
@@ -310,8 +311,8 @@ impl PopoverHost {
             | ContextMenuAction::OpenRepositoryLocation { .. }
             | ContextMenuAction::OpenInCodeEditor { .. }
             | ContextMenuAction::ToggleFileBrowserDir { .. }
-            | ContextMenuAction::ToggleSidebarCollapseKey { .. }
             | ContextMenuAction::SetSidebarCollapseKey { .. }
+            | ContextMenuAction::HideSidebarSection { .. }
             | ContextMenuAction::SetBranchGroupCollapsedRecursive { .. }
             | ContextMenuAction::UnpinAllBranches { .. }
             | ContextMenuAction::ConfirmDeleteBranchGroup { .. }
@@ -343,8 +344,7 @@ impl PopoverHost {
             | ContextMenuAction::SetFileListFolderCollapsed { .. }
             | ContextMenuAction::SquashSelectedCommits { .. }
             | ContextMenuAction::DeleteBranch { .. }
-            | ContextMenuAction::ToggleBranchPin { .. }
-            | ContextMenuAction::ToggleBranchGroupPin { .. }
+            | ContextMenuAction::ToggleSidebarPin { .. }
             | ContextMenuAction::HistoryFilter(..)
             | ContextMenuAction::SetBranchGroupFocus { .. }
             | ContextMenuAction::SetRemoteHistoryVisibility { .. }

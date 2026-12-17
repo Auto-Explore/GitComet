@@ -1553,7 +1553,7 @@ impl GitRepository for IndexedFindRepo {
         fn checkout_commit(&self, id: &CommitId) -> ();
         fn stash_create(&self, message: &str, include_untracked: bool) -> ();
 
-        fn stash_apply(&self, index: usize) -> ();
+        fn stash_apply(&self, commit: &CommitId) -> ();
         fn stash_drop(&self, index: usize) -> ();
         fn stage(&self, paths: &[&Path]) -> ();
         fn unstage(&self, paths: &[&Path]) -> ();
@@ -2537,7 +2537,7 @@ fn indexed_history_rejected_selections_do_not_move_where_down_starts(
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2593,7 +2593,7 @@ fn indexed_history_find_quick_down_up_keeps_the_last_selection(cx: &mut gpui::Te
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2713,7 +2713,7 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
     cx.update(|window, app| {
         app.set_reduce_motion(true);
         history_view(&view, app).update(app, |history, cx| {
-            history.scroll_indexed_to(0, false);
+            history.scroll_to_history_row(0, RowScroll::Nearest);
             cx.notify();
         });
         let _ = window.draw(app);
@@ -2798,6 +2798,25 @@ fn indexed_history_find_enter_retries_a_transient_failure(cx: &mut gpui::TestApp
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
     assert_eq!(backend.scans_started(), 2);
     assert_eq!(find_label(cx, &view), "1/3");
+}
+
+#[gpui::test]
+fn a_sidebar_reveal_wins_over_late_log_search_results(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
+    open_and_find(cx, &view, &store, "fix");
+    cx.simulate_keystrokes("enter");
+    let id = indexed_find_id(8);
+    cx.update(|window, app| {
+        history_view(&view, app).update(app, |history, cx| {
+            window.focus(&history.history_panel_focus_handle, cx);
+            let repo_id = history.active_repo_id().unwrap();
+            history.request_reveal_commit(repo_id, CommitId(id.clone().into()), None, cx);
+        });
+    });
+    wait_for_selection(cx, &view, &store, &id);
+    report_matches(cx, &view, &store, &[0, 5], true);
+    assert_selection_settles_on(cx, &view, &store, Some(&id), "the sidebar selection wins");
+    assert!(find_is_open(cx, &view));
 }
 
 #[gpui::test]
@@ -3129,7 +3148,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));

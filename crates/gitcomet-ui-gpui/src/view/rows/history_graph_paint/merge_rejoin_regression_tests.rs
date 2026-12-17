@@ -30,7 +30,7 @@ fn selecting_a_branch_does_not_light_a_parallel_merge_with_the_same_color() {
         ["git-flow", "curved-log", "dev"],
         Some("dev"),
         &[],
-        &rustc_hash::FxHashMap::from_iter([("git-flow", 53), ("curved-log", 53)]),
+        &crate::view::lane_colors::TipColors::for_test(&[("git-flow", 53), ("curved-log", 53)]),
     );
     assert_ne!(rows[0].node_col, rows[1].node_col);
     assert_eq!(rows[0].node_color_ix, rows[1].node_color_ix);
@@ -477,7 +477,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
         ["merge", "feature"],
         Some("main"),
         &[],
-        &rustc_hash::FxHashMap::from_iter([("merge", 4), ("feature", 6)]),
+        &crate::view::lane_colors::TipColors::for_test(&[("merge", 4), ("feature", 6)]),
     );
     let theme = AppTheme::gitcomet_dark();
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
@@ -667,7 +667,7 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
         ["near", "solid", "dashed"],
         Some("main"),
         &[false, false, false, false, true],
-        &rustc_hash::FxHashMap::from_iter([("near", 6), ("solid", 7), ("dashed", 6)]),
+        &crate::view::lane_colors::TipColors::for_test(&[("near", 6), ("solid", 7), ("dashed", 6)]),
     );
     let theme = AppTheme::gitcomet_dark();
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
@@ -739,7 +739,19 @@ fn paint_row_with(
     cx: &mut gpui::VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
+    selection: (usize, history_graph::RowLayout, Option<SelectedLane>),
+    width: impl FnOnce(GraphGrid) -> Pixels,
+) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
+    paint_connected_row(view, cx, theme, row, selection, None, width)
+}
+
+fn paint_connected_row(
+    view: &gpui::Entity<GraphPaintView>,
+    cx: &mut gpui::VisualTestContext,
+    theme: AppTheme,
+    row: &history_graph::GraphRow,
     (row_ix, layout, selected): (usize, history_graph::RowLayout, Option<SelectedLane>),
+    connection: Option<WorktreeConnector>,
     width: impl FnOnce(GraphGrid) -> Pixels,
 ) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
     let _capture = history_perf::capture();
@@ -767,7 +779,7 @@ fn paint_row_with(
                     theme,
                     row,
                     &layout,
-                    None,
+                    connection,
                     true,
                     false,
                     selected.as_ref(),

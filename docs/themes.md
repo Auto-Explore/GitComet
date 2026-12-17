@@ -265,13 +265,16 @@ workspace theme overrides. This token is independent of `colors.shadow`.
 
 ## Colors Schema
 
-Theme schema v2 uses semantic groups. Define every group and field below: a token
-your file leaves out falls back to the bundled theme matching your `appearance`
-(`gitcomet_dark` or `gitcomet_light`), which keeps older theme files loading when
-new tokens are added but means the omitted token is not yours to control. A token
-you misspell is still an error — the file is rejected rather than half-applied.
+Theme schema v2 uses semantic groups. Missing colors generally fall back to
+the bundled theme matching your `appearance` (`gitcomet_dark` or
+`gitcomet_light`). The sidebar and graph have their own defaults.
+GitComet rejects files with misspelled tokens.
 
 - `surface`: `canvas`, `chrome`, `panel`, `raised`, `input`
+- `sidebar` (optional) supports `background`, `tab_track`, `foreground`,
+  `secondary`, `muted`, `heading`, `icon`, `count_background`, `count_foreground`,
+  `selected_background`, `selected_foreground`, `option_background`,
+  `option_foreground`, `accent`, `warning`, `success`, and `danger`
 - `foreground`: `primary`, `secondary`, `disabled`, `placeholder`, `emphasis`
 - `stroke`: `subtle`, `default`, `control`
 - `interaction`: `hover_overlay`, `pressed_overlay`, `hover_background`,
@@ -299,11 +302,23 @@ you misspell is still an error — the file is rejected rather than half-applied
 - `shadow`
 - `graph_lane_palette` and `graph_lane_hues` are optional
 
-`surface.canvas` is the central content area. `surface.chrome` is the surrounding
-title/action/sidebar-body/status band. The sidebar heading shares the diff toolbar's
-content-header color: `surface.canvas` in dark themes and `surface.raised` in light
-themes, with the historical tint while browsing Files at a commit. Necessary input and button outlines should use
-`stroke.control`; `stroke.subtle` is for decorative separators.
+`surface.canvas` fills the central content area. `surface.chrome` fills
+the title, action and status bars. In all bundled themes the sidebar
+heading and body match this frame color. Custom themes can override both
+with `sidebar.background`. The Files heading keeps its historical tint
+while browsing a commit. `sidebar.tab_track` fills the strip behind the
+tabs in both side panels.
+
+The Git log and sidebar share `sidebar.selected_background`. GitComet
+blends translucent colors over `surface.canvas` once so the selection looks
+the same in both panes. If the setting is absent, GitComet uses
+`accent.subtle_background` over the same canvas.
+
+You can override individual sidebar colors. GitComet derives any omitted
+values from your theme, starting with `surface.chrome` for the background
+and the theme’s foreground, accent and status colors for text and icons.
+Use `stroke.control` for necessary input and button outlines and
+`stroke.subtle` for decorative separators.
 
 `stroke.default` draws the content area's border and the dividers between its
 panels: History, the open diff, the details pane and the embedded terminal. The
@@ -319,13 +334,16 @@ Most color fields accept either:
 
 Use `graph_lane_palette` for an explicit list of colors, or `graph_lane_hues` for a list of hue values that GitComet turns into graph lane colors automatically.
 
-Syntax colors, graph lanes, and the documented radius extensions have fallbacks of
-their own — omitting `graph_lane_palette` and `graph_lane_hues` generates lane
-colors for your `appearance` rather than copying the bundled theme's. Every other
-semantic UI color falls back to the bundled theme for your `appearance`. Spell
-them all out anyway: a component never infers a status, editor, selection, or
-control color from an unrelated token, so an omitted one is a bundled color
-sitting in your theme, not a shade of it.
+GitComet reserves gray for inactive icons. If a lane color is gray or nearly
+gray, GitComet uses the generated color at that position, keeping the other
+palette entries in place. The gap between the largest and smallest RGB
+channels, multiplied by alpha, must be at least 0.125 on a scale of 0 to 1.
+
+Sidebar colors, syntax colors, graph lanes and the documented radius extensions
+have their own defaults. If you omit both `graph_lane_palette` and
+`graph_lane_hues`, GitComet generates lane colors for your `appearance`.
+For other semantic UI colors, GitComet uses the matching bundled theme’s
+values. Set those colors explicitly to keep the palette consistent.
 
 ## Syntax Schema
 

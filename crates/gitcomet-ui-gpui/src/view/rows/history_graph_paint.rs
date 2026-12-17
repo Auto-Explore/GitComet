@@ -127,7 +127,7 @@ pub(super) fn paint_history_graph(
     theme: AppTheme,
     row: &history_graph::GraphRow,
     layout: &history_graph::RowLayout,
-    connect_from_top_col: Option<usize>,
+    connector: Option<WorktreeConnector>,
     // Whether the HEAD lane's reserved run is drawn: only while the
     // uncommitted-changes row it leads up to is shown.
     draw_reserved: bool,
@@ -174,6 +174,8 @@ pub(super) fn paint_history_graph(
     };
     let pin_col = columns.pin_col;
 
+    let top = |col, color| incoming_segment(layout, connector, col, color);
+    let connect_from_top_col = connector.map(|c| c.col);
     let enters_from_top = |col: usize, lane: history_graph::LanePaint| {
         lane.is_active()
             && (lane.incoming() && (draw_reserved || !lane.reserved())
@@ -204,16 +206,12 @@ pub(super) fn paint_history_graph(
     let incoming = coalesced_lanes(
         &row.lanes_now,
         pin_col,
-        selected_lane.and_then(|lane| {
-            lane.column_in(layout, columns, &row.lanes_now, |col, color| {
-                layout.incoming(col, color)
-            })
-        }),
+        selected_lane.and_then(|lane| lane.column_in(layout, columns, &row.lanes_now, top)),
         |col, lane| enters_from_top(col, lane) && !joins_out_of(col),
         None,
     );
     for (col, lane_paint) in incoming {
-        let color = lane(layout.incoming(col, lane_paint.color_ix));
+        let color = lane(top(col, lane_paint.color_ix));
         let dotted = lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming();
         if pinned_behind(col) && !joins_node(col) {
             above.clear_node(radius, color, dotted, window);
@@ -229,9 +227,7 @@ pub(super) fn paint_history_graph(
         let from = usize::from(edge.from_col);
         let x = columns.x(from);
         if has_incoming_vertical(from) && !same_x(x, node_x) {
-            let mut segment = layout.incoming(from, edge.color_ix);
-            segment.point.col =
-                join_col(row, usize::from(segment.point.col), segment.point.color) as u16;
+            let segment = top(from, edge.color_ix);
             above.turn(
                 left + x,
                 lane(segment),
@@ -415,59 +411,86 @@ pub(super) fn paint_graph_fade(
     );
 }
 
-/// The column the row directly above draws its connector down from, or `None`
-/// when nothing above it connects.
-///
-/// Shared by the worktree bands and the commit rows: both draw the matching stub
-/// upwards, and both have to agree on the column or the two rows show a seam.
-///
-/// Only the two synthetic row kinds connect downwards: the pinned working-tree
-/// row, which always sits on column 0, and a worktree band. A band's connector
-/// leaves on its node's `exit_col`, not the column the node is drawn on — when the
-/// node is pushed out to a free column it curves back across before the row ends
-/// (see [`band_node_for`]) — and it is that landing column the row below must
-/// match. Two bands can also share an anchor commit without sharing a column, a
-/// detached worktree and one on a branch that has fallen behind resolving
-/// differently on the very same row, so the answer always comes from the row
-/// above's own summary, never from the row asking.
-#[cfg(test)]
-pub(in crate::view) fn worktree_band_connect_from_top_col(
-    plan: &crate::view::caches::HistoryListPlan,
-    graph_rows: &[history_graph::GraphRow],
-    worktree_dirty: &[gitcomet_core::domain::WorktreeDirtySummary],
-    list_ix: usize,
-) -> Option<usize> {
-    worktree_band_connect_from_top_col_in_window(plan, graph_rows, worktree_dirty, list_ix, 0)
+/// The worktree above can share a commit with another branch. Carry its
+/// colour and lane across the row boundary until it meets the commit.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WorktreeConnector {
+    col: usize,
+    lane_col: usize,
+    color: history_graph::LaneColorIx,
 }
 
-pub(in crate::view) fn worktree_band_connect_from_top_col_in_window(
+impl WorktreeConnector {
+    fn summary(color: history_graph::LaneColorIx) -> Self {
+        Self {
+            col: 0,
+            lane_col: 0,
+            color,
+        }
+    }
+
+    fn from_band(row: &history_graph::GraphRow, node: BandNode) -> Self {
+        let col = usize::from(node.exit_col);
+        // Where a band curves into an existing lane at its lower edge,
+        // the next row continues the lane already passing through it.
+        let color = row
+            .lanes_now
+            .get(col)
+            .filter(|lane| lane.incoming())
+            .map_or(node.color_ix, |lane| lane.color_ix);
+        Self {
+            col,
+            lane_col: node.lane_col(row),
+            color,
+        }
+    }
+}
+
+fn incoming_segment(
+    layout: &history_graph::RowLayout,
+    connector: Option<WorktreeConnector>,
+    col: usize,
+    color: history_graph::LaneColorIx,
+) -> history_graph::LaneSegment {
+    match connector {
+        Some(above) if above.col == col => layout.incoming(above.lane_col, above.color),
+        _ => layout.incoming(col, color),
+    }
+}
+
+/// A stack of bands can contain both a detached and a branch worktree
+/// at the same commit. Resolve the exit using the row directly above.
+pub(super) fn worktree_connector(
     plan: &crate::view::caches::HistoryListPlan,
     graph_rows: &[history_graph::GraphRow],
     worktree_dirty: &[gitcomet_core::domain::WorktreeDirtySummary],
     list_ix: usize,
     graph_start: usize,
-) -> Option<usize> {
+    summary_color: history_graph::LaneColorIx,
+    colors: &crate::view::lane_colors::BranchLaneColors,
+) -> Option<WorktreeConnector> {
     use crate::view::caches::HistoryListRow;
 
-    match plan.row_at(list_ix.checked_sub(1)?) {
-        Some(HistoryListRow::WorkingTreeSummary) => Some(0),
-        Some(HistoryListRow::WorktreeUncommitted {
+    match plan.row_at(list_ix.checked_sub(1)?)? {
+        HistoryListRow::WorkingTreeSummary => Some(WorktreeConnector::summary(summary_color)),
+        HistoryListRow::WorktreeUncommitted {
             visible_ix,
             worktree_ix,
-        }) => {
-            let above_row = graph_rows.get(visible_ix.checked_sub(graph_start)?)?;
-            let above = worktree_dirty.get(worktree_ix)?;
-            let on_branch = above.branch.is_some() && !above.detached;
-            Some(usize::from(band_node_for(above_row, on_branch).exit_col))
+        } => {
+            let row = graph_rows.get(visible_ix.checked_sub(graph_start)?)?;
+            let node = worktree_band_node(row, worktree_dirty.get(worktree_ix)?, colors);
+            Some(WorktreeConnector::from_band(row, node))
         }
-        _ => None,
+        HistoryListRow::Commit { .. } => None,
     }
 }
 
 mod selection;
-pub(in crate::view) use selection::{LaneRun, SelectedLane, selected_lane_at};
+pub(in crate::view) use selection::{
+    LaneStart, SelectedLane, selected_lane_at, selected_lane_span,
+};
 
-pub(super) fn node_lane(
+pub(in crate::view) fn node_lane(
     theme: AppTheme,
     col: usize,
     color_ix: history_graph::LaneColorIx,
@@ -478,7 +501,7 @@ pub(super) fn node_lane(
     (lane_wash_color(theme, color_ix, related), related)
 }
 
-fn lane_wash_color(
+pub(super) fn lane_wash_color(
     theme: AppTheme,
     color_ix: history_graph::LaneColorIx,
     related: Option<bool>,
@@ -543,11 +566,28 @@ impl BandNode {
 }
 
 fn join_col(row: &history_graph::GraphRow, col: usize, color: history_graph::LaneColorIx) -> usize {
-    if row.node_color_ix == color && row.lanes_now.get(col).is_some_and(|lane| !lane.incoming()) {
+    // A paint-only fork belongs to the node unless it carries a separate
+    // lane of its own. A second worktree at the tip can have a third colour
+    // that exists only on the node's badge.
+    if row.lanes_now.get(col).is_some_and(|lane| {
+        !lane.incoming() && (row.node_color_ix == color || lane.color_ix != color)
+    }) {
         usize::from(row.node_col)
     } else {
         col
     }
+}
+
+pub(super) fn worktree_band_node(
+    row: &history_graph::GraphRow,
+    summary: &gitcomet_core::domain::WorktreeDirtySummary,
+    colors: &crate::view::lane_colors::BranchLaneColors,
+) -> BandNode {
+    let mut node = band_node_for(row, summary.branch.is_some() && !summary.detached);
+    if let Some(color) = colors.linked_worktree(summary) {
+        node.color_ix = color;
+    }
+    node
 }
 
 /// Where a worktree's uncommitted node belongs on the row it sits above.
@@ -659,7 +699,7 @@ pub(super) fn paint_history_graph_band(
     theme: AppTheme,
     lanes: &[history_graph::LanePaint],
     layout: &history_graph::RowLayout,
-    connect_from_top_col: Option<usize>,
+    connector: Option<WorktreeConnector>,
     draw_reserved: bool,
     selected_lane: Option<&SelectedLane>,
     node: BandNodePaint,
@@ -714,14 +754,12 @@ pub(super) fn paint_history_graph_band(
             below.vertical(x, color, dotted);
         }
     };
+    let top = |col, color| incoming_segment(layout, connector, col, color);
+    let connect_from_top_col = connector.map(|c| c.col);
     let winners = coalesced_lanes(
         lanes,
         columns.pin_col,
-        selected_lane.and_then(|selected| {
-            selected.column_in(layout, columns, lanes, |col, color| {
-                layout.incoming(col, color)
-            })
-        }),
+        selected_lane.and_then(|selected| selected.column_in(layout, columns, lanes, top)),
         |col, lane| {
             lane.is_active()
                 && (lane.incoming() && (draw_reserved || !lane.reserved())
@@ -734,7 +772,7 @@ pub(super) fn paint_history_graph_band(
             left + columns.x(col),
             lane_segment_color(
                 theme,
-                layout.incoming(col, lane.color_ix),
+                top(col, lane.color_ix),
                 columns.merge_gaps,
                 selected_lane,
             ),

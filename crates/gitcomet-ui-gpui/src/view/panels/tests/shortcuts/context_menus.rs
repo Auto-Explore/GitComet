@@ -1018,27 +1018,32 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
             app,
             PopoverKind::StashMenu {
                 repo_id,
-                index: 3,
-                message: "WIP".into(),
+                stash: crate::view::test_support::stash_target(3, "saved", "WIP", None),
             },
         )
     });
-    assert_declared_shortcuts(&stash_model, &["A", "P"]);
+    assert_declared_shortcuts(&stash_model, &["A", "P", "B"]);
+    assert_shortcut_action!(
+        stash_model, "B",
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::StashBranchPrompt { repo_id: rid, stash }
+        } if *rid == repo_id && stash.index == 3
+    );
     assert_shortcut_action!(
         stash_model,
         "A",
         ContextMenuAction::ApplyStash {
             repo_id: rid,
-            index
-        } if *rid == repo_id && *index == 3
+            stash
+        } if *rid == repo_id && stash.index == 3
     );
     assert_shortcut_action!(
         stash_model,
         "P",
         ContextMenuAction::PopStash {
             repo_id: rid,
-            index
-        } if *rid == repo_id && *index == 3
+            stash
+        } if *rid == repo_id && stash.index == 3
     );
 }
 

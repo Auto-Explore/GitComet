@@ -502,7 +502,7 @@ pub fn chevron_icon(expanded: bool) -> &'static str {
     if expanded {
         "icons/chevron_down.svg"
     } else {
-        "icons/arrow_right.svg"
+        "icons/chevron_right.svg"
     }
 }
 
@@ -586,6 +586,12 @@ fn extension_or_hidden_file_name(path: &Path) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tree_toggles_pair_right_and_down_chevrons() {
+        assert_eq!(super::chevron_icon(false), "icons/chevron_right.svg");
+        assert_eq!(super::chevron_icon(true), "icons/chevron_down.svg");
+    }
+
     /// No association may be listed twice, under any icon key.
     ///
     /// [`icon_keys_by_association`] builds its map with `insert`, so a suffix

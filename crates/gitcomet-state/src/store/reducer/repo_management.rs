@@ -305,6 +305,14 @@ fn append_cancel_loads_for_deactivated_repo(
     });
     if !validating_drop {
         append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
+        if let Some(repo) = repo_id.and_then(|id| state.repos.iter_mut().find(|r| r.id == id)) {
+            // Search, rail popovers and shared folds can change while away.
+            // Only worktree badges are independent of section visibility.
+            repo.set_sidebar_data_request(crate::model::SidebarDataRequest {
+                worktrees: repo.sidebar_data_request.worktrees,
+                ..Default::default()
+            });
+        }
     }
 }
 

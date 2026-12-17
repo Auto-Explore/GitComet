@@ -133,8 +133,7 @@ pub(crate) enum PopoverKind {
     BranchPicker {
         purpose: BranchPickerPurpose,
     },
-    /// Selects or clears the live remote-tracking branch for the captured
-    /// checked-out local branch.
+    /// Selects or clears the remote-tracking branch for the named local branch.
     UpstreamPicker {
         repo_id: RepoId,
         branch: String,
@@ -167,8 +166,7 @@ pub(crate) enum PopoverKind {
     StashPrompt,
     StashDropConfirm {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     StashPickerPrompt {
         repo_id: RepoId,
@@ -179,19 +177,17 @@ pub(crate) enum PopoverKind {
     },
     StashMenu {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     /// The Stashes section header's menu.
     StashSectionMenu {
         repo_id: RepoId,
     },
     /// Names the branch `git stash branch` makes from a stash, which is found
-    /// again by its commit when submitted, since indices shift.
+    /// again by its reflog entry when submitted, since indices shift.
     StashBranchPrompt {
         repo_id: RepoId,
-        stash: CommitId,
-        message: String,
+        stash: StashTarget,
     },
     CloneRepo,
     ResetPrompt {
@@ -472,6 +468,7 @@ pub(crate) enum PopoverKind {
     BranchGroupMenu {
         repo_id: RepoId,
         section: BranchSection,
+        collapsed: bool,
         /// The owning remote for a remote group; `None` for a local one.
         remote: Option<String>,
         /// Full slash path with no trailing separator (`feat`, `feat/sub`).
@@ -486,6 +483,13 @@ pub(crate) enum PopoverKind {
     SidebarAncestorMenu {
         repo_id: RepoId,
         section: BranchSection,
+    },
+    /// The header menu of a sidebar section that has no menu of its own,
+    /// such as one an extension contributes. `section_key` is its header's.
+    SidebarSectionMenu {
+        repo_id: RepoId,
+        section_key: SharedString,
+        title: SharedString,
     },
     /// Confirms deleting every branch in a group. Carries the resolved member
     /// list so the dialog names what it is about to remove, rather than
@@ -515,6 +519,7 @@ pub(crate) enum PopoverKind {
     FileBrowserFolderMenu {
         repo_id: RepoId,
         path: std::path::PathBuf,
+        is_expanded: bool,
     },
     /// The Files tab's cog: which rows the explorer lists.
     ExplorerSettingsMenu {
@@ -655,11 +660,19 @@ pub(crate) enum WorktreePopoverKind {
     },
 }
 
+/// The source chosen for a worktree. A remote's display name is not
+/// necessarily a revision, especially with custom fetch refspecs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum WorktreeSource {
+    Revision(String),
+    Remote(gitcomet_core::domain::Upstream),
+}
+
 /// What the Add-worktree dialog opens with when another surface starts it. The
 /// folder always starts as the current worktree's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorktreeAddPrefill {
-    pub(crate) source: String,
+    pub(crate) source: WorktreeSource,
     pub(crate) create_branch: bool,
     pub(crate) new_branch: String,
     /// Open the worktree in a tab once git has created it.
@@ -871,28 +884,6 @@ pub(crate) enum DeferredRepoBootstrap {
         active_repo: Option<std::path::PathBuf>,
     },
     OpenRepos(Vec<std::path::PathBuf>),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SubmoduleDiffBootstrap {
-    pub(crate) repo_path: std::path::PathBuf,
-    pub(crate) target: DiffTarget,
-}
-
-impl SubmoduleDiffBootstrap {
-    pub(crate) fn new(repo_path: std::path::PathBuf, target: DiffTarget) -> Self {
-        let repo_path = normalize_bootstrap_repo_path(repo_path);
-        let target = normalize_bootstrap_diff_target(&repo_path, target);
-        Self { repo_path, target }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SubmoduleDiffBootstrapAction {
-    OpenRepo(std::path::PathBuf),
-    SetActiveRepo(RepoId),
-    SelectDiff { repo_id: RepoId, target: DiffTarget },
-    Complete,
 }
 
 pub(crate) fn normalize_bootstrap_repo_path(path: std::path::PathBuf) -> std::path::PathBuf {
@@ -1206,38 +1197,6 @@ pub(crate) fn focused_mergetool_bootstrap_action(
     }
 
     Some(FocusedMergetoolBootstrapAction::Complete)
-}
-
-pub(crate) fn submodule_diff_bootstrap_action(
-    state: &AppState,
-    bootstrap: &SubmoduleDiffBootstrap,
-) -> Option<SubmoduleDiffBootstrapAction> {
-    let Some(repo) = state
-        .repos
-        .iter()
-        .find(|r| r.spec.workdir == bootstrap.repo_path)
-    else {
-        return Some(SubmoduleDiffBootstrapAction::OpenRepo(
-            bootstrap.repo_path.clone(),
-        ));
-    };
-
-    if state.active_repo != Some(repo.id) {
-        return Some(SubmoduleDiffBootstrapAction::SetActiveRepo(repo.id));
-    }
-
-    if !matches!(repo.open, Loadable::Ready(())) {
-        return None;
-    }
-
-    if repo.diff_state.diff_target.as_ref() != Some(&bootstrap.target) {
-        return Some(SubmoduleDiffBootstrapAction::SelectDiff {
-            repo_id: repo.id,
-            target: bootstrap.target.clone(),
-        });
-    }
-
-    Some(SubmoduleDiffBootstrapAction::Complete)
 }
 
 pub(crate) fn renders_full_chrome(view_mode: GitCometViewMode) -> bool {

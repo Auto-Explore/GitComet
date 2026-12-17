@@ -161,6 +161,34 @@ fn notify_fingerprint_tracks_active_repo_relevant_revisions() {
     assert_ne!(DetailsPaneView::notify_fingerprint(&state), after_merge);
 }
 
+/// A fetch or push that only moves remote branches, a remote's default
+/// branch or a tag still changes the shown commit card's badges.
+#[test]
+fn notify_fingerprint_tracks_the_cards_refs_while_a_commit_is_shown() {
+    let mut state = AppState {
+        repos: vec![repo_state(RepoId(1), "/tmp/repo")],
+        active_repo: Some(RepoId(1)),
+        ..AppState::test_default()
+    };
+    state.repos[0].history_state.selected_commit = Some(CommitId("c".repeat(40).into()));
+    let before = DetailsPaneView::notify_fingerprint(&state);
+
+    state.repos[0].remote_branches_rev += 1;
+    let after_remote_branches = DetailsPaneView::notify_fingerprint(&state);
+    assert_ne!(after_remote_branches, before);
+
+    state.repos[0].remotes_rev += 1;
+    let after_remotes = DetailsPaneView::notify_fingerprint(&state);
+    assert_ne!(after_remotes, after_remote_branches);
+
+    state.repos[0].tags_rev += 1;
+    assert_ne!(
+        DetailsPaneView::notify_fingerprint(&state),
+        after_remotes,
+        "a tag added to the shown commit redraws its card"
+    );
+}
+
 #[test]
 fn notify_fingerprint_tracks_amend_availability_revisions() {
     let mut state = AppState {

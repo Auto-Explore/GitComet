@@ -89,8 +89,8 @@ impl PopoverHost {
                 name,
                 is_current_branch,
             } => rename_branch_prompt::panel(self, repo_id, name, is_current_branch, cx),
-            PopoverKind::StashBranchPrompt { message, .. } => {
-                stash_branch_prompt::panel(self, message, cx)
+            PopoverKind::StashBranchPrompt { stash, .. } => {
+                stash_branch_prompt::panel(self, stash.key.message.to_string(), cx)
             }
             PopoverKind::CheckoutRemoteBranchPrompt {
                 repo_id,
@@ -111,11 +111,9 @@ impl PopoverHost {
             PopoverKind::StashPickerPrompt { repo_id, purpose } => {
                 stash_picker_prompt::panel(self, repo_id, purpose, cx)
             }
-            PopoverKind::StashDropConfirm {
-                repo_id,
-                index,
-                message,
-            } => stash_drop_confirm::panel(self, repo_id, index, message, cx),
+            PopoverKind::StashDropConfirm { repo_id, stash } => {
+                stash_drop_confirm::panel(self, repo_id, stash, cx)
+            }
             PopoverKind::CloneRepo => clone_repo::panel(self, cx),
             PopoverKind::ResetPrompt {
                 repo_id,
@@ -541,50 +539,36 @@ impl PopoverHost {
             PopoverKind::TagSectionMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::TagSectionMenu { repo_id }, cx)
             }
-            PopoverKind::StashMenu {
-                repo_id,
-                index,
-                message,
-            } => self.context_menu_view(
-                PopoverKind::StashMenu {
-                    repo_id,
-                    index,
-                    message,
-                },
-                cx,
-            ),
+            kind @ PopoverKind::StashMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::ChangeFileMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::WorktreeFileMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 self.context_menu_view(PopoverKind::FileBrowserFileMenu { repo_id, path }, cx)
             }
-            PopoverKind::FileBrowserFolderMenu { repo_id, path } => {
-                self.context_menu_view(PopoverKind::FileBrowserFolderMenu { repo_id, path }, cx)
-            }
+            kind @ PopoverKind::FileBrowserFolderMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::ExplorerSettingsMenu { repo_id }, cx)
             }
-            kind @ PopoverKind::FileListFolderMenu { .. } => self.context_menu_view(kind, cx),
-            PopoverKind::BranchGroupMenu {
-                repo_id,
-                section,
-                remote,
-                path,
-            } => self.context_menu_view(
-                PopoverKind::BranchGroupMenu {
-                    repo_id,
-                    section,
-                    remote,
-                    path,
-                },
-                cx,
-            ),
+            kind @ (PopoverKind::FileListFolderMenu { .. }
+            | PopoverKind::BranchGroupMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::SidebarPinnedOverflow { repo_id, bottom } => {
                 self.sidebar_pin_overflow_view(repo_id, bottom, surface.size.height / 2.0, cx)
             }
             PopoverKind::SidebarAncestorMenu { repo_id, section } => {
                 self.context_menu_view(PopoverKind::SidebarAncestorMenu { repo_id, section }, cx)
             }
+            PopoverKind::SidebarSectionMenu {
+                repo_id,
+                section_key,
+                title,
+            } => self.context_menu_view(
+                PopoverKind::SidebarSectionMenu {
+                    repo_id,
+                    section_key,
+                    title,
+                },
+                cx,
+            ),
             PopoverKind::DeleteBranchesConfirm {
                 repo_id,
                 section,

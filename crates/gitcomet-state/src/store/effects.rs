@@ -29,6 +29,7 @@ use crate::msg::{Effect, Msg};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, GitBackend};
+use repo_actions::StashAction;
 use std::sync::{Arc, RwLock};
 
 use super::RepoId;
@@ -1080,21 +1081,21 @@ pub(super) fn schedule_effect(
             message,
             include_untracked,
         ),
-        Effect::ApplyStash { repo_id, index } => {
-            repo_actions::schedule_apply_stash(executor, repos, msg_tx, repo_id, index);
+        Effect::ApplyStash { repo_id, stash } => {
+            StashAction::Apply.schedule(executor, repos, msg_tx, repo_id, stash);
         }
-        Effect::PopStash { repo_id, index } => {
-            repo_actions::schedule_pop_stash(executor, repos, msg_tx, repo_id, index);
+        Effect::PopStash { repo_id, stash } => {
+            StashAction::Pop.schedule(executor, repos, msg_tx, repo_id, stash);
         }
-        Effect::DropStash { repo_id, index } => {
-            repo_actions::schedule_drop_stash(executor, repos, msg_tx, repo_id, index);
+        Effect::DropStash { repo_id, stash } => {
+            StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash);
         }
         Effect::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         } => {
-            repo_actions::schedule_stash_branch(executor, repos, msg_tx, repo_id, name, index);
+            StashAction::Branch(name).schedule(executor, repos, msg_tx, repo_id, stash);
         }
     }
 }

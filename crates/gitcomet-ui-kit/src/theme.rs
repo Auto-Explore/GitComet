@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod sidebar;
 mod window;
+pub use sidebar::SidebarColors;
 pub use window::{ThemeGeneration, follow_window_theme, forget_window_theme, set_window_theme};
 
 pub const DEFAULT_DARK_THEME_KEY: &str = "gitcomet_dark";
@@ -69,6 +71,7 @@ pub struct AppTheme {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub surface: SurfaceColors,
+    pub sidebar: &'static SidebarColors,
     pub foreground: ForegroundColors,
     pub stroke: StrokeColors,
     pub interaction: InteractionColors,
@@ -312,16 +315,15 @@ pub struct GraphLanePalette {
 }
 
 impl GraphLanePalette {
+    fn generated_color(is_dark: bool, index: usize) -> Rgba {
+        let hue = (index as f32 * 0.13) % 1.0;
+        let light = if is_dark { 0.62 } else { 0.33 };
+        hsla_from_hue_fraction(hue, 0.75, light, 1.0).into_color()
+    }
+
     fn generated(is_dark: bool) -> Self {
-        let mut colors = [Rgba::new(0.0, 0.0, 0.0, 0.0); GRAPH_LANE_PALETTE_SIZE];
-        for (i, color) in colors.iter_mut().enumerate() {
-            let hue = (i as f32 * 0.13) % 1.0;
-            let sat = 0.75;
-            let light = if is_dark { 0.62 } else { 0.33 };
-            *color = hsla_from_hue_fraction(hue, sat, light, 1.0).into_color();
-        }
         Self {
-            colors,
+            colors: std::array::from_fn(|i| Self::generated_color(is_dark, i)),
             len: GRAPH_LANE_PALETTE_SIZE as u8,
         }
     }
@@ -333,6 +335,7 @@ impl GraphLanePalette {
     ) -> Self {
         if let Some(palette) = palette.filter(|palette| !palette.is_empty()) {
             return Self::from_rgba_slice(
+                is_dark,
                 &palette
                     .into_iter()
                     .map(ThemeColor::into_rgba)
@@ -347,17 +350,24 @@ impl GraphLanePalette {
                 .into_iter()
                 .map(|hue| hsla_from_hue_fraction(hue, sat, light, 1.0).into_color())
                 .collect::<Vec<_>>();
-            return Self::from_rgba_slice(&colors);
+            return Self::from_rgba_slice(is_dark, &colors);
         }
 
         Self::generated(is_dark)
     }
 
-    fn from_rgba_slice(colors: &[Rgba]) -> Self {
+    fn from_rgba_slice(is_dark: bool, colors: &[Rgba]) -> Self {
+        const MIN_LANE_CHROMA: f32 = 0.125;
         let mut out = [Rgba::new(0.0, 0.0, 0.0, 0.0); GRAPH_LANE_PALETTE_SIZE];
         let len = colors.len().min(GRAPH_LANE_PALETTE_SIZE);
-        for (slot, color) in out.iter_mut().zip(colors.iter().take(len)) {
-            *slot = *color;
+        for (index, color) in colors.iter().take(len).enumerate() {
+            let max = color.red.max(color.green).max(color.blue);
+            let min = color.red.min(color.green).min(color.blue);
+            out[index] = if (max - min) * color.alpha < MIN_LANE_CHROMA {
+                Self::generated_color(is_dark, index)
+            } else {
+                *color
+            };
         }
         Self {
             colors: out,
@@ -375,7 +385,7 @@ impl GraphLanePalette {
     /// [`AppTheme::graph_lane_palette`] is a `&'static`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn leaked_for_test(colors: &[Rgba]) -> &'static Self {
-        Box::leak(Box::new(Self::from_rgba_slice(colors)))
+        Box::leak(Box::new(Self::from_rgba_slice(true, colors)))
     }
 
     /// Colour for a lane index, wrapping at the palette's own length.
@@ -802,6 +812,8 @@ impl ThemeFile {
 #[serde(deny_unknown_fields)]
 struct ThemeFileColors {
     surface: ThemeFileSurfaceColors,
+    #[serde(default)]
+    sidebar: sidebar::ThemeFileSidebarColors,
     foreground: ThemeFileForegroundColors,
     stroke: ThemeFileStrokeColors,
     interaction: ThemeFileInteractionColors,
@@ -1150,8 +1162,10 @@ impl From<ThemeFile> for AppTheme {
             radii,
             ..
         } = theme;
+        let sidebar = colors.sidebar.resolve(&colors, is_dark);
         let ThemeFileColors {
             surface,
+            sidebar: _,
             foreground,
             stroke,
             interaction,
@@ -1181,6 +1195,7 @@ impl From<ThemeFile> for AppTheme {
             focused_background: set.focused_background.into_rgba(),
         };
         let colors = Colors {
+            sidebar,
             surface: SurfaceColors {
                 canvas: surface.canvas.into_rgba(),
                 chrome: surface.chrome.into_rgba(),
@@ -1347,6 +1362,26 @@ fn lane_palettes_are_identical(a: &GraphLanePalette, b: &GraphLanePalette) -> bo
                 && a.blue.to_bits() == b.blue.to_bits()
                 && a.alpha.to_bits() == b.alpha.to_bits()
         })
+}
+
+fn relative_luminance(color: Rgba) -> f32 {
+    fn linear_channel(channel: f32) -> f32 {
+        if channel <= 0.04045 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    0.2126 * linear_channel(color.red)
+        + 0.7152 * linear_channel(color.green)
+        + 0.0722 * linear_channel(color.blue)
+}
+
+pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
+    let a = relative_luminance(a);
+    let b = relative_luminance(b);
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 pub fn mix_colors(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -1874,13 +1909,7 @@ fn collect_theme_specs(
     Ok(themes)
 }
 
-/// Tokens deliberately left out of [`fill_missing_color_tokens`]. Both are
-/// optional by design and already have a fallback of their own: omitting them
-/// generates a lane palette for the theme's appearance
-/// ([`GraphLanePalette::from_theme_colors`]). Filling them from the bundled theme
-/// instead would hand every such theme gitcomet's hand-picked lane colours and
-/// silently repaint its graph.
-const UNFILLED_COLOR_TOKENS: &[&str] = &["graph_lane_palette", "graph_lane_hues"];
+const UNFILLED_COLOR_TOKENS: &[&str] = &["graph_lane_palette", "graph_lane_hues", "sidebar"];
 
 static BUNDLED_COLOR_TOKENS: OnceLock<FxHashMap<&'static str, serde_json::Value>> = OnceLock::new();
 

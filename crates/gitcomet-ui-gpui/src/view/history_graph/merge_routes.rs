@@ -1,6 +1,11 @@
 use super::{GraphEdge, GraphRow, GraphTransition, GraphWalk, LaneColorIx};
 use crate::view::HISTORY_GRAPH_FULL_WIDTH_LANES;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
+
+// Two bends fit in the half-row above a node. Additional shared parents
+// can join their existing lane at the merge instead of adding another bend.
+const MAX_PARENT_BENDS: usize = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct LanePoint {
@@ -74,7 +79,6 @@ impl MergeSpan {
 pub(in crate::view) struct MergeRoutes {
     spans: Vec<Vec<MergeSpan>>,
     gaps: Vec<Vec<SharedEdge>>,
-    rejoins: Vec<(u16, u16)>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -112,7 +116,7 @@ impl MergeRoutes {
             .iter()
             .copied()
             .filter(|&col| col != graph.node_col);
-        let reused = graph.joins_in.iter().map(|edge| edge.from_col);
+        let reused = graph.reused_columns(|col| graph.lanes_next.get(col).copied());
         let direct = std::iter::once(graph.node_col)
             .chain(new_lanes)
             .chain(reused)
@@ -153,13 +157,8 @@ impl MergeRoutes {
 }
 
 impl RowLayout {
-    pub fn rejoining_columns(&self, parent_col: u16) -> impl Iterator<Item = usize> + '_ {
-        let pairs = &self.routes.rejoins;
-        let first = pairs.partition_point(|&(parent, _)| parent < parent_col);
-        pairs[first..]
-            .iter()
-            .take_while(move |&&(parent, _)| parent == parent_col)
-            .map(|&(_, col)| usize::from(col))
+    pub fn row_index(&self) -> usize {
+        self.row as usize
     }
 
     pub fn merge_lanes(&self, available_gaps: usize) -> impl Iterator<Item = MergeLane> + '_ {
@@ -246,6 +245,7 @@ pub(in crate::view) struct MergeRouteBuilder {
     pending: Vec<Option<(u32, bool)>>,
     routes: MergeRoutes,
     shared: Vec<SharedRoute>,
+    parent_bends: FxHashMap<u32, usize>,
 }
 
 struct SharedRoute {
@@ -259,6 +259,13 @@ struct SharedRoute {
 impl MergeRouteBuilder {
     pub fn visit(&mut self, row: usize, transition: &GraphTransition, walk: &GraphWalk) {
         let paint = &transition.paint;
+        // Only track rows with a pending shared route. Ordinary joins
+        // have to reach the node, so they get the available space first.
+        if !paint.joins_in.is_empty()
+            && let Some(bends) = self.parent_bends.get_mut(&(row as u32))
+        {
+            *bends = paint.joins_in.len();
+        }
         if !self.pending.is_empty() {
             self.arrive(
                 row,
@@ -279,16 +286,26 @@ impl MergeRouteBuilder {
             return;
         }
         for &(col, lane) in &transition.next {
-            if lane.is_active() {
+            // Activating the reserved HEAD updates its colour in the
+            // frontier. The shared edge below already routes that parent.
+            if lane.is_active() && !lane.reserved() {
                 self.begin(row, col, false);
             }
         }
-        for edge in paint.shared_parent_edges() {
+        // The indexed walk only materializes changed columns here.
+        for edge in paint.shared_parent_edges_with(|col| {
+            let ix = transition
+                .next
+                .binary_search_by_key(&col, |&(col, _)| col)
+                .ok()?;
+            Some(transition.next[ix].1)
+        }) {
             let col = usize::from(edge.to_col);
             let first = self.begin(row, col, true);
             if col.max(usize::from(edge.from_col)) < HISTORY_GRAPH_FULL_WIDTH_LANES
                 && let Some((end, dotted)) = walk.shared_parent(col, first)
             {
+                self.parent_bends.entry(end).or_default();
                 self.shared.push(SharedRoute {
                     start: row as u32,
                     end,
@@ -310,6 +327,10 @@ impl MergeRouteBuilder {
         } = route;
         let from = usize::from(edge.from_col);
         let to = usize::from(edge.to_col);
+        let bends = self.parent_bends.entry(end).or_default();
+        if *bends >= MAX_PARENT_BENDS {
+            return;
+        }
         if matches_style
             && self
                 .routes
@@ -337,6 +358,7 @@ impl MergeRouteBuilder {
                 target: edge.to_col,
                 dotted,
             });
+            *bends += 1;
             break;
         }
     }
@@ -356,9 +378,6 @@ impl MergeRouteBuilder {
         let Some((start, shared_only)) = self.pending.get_mut(col).and_then(Option::take) else {
             return;
         };
-        if !shared_only && col != usize::from(parent_col) {
-            self.routes.rejoins.push((parent_col, col as u16));
-        }
         let spans = &mut self.routes.spans;
         if spans.len() <= col {
             spans.resize_with(col + 1, Vec::new);
@@ -376,25 +395,6 @@ impl MergeRouteBuilder {
         for route in std::mem::take(&mut self.shared) {
             self.route_shared(route);
         }
-        let pairs = &mut self.routes.rejoins;
-        pairs.sort_unstable();
-        pairs.dedup();
-        pairs.shrink_to_fit();
         Arc::new(self.routes)
     }
-}
-
-#[test]
-fn rejoining_columns_depend_on_distinct_routes_instead_of_history_length() {
-    let mut routes = MergeRouteBuilder::default();
-    routes.begin(0, 3, false);
-    for row in 1..=1000 {
-        routes.begin(row, 2, false);
-        routes.arrive(row + 1, 2, 0, 4);
-    }
-    routes.arrive(1002, 3, 1, 5);
-    let layout = routes.finish().row(2);
-    assert!(layout.rejoining_columns(0).eq([2]));
-    assert!(layout.rejoining_columns(1).eq([3]));
-    assert!(layout.rejoining_columns(2).next().is_none());
 }

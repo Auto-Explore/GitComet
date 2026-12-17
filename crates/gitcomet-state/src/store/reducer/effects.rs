@@ -14,7 +14,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
     FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
-    RepoStatus, StashEntry, Submodule, Tag, UpstreamDivergence, Worktree, WorktreeDirtySummary,
+    RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, WorktreeDirtySummary,
     empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
@@ -1605,10 +1605,8 @@ pub(super) fn load_file_browser(
 
 /// Expand every directory on the way to `path` so the file explorer can show it.
 ///
-/// Also clears the search query: the filtered view builds its rows from matches
-/// and force-expands their ancestors, ignoring `expanded_dirs` entirely, so a
-/// reveal into a filtered tree would scroll to a row index that does not mean
-/// what the caller computed.
+/// Also clears the search query so the revealed row is visible. The filtered
+/// tree has its own temporary folds and ignores `expanded_dirs` entirely.
 pub(super) fn reveal_file_browser_path(
     state: &mut AppState,
     repo_id: RepoId,
@@ -1647,8 +1645,7 @@ pub(super) fn reveal_file_browser_path(
     }
 }
 
-/// Whether a query actually filters the file tree, and so force-expands every
-/// directory and ignores `expanded_dirs`.
+/// Whether the query makes the file tree use the pane's temporary folds.
 ///
 /// The search input is multiline and stores what was typed verbatim, so a lone
 /// space is a non-empty query that filters nothing. Mirrors the view's
@@ -1670,9 +1667,8 @@ pub(super) fn toggle_file_browser_dir(
     path: PathBuf,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        // A filtered tree renders every directory expanded and never reads
-        // `expanded_dirs`, so a toggle here would move nothing on screen and
-        // then silently reshape the tree the moment the search was cleared.
+        // The pane handles temporary folds in search results. Leave the saved
+        // tree as it was when the search began.
         if file_browser_is_filtered(repo_state) {
             return Vec::new();
         }
@@ -2676,11 +2672,9 @@ pub(super) fn head_branch_loaded(
             Ok(v) => {
                 if v == "HEAD" {
                     if repo_state.detached_head_commit.is_none()
-                        && repo_state
+                        && let Some(page) = repo_state
                             .history_state
-                            .history_focus
-                            .head_is_first(repo_state.history_state.history_scope)
-                        && let Loadable::Ready(page) = &repo_state.history_state.log
+                            .head_first_page(repo_state.history_state.history_scope)
                     {
                         repo_state
                             .set_detached_head_commit(page.commits.first().map(|c| c.id.clone()));
@@ -2877,7 +2871,7 @@ pub(super) fn stashes_loaded(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    result: std::result::Result<Vec<StashEntry>, Error>,
+    result: std::result::Result<crate::model::LoadedStashes, Error>,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {

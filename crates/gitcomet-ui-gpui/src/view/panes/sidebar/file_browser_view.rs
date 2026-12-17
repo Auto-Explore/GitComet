@@ -5,16 +5,98 @@ use super::{
     FILE_BROWSER_UNSAVED_SECTION_KEY, FileBrowserVisibleRow, FileEntry, FileEntryKind, FontWeight,
     FxHashSet, Loadable, MouseButton, Msg, PathBuf, PopoverKind, Range, Rc, RepoState,
     SharedString, SidebarPaneView, UnsavedFileRowCtx, Window, branch_sidebar, components, controls,
-    div, explorer_operations, file_browser_row_label_color, file_browser_search_is_active,
-    file_icons, file_search_highlight_ranges, file_search_matches, px,
-    restrict_scroll_to_vertical_axis, selected_branch_row_bg, sidebar_list_row_height, ui_scale,
-    uniform_list, unsaved_file_row, with_alpha,
+    div, explorer_operations, file_browser_row_label_color, file_icons,
+    file_search_highlight_ranges, file_search_matches, px, restrict_scroll_to_vertical_axis,
+    selected_row_bg, sidebar_list_row_height, ui_scale, uniform_list, unsaved_file_row, with_alpha,
 };
 use crate::kit::click::PointerClickExt;
 use crate::kit::components::ControlInteractionExt;
 use crate::kit::components::InteractiveRowExt;
 use gpui::prelude::*;
 use palette::IntoColor;
+
+#[derive(Default)]
+pub(super) struct FileSearchFolds {
+    closed: FxHashSet<PathBuf>,
+    projection: std::cell::RefCell<Option<FoldedFiles>>,
+}
+
+struct FoldedFiles {
+    matches: Rc<[FileBrowserVisibleRow]>,
+    rows: Rc<[FileBrowserVisibleRow]>,
+}
+
+impl FileSearchFolds {
+    pub(super) fn is_empty(&self) -> bool {
+        self.closed.is_empty()
+    }
+
+    pub(super) fn expanded(&self, path: &std::path::Path) -> bool {
+        !self.closed.contains(path)
+    }
+
+    pub(super) fn toggle(&mut self, path: PathBuf) {
+        if !self.closed.remove(&path) {
+            self.closed.insert(path);
+        }
+        *self.projection.get_mut() = None;
+    }
+
+    pub(super) fn reveal_parents(&mut self, path: &std::path::Path) {
+        if self.closed.is_empty() {
+            return;
+        }
+        for parent in path.ancestors().skip(1) {
+            if self.closed.remove(parent) {
+                *self.projection.get_mut() = None;
+            }
+        }
+    }
+
+    fn project(
+        &self,
+        matches: Rc<[FileBrowserVisibleRow]>,
+        entries: &[FileEntry],
+    ) -> Rc<[FileBrowserVisibleRow]> {
+        let mut projection = self.projection.borrow_mut();
+        if let Some(projection) = projection.as_ref()
+            && Rc::ptr_eq(&matches, &projection.matches)
+        {
+            return Rc::clone(&projection.rows);
+        }
+        let mut hidden_below = None;
+        let mut rows = Vec::new();
+        for row in matches.iter() {
+            if let FileBrowserVisibleRow::Entry {
+                depth,
+                entry_index,
+                is_directory,
+                ..
+            } = row
+            {
+                if hidden_below.is_some_and(|parent| *depth > parent) {
+                    continue;
+                }
+                let expanded = *is_directory && self.expanded(&entries[*entry_index].path);
+                hidden_below = (*is_directory && !expanded).then_some(*depth);
+                rows.push(FileBrowserVisibleRow::Entry {
+                    entry_index: *entry_index,
+                    depth: *depth,
+                    is_directory: *is_directory,
+                    is_expanded: expanded,
+                });
+            } else {
+                rows.push(row.clone());
+            }
+        }
+        let rows: Rc<[_]> = rows.into();
+        *projection = Some(FoldedFiles {
+            matches,
+            rows: Rc::clone(&rows),
+        });
+        rows
+    }
+}
 
 impl SidebarPaneView {
     pub(super) fn render_file_browser_search_bar(
@@ -116,6 +198,7 @@ impl SidebarPaneView {
                             PopoverKind::FileBrowserFolderMenu {
                                 repo_id,
                                 path: PathBuf::new(),
+                                is_expanded: true,
                             },
                             event.position,
                             window,
@@ -180,11 +263,9 @@ impl SidebarPaneView {
             // A wash rather than a frame: browse mode should read as a change of
             // surface, not as a box drawn around the list.
             .when(browsing_commit, |d| {
-                // Over `surface.chrome`: that is what the pane behind this paints, so
-                // browse mode shifts the hue without also stepping the lightness.
                 d.bg(crate::theme::historical_surface_bg(
                     theme,
-                    theme.colors.surface.chrome,
+                    theme.colors.sidebar.background,
                 ))
             })
             .children(search_bar)
@@ -195,14 +276,21 @@ impl SidebarPaneView {
     /// Shared with the cache: the tree rows are read several times per frame
     /// and were deep-copied on every read, hit or miss.
     pub(super) fn file_browser_visible_rows(&self, cx: &gpui::App) -> Rc<[FileBrowserVisibleRow]> {
+        let matches = self.file_rows_before_search_folds(cx);
         let Some(repo) = self.active_repo() else {
-            return Rc::from(Vec::new());
+            return matches;
+        };
+        let visible = if !self.file_search_folds.is_empty()
+            && let Some(entries) = repo.file_browser.entries.ready()
+        {
+            self.file_search_folds.project(matches, entries)
+        } else {
+            matches
         };
         if let Some(edit) = &self.explorer_name_edit
             && edit.repo_id == repo.id
         {
-            let mut rows =
-                self.compute_file_browser_visible_rows(repo, self.unsaved_file_edit_paths(cx));
+            let mut rows = visible.to_vec();
             let relative = edit
                 .path
                 .strip_prefix(&repo.spec.workdir)
@@ -239,6 +327,16 @@ impl SidebarPaneView {
             return rows.into();
         }
 
+        visible
+    }
+
+    pub(super) fn file_rows_before_search_folds(
+        &self,
+        cx: &gpui::App,
+    ) -> Rc<[FileBrowserVisibleRow]> {
+        let Some(repo) = self.active_repo() else {
+            return Rc::from(Vec::new());
+        };
         // Key on the repo id too: file_browser_rev is a per-repo counter, so two
         // repos can share a value and collide otherwise (stale rows for the wrong
         // tree after switching repos).
@@ -296,7 +394,7 @@ impl SidebarPaneView {
     pub(super) fn unsaved_section_is_collapsed(&self) -> bool {
         self.active_repo().is_some_and(|repo| {
             self.sidebar_collapsed_items_by_repo
-                .get(&repo.spec.workdir)
+                .get(branch_sidebar::layout_path(repo))
                 .is_some_and(|items| {
                     branch_sidebar::is_collapsed(items, FILE_BROWSER_UNSAVED_SECTION_KEY)
                 })
@@ -501,11 +599,11 @@ impl SidebarPaneView {
         ) {
             theme.colors.surface.raised
         } else {
-            theme.colors.surface.chrome
+            theme.colors.sidebar.background
         };
         // Match the Branches tree: both are continuous lists, and their
         // hover/selection fills should have the same square row silhouette.
-        let row_style = components::InteractiveRowStyle::new(theme, row_surface).flat();
+        let row_style = components::InteractiveRowStyle::sidebar(theme, row_surface);
         // GPUI hides ordinary hover styles during a drag, but their listeners
         // still invalidate the sidebar when crossing rows. Drop highlighting
         // below supplies the feedback and only changes when the target changes.
@@ -532,22 +630,13 @@ impl SidebarPaneView {
         let open_path = repo.and_then(|repo| repo.open_file_path().map(|p| p.to_path_buf()));
         // The same wash a selected branch row wears, so both trees in the
         // sidebar mark "this is the one you are looking at" identically.
-        let open_row_bg = selected_branch_row_bg(theme);
+        let open_row_bg = selected_row_bg(theme);
         let entries = repo
             .and_then(|r| match &r.file_browser.entries {
                 Loadable::Ready(e) => Some(e.as_slice()),
                 _ => None,
             })
             .unwrap_or(&[]);
-        // A filtered tree renders every directory expanded and never reads
-        // `expanded_dirs`, so the reducer refuses the toggle. Drop the row's
-        // chevron and its click with it — a control that cannot move is worse
-        // than none, and the folder menu greys its Expand/Collapse entries for
-        // exactly the same reason. Asked of the query rather than the matchers
-        // so this tracks what the reducer will actually honour.
-        let expansion_frozen =
-            repo.is_some_and(|repo| file_browser_search_is_active(&repo.file_browser.search_query));
-
         let svg_icon = |path: &'static str, color: gpui::Rgba, size_px: f32| {
             crate::view::icons::svg_icon(path, color, scaled_px(size_px))
         };
@@ -887,6 +976,7 @@ impl SidebarPaneView {
                                         (PopoverKind::FileBrowserFolderMenu {
                                             repo_id,
                                             path: menu_path.clone(),
+                                            is_expanded,
                                         })
                                         .invoked_by(menu_invoker.clone()),
                                         e.position,
@@ -964,10 +1054,10 @@ impl SidebarPaneView {
                     row_div
                         .child({
                             let path = (*entry.path).clone();
-                            chevron_slot(is_directory && !expansion_frozen, is_expanded)
+                            chevron_slot(is_directory, is_expanded)
                                 .id(("explorer_chevron", ix))
                                 .debug_selector(move || format!("explorer_chevron_{ix}"))
-                                .when(is_directory && !expansion_frozen, |d| {
+                                .when(is_directory, |d| {
                                     // The innermost click target owns the click,
                                     // so the row's own activation does not also run.
                                     d.on_activate(

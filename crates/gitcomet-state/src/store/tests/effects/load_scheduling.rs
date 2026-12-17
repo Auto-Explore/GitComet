@@ -444,7 +444,7 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -662,7 +662,7 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -906,7 +906,7 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1162,7 +1162,7 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -1412,7 +1412,7 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
             cancellation.check_cancelled()?;
             unimplemented!()
         }
-        fn stash_apply(&self, _index: usize) -> Result<()> {
+        fn stash_apply(&self, _commit: &CommitId) -> Result<()> {
             unimplemented!()
         }
         fn stash_drop(&self, _index: usize) -> Result<()> {
@@ -2917,9 +2917,27 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             },
             1,
         ),
-        (Effect::ApplyStash { repo_id, index: 0 }, 1),
-        (Effect::PopStash { repo_id, index: 0 }, 1),
-        (Effect::DropStash { repo_id, index: 0 }, 2),
+        (
+            Effect::ApplyStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::PopStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::DropStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
     ];
 
     let repo_load_executor = super::super::executor::TaskExecutor::new(1);
