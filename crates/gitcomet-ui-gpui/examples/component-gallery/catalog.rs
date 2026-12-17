@@ -68,4 +68,22 @@ pub const PAGES: &[Page] = &[
         review: "Share the mapping between visible rows and original items. Test removal and filtering together before combining the different pickers.",
         build: |window, cx| cx.new(|cx| crate::picker::Picker::new(window, cx)).into(),
     },
+    Page {
+        title: "Menus and dialogs",
+        icon: "icons/menu.svg",
+        components: "ContextMenuEntry ContextMenuTone ContextMenuText context_menu_group context_menu_header context_menu_description context_menu_label context_menu_separator context_menu_scroll_arrow modal_surface modal_scrim popover_surface",
+        source: "panels/popover/context_menu.rs",
+        behavior: "The host infers icons and tones for Git commands, dispatches shortcuts and handles keyboard selection. The kit draws each entry and supplies a completed-click handler.",
+        review: "Modal and popover surfaces use the same fill, border and clipping. Share those styles and keep placement and focus policy separate.",
+        build: |_, cx| cx.new(|_| crate::menus::Menus::default()).into(),
+    },
+    Page {
+        title: "Settings",
+        icon: "icons/cog.svg",
+        components: "settings_card_with_action settings_subsection_heading settings_toggle_row settings_disabled_toggle_row settings_summary_row_with_value_prefix settings_option_row settings_checkbox_row settings_link_row settings_info_row settings_nav_item settings_detail_container SettingsOptionDetail",
+        source: "settings_window/rows.rs",
+        behavior: "The settings window connects rows to preferences and persistence. A summary can lead with a theme swatch, and the same option row supports three detail layouts.",
+        review: "Keep visual defaults in the kit. Put settings-specific validation and saving behind the existing row callbacks.",
+        build: |_, cx| cx.new(|_| crate::settings::Settings::default()).into(),
+    },
 ];
