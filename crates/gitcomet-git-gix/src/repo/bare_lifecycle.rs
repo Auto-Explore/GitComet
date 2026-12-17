@@ -217,6 +217,12 @@ pub(super) struct ConversionLock {
     _sibling: HeldFileLock,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static CONVERSION_WAITING: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 struct HeldFileLock(File);
 
 impl Drop for HeldFileLock {
@@ -516,6 +522,10 @@ impl ConversionLock {
                 match file.try_lock() {
                     Ok(()) => return Ok(()),
                     Err(std::fs::TryLockError::WouldBlock) => {
+                        #[cfg(test)]
+                        if let Some(waiting) = CONVERSION_WAITING.take() {
+                            let _ = waiting.send(());
+                        }
                         std::thread::sleep(crate::util::GIT_COMMAND_WAIT_POLL_MAX)
                     }
                     Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
