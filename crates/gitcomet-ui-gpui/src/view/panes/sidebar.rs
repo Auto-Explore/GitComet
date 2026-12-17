@@ -112,19 +112,8 @@ const FILE_BROWSER_REVEAL_MAX_WAIT: std::time::Duration = std::time::Duration::f
 /// sidebar data agree. A detached `HEAD` and a branch list that has not landed
 /// yet deliberately leave the locate action disabled.
 fn active_local_branch_target(repo: &RepoState) -> Option<(&str, &CommitId)> {
-    let Loadable::Ready(head) = &repo.head_branch else {
-        return None;
-    };
-    if head == "HEAD" {
-        return None;
-    }
-    let Loadable::Ready(branches) = &repo.branches else {
-        return None;
-    };
-    branches
-        .iter()
-        .find(|branch| branch.name.as_str() == head.as_str())
-        .map(|branch| (head.as_str(), &branch.target))
+    let branch = repo.current_local_branch()?;
+    Some((&branch.name, &branch.target))
 }
 
 /// Expand the Local section and every possible slash-group on the path to a

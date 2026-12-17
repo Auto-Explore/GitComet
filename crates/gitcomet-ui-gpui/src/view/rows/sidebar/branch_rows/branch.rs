@@ -296,9 +296,7 @@ impl SidebarPaneView {
                 };
                 let kind = match section {
                     BranchSection::Local => TooltipBranch::Local {
-                        branch: repo.branches.ready().and_then(|branches| {
-                            branches.iter().find(|branch| branch.name == name.as_ref())
-                        }),
+                        branch: repo.local_branch(&name),
                         is_head,
                         worktree: worktree.as_deref().map(|path| TooltipWorktree {
                             path,

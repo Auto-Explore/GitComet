@@ -423,13 +423,6 @@ fn upstream_fact(branch: &gitcomet_core::domain::Branch) -> UpstreamFact {
     }
 }
 
-fn local_branch<'a>(repo: &'a RepoState, name: &str) -> Option<&'a gitcomet_core::domain::Branch> {
-    repo.branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == name)
-}
-
 /// The details of item `row`, or `None` for a row that has none.
 pub(in crate::view) fn item_details(
     repo: &RepoState,
@@ -450,7 +443,7 @@ pub(in crate::view) fn item_details(
             if let Some(local) = worktree
                 .branch
                 .as_deref()
-                .and_then(|name| local_branch(repo, name))
+                .and_then(|name| repo.local_branch(name))
             {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
@@ -476,7 +469,7 @@ pub(in crate::view) fn item_details(
             is_head,
             ..
         } => {
-            if let Some(local) = local_branch(repo, name) {
+            if let Some(local) = repo.local_branch(name) {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
             let elsewhere = checkouts.elsewhere.get(name.as_str());

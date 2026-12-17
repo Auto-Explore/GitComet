@@ -1216,20 +1216,31 @@ impl RepoState {
                 && matches!(self.status, Loadable::Loading))
     }
 
-    /// Resolves the commit HEAD points at: the current branch's target when
-    /// attached, else the detached HEAD commit.
+    /// Git normally returns local refs in name order. Other backends can
+    /// return unsorted refs, so a failed binary search still needs a scan.
+    pub fn local_branch(&self, name: &str) -> Option<&Branch> {
+        let branches = self.branches.ready()?;
+        branches
+            .binary_search_by(|branch| branch.name.as_str().cmp(name))
+            .ok()
+            .map(|ix| &branches[ix])
+            .or_else(|| branches.iter().find(|branch| branch.name == name))
+    }
+
+    /// The currently attached branch, once both HEAD and the refs have loaded.
+    pub fn current_local_branch(&self) -> Option<&Branch> {
+        let head = self.head_branch.ready().filter(|name| *name != "HEAD")?;
+        self.local_branch(head)
+    }
+
+    /// Resolves HEAD to a commit in a working tree or bare repository.
     pub fn head_commit_id(&self) -> Option<CommitId> {
         if self.is_bare() {
             return self.head_commit.clone();
         }
-        if let Loadable::Ready(head_branch) = &self.head_branch
-            && head_branch != "HEAD"
-            && let Loadable::Ready(branches) = &self.branches
-            && let Some(branch) = branches.iter().find(|b| b.name == *head_branch)
-        {
-            return Some(branch.target.clone());
-        }
-        self.detached_head_commit.clone()
+        self.current_local_branch()
+            .map(|branch| branch.target.clone())
+            .or_else(|| self.detached_head_commit.clone())
     }
 
     pub fn shows_uncommitted_changes_row(&self) -> bool {

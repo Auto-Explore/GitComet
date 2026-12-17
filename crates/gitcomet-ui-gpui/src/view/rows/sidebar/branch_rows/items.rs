@@ -493,13 +493,9 @@ impl SidebarPaneView {
                         return gitcomet_ui_kit::tooltip::RichTooltip::default();
                     };
                     let this = sidebar.read(cx);
-                    let local = branch.as_deref().and_then(|name| {
-                        this.active_repo()?
-                            .branches
-                            .ready()?
-                            .iter()
-                            .find(|branch| branch.name == name)
-                    });
+                    let local = branch
+                        .as_deref()
+                        .and_then(|name| this.active_repo()?.local_branch(name));
                     with_extension_tooltip_line(
                         worktree_row_tooltip(
                             theme,

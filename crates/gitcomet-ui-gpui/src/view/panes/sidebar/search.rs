@@ -800,15 +800,7 @@ impl SidebarPaneView {
                 branch_target(BranchMenuTarget::local(name))
             }
             CollapsedSidebarSection::Remote => {
-                let (name, _) = active_local_branch_target(repo)?;
-                let Loadable::Ready(branches) = &repo.branches else {
-                    return None;
-                };
-                let upstream = branches
-                    .iter()
-                    .find(|branch| branch.name == name)?
-                    .upstream
-                    .as_ref()?;
+                let upstream = repo.current_local_branch()?.upstream.as_ref()?;
                 let Loadable::Ready(remotes) = &repo.remote_branches else {
                     return None;
                 };

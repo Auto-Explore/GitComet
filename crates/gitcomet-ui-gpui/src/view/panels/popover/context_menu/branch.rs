@@ -282,13 +282,7 @@ fn push_remote_entries(
             ),
         },
     ));
-    let current = repo.and_then(|repo| {
-        let head = repo.head_branch.ready()?;
-        repo.branches
-            .ready()?
-            .iter()
-            .find(|branch| branch.name == *head)
-    });
+    let current = repo.and_then(RepoState::current_local_branch);
     // Setting an upstream needs a loaded remote ref. Unlinking also works
     // when the configured upstream has been deleted.
     if let Some(current) = current {

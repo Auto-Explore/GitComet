@@ -43,13 +43,9 @@ pub(in crate::view) fn branch_commit_id(
     target: &BranchMenuTarget,
 ) -> Option<CommitId> {
     match target {
-        BranchMenuTarget::Local { name } => match &repo.branches {
-            Loadable::Ready(branches) => branches
-                .iter()
-                .find(|branch| branch.name == *name)
-                .map(|branch| branch.target.clone()),
-            _ => None,
-        },
+        BranchMenuTarget::Local { name } => {
+            repo.local_branch(name).map(|branch| branch.target.clone())
+        }
         BranchMenuTarget::Remote { remote, branch } => match &repo.remote_branches {
             Loadable::Ready(branches) => {
                 // The Git backend orders tracking refs by remote, then name.

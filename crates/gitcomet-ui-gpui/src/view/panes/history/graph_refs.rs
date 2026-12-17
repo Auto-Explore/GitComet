@@ -74,13 +74,9 @@ impl GraphRefsCache {
         {
             return cached.clone();
         }
-        let head_target = head.filter(|name| *name != "HEAD").and_then(|name| {
-            repo.branches
-                .ready()?
-                .iter()
-                .find(|branch| &branch.name == name)
-                .map(|branch| branch.target.clone())
-        });
+        let head_target = repo
+            .current_local_branch()
+            .map(|branch| branch.target.clone());
         let style = HistoryGraphStyle::for_repo(repo, &colors);
         // An alias-only change can leave every lane in place. Keep the
         // geometry key shared with a graph that is still being displayed.
