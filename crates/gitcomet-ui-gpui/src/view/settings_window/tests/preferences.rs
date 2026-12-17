@@ -1806,6 +1806,78 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn group_worktree_tabs_switch_updates_each_open_window(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::RepoTabMode;
+    let (first_store, first_events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second_store, second_events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, _) = cx.add_window_view(|window, cx| {
+        GitCometView::new(first_store, first_events, None, window, cx)
+    });
+    let (second, second_cx) = cx.add_window_view(|window, cx| {
+        GitCometView::new(second_store, second_events, None, window, cx)
+    });
+    second_cx.update(|_, app| open_settings_window(app));
+    second_cx.run_until_parked();
+    let settings = second_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::Appearance, cx);
+        })
+        .unwrap();
+    let mut windows = vec![first, second];
+    for mode in [RepoTabMode::Flat, RepoTabMode::Grouped] {
+        settings_cx.run_until_parked();
+        settings
+            .update(&mut settings_cx, |settings, _, _| {
+                settings.settings_window_scroll.scroll_to_bottom();
+            })
+            .unwrap();
+        crate::view::test_support::redraw(&mut settings_cx);
+        let row = settings_cx
+            .debug_bounds("settings_window_group_worktree_tabs")
+            .expect("grouping switch");
+        assert!(row.top() > px(0.0) && row.bottom() <= px(1200.0), "{row:?}");
+        settings_cx.simulate_click(row.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        let grouped = mode == RepoTabMode::Grouped;
+        settings
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.group_worktree_tabs, grouped);
+                assert_eq!(settings.preference_settings().group_worktree_tabs, None);
+            })
+            .unwrap();
+        if !grouped {
+            let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+            let (third, _) =
+                cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+            windows.push(third);
+        }
+        for view in &windows {
+            crate::view::test_support::drain_store_worker(view, &mut settings_cx);
+            settings_cx.update(|_, app| {
+                let root = view.read(app);
+                assert_eq!(root.store.snapshot().repo_tab_mode, mode);
+                assert_eq!(
+                    root.ui_model
+                        .read(app)
+                        .preferences
+                        .appearance
+                        .group_worktree_tabs,
+                    grouped
+                );
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::model::GitActivityAutoOpen;
 

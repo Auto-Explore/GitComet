@@ -80,6 +80,37 @@ pub(crate) struct PreparedWindowBootstrap {
     git_probe_handoff: Option<Arc<GitBootstrapHandoff>>,
 }
 
+fn apply_store_preferences(store: &AppStore, preferences: &UiPreferences) {
+    store.dispatch(super::preference_sync::set_tab_grouping(
+        preferences.appearance.group_worktree_tabs,
+    ));
+    store.dispatch(Msg::SetRemoteUrlPolicy(
+        preferences.security.remote_url_policy,
+    ));
+    store.dispatch(Msg::SetGitLogSettings {
+        show_history_tags: preferences.history.show_tags,
+        tag_fetch_mode: preferences.history.tag_fetch_mode,
+        verify_commit_signatures: preferences.history.verify_commit_signatures,
+    });
+    store.dispatch(Msg::SetDefaultTagType(
+        preferences.repository.default_tag_type,
+    ));
+    store.dispatch(Msg::SetRemoteSettings(preferences.remotes.store_settings()));
+    store.dispatch(Msg::SetMaintenanceSettings(MaintenanceSettings {
+        recommend: preferences.maintenance.recommend,
+    }));
+    store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
+        follow_selected_commit: preferences.history.files_follow_selected_commit,
+    }));
+    store.dispatch(Msg::SetLargeFileSettings(preferences.large_files));
+    store.dispatch(Msg::SetHistoryHiddenRefs(
+        preferences
+            .history
+            .hidden_ref_settings
+            .filter(gitcomet_core::identity::current().history_ref_presets()),
+    ));
+}
+
 fn apply_workspace_layout(session: &mut session::UiSession, layout: session::WorkspaceLayout) {
     session.sidebar_width = layout.sidebar_width;
     session.details_width = layout.details_width;
@@ -247,34 +278,8 @@ impl PreparedWindowBootstrap {
         }
 
         let ui_preferences = UiPreferences::for_window(&ui_session, cx);
-        let history_show_tags = ui_preferences.history.show_tags;
-        let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
-        let default_tag_type = ui_preferences.repository.default_tag_type;
-        let remote_settings = ui_preferences.remotes.store_settings();
         store.set_auto_fetch_allowed(config.view_mode == GitCometViewMode::Normal);
-        store.dispatch(Msg::SetRemoteUrlPolicy(
-            ui_preferences.security.remote_url_policy,
-        ));
-        store.dispatch(Msg::SetGitLogSettings {
-            show_history_tags: history_show_tags,
-            tag_fetch_mode: history_tag_fetch_mode,
-            verify_commit_signatures: ui_preferences.history.verify_commit_signatures,
-        });
-        store.dispatch(Msg::SetDefaultTagType(default_tag_type));
-        store.dispatch(Msg::SetRemoteSettings(remote_settings));
-        store.dispatch(Msg::SetMaintenanceSettings(MaintenanceSettings {
-            recommend: ui_preferences.maintenance.recommend,
-        }));
-        store.dispatch(Msg::SetFileBrowserSettings(FileBrowserSettings {
-            follow_selected_commit: ui_preferences.history.files_follow_selected_commit,
-        }));
-        store.dispatch(Msg::SetLargeFileSettings(ui_preferences.large_files));
-        store.dispatch(Msg::SetHistoryHiddenRefs(
-            ui_preferences
-                .history
-                .hidden_ref_settings
-                .filter(gitcomet_core::identity::current().history_ref_presets()),
-        ));
+        apply_store_preferences(store, &ui_preferences);
         let saved_open_repos = ui_session.open_repos.clone();
         let saved_active_repo = ui_session.active_repo.clone();
         let mut startup_repo_bootstrap_pending = false;

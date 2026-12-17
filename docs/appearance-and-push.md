@@ -33,6 +33,16 @@ extension pop-outs have the same fixed bar, and on macOS the traffic lights are
 centred on it. The window frame's resize border is not part of this and still
 follows the UI scale.
 
+## Repository tabs
+
+**Global Settings → Appearance → Interface → Group worktree tabs** is on by
+default. Each window groups its open worktrees by repository. A single
+checkout keeps its usual tab, even if it is a linked worktree. Separate
+clones stay separate.
+
+Turn the switch off to return to a flat strip in every window. Grouping
+leaves the saved tab order intact. If you drag tabs to rearrange them, the
+new order becomes the saved order.
 
 ## Font fallbacks
 

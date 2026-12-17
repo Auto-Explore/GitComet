@@ -45,6 +45,7 @@ impl SettingsWindowView {
             timezone: Some(self.timezone.key()),
             show_timezone: Some(self.show_timezone),
             show_repo_tab_close_button: Some(self.show_repo_tab_close_button),
+            group_worktree_tabs: None,
             change_tracking_view: Some(self.change_tracking_view.key().to_string()),
             file_list_layout: Some(self.file_list_layout.key().to_string()),
             file_list_sort: Some(self.file_list_sort.key().to_string()),
@@ -785,6 +786,15 @@ impl SettingsWindowView {
         self.show_timezone = enabled;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::ShowTimezone(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_group_worktree_tabs(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+        if self.group_worktree_tabs == enabled {
+            return;
+        }
+        self.group_worktree_tabs = enabled;
+        crate::view::preference_sync::publish_tab_grouping(enabled, cx);
         cx.notify();
     }
 

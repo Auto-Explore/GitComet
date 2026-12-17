@@ -63,6 +63,7 @@ pub(super) struct AppearancePreferences {
     /// Hovered repository tabs show a close button. Middle-click and the
     /// tab's context menu close a tab either way.
     pub(super) show_repo_tab_close_button: bool,
+    pub(super) group_worktree_tabs: bool,
 }
 
 impl Default for AppearancePreferences {
@@ -79,6 +80,7 @@ impl Default for AppearancePreferences {
             timezone: Timezone::default(),
             show_timezone: true,
             show_repo_tab_close_button: true,
+            group_worktree_tabs: true,
         }
     }
 }
@@ -446,6 +448,9 @@ pub(super) struct UiPreferences {
 impl UiPreferences {
     pub(super) fn for_window(session: &session::UiSession, cx: &gpui::App) -> Self {
         let mut preferences = Self::from_session(session);
+        if let Some(enabled) = super::preference_sync::current_tab_grouping(cx) {
+            preferences.appearance.group_worktree_tabs = enabled;
+        }
         if let Some(hidden) = super::panes::hidden_sections::current_hidden_sections(cx) {
             preferences.sidebar.hidden_sections = hidden;
         }
@@ -475,6 +480,7 @@ impl UiPreferences {
                     .unwrap_or_default(),
                 show_timezone: session.show_timezone.unwrap_or(true),
                 show_repo_tab_close_button: session.show_repo_tab_close_button.unwrap_or(true),
+                group_worktree_tabs: session.group_worktree_tabs.unwrap_or(true),
             },
             change_tracking: ChangeTrackingPreferences {
                 view: session
@@ -626,6 +632,7 @@ mod tests {
         assert!(preferences.history.show_graph);
         assert!(preferences.history.show_graph_gradient);
         assert!(preferences.appearance.show_repo_tab_close_button);
+        assert!(preferences.appearance.group_worktree_tabs);
         // The store carries its own default for the reducer; the two must agree
         // or the Files tab would follow the selection until the first sync.
         assert_eq!(

@@ -28,6 +28,7 @@ pub struct UiSettings {
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
     pub show_repo_tab_close_button: Option<bool>,
+    pub group_worktree_tabs: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -201,6 +202,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, timezone);
         apply_setting!(settings, file, show_timezone);
         apply_setting!(settings, file, show_repo_tab_close_button);
+        apply_setting!(settings, file, group_worktree_tabs);
         apply_setting!(settings, file, change_tracking_view);
         apply_setting!(settings, file, file_list_layout);
         apply_setting!(settings, file, file_list_sort);

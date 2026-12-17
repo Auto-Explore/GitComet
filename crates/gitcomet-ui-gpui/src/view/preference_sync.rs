@@ -1,5 +1,46 @@
 use super::preference_change::PreferenceChange;
 use super::*;
+use gitcomet_state::model::RepoTabMode;
+use gitcomet_state::msg::RepoTabsMsg;
+
+#[derive(Default)]
+struct TabGrouping {
+    enabled: bool,
+    writer: crate::preference_writer::PreferenceWriter,
+}
+
+impl gpui::Global for TabGrouping {}
+
+pub(super) fn current_tab_grouping(cx: &App) -> Option<bool> {
+    cx.try_global::<TabGrouping>()
+        .map(|setting| setting.enabled)
+}
+
+pub(super) fn publish_tab_grouping(enabled: bool, cx: &mut App) {
+    let setting = cx.default_global::<TabGrouping>();
+    setting.enabled = enabled;
+    let writer = setting.writer.clone();
+    let sequence = writer.next();
+    cx.background_spawn(async move {
+        let _ = writer.persist(sequence, || {
+            crate::session_writes::persist_ui_settings(session::UiSettings {
+                group_worktree_tabs: Some(enabled),
+                ..session::UiSettings::default()
+            })
+        });
+    })
+    .detach();
+    apply_to_windows_after_this_update(PreferenceChange::GroupWorktreeTabs, cx);
+}
+
+pub(super) fn set_tab_grouping(enabled: bool) -> Msg {
+    let mode = if enabled {
+        RepoTabMode::Grouped
+    } else {
+        RepoTabMode::Flat
+    };
+    Msg::RepoTabs(RepoTabsMsg::SetMode(mode))
+}
 
 /// The store's selection mode for the stream toggle being `on`.
 pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
@@ -1189,6 +1230,13 @@ impl GitCometView {
             }
             PreferenceChange::ShowRepoTabCloseButton(enabled) => {
                 self.set_show_repo_tab_close_button_preference(enabled, cx)
+            }
+            PreferenceChange::GroupWorktreeTabs => {
+                let enabled = cx.global::<TabGrouping>().enabled;
+                self.update_ui_preferences(cx, move |preferences| {
+                    preferences.appearance.group_worktree_tabs = enabled;
+                });
+                self.store.dispatch(set_tab_grouping(enabled));
             }
             PreferenceChange::ChangeTrackingView(next) => self.set_change_tracking_view(next, cx),
             PreferenceChange::FileListLayout(next) => self.set_file_list_layout(next, cx),

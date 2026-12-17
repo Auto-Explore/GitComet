@@ -33,7 +33,7 @@ fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 252 one row per messa
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 718 -
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 464 -
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 291 -
-fn-lines crates/gitcomet-state/src/session/mod.rs::load_from_path 154 -
+fn-lines crates/gitcomet-state/src/session/mod.rs::load_from_path 153 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 920 -
@@ -221,7 +221,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 205 
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 215 -
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 230 -
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
-fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 213 -
+fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 -
 fn-lines crates/gitcomet-ui-kit/src/components/button.rs::render 169 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 270 -
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 404 -

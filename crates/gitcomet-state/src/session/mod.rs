@@ -66,6 +66,7 @@ pub struct UiSession {
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
     pub show_repo_tab_close_button: Option<bool>,
+    pub group_worktree_tabs: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -265,6 +266,8 @@ pub(crate) struct UiSessionFile {
     show_timezone: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     show_repo_tab_close_button: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    group_worktree_tabs: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_view: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -482,6 +485,12 @@ fn load_from_path_if_changed(
 }
 
 impl UiSessionFile {
+    fn has_custom_repository_names(&self) -> bool {
+        self.repository_preferences
+            .values()
+            .any(|prefs| prefs.custom_name.is_some())
+    }
+
     fn mergetool_window_size(&self) -> Option<(u32, u32)> {
         // Until the mergetool saves its own size it keeps the shared legacy one.
         self.mergetool_window_width
@@ -495,6 +504,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         return UiSession::default();
     };
 
+    let has_custom_repository_names = file.has_custom_repository_names();
     let mergetool_window_size = file.mergetool_window_size();
     let stored_workspaces = file
         .workspaces
@@ -533,10 +543,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .take(50)
             .collect(),
         pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
-        has_custom_repository_names: file
-            .repository_preferences
-            .values()
-            .any(|prefs| prefs.custom_name.is_some()),
+        has_custom_repository_names,
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
@@ -577,6 +584,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         timezone: file.timezone,
         show_timezone: file.show_timezone,
         show_repo_tab_close_button: file.show_repo_tab_close_button,
+        group_worktree_tabs: file.group_worktree_tabs,
         change_tracking_view: file.change_tracking_view,
         file_list_layout: file.file_list_layout,
         file_list_sort: file.file_list_sort,

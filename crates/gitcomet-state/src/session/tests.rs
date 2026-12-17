@@ -1317,15 +1317,17 @@ fn history_show_graph_gradient_round_trips_and_survives_other_writers() {
 }
 
 #[test]
-fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
+fn repo_tab_settings_round_trip_and_survive_other_writers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
     assert_eq!(load_from_path(&path).show_repo_tab_close_button, None);
+    assert_eq!(load_from_path(&path).group_worktree_tabs, None);
 
     for enabled in [false, true] {
         persist_ui_settings_to_path(
             UiSettings {
                 show_repo_tab_close_button: Some(enabled),
+                group_worktree_tabs: Some(!enabled),
                 ..UiSettings::default()
             },
             &path,
@@ -1333,6 +1335,7 @@ fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
         .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["show_repo_tab_close_button"], enabled);
+        assert_eq!(json["group_worktree_tabs"], !enabled);
         // A writer that does not own the setting leaves it alone.
         persist_ui_settings_to_path(
             UiSettings {
@@ -1347,6 +1350,7 @@ fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
             load_from_path(&path).show_repo_tab_close_button,
             Some(enabled)
         );
+        assert_eq!(load_from_path(&path).group_worktree_tabs, Some(!enabled));
     }
 }
 

@@ -758,6 +758,7 @@ fn appearance_page_owns_themes_fonts_scale_and_density_in_search() {
         "ui scale",
         "window controls",
         "close button",
+        "group worktree tabs",
         "tabs",
     ] {
         assert!(
