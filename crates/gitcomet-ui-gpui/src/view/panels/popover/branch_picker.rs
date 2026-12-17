@@ -718,11 +718,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                         menu = menu.child(
                             components::ContextMenuEntry::new(
                                 ("branch_item", ix),
-                                components::ContextMenuText::new(label)
-                                    .max_lines(1)
-                                    .tooltip_mode(
-                                        components::TruncatedTextTooltipMode::FullTextIfTruncated,
-                                    ),
+                                components::ContextMenuText::single_line_with_tooltip(label),
                             )
                             .tooltip_host(this.tooltip_host.clone())
                             .on_select(

@@ -1,11 +1,11 @@
-use crate::preview::{caption, column, section};
+use crate::preview::{caption, column, section, with_tooltips};
 use gitcomet_ui_kit::{
     components::*, icons::svg_icon, theme::AppTheme, tooltip_host::TooltipHost, ui_scale::UiScale,
 };
 use gpui::prelude::*;
 use gpui::{
     Context, CursorStyle, DispatchPhase, Div, Entity, MouseButton, MouseDownEvent, Pixels, Window,
-    deferred, div,
+    div,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -251,7 +251,6 @@ impl Render for Text {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         let view = cx.weak_entity();
-        let tooltip = self.tooltip.clone();
         let drag = self.drag;
         column()
             .child(section(
@@ -268,10 +267,9 @@ impl Render for Text {
                 "The worktree label folds to an icon. Drag the bottom divider to change the height.",
                 self.fold(theme, scale, cx),
             ))
-            .child(deferred(self.tooltip.clone()).priority(2))
+            .map(|column| with_tooltips(column, &self.tooltip))
             .on_mouse_move_all(move |event, phase, _, _, cx| {
                 if phase != DispatchPhase::Capture { return; }
-                tooltip.update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
                 if let Some((axis, start, initial)) = drag {
                     let _ = view.update(cx, |this, cx| {
                         if event.pressed_button != Some(MouseButton::Left) {

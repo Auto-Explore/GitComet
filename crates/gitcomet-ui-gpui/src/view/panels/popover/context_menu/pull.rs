@@ -52,9 +52,9 @@ fn auto_fetch_status_items(
         .collect();
     if enabled && let AutoFetchStatus::Failed { error, .. } = &state.status {
         items.push(ContextMenuItem::Description(
-            components::ContextMenuText::new(auto_fetch_failure_description(error))
-                .max_lines(1)
-                .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated),
+            components::ContextMenuText::single_line_with_tooltip(auto_fetch_failure_description(
+                error,
+            )),
         ));
         if let Some(hint) = auto_fetch_auth_recovery_hint(error) {
             items.push(ContextMenuItem::Description(hint.into()));

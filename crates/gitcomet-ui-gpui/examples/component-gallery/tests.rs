@@ -240,6 +240,21 @@ fn escape_dismisses_the_right_click_menu_without_changing_layout(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn clipped_menu_paths_reveal_their_text_until_the_pointer_leaves(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Menus and dialogs");
+    let path = cx.debug_bounds("sample-menu-path").unwrap();
+    cx.simulate_mouse_move(path.center(), None, Default::default());
+    cx.run_until_parked();
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("tooltip_content").is_some());
+    let dialog = cx.debug_bounds("open-dialog").unwrap();
+    cx.simulate_mouse_move(dialog.center(), None, Default::default());
+    refresh_and_draw(cx);
+    assert!(cx.debug_bounds("tooltip_content").is_none());
+}
+
+#[gpui::test]
 fn escape_dismisses_the_sample_dialog_then_the_theme_picker(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Menus and dialogs");

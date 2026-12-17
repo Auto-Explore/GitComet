@@ -1,15 +1,25 @@
-use crate::preview::{caption, column, dismiss_on_escape, row, section};
-use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
+use crate::preview::{caption, column, dismiss_on_escape, row, section, with_tooltips};
+use gitcomet_ui_kit::{
+    components::*, theme::AppTheme, tooltip_host::TooltipHost, ui_scale::UiScale,
+};
 use gpui::prelude::*;
 use gpui::{Context, Div, MouseDownEvent, Window, div};
 
-#[derive(Default)]
 pub struct Menus {
     selection: Option<&'static str>,
     dialog_open: bool,
+    tooltip: gpui::Entity<TooltipHost>,
 }
 
 impl Menus {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            selection: None,
+            dialog_open: false,
+            tooltip: cx.new(|_| TooltipHost::default()),
+        }
+    }
+
     fn choose(&mut self, label: &'static str, cx: &mut Context<Self>) {
         self.selection = Some(label);
         cx.notify();
@@ -24,14 +34,23 @@ impl Menus {
             ("Stash changes", "icons/stash.svg", Warning),
             ("Discard changes", "icons/trash.svg", Danger),
         ];
-        let header = context_menu_header(theme, scale, "Component gallery", None, cx);
+        let header = context_menu_header(
+            theme,
+            scale,
+            ContextMenuText::single_line_with_tooltip("Component gallery"),
+            Some(self.tooltip.downgrade()),
+            cx,
+        );
         let path = context_menu_description(
             theme,
             scale,
-            ContextMenuText::path_single_line(file!()),
-            None,
+            ContextMenuText::path_single_line(
+                "crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/text_format_menu.rs",
+            ),
+            Some(self.tooltip.downgrade()),
             cx,
-        );
+        )
+        .debug_selector(|| "sample-menu-path".into());
         let mut contents = div()
             .flex()
             .flex_col()
@@ -194,7 +213,8 @@ impl Render for Menus {
             )
             .child(variants);
         column()
-            .child(section(theme, "ContextMenuEntry", "Click with either mouse button to test the five tones, shortcut keys and grouped rows. Remote is disabled.", preview))
+            .child(section(theme, "ContextMenuEntry", "Hover over the clipped path to see it in full. Click a row with either mouse button. Remote is disabled.", preview))
             .child(section(theme, "Modal surface", "The dialog uses the same raised surface as the menu, with a scrim behind it. Press Escape to dismiss it.", self.dialog(theme, scale, cx)))
+            .map(|column| with_tooltips(column, &self.tooltip))
     }
 }

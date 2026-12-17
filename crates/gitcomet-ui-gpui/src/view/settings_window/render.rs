@@ -151,13 +151,7 @@ impl Render for SettingsWindowView {
                 );
             }
             let bounds = window.viewport_size();
-            // The main window's hosted dialogs use the same kit surfaces: a
-            // scrim-backed modal, or a popover at its anchor.
-            let surface = match anchor {
-                None => components::modal_surface(theme),
-                Some(_) => components::popover_surface(theme),
-            };
-            let dialog = surface
+            let dialog = components::popover_surface(theme)
                 .id("settings_hosted_dialog")
                 .debug_selector(|| "settings_hosted_dialog".to_string())
                 .tab_scope(&tab_scope)

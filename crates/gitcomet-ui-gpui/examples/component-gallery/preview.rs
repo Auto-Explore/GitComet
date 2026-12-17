@@ -1,4 +1,6 @@
-use gitcomet_ui_kit::{components::*, theme::AppTheme, ui_scale::UiScale};
+use gitcomet_ui_kit::{
+    components::*, theme::AppTheme, tooltip_host::TooltipHost, ui_scale::UiScale,
+};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, Context, Div, FontWeight, MouseDownEvent, Pixels, ScrollHandle,
@@ -86,6 +88,17 @@ pub fn scroll(
 
 pub fn column() -> Div {
     div().w_full().min_w_0().flex().flex_col().gap_5()
+}
+
+pub fn with_tooltips(content: Div, host: &gpui::Entity<TooltipHost>) -> Div {
+    let tooltip = host.clone();
+    content
+        .child(deferred(host.clone()).priority(2))
+        .on_mouse_move_all(move |event, phase, _, _, cx| {
+            if phase == gpui::DispatchPhase::Capture {
+                tooltip.update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
+            }
+        })
 }
 
 pub fn input(

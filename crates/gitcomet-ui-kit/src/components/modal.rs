@@ -22,11 +22,6 @@ pub fn modal_scrim(theme: AppTheme) -> Stateful<Div> {
         .occlude()
 }
 
-/// Shared visual shell for scrim-backed modal content.
-pub fn modal_surface(theme: AppTheme) -> Div {
-    popover_surface(theme)
-}
-
 /// Shared visual shell for anchored surfaces — popovers and the menus that
 /// float over them. Its border separates it from the content underneath.
 ///

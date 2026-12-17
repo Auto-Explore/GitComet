@@ -27,11 +27,14 @@ impl ContextMenuText {
         }
     }
 
-    pub fn path_single_line(text: impl Into<SharedString>) -> Self {
+    pub fn single_line_with_tooltip(text: impl Into<SharedString>) -> Self {
         Self::new(text)
-            .profile(TextTruncationProfile::Path)
             .max_lines(1)
             .tooltip_mode(TruncatedTextTooltipMode::FullTextIfTruncated)
+    }
+
+    pub fn path_single_line(text: impl Into<SharedString>) -> Self {
+        Self::single_line_with_tooltip(text).profile(TextTruncationProfile::Path)
     }
 
     pub fn profile(mut self, profile: TextTruncationProfile) -> Self {

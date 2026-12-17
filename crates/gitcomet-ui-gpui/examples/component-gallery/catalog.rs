@@ -112,15 +112,15 @@ pub const PAGES: &[Page] = &[
                 context_menu_header context_menu_description context_menu_label \
                 context_menu_separator context_menu_scroll_arrow modal_surface \
                 modal_scrim popover_surface ContextMenuText::new \
-                ContextMenuText::path_single_line",
+                ContextMenuText::single_line_with_tooltip ContextMenuText::path_single_line",
         aliases: "ContextMenuTone ContextMenuText ContextMenuIconSlot MenuScrollDirection",
         source: "panels/popover/context_menu.rs",
         behavior: "The host infers icons and tones for Git commands, dispatches shortcuts \
                   and handles keyboard selection. The kit draws each entry and supplies a \
                   completed-click handler.",
-        review: "Modal and popover surfaces use the same fill, border and clipping. Share \
-                those styles and keep placement and focus policy separate.",
-        build: |_, cx| cx.new(|_| crate::menus::Menus::default()).into(),
+        review: "Menus and modal dialogs share a surface. Each host controls placement, \
+                focus and dismissal. A clipped menu label can reveal its full text.",
+        build: |_, cx| cx.new(crate::menus::Menus::new).into(),
     },
     Page {
         title: "Settings",

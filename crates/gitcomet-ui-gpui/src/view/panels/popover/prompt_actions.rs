@@ -768,7 +768,6 @@ impl PopoverHost {
         };
 
         let is_right = matches!(anchor_corner, Anchor::TopRight | Anchor::BottomRight);
-        let popover_border_color = theme.colors.stroke.default;
         let gap_y = if anchor_is_bounds {
             px(1.0)
         } else if is_right {
@@ -823,15 +822,7 @@ impl PopoverHost {
         let panel = self.tab_scope.wrap(panel).into_any_element();
         let popover_is_prompt = self.popover_is_prompt();
 
-        // Centered prompts are modal dialogs; anchored popovers (menus,
-        // pickers) float just above the content and take the lighter lift.
-        let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
-        let popover_surface = if is_centered {
-            components::modal_surface(theme)
-        } else {
-            components::popover_surface(theme).border_color(popover_border_color)
-        };
-        let mut popover_container = popover_surface
+        let mut popover_container = components::popover_surface(theme)
             .id("app_popover")
             .debug_selector(|| "app_popover".to_string())
             .on_any_mouse_down(cx.listener(|this, _e: &MouseDownEvent, _w, cx| {
@@ -858,7 +849,7 @@ impl PopoverHost {
                 .on_action(cx.listener(Self::dismiss_prompt));
         }
 
-        if is_centered {
+        if matches!(self.popover_anchor, Some(PopoverAnchor::Centered)) {
             let top_offset = scaled_px(80.0);
             let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()

@@ -969,9 +969,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                     if is_path {
                         components::ContextMenuText::path_single_line(label)
                     } else {
-                        components::ContextMenuText::new(label)
-                            .max_lines(1)
-                            .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated)
+                        components::ContextMenuText::single_line_with_tooltip(label)
                     },
                 )
                 .tooltip_host(this.tooltip_host.clone())
