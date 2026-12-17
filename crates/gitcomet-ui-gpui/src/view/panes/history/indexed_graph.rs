@@ -548,7 +548,11 @@ impl IndexedGraph {
                 spans.joins.push((row as u32, edge));
             }
             for (col, lane) in transition.next {
-                let start = if transition.paint.starts_side_parent(col, lane) {
+                let start = if transition.paint.starts_side_parent(
+                    col,
+                    lane,
+                    self.main.map(|(_, color)| color),
+                ) {
                     LaneStart::Merge
                 } else {
                     LaneStart::Node

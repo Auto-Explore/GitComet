@@ -229,10 +229,13 @@ pub(in crate::view) fn selected_lane_at(
         };
         let from_merge = |row: usize| {
             let origin = &graph_rows[row];
-            origin
-                .lanes_next
-                .get(col)
-                .is_some_and(|&lane| origin.starts_side_parent(col, lane))
+            origin.lanes_next.get(col).is_some_and(|&lane| {
+                origin.starts_side_parent(
+                    col,
+                    lane,
+                    origin.lanes_now.first().map(|lane| lane.color_ix),
+                )
+            })
         };
         lane(start)?;
         let (mut first, mut last) = (start, start);

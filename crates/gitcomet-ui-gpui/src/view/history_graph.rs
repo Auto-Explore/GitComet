@@ -171,10 +171,18 @@ impl GraphRow {
 
     /// The merge can hand an incoming column to a different parent without
     /// changing its colour. That parent still starts a separate selection.
-    pub(in crate::view) fn starts_side_parent(&self, col: usize, lane: LanePaint) -> bool {
+    /// A merge can also take over the reserved HEAD column for a different
+    /// branch. If it keeps the colour, the summary above still owns the run.
+    pub(in crate::view) fn starts_side_parent(
+        &self,
+        col: usize,
+        lane: LanePaint,
+        reserved_color: Option<LaneColorIx>,
+    ) -> bool {
         self.is_merge
             && col != usize::from(self.node_col)
             && (lane.starts_at_node()
+                || (lane.reserved() && Some(lane.color_ix) != reserved_color)
                 || self
                     .joins_in
                     .iter()

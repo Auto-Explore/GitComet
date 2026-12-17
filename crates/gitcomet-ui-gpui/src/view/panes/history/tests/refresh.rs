@@ -470,6 +470,25 @@ fn indexed_fixture_with_width(
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
 ) {
+    indexed_fixture_with_parents(count, |row| {
+        let mut parents = smallvec::SmallVec::new();
+        if row + width < count {
+            parents.push(row + width);
+            if merge_into_first && width > 1 && !row.is_multiple_of(width) {
+                parents.push(row + width - row % width);
+            }
+        }
+        parents
+    })
+}
+
+fn indexed_fixture_with_parents(
+    count: usize,
+    links: impl Fn(usize) -> smallvec::SmallVec<[usize; 2]>,
+) -> (
+    gitcomet_core::history_index::HistoryIndexHandle,
+    Vec<Commit>,
+) {
     use gitcomet_core::history_index::HistoryIndexBuilder;
     use gitcomet_core::services::HistorySnapshot;
     let mut builder = HistoryIndexBuilder::new(
@@ -486,13 +505,10 @@ fn indexed_fixture_with_width(
     let mut commits = Vec::new();
     for row in 0..count {
         let id = raw(count - row);
-        let mut parents = smallvec::SmallVec::<[_; 2]>::new();
-        if row + width < count {
-            parents.push(raw(count - row - width));
-            if merge_into_first && width > 1 && !row.is_multiple_of(width) {
-                parents.push(raw(count - row - width + row % width));
-            }
-        }
+        let parents = links(row)
+            .into_iter()
+            .map(|parent| raw(count - parent))
+            .collect::<smallvec::SmallVec<[_; 2]>>();
         builder
             .push(&id, parents.iter().map(|id| id.as_slice()), false)
             .unwrap();
@@ -1531,6 +1547,68 @@ fn selected_branch(
     })
 }
 
+fn for_both_graphs(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    mut state: AppState,
+    store: &AppStore,
+    index: gitcomet_core::history_index::HistoryIndexHandle,
+    check: impl Fn(&mut gpui::VisualTestContext),
+) {
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    ensure_history_cache_for_tests(cx, view, Arc::new(state.clone()));
+    check(cx);
+    install_index(&mut state, index);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, view, Arc::new(state));
+    wait_until(cx, "first indexed window", |cx| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            history.indexed.window.is_some()
+        })
+    });
+    check(cx);
+}
+
+#[gpui::test]
+fn a_shared_merge_parent_uses_the_node_owner_after_the_reserved_lane_ends(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture_with_parents(4, |row| match row {
+        0 => smallvec::smallvec![2, 1],
+        1 | 2 => smallvec::smallvec![3],
+        _ => smallvec::smallvec![],
+    });
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("topic".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("dev", commits[0].id.as_ref()),
+        branch("main", commits[1].id.as_ref()),
+        branch("topic", commits[1].id.as_ref()),
+    ]));
+    repo.branches_rev += 1;
+    let main = lane_colors::BranchLaneColors::for_repo(repo).branch("main");
+    for_both_graphs(cx, &view, state, &store, index, |cx| {
+        let selection = cx.update(|_, app| {
+            view.read(app)
+                .ui_model
+                .read(app)
+                .selected_lanes
+                .read(app)
+                .for_repo(RepoId(1))
+        });
+        assert_eq!(selection.focus, LaneFocus::Lane(main));
+        assert_eq!(
+            selection.branch_tone("main", main),
+            lane_colors::LaneTone::Full,
+            "wrong owner {:?}",
+            selection.branch
+        );
+    });
+}
+
 #[gpui::test]
 fn the_first_visible_branch_owns_its_lane_when_head_is_filtered_out(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(500);
@@ -1545,23 +1623,9 @@ fn the_first_visible_branch_owns_its_lane_when_head_is_filtered_out(cx: &mut gpu
     ]));
     repo.branches_rev += 1;
     repo.history_state.selected_commit = Some(tip);
-    store.replace_snapshot_for_test(Arc::new(state.clone()));
-    ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
-    let paged = selected_branch(cx, &view);
-    install_index(&mut state, index);
-    store.replace_snapshot_for_test(Arc::new(state.clone()));
-    set_history_view_state_for_tests(cx, &view, Arc::new(state));
-    wait_until(cx, "first indexed window", |cx| {
-        cx.update(|_, app| {
-            let history = view.read(app).main_pane.read(app).history_view.read(app);
-            history.indexed.window.is_some()
-        })
+    for_both_graphs(cx, &view, state, &store, index, |cx| {
+        assert_eq!(selected_branch(cx, &view).as_deref(), Some("topic"));
     });
-    let indexed = selected_branch(cx, &view);
-    assert_eq!(
-        (paged.as_deref(), indexed.as_deref()),
-        (Some("topic"), Some("topic"))
-    );
 }
 
 #[gpui::test]
