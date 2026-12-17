@@ -2,15 +2,10 @@
 //! linkified message.
 
 use super::*;
-use crate::view::commit_message_text::{
-    TextHighlights, commit_link_style, commit_message_summary_highlights,
-};
+use crate::view::commit_message_text::commit_message_summary_highlights;
 use crate::view::panes::history::find::{
     CommitDetailsFindHighlights, history_find_detail_highlights,
 };
-
-type MessageLinks = Arc<[components::MessageLink]>;
-type CommitMessageLinkHighlights = (TextHighlights, MessageLinks);
 
 /// The name the author row shows: the author's name, or the email without one.
 pub(super) fn commit_details_author_display_name(
@@ -60,39 +55,6 @@ pub(super) fn commit_details_signature_badge(
                 .child(badge.label),
         )
         .gitcomet_tooltip(theme, badge.tooltip)
-}
-
-fn commit_message_link_highlights(
-    message: &str,
-    theme: AppTheme,
-    max_id_len: usize,
-) -> CommitMessageLinkHighlights {
-    use crate::text_selection::MessageLinkKind;
-
-    let style = commit_link_style(theme);
-    let found = crate::text_selection::commit_message_link_ranges(message, max_id_len);
-    let highlights = found
-        .iter()
-        .map(|link| (link.range.clone(), style))
-        .collect::<Vec<_>>();
-    let links = found
-        .into_iter()
-        .map(|link| {
-            let text = &message[link.range.clone()];
-            let target = match link.kind {
-                MessageLinkKind::CommitSha => components::LinkTarget::Commit {
-                    commit_id: CommitId(text.to_ascii_lowercase().into()),
-                },
-                MessageLinkKind::Url => components::LinkTarget::Url(text.to_owned().into()),
-            };
-            components::MessageLink {
-                range: link.range,
-                target,
-            }
-        })
-        .collect::<Vec<_>>();
-
-    (highlights, Arc::from(links))
 }
 
 impl DetailsPaneView {
@@ -172,10 +134,7 @@ impl DetailsPaneView {
         find_matches: &[std::ops::Range<usize>],
         cx: &mut gpui::Context<Self>,
     ) {
-        let (mut highlights, links) = commit_message_link_highlights(message, theme, max_id_len);
-        let mut merged = commit_message_summary_highlights(message, theme, &highlights);
-        merged.append(&mut highlights);
-        merged.sort_by_key(|(range, _)| range.start);
+        let (merged, links) = components::interactive_commit_message(message, theme, max_id_len);
         let merged = crate::text_runs::overlay_highlights(
             merged,
             find_matches,

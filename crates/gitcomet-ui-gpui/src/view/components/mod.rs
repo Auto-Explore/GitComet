@@ -8,6 +8,7 @@ mod large_file_chip;
 mod resize_grip_tests;
 mod search_toggles;
 
+pub use super::commit_message_text::interactive_commit_message;
 pub use commit_link_menu::{CommitLinkMenu, LinkTarget, MessageLink};
 pub use large_file_chip::large_file_chip;
 #[allow(unused_imports)]
