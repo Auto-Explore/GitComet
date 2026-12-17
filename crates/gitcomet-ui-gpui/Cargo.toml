@@ -13,6 +13,7 @@ workspace = true
 
 [features]
 default = []
+component-gallery = []
 perf-alloc = []
 benchmarks = [
     "gitcomet-ui-kit/benchmarks",
@@ -117,6 +118,11 @@ gpui_wgpu = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 resvg = { workspace = true }
+
+[[example]]
+name = "component-gallery"
+required-features = ["component-gallery"]
+test = true
 
 [[bench]]
 name = "performance"

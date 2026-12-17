@@ -47,6 +47,8 @@ pub(super) const FOCUSED_MERGETOOL_EXIT_SUCCESS: i32 = 0;
 pub(super) const FOCUSED_MERGETOOL_EXIT_ERROR: i32 = 2;
 
 mod bindings;
+#[cfg(feature = "component-gallery")]
+pub mod gallery;
 mod launch;
 mod menus;
 mod placement;
