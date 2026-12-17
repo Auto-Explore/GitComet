@@ -347,7 +347,9 @@ impl ToastHost {
             return;
         }
         let existing = self.toasts.iter().position(|toast| {
-            matches!(&toast.body, ToastBody::Error(notice) if notice.message == report.message)
+            matches!(&toast.body, ToastBody::Error(notice)
+                if notice.message == report.message && notice.git_flow_pause == report.git_flow_pause
+                && (!report.git_flow_pause || notice.repo_id == report.repo_id))
         });
         if let Some(ix) = existing {
             let mut toast = self.toasts.remove(ix);
@@ -383,23 +385,25 @@ impl ToastHost {
     }
 
     pub(super) fn dismiss_all_errors(&mut self, cx: &mut gpui::Context<Self>) {
-        let before = self.toasts.len();
-        self.toasts
-            .retain(|toast| !matches!(toast.body, ToastBody::Error(_)));
-        if self.toasts.len() != before {
-            cx.notify();
-        }
+        self.retain_errors(|_| false, cx);
     }
 
-    /// Drop the errors of repositories that are no longer open.
     pub(super) fn retain_errors_of_open_repos(
         &mut self,
         is_open: impl Fn(RepoId) -> bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.retain_errors(|notice| notice.repo_id.is_none_or(&is_open), cx);
+    }
+
+    pub(super) fn retain_errors(
+        &mut self,
+        keep: impl Fn(&ErrorNotice) -> bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let before = self.toasts.len();
         self.toasts.retain(|toast| match &toast.body {
-            ToastBody::Error(notice) => notice.repo_id.is_none_or(&is_open),
+            ToastBody::Error(notice) => keep(notice),
             ToastBody::Text { .. } => true,
         });
         if self.toasts.len() != before {

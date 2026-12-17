@@ -3,6 +3,7 @@
 
 use super::*;
 use gitcomet_core::text_format::TextFormat;
+use gitcomet_state::model::{CommandLogEntry, CommandLogKind};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -12,6 +13,7 @@ pub(crate) struct ErrorReport {
     pub(crate) repo_id: Option<RepoId>,
     pub(crate) message: String,
     pub(crate) actions: Vec<ErrorAction>,
+    pub(crate) git_flow_pause: bool,
 }
 
 impl ErrorReport {
@@ -19,7 +21,7 @@ impl ErrorReport {
         Self {
             repo_id,
             message: message.into(),
-            actions: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -28,17 +30,19 @@ impl ErrorReport {
         self
     }
 
-    pub(crate) fn command_failure(
-        repo_id: RepoId,
-        entry: &gitcomet_state::model::CommandLogEntry,
-    ) -> Self {
-        // The finish is complete locally; only its push failed.
-        if entry.kind == gitcomet_state::model::CommandLogKind::GitFlowPushFailed {
-            return Self::message(Some(repo_id), entry.summary.clone())
-                .with_action(ErrorAction::RetryGitFlowPush { repo_id });
+    pub(crate) fn command_failure(repo_id: RepoId, entry: &CommandLogEntry) -> Self {
+        if entry.git_flow_paused() {
+            let mut report = Self::message(Some(repo_id), entry.summary.clone());
+            report.git_flow_pause = true;
+            if entry.kind == CommandLogKind::GitFlowPushFailed {
+                report
+                    .actions
+                    .push(ErrorAction::RetryGitFlowPush { repo_id });
+            }
+            return report;
         }
         if entry.failure_id != Some(gitcomet_core::error::GitFailureId::WorktreeWouldBeOverwritten)
-            || entry.kind != gitcomet_state::model::CommandLogKind::Pull
+            || entry.kind != CommandLogKind::Pull
         {
             return Self::message(Some(repo_id), entry.summary.clone());
         }
@@ -120,6 +124,7 @@ impl ErrorAction {
 #[derive(Clone, Debug)]
 pub(crate) struct ErrorNotice {
     pub(crate) repo_id: Option<RepoId>,
+    pub(crate) git_flow_pause: bool,
     /// As reported; identical messages share one notice.
     pub(crate) message: String,
     pub(crate) text: ErrorText,
@@ -134,6 +139,7 @@ impl ErrorNotice {
         Self {
             text: ErrorText::parse(&report.message),
             repo_id: report.repo_id,
+            git_flow_pause: report.git_flow_pause,
             message: report.message,
             actions: report.actions,
             time: SystemTime::now(),

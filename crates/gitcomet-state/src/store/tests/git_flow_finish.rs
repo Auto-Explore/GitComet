@@ -565,8 +565,8 @@ fn only_a_finish_that_neither_pushed_nor_failed_is_marked_undoable() {
         logged(plan.clone(), ok()),
         CommandLogKind::GitFlowUndoableFinish
     );
-    assert_eq!(logged(pushing, ok()), CommandLogKind::Other);
-    assert_eq!(logged(plan, refused()), CommandLogKind::Other);
+    assert_eq!(logged(pushing, ok()), CommandLogKind::GitFlow);
+    assert_eq!(logged(plan, refused()), CommandLogKind::GitFlow);
 }
 
 #[test]

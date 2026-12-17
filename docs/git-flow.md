@@ -133,7 +133,7 @@ A branch already merged into its target still gets its tag, its update branches 
 
 After a finish, a toast lists the steps it ran. A finish that pushed nothing and removed no worktree offers **Undo** on the toast, and the palette offers **Undo Finish** while it applies.
 
-Undo puts back every branch the finish moved and recreates the finished branch in one transaction, which also updates a checked-out branch's files. It then restores the branch's base key, deletes the tag the finish created and checks out the branch. What hooks did is not undone; the confirmation says so.
+Undo restores the branches the finish moved and recreates a deleted topic in one transaction, which also updates a checked-out branch's files. It restores the recreated branch's base key and deletes the tag the finish created. The topic stays in its own worktree if it is still checked out there. Otherwise GitComet checks it out here. Undo leaves hook effects in place.
 
 Undo is withheld once a branch the finish moved has moved again, or once another Git Flow command ran in this worktree.
 
@@ -142,8 +142,8 @@ Undo is withheld once a branch the finish moved has moved again, or once another
 A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command. A merge, rebase or cherry-pick that is not the command's own, such as one started after the command paused at its push or failed a step, keeps Git's own controls beside the Git Flow ones.
 
 - **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped.
-- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last. An Abort that stops part-way leaves only Abort to finish it; Continue is no longer offered.
-- **Retry push** replaces Continue when every local step is done and only the push failed. The atomic push left the remote untouched.
+- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, and deletes the tag it created. If the topic is checked out in another worktree, it stays there and the worktree handling the merge stays on the branch where it paused. Otherwise GitComet checks out the topic here. A conflict pauses the command before the push. If an abort stops part-way, choose **Abort** again to finish restoring the local changes.
+- **Retry push** replaces Continue when every local step is done and only the push failed. If the connection dropped, check the remote before retrying or aborting. Abort only restores local changes.
 
 A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back; only the files that can't be read go, so another tool's readable paused finish stays for Continue or Abort.
 

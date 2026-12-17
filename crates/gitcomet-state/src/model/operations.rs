@@ -86,9 +86,26 @@ pub struct CommandLogEntry {
     pub hook_operation_id: Option<GitOperationId>,
 }
 
+impl CommandLogEntry {
+    pub fn git_flow_paused(&self) -> bool {
+        self.kind == CommandLogKind::GitFlowPushFailed
+            || (self.kind == CommandLogKind::GitFlow
+                && self.failure_id == Some(gitcomet_core::error::GitFailureId::StoppedAtConflicts))
+    }
+
+    pub fn git_flow_completed(&self) -> bool {
+        self.ok
+            && matches!(
+                self.kind,
+                CommandLogKind::GitFlow | CommandLogKind::GitFlowUndoableFinish
+            )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandLogKind {
     Pull,
+    GitFlow,
     /// A Git Flow finish whose local steps are done and whose push failed.
     GitFlowPushFailed,
     /// A Git Flow finish that Undo can reverse.

@@ -3,9 +3,10 @@
 
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
 use super::availability::{GitFlowPause, git_flow_pause};
-use super::undo::put_back_text;
+use super::undo::{other_checkout, put_back_text};
 use crate::theme::AppTheme;
 use crate::view::components;
+use crate::view::panels::GitFlowResume;
 use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gpui::div;
@@ -16,13 +17,10 @@ pub(in crate::view::panels::popover) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let Some(pause) = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(git_flow_pause)
-    else {
+    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return div();
+    };
+    let Some(pause) = git_flow_pause(repo) else {
         return div();
     };
     let mut problem = None;
@@ -61,6 +59,7 @@ pub(in crate::view::panels::popover) fn panel(
             branch,
             command,
             put_back,
+            resume,
             ..
         } => {
             let branch = branch.unwrap_or("the branch");
@@ -68,16 +67,22 @@ pub(in crate::view::panels::popover) fn panel(
             let undone = match put_back {
                 Some(put_back) => {
                     let moved: Vec<&str> = put_back.moved.iter().map(String::as_str).collect();
-                    put_back_text(branch, &moved, put_back.tag)
+                    put_back_text(branch, &moved, put_back.tag, other_checkout(repo, branch))
                 }
                 None => format!(
-                    "Puts back every branch the {noun} moved, deletes any tag it created \
-                     and checks out {branch}."
+                    "Finishes restoring branches the {noun} moved and deleting any tag it created."
                 ),
+            };
+            let remote = match resume {
+                Some(GitFlowResume::RetryPush) => {
+                    "Check the remote after the failed push. Abort only restores local changes."
+                }
+                Some(GitFlowResume::Continue) => "Nothing reached the remote.",
+                None => "Abort only restores local changes.",
             };
             (
                 format!("Abort {} {branch}?", command.gerund()),
-                format!("{undone} Nothing reached the remote."),
+                format!("{undone} {remote}"),
                 "git_flow_abort_go",
                 format!("Abort {noun}"),
                 GitFlowMsg::Abort { repo_id },

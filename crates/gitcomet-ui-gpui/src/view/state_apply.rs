@@ -448,6 +448,17 @@ impl GitCometView {
                 repo_id: next_repo.id,
                 entry: entry.clone(),
             });
+            if entry.git_flow_paused() || entry.git_flow_completed() {
+                error_reports.retain(|report| {
+                    !report.git_flow_pause || report.repo_id != Some(next_repo.id)
+                });
+                self.toast_host.update(cx, |host, cx| {
+                    host.retain_errors(
+                        |notice| !notice.git_flow_pause || notice.repo_id != Some(next_repo.id),
+                        cx,
+                    );
+                });
+            }
             if entry.source == gitcomet_state::model::CommandSource::Background
                 || entry.command.starts_with("telemetry.")
                 || entry.handled_by_prompt
@@ -615,7 +626,8 @@ impl GitCometView {
         }
         let mut reported = FxHashSet::default();
         for report in error_reports {
-            if reported.insert(report.message.clone()) {
+            let scope = report.repo_id.filter(|_| report.git_flow_pause);
+            if reported.insert((scope, report.message.clone())) {
                 self.report_error(report, cx);
             }
         }

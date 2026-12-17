@@ -1500,6 +1500,7 @@ impl WindowHostImpl for HostWindow {
                             repo_id: root.active_repo_id(),
                             message: message.to_string(),
                             actions: actions.into_iter().map(ErrorAction::Hosted).collect(),
+                            ..ErrorReport::default()
                         },
                         cx,
                     );

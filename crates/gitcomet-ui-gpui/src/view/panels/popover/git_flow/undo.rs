@@ -1,18 +1,41 @@
 //! Confirming Undo of the last Git Flow finish.
 
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
-use super::availability::finish_undo;
+use super::availability::{checked_out_branch, finish_undo};
 use crate::theme::AppTheme;
 use crate::view::components;
-use gitcomet_state::model::RepoId;
+use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gpui::div;
+use std::path::Path;
 
 const HOOKS_STAY: &str = "What Git Flow's hooks did is not undone.";
 
+#[derive(Clone, Copy)]
+pub(super) struct OtherCheckout<'a> {
+    path: &'a Path,
+    current_branch: Option<&'a str>,
+}
+
+pub(super) fn other_checkout<'a>(repo: &'a RepoState, branch: &str) -> Option<OtherCheckout<'a>> {
+    let tree =
+        repo.worktrees.ready()?.iter().find(|tree| {
+            tree.branch.as_deref() == Some(branch) && tree.path != repo.spec.workdir
+        })?;
+    Some(OtherCheckout {
+        path: &tree.path,
+        current_branch: checked_out_branch(repo),
+    })
+}
+
 /// What putting a command's work back does, naming each branch and the tag:
 /// "Puts develop and main back, deletes tag 1.1 and checks out release/1.1."
-pub(super) fn put_back_text(branch: &str, moved: &[&str], tag: Option<&str>) -> String {
+pub(super) fn put_back_text(
+    branch: &str,
+    moved: &[&str],
+    tag: Option<&str>,
+    other: Option<OtherCheckout<'_>>,
+) -> String {
     let others: Vec<&str> = moved
         .iter()
         .copied()
@@ -28,11 +51,18 @@ pub(super) fn put_back_text(branch: &str, moved: &[&str], tag: Option<&str>) -> 
     if let Some(tag) = tag {
         parts.push(format!("deletes tag {tag}"));
     }
-    parts.push(format!("checks out {branch}"));
+    parts.push(match other {
+        Some(checkout) => format!("keeps {branch} checked out in {}", checkout.path.display()),
+        None => format!("checks out {branch}"),
+    });
     let text = and_list(&parts);
     let mut chars = text.chars();
     let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
-    format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+    let mut result = format!("{}{}.", first.unwrap_or_default(), chars.as_str());
+    if let Some(current) = other.and_then(|checkout| checkout.current_branch) {
+        result.push_str(&format!(" This worktree stays on {current}."));
+    }
+    result
 }
 
 /// "a", "a and b", "a, b and c".
@@ -62,7 +92,12 @@ pub(in crate::view::panels::popover) fn panel(
             let moved: Vec<&str> = undo.moved.iter().map(|p| p.branch.as_str()).collect();
             (
                 format!("Undo finishing {}?", undo.branch),
-                put_back_text(&undo.branch, &moved, undo.tag.as_deref()),
+                put_back_text(
+                    &undo.branch,
+                    &moved,
+                    undo.tag.as_deref(),
+                    other_checkout(repo, &undo.branch),
+                ),
             )
         }
         Err(withheld) => ("Undo isn't available".to_owned(), withheld.to_string()),
@@ -102,21 +137,33 @@ pub(in crate::view::panels::popover) fn panel(
 
 #[cfg(test)]
 mod tests {
-    use super::put_back_text;
+    use super::{OtherCheckout, put_back_text};
 
     #[test]
     fn put_back_text_names_each_branch_and_the_tag() {
         assert_eq!(
-            put_back_text("release/1.1", &["main", "develop"], Some("1.1")),
+            put_back_text("release/1.1", &["main", "develop"], Some("1.1"), None),
             "Puts main and develop back, deletes tag 1.1 and checks out release/1.1."
         );
         assert_eq!(
-            put_back_text("feature/x", &["develop", "feature/x"], None),
+            put_back_text("feature/x", &["develop", "feature/x"], None, None),
             "Puts develop back, recreates feature/x and checks out feature/x."
         );
         assert_eq!(
-            put_back_text("feature/x", &[], None),
+            put_back_text("feature/x", &[], None, None),
             "Checks out feature/x."
+        );
+        assert_eq!(
+            put_back_text(
+                "hotfix/1",
+                &["main"],
+                Some("1"),
+                Some(OtherCheckout {
+                    path: "/repo/hotfix".as_ref(),
+                    current_branch: Some("release/4"),
+                })
+            ),
+            "Puts main back, deletes tag 1 and keeps hotfix/1 checked out in /repo/hotfix. This worktree stays on release/4."
         );
     }
 }

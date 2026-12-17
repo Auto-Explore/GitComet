@@ -1199,6 +1199,7 @@ pub(super) fn push_command_log(
             RepoCommandKind::GitFlow(command) if ok && command.offers_undo() => {
                 CommandLogKind::GitFlowUndoableFinish
             }
+            RepoCommandKind::GitFlow(command) if command.changes_head() => CommandLogKind::GitFlow,
             _ => CommandLogKind::Other,
         },
         command: command_text,

@@ -86,9 +86,10 @@ impl ToastAction {
     pub(crate) fn for_success(repo_id: RepoId, entry: &CommandLogEntry) -> Vec<Self> {
         match entry.kind {
             CommandLogKind::GitFlowUndoableFinish => vec![Self::UndoGitFlowFinish { repo_id }],
-            CommandLogKind::Pull | CommandLogKind::GitFlowPushFailed | CommandLogKind::Other => {
-                Vec::new()
-            }
+            CommandLogKind::Pull
+            | CommandLogKind::GitFlow
+            | CommandLogKind::GitFlowPushFailed
+            | CommandLogKind::Other => Vec::new(),
         }
     }
 }
