@@ -11,6 +11,7 @@ use gitcomet_core::git_flow::plan::{FlowOptions, StartOptions, start_plan};
 use gitcomet_core::git_flow::record::FlowOperationRecord;
 use gitcomet_core::git_flow::run::{FlowRefusal, execute, undo_finish};
 use gitcomet_core::git_flow::undo::{FinishUndo, UndoWithheld};
+use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, CommandOutput};
 use std::path::Path;
 
@@ -155,7 +156,7 @@ fn undo_is_withheld_after_a_push_and_changes_nothing() {
 fn undo_is_withheld_after_the_finish_removed_the_branch_worktree() {
     let fixture = fixture();
     let repo = &fixture.repo;
-    let worktree = feature_in_its_own_worktree(repo, true);
+    let worktree = canonicalize_or_original(feature_in_its_own_worktree(repo, true));
     completed(finish(repo, "feature/x", |_| {}));
     let before = refs(repo);
 

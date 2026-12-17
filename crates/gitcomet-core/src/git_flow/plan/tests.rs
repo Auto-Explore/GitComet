@@ -128,6 +128,9 @@ fn test_start_plan_in_a_new_worktree_creates_it_at_the_template_path_and_records
         worktree: true,
         ..options("feature", "login")
     };
+    let path = PathBuf::from(std::path::MAIN_SEPARATOR_STR)
+        .join("trees")
+        .join("feature-login");
     let plan = start_plan(&config, &facts(), &options).unwrap();
     assert_eq!(
         plan.steps,
@@ -136,7 +139,7 @@ fn test_start_plan_in_a_new_worktree_creates_it_at_the_template_path_and_records
                 branch: "feature/login".to_owned(),
                 start_point: "develop".to_owned(),
                 at: id('b'),
-                path: PathBuf::from("/trees/feature-login"),
+                path: path.clone(),
             },
             FlowStep::RecordBase {
                 branch: "feature/login".to_owned(),
@@ -146,7 +149,10 @@ fn test_start_plan_in_a_new_worktree_creates_it_at_the_template_path_and_records
     );
     assert_eq!(
         plan.steps[0].describe(),
-        "Create feature/login from develop in a new worktree at /trees/feature-login"
+        format!(
+            "Create feature/login from develop in a new worktree at {}",
+            path.display()
+        )
     );
 }
 
