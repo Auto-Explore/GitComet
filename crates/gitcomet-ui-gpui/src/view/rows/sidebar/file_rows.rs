@@ -3,7 +3,7 @@
 //! selection, and click action.
 
 use super::*;
-use gitcomet_core::domain::{ApplyChangeSource, CommitFileChange};
+use gitcomet_core::domain::ApplyChangeSource;
 use std::path::Path;
 
 /// Which changed-file list a row belongs to: its element and selector ids,
@@ -39,21 +39,14 @@ impl ChangedFileList {
         row_group: "range_file_row",
         list: crate::view::rows::FileListId::RangeFiles,
     };
-}
 
-/// One file row's inputs in a details-pane list.
-struct ChangedFileRow<'a> {
-    list: ChangedFileList,
-    repo_id: RepoId,
-    ix: usize,
-    file: &'a CommitFileChange,
-    presentation: &'a crate::view::rows::CommitFileRowPresentation,
-    is_tree: bool,
-    depth: usize,
-    selected: bool,
-    context_menu_active: bool,
-    path_alignment_group: Option<components::PathTruncationAlignmentGroup>,
-    diff_stat: bool,
+    fn row_id(self, repo_id: RepoId, ix: usize) -> ChangedFileRowId<impl FnOnce() -> String> {
+        ChangedFileRowId {
+            element_id: (self.file_id, ix).into(),
+            row_group: format!("{}_{ix}", self.row_group).into(),
+            selector: move || format!("{}_{}_{}", self.file_id, repo_id.0, ix),
+        }
+    }
 }
 
 impl DetailsPaneView {
@@ -168,48 +161,6 @@ impl DetailsPaneView {
         )
     }
 
-    /// A file row's body; the caller adds its click action and tooltip (the
-    /// returned label).
-    fn changed_file_row(
-        row: ChangedFileRow<'_>,
-        theme: AppTheme,
-        ui_scale_percent: u32,
-        cx: &mut gpui::Context<Self>,
-    ) -> (gpui::Stateful<gpui::Div>, SharedString) {
-        let ChangedFileRow {
-            list,
-            repo_id,
-            ix,
-            file,
-            presentation,
-            is_tree,
-            depth,
-            selected,
-            context_menu_active,
-            path_alignment_group,
-            diff_stat,
-        } = row;
-        crate::view::rows::changed_file_row(
-            crate::view::rows::ChangedFileRow {
-                element_id: (list.file_id, ix).into(),
-                row_group: format!("{}_{ix}", list.row_group).into(),
-                selector: move || format!("{}_{}_{}", list.file_id, repo_id.0, ix),
-                file,
-                presentation,
-                is_tree,
-                depth,
-                selected,
-                context_menu_active,
-                path_alignment_group,
-                diff_stat,
-                leading: None,
-            },
-            theme,
-            ui_scale_percent,
-            cx,
-        )
-    }
-
     pub(in crate::view) fn render_commit_file_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -301,11 +252,11 @@ impl DetailsPaneView {
                 let kind = f.kind;
                 let is_submodule = f.is_submodule;
 
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::COMMIT,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::COMMIT.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -319,43 +270,41 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            let list = crate::view::rows::FileListId::CommitFiles;
-                            if select_file_list_row(
-                                this,
-                                repo_id,
-                                list,
-                                target_for_click.file_path().expect("commit file"),
-                                display_position,
-                                e.modifiers(),
-                            ) {
-                                cx.notify();
-                                return;
-                            }
-                            let target = (*target_for_click).clone();
-                            let selected = this.active_repo().is_some_and(|repo| {
-                                repo.id == repo_id
-                                    && repo.diff_state.diff_target.as_ref() == Some(&target)
-                            });
-
-                            if selected {
-                                this.file_list_selection.remove(&(repo_id, list));
-                                this.store.dispatch(Msg::ClearDiffSelection { repo_id });
-                            } else {
-                                this.focus_diff_panel(window, cx);
-                                this.store.dispatch(Msg::SelectDiff { repo_id, target });
-                            }
+                let row = row.on_activate(
+                    false,
+                    controls::ControlActivation::Composite,
+                    cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if !e.standard_click() {
+                            return;
+                        }
+                        let list = crate::view::rows::FileListId::CommitFiles;
+                        if select_file_list_row(
+                            this,
+                            repo_id,
+                            list,
+                            target_for_click.file_path().expect("commit file"),
+                            display_position,
+                            e.modifiers(),
+                        ) {
                             cx.notify();
-                        }),
-                    )
-                    .gitcomet_tooltip(theme, tooltip.clone());
+                            return;
+                        }
+                        let target = (*target_for_click).clone();
+                        let selected = this.active_repo().is_some_and(|repo| {
+                            repo.id == repo_id
+                                && repo.diff_state.diff_target.as_ref() == Some(&target)
+                        });
+
+                        if selected {
+                            this.file_list_selection.remove(&(repo_id, list));
+                            this.store.dispatch(Msg::ClearDiffSelection { repo_id });
+                        } else {
+                            this.focus_diff_panel(window, cx);
+                            this.store.dispatch(Msg::SelectDiff { repo_id, target });
+                        }
+                        cx.notify();
+                    }),
+                );
                 let row = row.on_pointer_click(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -518,11 +467,11 @@ impl DetailsPaneView {
                 let context_menu_active = active_menu.as_ref() == Some(&menu_invoker);
                 let worktree_path_for_click = worktree_path.clone();
 
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::WORKTREE,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::WORKTREE.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -555,7 +504,6 @@ impl DetailsPaneView {
                             cx.notify();
                         }),
                     )
-                    .gitcomet_tooltip(theme, tooltip.clone())
                     .on_pointer_click(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -675,11 +623,11 @@ impl DetailsPaneView {
                 let target_for_click = Arc::new(target);
                 let target_for_menu = Arc::clone(&target_for_click);
 
-                let (row, tooltip) = Self::changed_file_row(
+                let row = changed_file_row(
                     ChangedFileRow {
-                        list: ChangedFileList::RANGE,
-                        repo_id,
-                        ix,
+                        id: ChangedFileList::RANGE.row_id(repo_id, ix),
+                        tooltip_detail: None,
+                        leading: None,
                         file: f,
                         presentation,
                         is_tree,
@@ -693,45 +641,42 @@ impl DetailsPaneView {
                     ui_scale_percent,
                     cx,
                 );
-                let row = row
-                    .on_activate(
-                        false,
-                        controls::ControlActivation::Composite,
-                        cx.listener(move |this, e: &ClickEvent, window, cx| {
-                            if !e.standard_click() {
-                                return;
-                            }
-                            let list = crate::view::rows::FileListId::RangeFiles;
-                            if select_file_list_row(
-                                this,
-                                repo_id,
-                                list,
-                                &path_for_click,
-                                display_position,
-                                e.modifiers(),
-                            ) {
-                                cx.notify();
-                                return;
-                            }
-                            let selected = this.active_repo().is_some_and(|repo| {
-                                repo.id == repo_id
-                                    && repo.diff_state.diff_target.as_ref()
-                                        == Some(&*target_for_click)
-                            });
-                            if selected {
-                                this.file_list_selection.remove(&(repo_id, list));
-                                this.store.dispatch(Msg::ClearDiffSelection { repo_id });
-                            } else {
-                                this.focus_diff_panel(window, cx);
-                                this.store.dispatch(Msg::SelectDiff {
-                                    repo_id,
-                                    target: (*target_for_click).clone(),
-                                });
-                            }
+                let row = row.on_activate(
+                    false,
+                    controls::ControlActivation::Composite,
+                    cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if !e.standard_click() {
+                            return;
+                        }
+                        let list = crate::view::rows::FileListId::RangeFiles;
+                        if select_file_list_row(
+                            this,
+                            repo_id,
+                            list,
+                            &path_for_click,
+                            display_position,
+                            e.modifiers(),
+                        ) {
                             cx.notify();
-                        }),
-                    )
-                    .gitcomet_tooltip(theme, tooltip.clone());
+                            return;
+                        }
+                        let selected = this.active_repo().is_some_and(|repo| {
+                            repo.id == repo_id
+                                && repo.diff_state.diff_target.as_ref() == Some(&*target_for_click)
+                        });
+                        if selected {
+                            this.file_list_selection.remove(&(repo_id, list));
+                            this.store.dispatch(Msg::ClearDiffSelection { repo_id });
+                        } else {
+                            this.focus_diff_panel(window, cx);
+                            this.store.dispatch(Msg::SelectDiff {
+                                repo_id,
+                                target: (*target_for_click).clone(),
+                            });
+                        }
+                        cx.notify();
+                    }),
+                );
                 let row = row.on_pointer_click(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {

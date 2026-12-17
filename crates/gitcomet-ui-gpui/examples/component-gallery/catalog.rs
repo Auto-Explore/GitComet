@@ -182,8 +182,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Changed files align the ellipses across visible rows. Branch labels may \
                   keep only the leaf. The host handles dragging and sets the width, while \
                   the grip paints feedback.",
-        review: "Keep distinct truncation policies. Centralize repeated path colors, \
-                alignment and tooltip setup in the changed-file renderer.",
+        review: "File lists share path colors and alignment. The whole row shows the full \
+                path. Status labels only show a tooltip when clipped.",
         build: |_, cx| cx.new(crate::text::Text::new).into(),
     },
     Page {

@@ -11,9 +11,7 @@ use crate::view::file_list_controller::{
     group_label, group_of, layout_for, mode_for, with_line_stats,
 };
 use crate::view::panels::layout::status_view::{status_section_header, status_section_title};
-use crate::view::{
-    ChangeTrackingView, DetailsPaneView, GitCometTooltipExt as _, StatusSection, rows,
-};
+use crate::view::{ChangeTrackingView, DetailsPaneView, StatusSection, rows};
 use gitcomet_core::domain::{CommitFileChange, FileStatusKind};
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashFile, StashSnapshot};
@@ -251,11 +249,15 @@ impl Section {
                     );
                 }),
             );
-        let (row, tooltip) = rows::changed_file_row(
+        let kind = group_label(group_of(file.kind));
+        let row = rows::changed_file_row(
             rows::ChangedFileRow {
-                element_id: ("stash_file", index).into(),
-                row_group: format!("stash_file_{index}").into(),
-                selector: move || format!("stash_file_{index}"),
+                id: rows::ChangedFileRowId {
+                    element_id: ("stash_file", index).into(),
+                    row_group: format!("stash_file_{index}").into(),
+                    selector: move || format!("stash_file_{index}"),
+                },
+                tooltip_detail: Some(kind),
                 file: &file,
                 presentation: &presentation,
                 is_tree: tree,
@@ -274,7 +276,6 @@ impl Section {
             cx,
         );
         let path = file.path;
-        let kind = group_label(group_of(file.kind));
         let changed = draft.path_changed(&path);
         let label = match draft.selection.counts(&path, area) {
             _ if changed => "Changed on disk".to_owned(),
@@ -306,7 +307,6 @@ impl Section {
                     host.open_stash_file(path.clone(), area, window, cx);
                 }),
             )
-            .gitcomet_tooltip(theme, format!("{tooltip} · {kind}").into())
             .into_any_element(),
         )
     }

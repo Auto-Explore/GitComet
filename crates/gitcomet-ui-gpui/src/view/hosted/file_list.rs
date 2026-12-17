@@ -443,11 +443,14 @@ impl FileListView {
         let mark = published
             .and_then(|published| published.marks.rows.get(&change.path))
             .cloned();
-        let (row, tooltip) = crate::view::rows::changed_file_row(
+        let row = crate::view::rows::changed_file_row(
             crate::view::rows::ChangedFileRow {
-                element_id: ("hosted_file_list_file", ix).into(),
-                row_group: format!("hosted_file_list_{list_id}_row_{ix}").into(),
-                selector: move || format!("hosted_file_list_{list_id}_file_{}", path.display()),
+                id: crate::view::rows::ChangedFileRowId {
+                    element_id: ("hosted_file_list_file", ix).into(),
+                    row_group: format!("hosted_file_list_{list_id}_row_{ix}").into(),
+                    selector: move || format!("hosted_file_list_{list_id}_file_{}", path.display()),
+                },
+                tooltip_detail: None,
                 file: &change,
                 presentation: &presentation,
                 is_tree,
@@ -522,7 +525,6 @@ impl FileListView {
                     );
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip)
             .into_any_element(),
         )
     }

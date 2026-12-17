@@ -917,8 +917,6 @@ fn status_row(
         crate::view::rows::FileRowInteraction::new(theme, tint, selected, context_menu_active);
     let badge_disc = interaction.badge_disc(row_group.clone());
 
-    let path_display_for_label = path_display.clone();
-
     div()
         .id(ix)
         .debug_selector(move || format!("status_row_{}_{}_{}", repo_id.0, section.id_label(), ix))
@@ -972,25 +970,10 @@ fn status_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    match path_alignment_group {
-                        Some(group) => components::TruncatedText::aligned_path(
-                            path_display_for_label.clone(),
-                            theme.ui_text(14.0),
-                            group,
-                        ),
-                        // A tree row's label is a bare file name, so there is no
-                        // path to align against.
-                        None => components::TruncatedText::new(
-                            path_display_for_label.clone(),
-                            theme.ui_text(14.0),
-                        ),
-                    }
-                    .id(("status_row_path", ix))
-                    // The folders recede; the file name keeps full contrast.
-                    .text_color(theme.colors.foreground.secondary)
-                    .path_leaf_color(theme.colors.foreground.primary)
-                    .full_text_tooltip(tooltip_host)
-                    .render(cx),
+                    super::file_list::changed_file_path(path_display, path_alignment_group, theme)
+                        .id(("status_row_path", ix))
+                        .full_text_tooltip(tooltip_host)
+                        .render(cx),
                 ),
         )
         .when_some(large_file, |row, state| {
