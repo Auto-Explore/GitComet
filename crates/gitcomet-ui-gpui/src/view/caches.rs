@@ -43,6 +43,8 @@ pub(super) struct HistoryBaseCache {
 #[derive(Clone, Debug)]
 pub(super) struct HistoryDecorationCache {
     pub(super) request: HistoryDecorationCacheRequest,
+    /// The displayed owner of the run above HEAD, even mid-checkout.
+    pub(super) reserved_head: Option<String>,
     pub(super) row_vms: Arc<[HistoryDecorationRowVm]>,
     /// Branch names referenced by [`HistoryDecorationRowVm::lane_branch`].
     pub(super) branch_names: Arc<[SharedString]>,

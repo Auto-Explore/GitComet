@@ -63,14 +63,7 @@ fn history_lane_anchor(
     if repo.history_state.multi_selection.row_count() > 1 {
         return None;
     }
-    let head = || match displayed {
-        Some(request) if !repo.is_bare() => request
-            .head_branch_target
-            .clone()
-            .or_else(|| request.detached_head_commit.clone()),
-        _ => history_head(repo),
-    };
-    let (head, worktree_color) = match history_primary_selection_with_head(repo, head)? {
+    let (head, worktree_color) = match history_primary_selection(repo)? {
         HistoryPrimarySelection::Worktree(path) => {
             let summary = repo
                 .worktree_dirty
@@ -80,11 +73,18 @@ fn history_lane_anchor(
             (summary.head.clone()?, colors.linked_worktree(summary))
         }
         HistoryPrimarySelection::WorkingTree => {
-            let color = displayed.map_or_else(
-                || colors.current_worktree(repo),
-                |request| request.graph_style.tip_colors.worktree,
-            );
-            (head()?, color)
+            // The synthetic summary row sits on the displayed graph's HEAD
+            // until the replacement graph is ready. A clean checkout instead
+            // selects the new HEAD commit as soon as the store publishes it.
+            if let Some(request) = displayed {
+                let head = request
+                    .head_branch_target
+                    .as_ref()
+                    .or(request.detached_head_commit.as_ref())?;
+                (head.clone(), request.graph_style.tip_colors.worktree)
+            } else {
+                (history_head(repo)?, colors.current_worktree(repo))
+            }
         }
         HistoryPrimarySelection::Commit(commit_id) => (commit_id, None),
     };
@@ -394,13 +394,6 @@ fn history_head(repo: &RepoState) -> Option<CommitId> {
 pub(in crate::view) fn history_primary_selection(
     repo: &RepoState,
 ) -> Option<HistoryPrimarySelection> {
-    history_primary_selection_with_head(repo, || history_head(repo))
-}
-
-fn history_primary_selection_with_head(
-    repo: &RepoState,
-    head: impl FnOnce() -> Option<CommitId>,
-) -> Option<HistoryPrimarySelection> {
     if let Some(path) = &repo.history_state.worktree_selection {
         return Some(HistoryPrimarySelection::Worktree(path.clone()));
     }
@@ -409,7 +402,7 @@ fn history_primary_selection_with_head(
     }
     match repo.shown_working_tree_selection() {
         Some(SelectedWorkingTree::Own) => Some(HistoryPrimarySelection::WorkingTree),
-        None => head().map(HistoryPrimarySelection::Commit),
+        None => history_head(repo).map(HistoryPrimarySelection::Commit),
     }
 }
 
@@ -2422,16 +2415,10 @@ impl HistoryView {
                 )
             });
 
-        let reserved_head = cache
-            .base
-            .graph_rows
-            .first()
-            .and_then(|row| row.lanes_now.first())
-            .filter(|lane| lane.reserved())
-            .and_then(|_| repo.head_branch.ready().map(String::as_str));
-        let selection = history_lane_selection(lane, reserved_head, |row| {
-            cache.decorations.row_vms.get(row)
-        });
+        let selection =
+            history_lane_selection(lane, cache.decorations.reserved_head.as_deref(), |row| {
+                cache.decorations.row_vms.get(row)
+            });
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
             decoration_request: decoration_request.clone(),
             anchor,

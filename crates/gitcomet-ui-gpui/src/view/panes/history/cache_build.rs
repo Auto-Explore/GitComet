@@ -393,8 +393,16 @@ pub(super) fn build_history_decoration_cache(
         });
     }
 
+    let reserved_head = base
+        .graph_rows
+        .first()
+        .and_then(|row| row.lanes_now.first())
+        .filter(|lane| lane.reserved())
+        .and(head_branch)
+        .map(str::to_owned);
     HistoryDecorationCache {
         request,
+        reserved_head,
         row_vms: row_vms.into(),
         branch_names: branch_names.into(),
     }

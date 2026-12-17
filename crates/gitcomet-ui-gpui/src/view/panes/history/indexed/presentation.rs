@@ -136,6 +136,7 @@ impl Presentation {
         sparse: &DecorationsByRow,
     ) -> HistoryDecorationCache {
         HistoryDecorationCache {
+            reserved_head: self.reserved_head().map(str::to_owned),
             request: HistoryDecorationCacheRequest {
                 branch_colors: self.refs.colors.clone(),
                 head_branch_rev: self.key.head_branch_rev,

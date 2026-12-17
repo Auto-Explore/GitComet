@@ -45,10 +45,11 @@ impl WindowCache {
                 .lane_for_row(anchor, row, worktree_color);
             Some(lane.relative_to(self.start))
         });
-        self.selected_lane =
-            history_lane_selection(lane, self.presentation.reserved_head(), |row| {
-                self.decorations.get(&row)
-            });
+        self.selected_lane = history_lane_selection(
+            lane,
+            self.cache.decorations.reserved_head.as_deref(),
+            |row| self.decorations.get(&row),
+        );
         self.key.selection = self.selected_lane.as_ref().and(selection);
     }
 }

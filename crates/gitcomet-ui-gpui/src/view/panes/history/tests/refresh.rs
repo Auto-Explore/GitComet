@@ -1547,6 +1547,55 @@ fn selected_branch(
     })
 }
 
+#[gpui::test]
+fn a_clean_checkout_highlights_the_selected_row_while_the_graph_rebuilds(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_, commits) = indexed_fixture_with_width(8, 2, false);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("main", commits[0].id.as_ref()),
+        branch("topic", commits[1].id.as_ref()),
+    ]));
+    repo.branches_rev += 1;
+    ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+    assert_eq!(selected_branch(cx, &view).as_deref(), Some("main"));
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("topic".into());
+    repo.head_branch_rev += 1;
+    assert_eq!(
+        history_primary_selection(repo),
+        Some(HistoryPrimarySelection::Commit(commits[1].id.clone()))
+    );
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    hold_rebuild(cx, &view, &state);
+    assert_eq!(
+        selected_branch(cx, &view).as_deref(),
+        Some("topic"),
+        "the row renderer already selects the new HEAD"
+    );
+    release_rebuild(cx, &view);
+    assert_eq!(selected_branch(cx, &view).as_deref(), Some("topic"));
+
+    // While switching back, the old graph still reserves column zero for
+    // topic. An explicit selection there must keep the displayed owner.
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.head_branch_rev += 1;
+    repo.history_state.selected_commit = Some(commits[3].id.clone());
+    hold_rebuild(cx, &view, &state);
+    assert_eq!(
+        selected_branch(cx, &view).as_deref(),
+        Some("topic"),
+        "old reservation"
+    );
+    release_rebuild(cx, &view);
+    assert_eq!(selected_branch(cx, &view).as_deref(), Some("topic"));
+}
+
 fn for_both_graphs(
     cx: &mut gpui::VisualTestContext,
     view: &Entity<GitCometView>,
