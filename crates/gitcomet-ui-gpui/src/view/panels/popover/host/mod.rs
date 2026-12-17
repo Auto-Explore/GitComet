@@ -590,38 +590,21 @@ impl PopoverHost {
             )
         });
 
-        let worktree_path_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/worktree".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-
-        let worktree_ref_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "branch-or-commit".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-
-        let worktree_new_branch_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "feature/login".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let mut worktree_input = |placeholder: &'static str| {
+            cx.new(|cx| {
+                components::TextInput::new(
+                    components::TextInputOptions {
+                        placeholder: placeholder.into(),
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        };
+        let worktree_path_input = worktree_input("/path/to/worktree");
+        let worktree_ref_input = worktree_input("branch-or-commit");
+        let worktree_new_branch_input = worktree_input("Enter a new branch name");
 
         let submodule_url_input = cx.new(|cx| {
             components::TextInput::new(

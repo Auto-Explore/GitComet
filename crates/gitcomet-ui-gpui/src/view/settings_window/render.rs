@@ -111,10 +111,6 @@ impl Render for SettingsWindowView {
         });
         root.when_some(dialog, |root, (title, view, anchor, menu, tab_scope)| {
             if let (true, Some(anchor)) = (menu, anchor) {
-                // A menu is a context menu, as in the main window: its view
-                // draws the kit's menu surface, and a click outside it closes it.
-                // The main window's menu surface: raised, bordered, as wide as
-                // its menus, and scrolled when longer than the window.
                 let height = window.viewport_size().height - ui_scale.px(16.0);
                 let menu = components::context_menu_surface(theme, ui_scale)
                     .id("settings_hosted_dialog")

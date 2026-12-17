@@ -18,6 +18,29 @@ impl PopoverHost {
         }
     }
 
+    fn worktree_panel(
+        &mut self,
+        repo_id: RepoId,
+        kind: WorktreePopoverKind,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        match kind {
+            WorktreePopoverKind::SectionMenu
+            | WorktreePopoverKind::Menu { .. }
+            | WorktreePopoverKind::CommitMenu { .. } => {
+                self.context_menu_view(PopoverKind::worktree(repo_id, kind), cx)
+            }
+            WorktreePopoverKind::AddPrompt => worktree_add_prompt::panel(self, repo_id, window, cx),
+            WorktreePopoverKind::OpenPicker => worktree_picker::panel(self, repo_id, false, cx),
+            WorktreePopoverKind::RemovePicker => worktree_picker::panel(self, repo_id, true, cx),
+            WorktreePopoverKind::BadgePicker => worktree_badge_picker::panel(self, repo_id, cx),
+            WorktreePopoverKind::RemoveConfirm { path, branch } => {
+                worktree_remove_confirm::panel(self, repo_id, path, branch, cx)
+            }
+        }
+    }
+
     pub(in crate::view) fn popover_view(
         &mut self,
         kind: PopoverKind,
@@ -172,38 +195,7 @@ impl PopoverHost {
                         cx,
                     ),
                 },
-                RepoPopoverKind::Worktree(worktree_kind) => match worktree_kind {
-                    WorktreePopoverKind::SectionMenu => self.context_menu_view(
-                        PopoverKind::worktree(repo_id, WorktreePopoverKind::SectionMenu),
-                        cx,
-                    ),
-                    WorktreePopoverKind::Menu { path, branch } => self.context_menu_view(
-                        PopoverKind::worktree(repo_id, WorktreePopoverKind::Menu { path, branch }),
-                        cx,
-                    ),
-                    WorktreePopoverKind::CommitMenu { commit_id } => self.context_menu_view(
-                        PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::CommitMenu { commit_id },
-                        ),
-                        cx,
-                    ),
-                    WorktreePopoverKind::AddPrompt => {
-                        worktree_add_prompt::panel(self, repo_id, window, cx)
-                    }
-                    WorktreePopoverKind::OpenPicker => {
-                        worktree_picker::panel(self, repo_id, false, cx)
-                    }
-                    WorktreePopoverKind::RemovePicker => {
-                        worktree_picker::panel(self, repo_id, true, cx)
-                    }
-                    WorktreePopoverKind::BadgePicker => {
-                        worktree_badge_picker::panel(self, repo_id, cx)
-                    }
-                    WorktreePopoverKind::RemoveConfirm { path, branch } => {
-                        worktree_remove_confirm::panel(self, repo_id, path, branch, cx)
-                    }
-                },
+                RepoPopoverKind::Worktree(kind) => self.worktree_panel(repo_id, kind, window, cx),
                 RepoPopoverKind::Annex(annex_kind) => match annex_kind {
                     AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. } => {
                         self.context_menu_view(PopoverKind::annex(repo_id, annex_kind), cx)

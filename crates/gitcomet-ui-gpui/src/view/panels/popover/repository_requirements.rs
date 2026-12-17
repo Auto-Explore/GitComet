@@ -1,6 +1,50 @@
 use super::*;
 use gitcomet_core::domain::{FileSource, RepositoryRequirement, WORKING_TREE_REQUIRED_MESSAGE};
 
+fn repo_popover_needs_worktree(kind: &RepoPopoverKind) -> bool {
+    match kind {
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::AddPrompt
+            | SubmodulePopoverKind::ChangePointerPrompt { .. }
+            | SubmodulePopoverKind::TrustConfirm
+            | SubmodulePopoverKind::OpenPicker
+            | SubmodulePopoverKind::RemovePicker
+            | SubmodulePopoverKind::RemoveConfirm { .. },
+        ) => true,
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
+            !paths.is_empty()
+        }
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::Remote(_)
+        | RepoPopoverKind::Worktree(_)
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu
+            | AnnexPopoverKind::RepositoryMenu { .. }
+            | AnnexPopoverKind::Prompt(
+                AnnexPrompt::AddSpecialRemote
+                | AnnexPrompt::EnableSpecialRemote { .. }
+                | AnnexPrompt::Describe { .. }
+                | AnnexPrompt::Numcopies { .. }
+                | AnnexPrompt::Trust { .. }
+                | AnnexPrompt::Unused,
+            ),
+        ) => false,
+    }
+}
+
+fn diff_needs_worktree(target: &DiffTarget) -> bool {
+    match target {
+        DiffTarget::WorkingTree { worktree, .. } => worktree.is_none(),
+        DiffTarget::CommitRange { to_commit_id, .. } => to_commit_id.is_none(),
+        DiffTarget::Commit { .. } => false,
+    }
+}
+
 impl PopoverKind {
     pub(in crate::view) fn working_tree_repository(
         &self,
@@ -41,39 +85,7 @@ impl PopoverKind {
                 | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => Some(*repo_id),
                 BranchExistsPromptOperation::RenameBranch { .. } => None,
             },
-            Self::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
-                | RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::AddPrompt
-                    | SubmodulePopoverKind::ChangePointerPrompt { .. }
-                    | SubmodulePopoverKind::TrustConfirm
-                    | SubmodulePopoverKind::OpenPicker
-                    | SubmodulePopoverKind::RemovePicker
-                    | SubmodulePopoverKind::RemoveConfirm { .. },
-                ) => Some(*repo_id),
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop {
-                    paths,
-                })) => (!paths.is_empty()).then_some(*repo_id),
-                RepoPopoverKind::RepositoryModeMenu
-                | RepoPopoverKind::DisableBareModeConfirm
-                | RepoPopoverKind::Remote(_)
-                | RepoPopoverKind::Worktree(_)
-                | RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-                )
-                | RepoPopoverKind::Annex(
-                    AnnexPopoverKind::SectionMenu
-                    | AnnexPopoverKind::RepositoryMenu { .. }
-                    | AnnexPopoverKind::Prompt(
-                        AnnexPrompt::AddSpecialRemote
-                        | AnnexPrompt::EnableSpecialRemote { .. }
-                        | AnnexPrompt::Describe { .. }
-                        | AnnexPrompt::Numcopies { .. }
-                        | AnnexPrompt::Trust { .. }
-                        | AnnexPrompt::Unused,
-                    ),
-                ) => None,
-            },
+            Self::Repo { repo_id, kind } => repo_popover_needs_worktree(kind).then_some(*repo_id),
             Self::Hosted { .. }
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
@@ -252,13 +264,9 @@ impl PopoverHost {
             | ContextMenuAction::StageHunk { repo_id, .. }
             | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
             ContextMenuAction::SelectDiff { repo_id, target }
-            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => match target {
-                DiffTarget::WorkingTree { worktree, .. } => worktree.is_none().then_some(*repo_id),
-                DiffTarget::CommitRange { to_commit_id, .. } => {
-                    to_commit_id.is_none().then_some(*repo_id)
-                }
-                DiffTarget::Commit { .. } => None,
-            },
+            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => {
+                diff_needs_worktree(target).then_some(*repo_id)
+            }
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..
             } => match source {

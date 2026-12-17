@@ -312,6 +312,58 @@ fn new_branch_checkout(
     })
 }
 
+fn browse_folder(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) {
+    cx.stop_propagation();
+    let view = cx.weak_entity();
+    let generation = this.menu_generation;
+    let workdir = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .map(|repo| repo.spec.workdir.clone());
+    let directory = crate::view::path_prompt::existing_folder(
+        this.worktree_path_input.read(cx).text(),
+        workdir.as_deref(),
+    );
+    let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Select worktree folder".into()),
+        directory,
+    });
+
+    window
+        .spawn(cx, async move |cx| {
+            let result = rx.await;
+            let paths = match result {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => return,
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                if this.menu_generation != generation {
+                    return;
+                }
+                this.worktree_suggested_path = None;
+                this.worktree_path_input.update(cx, |input, cx| {
+                    input.set_text(path.display().to_string(), cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+}
+
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
@@ -486,51 +538,7 @@ pub(super) fn panel(
                         .focus_handle(this.worktree_browse_focus_handle.clone())
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, move |this, _e, window, cx| {
-                            cx.stop_propagation();
-                            let view = cx.weak_entity();
-                            let generation = this.menu_generation;
-                            // A relative folder counts from the worktree, as git reads it.
-                            let workdir = this
-                                .state
-                                .repos
-                                .iter()
-                                .find(|repo| repo.id == repo_id)
-                                .map(|repo| repo.spec.workdir.clone());
-                            let directory = crate::view::path_prompt::existing_folder(
-                                this.worktree_path_input.read(cx).text(),
-                                workdir.as_deref(),
-                            );
-                            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                files: false,
-                                directories: true,
-                                multiple: false,
-                                prompt: Some("Select worktree folder".into()),
-                                directory,
-                            });
-
-                            window
-                                .spawn(cx, async move |cx| {
-                                    let result = rx.await;
-                                    let paths = match result {
-                                        Ok(Ok(Some(paths))) => paths,
-                                        Ok(Ok(None)) => return,
-                                        Ok(Err(_)) | Err(_) => return,
-                                    };
-                                    let Some(path) = paths.into_iter().next() else {
-                                        return;
-                                    };
-                                    let _ = view.update(cx, |this, cx| {
-                                        if this.menu_generation != generation {
-                                            return;
-                                        }
-                                        this.worktree_suggested_path = None;
-                                        this.worktree_path_input.update(cx, |input, cx| {
-                                            input.set_text(path.display().to_string(), cx);
-                                        });
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
+                            browse_folder(this, repo_id, window, cx);
                         }),
                 ),
         )

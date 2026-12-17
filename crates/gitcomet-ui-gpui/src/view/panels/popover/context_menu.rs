@@ -1514,8 +1514,6 @@ impl PopoverHost {
         let slots = context_menu_slots(menu_model.items.len(), &menu_model.groups);
         let reserve_icon_column = menu_model.has_icons();
         let selected_for_render = selected.filter(|&ix| menu_model.is_selectable(ix));
-        let generation = self.menu_generation;
-        let picker_root = self.picker_row_menu.is_some() && depth == 0;
         div()
             .flex()
             .flex_col()
@@ -1569,163 +1567,19 @@ impl PopoverHost {
                         .id(("context_menu_label", ix))
                         .into_any_element(),
                         ContextMenuItem::Segmented { label, segments } => {
-                            // The kit's segmented control, as the diff toolbar's
-                            // Inline/Split uses.
-                            let mut control = components::SegmentedControl::new(
-                                SharedString::from(format!("context_menu_segmented_{ix}")),
-                            );
-                            let mut actions = Vec::with_capacity(segments.len());
-                            for segment in segments.iter().cloned() {
-                                let ContextMenuSegment {
-                                    id,
-                                    label,
-                                    tooltip,
-                                    selected,
-                                    action,
-                                } = segment;
-                                actions.push(action);
-                                let mut part =
-                                    components::Segment::new(id, label).selected(selected);
-                                if let Some(tooltip) = tooltip {
-                                    part = part.tooltip(tooltip, Vec::new());
-                                }
-                                control = control.segment(part);
-                            }
-                            let control = control.render(
+                            self.menu_segments(ix, label, segments, theme, ui_scale, cx)
+                        }
+                        ContextMenuItem::Submenu { .. } | ContextMenuItem::Entry { .. } => self
+                            .menu_action_row(
+                                &menu_model,
+                                depth,
+                                ix,
+                                selected_for_render == Some(ix),
+                                reserve_icon_column,
                                 theme,
                                 ui_scale,
                                 cx,
-                                move |this, index, window, cx| {
-                                    if let Some(action) = actions.get(index) {
-                                        this.context_menu_activate_action(
-                                            action.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                },
-                            );
-                            components::context_menu_label(
-                                theme,
-                                ui_scale,
-                                label.clone(),
-                                Some(tooltip_host.clone()),
-                                cx,
-                            )
-                            .id(("context_menu_segmented_row", ix))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(control)
-                            .into_any_element()
-                        }
-                        ContextMenuItem::Submenu { .. } | ContextMenuItem::Entry { .. } => {
-                            let selected = selected_for_render == Some(ix);
-                            let disabled = !item.is_selectable();
-                            let (label, entry, default_tooltip) = match item {
-                                ContextMenuItem::Submenu { label, icon, .. } => {
-                                    let entry = components::ContextMenuEntry::new(
-                                        ("context_menu_entry", ix),
-                                        *label,
-                                    )
-                                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
-                                    .submenu(self.submenus.expanded(depth, ix));
-                                    (*label, entry, None)
-                                }
-                                ContextMenuItem::Entry {
-                                    label,
-                                    icon,
-                                    shortcut,
-                                    action,
-                                    ..
-                                } => {
-                                    let (icon_slot, tone) =
-                                        crate::view::menu_presentation::entry_presentation(
-                                            label.as_ref(),
-                                            icon.clone(),
-                                            action.as_ref(),
-                                            reserve_icon_column,
-                                        );
-                                    let entry = components::ContextMenuEntry::new(
-                                        ("context_menu_entry", ix),
-                                        label.clone(),
-                                    )
-                                    .icon(icon_slot)
-                                    .tone(menu_model.entry_tones.get(&ix).copied().unwrap_or(tone))
-                                    .shortcut(shortcut.clone())
-                                    .shortcut_keycaps(menu_model.shortcut_keycaps);
-                                    (label.as_ref(), entry, context_menu_entry_tooltip(action))
-                                }
-                                _ => unreachable!(),
-                            };
-                            let selector = if picker_root {
-                                format!("picker_row_action_{ix}")
-                            } else {
-                                menu_model
-                                    .entry_debug_selectors
-                                    .get(&ix)
-                                    .map(ToString::to_string)
-                                    .unwrap_or_else(|| context_menu_entry_debug_selector(label))
-                            };
-                            let tooltip_text = menu_model
-                                .entry_tooltips
-                                .get(&ix)
-                                .cloned()
-                                .or(default_tooltip);
-                            let tooltip_text_for_move = tooltip_text.clone();
-                            let move_model = menu_model.clone();
-                            let activate_model = menu_model.clone();
-                            entry
-                                .detail(menu_model.entry_details.get(&ix).cloned())
-                                .selected(selected)
-                                .disabled(disabled)
-                                .tooltip_host(tooltip_host.clone())
-                                .render(theme, ui_scale, cx)
-                                .role(gpui::Role::MenuItem)
-                                .when(selected && depth == self.submenus.active_depth(), |row| {
-                                    row.aria_active_descendant()
-                                })
-                                .debug_selector(move || selector.clone())
-                                .on_mouse_move(cx.listener(
-                                    move |this, event: &MouseMoveEvent, _, cx| {
-                                        this.hover_menu_row(depth, &move_model, ix, cx);
-                                        if let Some(text) = &tooltip_text_for_move {
-                                            let _ = this.tooltip_host.update(cx, |host, cx| {
-                                                host.on_mouse_moved(event.position, cx);
-                                                host.set_tooltip_text_if_changed(
-                                                    Some(text.clone()),
-                                                    cx,
-                                                );
-                                            });
-                                        }
-                                    },
-                                ))
-                                .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                                    if !*hovering {
-                                        this.submenus.leave(depth, ix);
-                                        if let Some(text) = &tooltip_text {
-                                            let _ = this.tooltip_host.update(cx, |host, cx| {
-                                                host.clear_tooltip_if_matches(text, cx)
-                                            });
-                                        }
-                                    }
-                                }))
-                                .on_menu_activate(
-                                    disabled,
-                                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                        this.activate_menu_row(
-                                            generation,
-                                            depth,
-                                            &activate_model,
-                                            ix,
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                                .into_any_element()
-                        }
+                            ),
                     }),
                 &slots,
                 theme,
@@ -1733,6 +1587,156 @@ impl PopoverHost {
                 &row_extents,
                 &menu_scroll,
             ))
+    }
+
+    fn menu_segments(
+        &self,
+        ix: usize,
+        label: &SharedString,
+        segments: &[ContextMenuSegment],
+        theme: AppTheme,
+        ui_scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let mut control = components::SegmentedControl::new(SharedString::from(format!(
+            "context_menu_segmented_{ix}"
+        )));
+        let mut actions = Vec::with_capacity(segments.len());
+        for segment in segments.iter().cloned() {
+            let ContextMenuSegment {
+                id,
+                label,
+                tooltip,
+                selected,
+                action,
+            } = segment;
+            actions.push(action);
+            let mut part = components::Segment::new(id, label).selected(selected);
+            if let Some(tooltip) = tooltip {
+                part = part.tooltip(tooltip, Vec::new());
+            }
+            control = control.segment(part);
+        }
+        let control = control.render(theme, ui_scale, cx, move |this, index, window, cx| {
+            if let Some(action) = actions.get(index) {
+                this.context_menu_activate_action(action.clone(), window, cx);
+            }
+        });
+        components::context_menu_label(
+            theme,
+            ui_scale,
+            label.clone(),
+            Some(self.tooltip_host.clone()),
+            cx,
+        )
+        .id(("context_menu_segmented_row", ix))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(control)
+        .into_any_element()
+    }
+
+    fn menu_action_row(
+        &self,
+        menu_model: &Rc<ContextMenuModel>,
+        depth: usize,
+        ix: usize,
+        selected: bool,
+        reserve_icon_column: bool,
+        theme: AppTheme,
+        ui_scale: crate::ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let item = &menu_model.items[ix];
+        let generation = self.menu_generation;
+        let picker_root = self.picker_row_menu.is_some() && depth == 0;
+        let disabled = !item.is_selectable();
+        let (label, entry, default_tooltip) = match item {
+            ContextMenuItem::Submenu { label, icon, .. } => {
+                let entry = components::ContextMenuEntry::new(("context_menu_entry", ix), *label)
+                    .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                    .submenu(self.submenus.expanded(depth, ix));
+                (*label, entry, None)
+            }
+            ContextMenuItem::Entry {
+                label,
+                icon,
+                shortcut,
+                action,
+                ..
+            } => {
+                let (icon_slot, tone) = crate::view::menu_presentation::entry_presentation(
+                    label.as_ref(),
+                    icon.clone(),
+                    action.as_ref(),
+                    reserve_icon_column,
+                );
+                let entry =
+                    components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
+                        .icon(icon_slot)
+                        .tone(menu_model.entry_tones.get(&ix).copied().unwrap_or(tone))
+                        .shortcut(shortcut.clone())
+                        .shortcut_keycaps(menu_model.shortcut_keycaps);
+                (label.as_ref(), entry, context_menu_entry_tooltip(action))
+            }
+            _ => unreachable!(),
+        };
+        let selector = if picker_root {
+            format!("picker_row_action_{ix}")
+        } else {
+            menu_model
+                .entry_debug_selectors
+                .get(&ix)
+                .map(ToString::to_string)
+                .unwrap_or_else(|| context_menu_entry_debug_selector(label))
+        };
+        let tooltip_text = menu_model
+            .entry_tooltips
+            .get(&ix)
+            .cloned()
+            .or(default_tooltip);
+        let tooltip_text_for_move = tooltip_text.clone();
+        let move_model = menu_model.clone();
+        let activate_model = menu_model.clone();
+        entry
+            .detail(menu_model.entry_details.get(&ix).cloned())
+            .selected(selected)
+            .disabled(disabled)
+            .tooltip_host(self.tooltip_host.clone())
+            .render(theme, ui_scale, cx)
+            .role(gpui::Role::MenuItem)
+            .when(selected && depth == self.submenus.active_depth(), |row| {
+                row.aria_active_descendant()
+            })
+            .debug_selector(move || selector.clone())
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.hover_menu_row(depth, &move_model, ix, cx);
+                if let Some(text) = &tooltip_text_for_move {
+                    let _ = this.tooltip_host.update(cx, |host, cx| {
+                        host.on_mouse_moved(event.position, cx);
+                        host.set_tooltip_text_if_changed(Some(text.clone()), cx);
+                    });
+                }
+            }))
+            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                if !*hovering {
+                    this.submenus.leave(depth, ix);
+                    if let Some(text) = &tooltip_text {
+                        let _ = this
+                            .tooltip_host
+                            .update(cx, |host, cx| host.clear_tooltip_if_matches(text, cx));
+                    }
+                }
+            }))
+            .on_menu_activate(
+                disabled,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate_menu_row(generation, depth, &activate_model, ix, window, cx);
+                }),
+            )
+            .into_any_element()
     }
 }
 

@@ -299,6 +299,14 @@ fn hash_stash_prompt(repo: &RepoState, hasher: &mut impl Hasher) {
     repo.unstaged_line_stats_rev.hash(hasher);
 }
 
+fn hash_status_file_menu(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.lifetime().hash(hasher);
+    repo.status_cache_rev().hash(hasher);
+    repo.submodules_rev.hash(hasher);
+    repo.git_operation_in_flight().hash(hasher);
+    repo.local_actions_in_flight.hash(hasher);
+}
+
 fn hash_repo_for_popover<H: Hasher>(
     repo: &RepoState,
     diff: &gitcomet_state::model::DiffState,
@@ -395,11 +403,7 @@ fn hash_repo_for_popover<H: Hasher>(
         }
 
         PopoverKind::TrashFilesConfirm { .. } | PopoverKind::StatusFileMenu { .. } => {
-            repo.lifetime().hash(hasher);
-            repo.status_cache_rev().hash(hasher);
-            repo.submodules_rev.hash(hasher);
-            repo.git_operation_in_flight().hash(hasher);
-            repo.local_actions_in_flight.hash(hasher);
+            hash_status_file_menu(repo, hasher);
         }
         PopoverKind::DiscardChangesConfirm { .. } => {
             diff.diff_rev.hash(hasher);

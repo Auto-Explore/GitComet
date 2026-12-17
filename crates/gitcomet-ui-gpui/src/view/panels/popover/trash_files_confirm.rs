@@ -1,6 +1,11 @@
-use super::*;
+use super::{
+    AppState, AppTheme, ConfirmDialog, DIALOG_440_WIDTH, DiffArea, PopoverHost, RepoId, RepoState,
+    SharedString, components, dialog_cancel_button,
+};
+use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_core::domain::FileStatusKind;
 use gitcomet_state::msg::RepoPathList;
+use gpui::InteractiveElement as _;
 use rustc_hash::FxHashMap;
 
 pub(super) fn eligible(

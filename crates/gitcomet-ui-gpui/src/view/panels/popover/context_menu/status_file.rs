@@ -9,6 +9,20 @@ use gitcomet_state::msg::RepoPathList;
 
 use crate::kit::components::secondary_shortcut;
 
+fn file_permalink(repo: &RepoState, path: &std::path::Path) -> Option<String> {
+    let remotes = repo.remotes.ready()?;
+    let head = repo.head_branch.ready()?;
+    if head.is_empty()
+        || head == "HEAD"
+        || repo.remote_branches.ready().is_some_and(|branches| {
+            !permalink::branch_exists_on_permalink_remote(remotes, branches, head)
+        })
+    {
+        return None;
+    }
+    permalink::file_permalink(remotes, &repo.ssh_config, head, &path.display().to_string())
+}
+
 pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
@@ -292,46 +306,7 @@ pub(super) fn model(
     }
 
     items.push(ContextMenuItem::Separator);
-    // The working-tree file is referenced by the current branch: a permalink
-    // points at the last committed version, which is what reviewers can open.
-    let file_permalink = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(
-            |repo| match (&repo.remotes, &repo.head_branch, &repo.remote_branches) {
-                (Loadable::Ready(remotes), Loadable::Ready(head), remote_branches)
-                    if !head.is_empty() && head != "HEAD" =>
-                {
-                    // A `blob/<branch>` permalink only resolves while the branch
-                    // exists on the permalink's remote; a local-only branch would
-                    // point at a nonexistent source, so skip the action there.
-                    let branch_is_pushed = match remote_branches {
-                        Loadable::Ready(remote_branches) => {
-                            permalink::branch_exists_on_permalink_remote(
-                                remotes,
-                                remote_branches,
-                                head,
-                            )
-                        }
-                        // Remote branches not loaded yet: keep offering the
-                        // permalink rather than hiding it on incomplete data.
-                        _ => true,
-                    };
-                    branch_is_pushed.then(|| {
-                        permalink::file_permalink(
-                            remotes,
-                            &repo.ssh_config,
-                            head,
-                            &path.display().to_string(),
-                        )
-                    })?
-                }
-                _ => None,
-            },
-        );
-    if let Some(permalink) = file_permalink {
+    if let Some(permalink) = repo.and_then(|repo| file_permalink(repo, path)) {
         items.push(ContextMenuItem::Entry {
             label: "Copy file permalink".into(),
             icon: Some("icons/copy.svg".into()),

@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CommitId, ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffTarget, Msg, PopoverHost,
+    RepoId, RepoState, Window, components,
+};
 use futures::future::Either;
 use gitcomet_core::domain::empty_tree_id_like;
 use gitcomet_core::services::{CancellationToken, GitRepository};
@@ -22,7 +25,14 @@ pub(super) fn submenu(
         .is_some();
     let patch = |label: &'static str, multiple: bool| ContextMenuItem::Entry {
         label: label.into(),
-        icon: Some("icons/arrow_down.svg".into()),
+        icon: Some(
+            if multiple {
+                "icons/file_plus.svg"
+            } else {
+                "icons/file.svg"
+            }
+            .into(),
+        ),
         shortcut: None,
         disabled: multiple && !can_export_series,
         action: Box::new(ContextMenuAction::ExportPatch {
@@ -48,7 +58,7 @@ pub(super) fn submenu(
     if !can_export_series {
         menu.entry_tooltips.insert(1, SELECT_COMMITS.into());
     }
-    ContextMenuItem::submenu("Export", "icons/arrow_down.svg", menu)
+    ContextMenuItem::submenu("Export", "icons/arrow_down_to_line.svg", menu)
 }
 
 fn read_changes(
