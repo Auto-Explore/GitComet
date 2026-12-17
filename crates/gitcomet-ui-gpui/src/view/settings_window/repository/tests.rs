@@ -1,7 +1,9 @@
 use super::super::{
-    SETTINGS_WINDOW_MIN_WIDTH_PX, SettingsWindowView, open_settings_window_to_workspace,
+    SETTINGS_WINDOW_MIN_HEIGHT_PX as MIN_HEIGHT, SETTINGS_WINDOW_MIN_WIDTH_PX as MIN_WIDTH,
+    SettingsWindowView, open_settings_window_to_workspace,
 };
 use super::*;
+use crate::view::test_support::{click_with, redraw};
 use gpui::size;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -57,7 +59,7 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
             .unwrap()
     });
     let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
-    settings.simulate_resize(size(px(SETTINGS_WINDOW_MIN_WIDTH_PX), px(1400.)));
+    settings.simulate_resize(size(px(MIN_WIDTH), px(1400.)));
     settings.update(|window, app| {
         let _ = window.draw(app);
         let names = repository_names::RepositoryNames::snapshot(app);
@@ -230,6 +232,102 @@ fn temporarily_unavailable_checkout_keeps_the_draft_for_retry(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn repository_sidebar_search_filters_general_without_changing_the_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        show(settings, target, app);
+    });
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    assert_eq!(
+        editor.window_title().as_deref(),
+        Some("Repository Settings")
+    );
+    editor.update(|window, _| window.activate());
+    editor.simulate_resize(super::super::settings_window_default_size_for_percent(100));
+    redraw(&mut editor);
+    let nav = editor.debug_bounds("settings_window_nav").unwrap();
+    let search = editor.debug_bounds("settings_window_nav_search").unwrap();
+    let general = editor.debug_bounds("settings_window_nav_general").unwrap();
+    let content = editor.debug_bounds("settings_window_content_pane").unwrap();
+    assert!(search.bottom() <= general.top());
+    assert!(nav.right() <= content.left());
+    assert!(
+        editor
+            .debug_bounds("settings_window_nav_workspaces")
+            .is_none()
+    );
+    assert!(
+        editor
+            .debug_bounds("settings_window_nav_appearance")
+            .is_none()
+    );
+    click_with(
+        &mut editor,
+        "repository_name_input",
+        gpui::Modifiers::default(),
+    );
+    editor.simulate_keystrokes("d r a f t");
+    click_with(
+        &mut editor,
+        "settings_window_nav_search",
+        gpui::Modifiers::default(),
+    );
+    editor.simulate_keystrokes("n a m e");
+    handle
+        .read_with(cx, |view, app| {
+            assert_eq!(view.input.read(app).text(), "draft");
+            assert_eq!(view.search_input.read(app).text(), "name");
+        })
+        .unwrap();
+    editor.run_until_parked();
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("settings_window_nav_general").is_some());
+    editor.simulate_keystrokes("z");
+    editor.run_until_parked();
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("settings_window_nav_general").is_none());
+    assert!(editor.debug_bounds("settings_window_nav_empty").is_some());
+    editor.simulate_keystrokes("backspace");
+    editor.run_until_parked();
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("settings_window_nav_general").is_some());
+    assert!(editor.debug_bounds("settings_window_nav_empty").is_none());
+    assert!(editor.debug_bounds("repository_name_save").is_some());
+    handle
+        .read_with(cx, |view, app| {
+            assert_eq!(view.input.read(app).text(), "draft");
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn live_zoom_grows_a_narrow_repository_window_to_fit_the_sidebar(cx: &mut gpui::TestAppContext) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| show(settings, target, app));
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+    cx.update(|app| crate::app::set_window_ui_scale_percent(app, handle.window_id(), Some(200)));
+    editor.run_until_parked();
+    let expected = super::super::settings_window_min_size_for_percent(200);
+    editor.update(|window, _| {
+        assert_eq!(window.rem_size(), ui_scale::rem_size_for_percent(200));
+        assert_eq!(window.bounds().size, expected);
+    });
+    editor.simulate_resize(expected);
+    redraw(&mut editor);
+    let nav = editor.debug_bounds("settings_window_nav").unwrap();
+    let input = editor.debug_bounds("repository_name_input").unwrap();
+    let save = editor.debug_bounds("repository_name_save").unwrap();
+    assert!(input.left() >= nav.right() && input.size.width > px(100.));
+    assert!(input.right() <= save.left() && save.right() <= expected.width);
+}
+
+#[gpui::test]
 fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, mut target) = fixture();
     let name = "Comet ".repeat(20);
@@ -240,7 +338,7 @@ fn narrow_repository_settings_reveal_the_full_name_and_path(cx: &mut gpui::TestA
     let handle = cx.update(|app| windows(app)[0]);
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
-    crate::view::test_support::redraw(&mut editor);
+    redraw(&mut editor);
     for (selector, expected) in [
         ("repository_settings_name", name.trim()),
         ("repository_settings_path", path.as_ref()),

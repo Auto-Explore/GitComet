@@ -26,7 +26,7 @@ use gpui::{
     Pixels, Size, TitlebarOptions, Unbind, Window, WindowBounds, WindowDecorations, WindowId,
     WindowOptions, actions, point, px, size,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 use gpui::{Menu, MenuItem, OsAction, SystemMenuType};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(target_os = "macos")]
@@ -67,6 +67,7 @@ actions!(
     [
         NewWindow,
         OpenSettings,
+        OpenRepositorySettings,
         OpenInCodeEditor,
         OpenRepository,
         CloneRepository,

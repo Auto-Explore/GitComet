@@ -1051,9 +1051,15 @@ fn apply_ui_scale_to_window(cx: &mut App, handle: AnyWindowHandle, percent: u32)
             return;
         }
 
-        // A pop-out: its views read the scale while rendering, so redraw.
         if window.rem_size() != ui_scale::rem_size_for_percent(percent) {
-            ui_scale::apply_to_window(window, percent);
+            if handle
+                .downcast::<crate::view::settings_window::repository::RepositoryWindow>()
+                .is_some()
+            {
+                crate::view::settings_window::apply_settings_window_scale(window, percent);
+            } else {
+                ui_scale::apply_to_window(window, percent);
+            }
             window.refresh();
         }
     });

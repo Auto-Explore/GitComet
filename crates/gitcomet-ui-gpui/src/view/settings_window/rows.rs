@@ -8,7 +8,6 @@ const SETTINGS_LICENSE_ROW_HEIGHT_PX: f32 = 24.0;
 const SETTINGS_LICENSE_ROW_COMFORTABLE_HEIGHT_PX: f32 = 32.0;
 pub(super) const SETTINGS_LICENSE_NAME_COLUMN_PX: f32 = 200.0;
 pub(super) const SETTINGS_LICENSE_VERSION_COLUMN_PX: f32 = 90.0;
-use crate::view::components::SETTINGS_NAV_COLUMN_WIDTH_PX;
 
 impl SettingsWindowView {
     pub(super) fn row_scale(&self, theme: AppTheme) -> crate::ui_scale::UiScale {
@@ -1270,68 +1269,25 @@ impl SettingsWindowView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let query = self.search_query.clone();
-
-        let mut list = div()
-            .id("settings_window_nav_list")
-            .debug_selector(|| "settings_window_nav_list".to_string())
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.nav_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(1.0));
-
-        let mut any_match = false;
-        let extension_selected = self.extension_page.is_some();
+        let query = &self.search_query;
+        let mut items = Vec::new();
         for category in SettingsCategory::ALL.iter().copied() {
-            if !category.matches_query(&query) {
-                continue;
+            if category.matches_query(query) {
+                items.push(self.settings_nav_item(
+                    category,
+                    self.extension_page.is_none() && category == active,
+                    theme,
+                    cx,
+                ));
             }
-            any_match = true;
-            list = list.child(self.settings_nav_item(
-                category,
-                !extension_selected && category == active,
-                theme,
-                cx,
-            ));
         }
-        let extension_items = self.extension_nav_items(&query, theme, cx);
-        any_match |= !extension_items.is_empty();
-        list = list.children(extension_items);
-
-        if !any_match {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_size(theme.ui_text(14.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child("No matching settings"),
-            );
-        }
-
-        div()
-            .id("settings_window_nav")
-            .debug_selector(|| "settings_window_nav".to_string())
-            .flex_none()
-            .w(self.row_scale(theme).px(SETTINGS_NAV_COLUMN_WIDTH_PX))
-            .h_full()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .bg(theme.colors.surface.chrome)
-            .child(
-                div()
-                    .id("settings_window_nav_search")
-                    .flex_none()
-                    .w_full()
-                    .child(self.search_input.clone()),
-            )
-            .child(list)
+        items.extend(self.extension_nav_items(query, theme, cx));
+        layout::navigation(
+            &self.search_input,
+            &self.nav_scroll,
+            items,
+            theme,
+            self.row_scale(theme),
+        )
     }
 }

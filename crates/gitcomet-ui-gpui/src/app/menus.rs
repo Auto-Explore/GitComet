@@ -1,6 +1,27 @@
 //! Application menus: the macOS menu bar and recent repositories.
 
 use super::*;
+#[cfg(any(test, target_os = "macos"))]
+use gitcomet_state::model::RepoState;
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RepositoryMenuState {
+    bare: bool,
+    can_open_settings: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl RepositoryMenuState {
+    pub(crate) fn new(repo: Option<&RepoState>) -> Self {
+        Self {
+            bare: repo.is_some_and(RepoState::is_bare),
+            can_open_settings: repo
+                .and_then(crate::view::settings_window::repository::menu_path)
+                .is_some(),
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Action)]
@@ -19,6 +40,22 @@ pub(super) fn install_macos_app_menu(cx: &mut App, backend: Arc<dyn GitBackend>)
         cx.defer(move |cx| {
             open_repository_in_existing_or_new_window(cx, backend, path);
         });
+    });
+
+    cx.on_action(|_: &OpenRepositorySettings, cx| {
+        let Some(window) = find_normal_gitcomet_window(cx) else {
+            return;
+        };
+        let path = window.view.read_with(cx, |view, _| {
+            view.active_repo()
+                .and_then(crate::view::settings_window::repository::menu_path)
+                .map(Path::to_owned)
+        });
+        if let Ok(Some(path)) = path {
+            cx.defer(move |cx| {
+                crate::view::settings_window::repository::open(path, window.handle, cx)
+            });
+        }
     });
 
     cx.on_action(|_: &ApplyPatch, cx| {
@@ -45,26 +82,33 @@ pub(super) fn install_macos_app_menu(cx: &mut App, backend: Arc<dyn GitBackend>)
 }
 
 #[cfg(target_os = "macos")]
+fn normal_window_repository(cx: &mut App) -> RepositoryMenuState {
+    find_normal_gitcomet_window(cx)
+        .and_then(|window| {
+            window
+                .view
+                .read_with(cx, |view, _| RepositoryMenuState::new(view.active_repo()))
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn normal_window_repository_is_bare(cx: &mut App) -> bool {
-    find_normal_gitcomet_window(cx).is_some_and(|window| {
-        window
-            .view
-            .read_with(cx, |view, _| view.active_repository_is_bare())
-            .is_ok_and(|bare| bare)
-    })
+    normal_window_repository(cx).bare
 }
 
 #[cfg(target_os = "macos")]
 pub(super) fn macos_app_menus(cx: &mut App) -> Vec<Menu> {
-    let bare = normal_window_repository_is_bare(cx);
+    let repository = normal_window_repository(cx);
     let mut menus = macos_app_menus_with_options(
         crate::external_editor::configured_setting().is_some(),
         find_normal_gitcomet_window(cx).is_some(),
-        bare,
+        repository,
         crate::view::extension_host::provides_update_check(cx),
         recent_repo_menu_items(cx),
     );
-    let extension_items = crate::view::extension_host::macos_menu_items(bare, cx);
+    let extension_items = crate::view::extension_host::macos_menu_items(repository.bare, cx);
     if !extension_items.is_empty()
         && let Some(file) = menus.get_mut(1)
     {
@@ -80,16 +124,25 @@ pub(super) fn macos_app_menus(cx: &mut App) -> Vec<Menu> {
 
 /// The menus as they look with a normal window open, so the tests that care
 /// about the external-editor item do not have to restate that half.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 pub(super) fn macos_app_menus_with_external_editor(external_editor_configured: bool) -> Vec<Menu> {
-    macos_app_menus_with_options(external_editor_configured, true, false, false, Vec::new())
+    macos_app_menus_with_options(
+        external_editor_configured,
+        true,
+        RepositoryMenuState {
+            bare: false,
+            can_open_settings: true,
+        },
+        false,
+        Vec::new(),
+    )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 pub(super) fn macos_app_menus_with_options(
     external_editor_configured: bool,
     normal_window_available: bool,
-    bare: bool,
+    repository: RepositoryMenuState,
     extension_update_check: bool,
     recent_repo_items: Vec<MenuItem>,
 ) -> Vec<Menu> {
@@ -130,7 +183,7 @@ pub(super) fn macos_app_menus_with_options(
             crate::menu_labels::OPEN_REMOTE_IN_BROWSER,
             OpenRemoteInBrowser,
         ),
-        MenuItem::action(crate::menu_labels::APPLY_PATCH, ApplyPatch).disabled(bare),
+        MenuItem::action(crate::menu_labels::APPLY_PATCH, ApplyPatch).disabled(repository.bare),
         MenuItem::action(crate::menu_labels::CHECK_FOR_UPDATES, CheckForUpdates).disabled(
             manual_update_check_menu_disabled(
                 crate::view::manual_update_check_unavailable(extension_update_check),
@@ -149,6 +202,11 @@ pub(super) fn macos_app_menus_with_options(
             items: vec![
                 MenuItem::action(crate::menu_labels::COMMAND_PALETTE, ToggleCommandPalette),
                 MenuItem::action(crate::menu_labels::SETTINGS, OpenSettings),
+                MenuItem::action(
+                    crate::menu_labels::REPOSITORY_SETTINGS,
+                    OpenRepositorySettings,
+                )
+                .disabled(!repository.can_open_settings),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
@@ -213,12 +271,12 @@ pub(crate) fn refresh_macos_app_menus(cx: &mut App) {
 #[cfg(target_os = "macos")]
 pub(super) fn refresh_macos_app_menus_for_external_editor(cx: &mut App, configured: bool) {
     let normal_window_available = find_normal_gitcomet_window(cx).is_some();
-    let bare = normal_window_repository_is_bare(cx);
+    let repository = normal_window_repository(cx);
     let recent_repo_items = recent_repo_menu_items(cx);
     cx.set_menus(macos_app_menus_with_options(
         configured,
         normal_window_available,
-        bare,
+        repository,
         crate::view::extension_host::provides_update_check(cx),
         recent_repo_items,
     ));

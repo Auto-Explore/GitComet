@@ -44,9 +44,13 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
     }
 }
 
-#[test]
-fn settings_window_titlebar_options_match_platform_chrome_strategy() {
-    let options = settings_window_titlebar_options();
+#[gpui::test]
+fn settings_window_titlebar_options_match_platform_chrome_strategy(cx: &mut gpui::TestAppContext) {
+    let options = cx.update(|app| {
+        settings_window_options(settings_window_title(), 100, app)
+            .titlebar
+            .unwrap()
+    });
     assert_eq!(
         options.appears_transparent,
         cfg!(any(target_os = "macos", target_os = "windows")),
@@ -54,7 +58,7 @@ fn settings_window_titlebar_options_match_platform_chrome_strategy() {
     );
     assert_eq!(
         options.title.as_ref().map(ToString::to_string),
-        Some("Settings: GitComet".to_string()),
+        Some("GitComet Global Settings".to_string()),
         "settings window titlebar should keep the OS-visible title"
     );
     assert_eq!(
@@ -83,15 +87,30 @@ fn settings_window_frame_strategy_matches_platform_chrome() {
 }
 
 #[test]
-fn settings_window_options_request_client_chrome_and_resize_behavior() {
-    let bounds = Bounds::new(
-        point(px(12.0), px(24.0)),
-        size(
-            px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
-            px(SETTINGS_WINDOW_DEFAULT_HEIGHT_PX),
-        ),
+fn settings_windows_open_at_the_larger_default_size_before_display_fitting() {
+    assert_eq!(
+        settings_window_default_size_for_percent(100),
+        size(px(1040.), px(800.))
     );
-    let options = settings_window_options(bounds);
+    assert_eq!(
+        settings_window_default_size_for_percent(125),
+        size(px(1300.), px(1000.))
+    );
+}
+
+#[gpui::test]
+fn settings_window_options_request_client_chrome_and_resize_behavior(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (options, bounds) = cx.update(|app| {
+        let options = settings_window_options(settings_window_title(), 100, app);
+        let size = crate::app::fit_default_window_size(
+            settings_window_default_size_for_percent(100),
+            settings_window_min_size_for_percent(100),
+            app,
+        );
+        (options, Bounds::centered(None, size, app))
+    });
 
     assert_eq!(
         options.window_bounds,
@@ -182,7 +201,7 @@ fn settings_window_sets_platform_title(cx: &mut gpui::TestAppContext) {
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected settings window to expose the native OS title"
     );
 }
@@ -482,7 +501,7 @@ fn settings_window_open_source_licenses_row_switches_content(cx: &mut gpui::Test
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected the settings window to keep its OS title"
     );
     assert!(

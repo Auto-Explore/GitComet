@@ -99,7 +99,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1059 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 658 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 243 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 202 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 187 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 356 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_view 336 -
@@ -130,7 +130,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/picker_row_menu.rs::lay
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 904 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 174 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 213 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 190 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/squash_prompt.rs::panel 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm.rs::panel 216 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/upstream_picker.rs::panel 175 -
@@ -235,9 +235,9 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_executab
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_log_card 353 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::security_privacy_card 186 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::terminal_card 296 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 529 -
+fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 519 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source_licenses_page 168 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 246 -
+fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 205 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/workspaces.rs::workspaces_card 176 -
 fn-lines crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs::build_sidebar_presentation_scoped 197 -
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 251 -

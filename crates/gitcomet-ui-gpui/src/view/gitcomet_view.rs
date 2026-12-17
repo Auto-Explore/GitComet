@@ -1973,12 +1973,7 @@ impl GitCometView {
         self.state.active_repo
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn active_repository_is_bare(&self) -> bool {
-        self.active_repo().is_some_and(RepoState::is_bare)
-    }
-
-    pub(super) fn active_repo(&self) -> Option<&RepoState> {
+    pub(crate) fn active_repo(&self) -> Option<&RepoState> {
         self.repositories.active.get(&self.state)
     }
 

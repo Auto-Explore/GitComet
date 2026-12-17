@@ -16,14 +16,14 @@ use gitcomet_state::model::{
     AutoFetchInterval, AutoFetchSettings, DefaultTagType, GitLogTagFetchMode,
 };
 use gitcomet_state::session::ExternalCodeEditorSetting;
-use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{Stateful, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
-const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 880.0;
-const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 720.0;
+const SETTINGS_WINDOW_DEFAULT_WIDTH_PX: f32 = 1040.0;
+const SETTINGS_WINDOW_DEFAULT_HEIGHT_PX: f32 = 800.0;
 const SETTINGS_DROPDOWN_LIST_MAX_HEIGHT_PX: f32 = 224.0;
 const SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX: f32 = 28.0;
 const SETTINGS_DROPDOWN_COMPACT_LIST_EXTRA_HEIGHT_PX: f32 = 20.0;
@@ -33,7 +33,7 @@ const SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX: f32 = 28.0;
 const AUTO_FETCH_INTERVAL_INPUT_WIDTH_PX: f32 = 80.0;
 
 fn settings_window_title() -> String {
-    format!("Settings: {}", crate::view::product_name())
+    format!("{} Global Settings", crate::view::product_name())
 }
 
 fn repository_url() -> Option<&'static str> {
@@ -793,19 +793,9 @@ pub(crate) fn open_settings_window(cx: &mut App) {
     }
 
     let ui_session = session::load();
-    let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
-    let bounds = Bounds::centered(
-        None,
-        crate::app::fit_default_window_size(
-            settings_window_default_size_for_percent(ui_scale.percent),
-            settings_window_min_size_for_percent(ui_scale.percent),
-            cx,
-        ),
-        cx,
-    );
-    let ui_scale_percent = ui_scale.percent;
+    let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
     cx.open_window(
-        settings_window_options_for_scale(bounds, ui_scale_percent),
+        settings_window_options(settings_window_title(), ui_scale_percent, cx),
         move |window, cx| {
             ui_scale::apply_to_window(window, ui_scale_percent);
             window.on_window_should_close(cx, |window, cx| {
@@ -921,19 +911,27 @@ fn settings_window_default_size_for_percent(percent: u32) -> gpui::Size<Pixels> 
     )
 }
 
-#[cfg(test)]
-fn settings_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
-    settings_window_options_for_scale(bounds, ui_scale::DEFAULT_UI_SCALE_PERCENT)
+pub(crate) fn apply_settings_window_scale(window: &mut Window, percent: u32) {
+    ui_scale::apply_to_window(window, percent);
+    crate::app::ensure_window_respects_min_size(
+        window,
+        settings_window_min_size_for_percent(percent),
+    );
 }
 
-fn settings_window_options_for_scale(
-    bounds: Bounds<Pixels>,
+fn settings_window_options(
+    title: impl Into<SharedString>,
     ui_scale_percent: u32,
+    cx: &App,
 ) -> WindowOptions {
+    let minimum = settings_window_min_size_for_percent(ui_scale_percent);
+    let preferred = settings_window_default_size_for_percent(ui_scale_percent);
+    let size = crate::app::fit_default_window_size(preferred, minimum, cx);
+    let bounds = Bounds::centered(None, size, cx);
     crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(settings_window_min_size_for_percent(ui_scale_percent)),
-        titlebar: Some(settings_window_titlebar_options()),
+        window_min_size: Some(minimum),
+        titlebar: Some(crate::kit::window_chrome::titlebar_options(title)),
         app_id: Some(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Settings),
@@ -944,10 +942,6 @@ fn settings_window_options_for_scale(
         is_resizable: true,
         ..Default::default()
     })
-}
-
-fn settings_window_titlebar_options() -> TitlebarOptions {
-    crate::kit::window_chrome::titlebar_options(settings_window_title())
 }
 
 #[cfg(test)]
@@ -1344,17 +1338,7 @@ impl SettingsWindowView {
                 }
                 cx.notify();
             });
-        let search_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Search".into(),
-                    leading_icon: Some("icons/zoom.svg"),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
+        let search_input = layout::search_input(window, cx);
         let search_input_subscription = cx.observe(&search_input, |this, input, cx| {
             let next = input.read(cx).text().to_string();
             if this.search_query == next {
@@ -1765,6 +1749,7 @@ mod extension_pages;
 mod fallback_fonts;
 #[cfg(target_os = "windows")]
 mod graphics_renderer;
+mod layout;
 mod prefs;
 mod render;
 pub(crate) mod repository;
