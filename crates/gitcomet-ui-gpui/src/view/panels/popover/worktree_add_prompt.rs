@@ -144,6 +144,7 @@ fn lexically_normalized(path: &Path) -> PathBuf {
 /// detached HEAD.
 fn checks_out_detached(repo: &RepoState, create_branch: bool, source: &str) -> bool {
     let source = source.trim();
+    let source = source.strip_prefix("refs/heads/").unwrap_or(source);
     !create_branch
         && !source.is_empty()
         && repo
@@ -157,6 +158,9 @@ fn existing_checkout(
     open_repos: &[RepoState],
     source: &str,
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
+    // A qualified branch name would check out detached in an existing
+    // worktree. Only a new branch takes its starting point as a revision.
+    let source = source.strip_prefix("refs/heads/").unwrap_or(source);
     if source.is_empty() {
         return Err(WorktreeAddBlocked::Incomplete);
     }
@@ -221,7 +225,13 @@ fn new_branch_checkout(
         },
         None => WorktreeCheckout::NewBranch {
             name,
-            start: (!source.is_empty()).then(|| source.to_string()),
+            start: (!source.is_empty()).then(|| {
+                if !source.starts_with("refs/") && repo.local_branch(source).is_some() {
+                    format!("refs/heads/{source}")
+                } else {
+                    source.to_owned()
+                }
+            }),
         },
     })
 }
@@ -634,6 +644,35 @@ mod tests {
     }
 
     #[test]
+    fn the_source_picker_keeps_branches_attached_and_tags_distinct() {
+        for source in ["refs/heads/free", "refs/tags/free"] {
+            let folder = "/tmp/ws/new";
+            let existing = request(folder, source, false, "").unwrap().1;
+            assert_eq!(
+                existing,
+                WorktreeCheckout::Existing {
+                    reference: source
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(source)
+                        .to_owned()
+                }
+            );
+            assert_eq!(
+                checks_out_detached(&request_repo(), false, source),
+                source == "refs/tags/free"
+            );
+            let new = request(folder, source, true, "next").unwrap().1;
+            assert_eq!(
+                new,
+                WorktreeCheckout::NewBranch {
+                    name: "next".into(),
+                    start: Some(source.into()),
+                }
+            );
+        }
+    }
+
+    #[test]
     fn checkout_branch_offers_the_worktree_that_has_the_branch() {
         assert_eq!(
             request("/tmp/ws/again", "main", false, ""),
@@ -651,7 +690,7 @@ mod tests {
                 PathBuf::from("/tmp/ws/next"),
                 WorktreeCheckout::NewBranch {
                     name: "next".to_string(),
-                    start: Some("main".to_string()),
+                    start: Some("refs/heads/main".to_string()),
                 }
             ))
         );

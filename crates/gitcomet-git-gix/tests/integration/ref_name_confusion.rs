@@ -442,3 +442,27 @@ fn create_branch_from_a_qualified_branch_ignores_a_same_named_tag() {
         refs.branch_tip
     );
 }
+
+#[test]
+fn worktree_new_branch_uses_the_selected_ref_when_a_branch_and_tag_share_a_name() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    let refs = branch_and_tag_named_topic(&repo);
+    let opened = GixBackend.open(&repo).expect("open repository");
+    for (name, start, tip) in [
+        ("from-topic", "refs/heads/topic", refs.branch_tip),
+        ("from-tag", "refs/tags/topic", refs.tag_target),
+    ] {
+        let path = dir.path().join(name);
+        opened
+            .add_worktree_with_output(
+                &path,
+                &gitcomet_core::services::WorktreeCheckout::NewBranch {
+                    name: name.into(),
+                    start: Some(start.into()),
+                },
+            )
+            .expect("add worktree");
+        assert_eq!(capture(&path, &["rev-parse", "HEAD"]), tip);
+    }
+}

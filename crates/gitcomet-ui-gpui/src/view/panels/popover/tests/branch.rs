@@ -1092,7 +1092,12 @@ fn create_branch_source_picker_preserves_focus_and_selects_on_completed_click(
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
+        assert_eq!(
+            host.create_branch_prompt_repo_and_target(),
+            Some((repo_id, "refs/heads/main".to_string())),
+            "a tag named main must not change the selected start point"
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1153,7 +1158,7 @@ fn create_branch_source_picker_enter_selects_and_focuses_name(cx: &mut gpui::Tes
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.create_branch_source_target, "main");
+        assert_eq!(host.create_branch_source_target, "refs/heads/main");
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1214,7 +1219,7 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(host.worktree_ref_source_target, "refs/heads/main");
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1285,7 +1290,7 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
             ),
             "expected selecting a worktree ref with Enter to keep the dialog open"
         );
-        assert_eq!(host.worktree_ref_source_target, "main");
+        assert_eq!(host.worktree_ref_source_target, "refs/heads/main");
         assert_window_focus(
             window,
             app,

@@ -1480,7 +1480,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == format!("refs/heads/{branch_name}")
         ));
 
         let has_pull_into_current = model.items.iter().any(|item| match item {

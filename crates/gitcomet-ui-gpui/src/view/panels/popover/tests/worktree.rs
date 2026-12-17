@@ -229,6 +229,28 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
 }
 
 #[gpui::test]
+fn branch_and_tag_sources_share_a_label_but_keep_their_own_revision(cx: &mut gpui::TestAppContext) {
+    use super::super::branch_picker::{RefRowsSpec, ref_nav_targets, source_label};
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_default_branch(repo_id);
+    repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+        name: "main".into(),
+        target: CommitId("2222222222222222222222222222222222222222".into()),
+        created: None,
+    }]));
+    let (view, cx) = open_view(cx, repo, repo_id);
+    let sources = host_read(&view, cx, |host, _| {
+        ref_nav_targets(host, RefRowsSpec::source_ref(), "main")
+    });
+    assert_eq!(sources, ["refs/heads/main", "refs/tags/main"]);
+    assert!(sources.iter().all(|target| source_label(target) == "main"));
+    let branches = host_read(&view, cx, |host, _| {
+        ref_nav_targets(host, RefRowsSpec::branches(false), "main")
+    });
+    assert_eq!(branches, ["main"]);
+}
+
+#[gpui::test]
 fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);

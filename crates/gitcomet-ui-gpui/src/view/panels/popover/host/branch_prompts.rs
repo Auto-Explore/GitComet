@@ -4,6 +4,21 @@
 use super::*;
 
 impl PopoverHost {
+    pub(super) fn focus_branch_name(
+        &self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let focus = self.create_branch_input.update(cx, |input, cx| {
+            input.clear_transient_key_presses();
+            input.set_text(name.to_owned(), cx);
+            cx.notify();
+            input.focus_handle()
+        });
+        window.focus(&focus, cx);
+    }
+
     pub(in crate::view::panels::popover) fn resolve_open_branch_exists_prompt(
         &self,
         choice: BranchExistsChoice,
@@ -49,37 +64,28 @@ impl PopoverHost {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        match &self.popover {
+        let source = match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
-                self.branch_picker_selected_index = None;
-                if let Some(input) = &self.branch_picker_search_input {
-                    let target = self.create_branch_source_target.clone();
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(target, cx);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
+                &self.create_branch_source_target
             }
             Some(PopoverKind::Repo {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
-            }) => {
-                self.branch_picker_selected_index = None;
-                if let Some(input) = &self.branch_picker_search_input {
-                    let target = self.worktree_ref_source_target.clone();
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(target, cx);
-                        cx.notify();
-                    });
-                }
+            }) => &self.worktree_ref_source_target,
+            _ => return self.close_popover(cx),
+        };
+        self.show_source_label(source, cx);
+        self.branch_picker_selected_index = None;
+        cx.notify();
+    }
+
+    fn show_source_label(&self, source: &str, cx: &mut gpui::Context<Self>) {
+        if let Some(input) = &self.branch_picker_search_input {
+            input.update(cx, |input, cx| {
+                input.clear_transient_key_presses();
+                input.set_text(branch_picker::source_label(source).to_owned(), cx);
                 cx.notify();
-            }
-            _ => {
-                self.close_popover(cx);
-            }
+            });
         }
     }
 
@@ -92,14 +98,8 @@ impl PopoverHost {
     ) {
         match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
+                self.show_source_label(&name, cx);
                 self.create_branch_source_target = name;
-                if let Some(input) = &self.branch_picker_search_input {
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(self.create_branch_source_target.clone(), cx);
-                        cx.notify();
-                    });
-                }
                 self.branch_picker_selected_index = None;
                 cx.defer_in(window, |this, window, cx| {
                     if matches!(
@@ -119,14 +119,8 @@ impl PopoverHost {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
             }) => {
+                self.show_source_label(&name, cx);
                 self.worktree_ref_source_target = name;
-                if let Some(input) = &self.branch_picker_search_input {
-                    input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(self.worktree_ref_source_target.clone(), cx);
-                        cx.notify();
-                    });
-                }
                 self.branch_picker_selected_index = None;
                 // Hand focus to Add once the keystroke that picked the ref has
                 // finished dispatching, so it cannot land on the button it just

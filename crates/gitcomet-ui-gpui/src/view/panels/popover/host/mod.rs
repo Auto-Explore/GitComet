@@ -2180,7 +2180,13 @@ impl PopoverHost {
                         .iter()
                         .find(|repo| repo.id == *repo_id)
                         .is_some_and(RepoState::is_bare);
-                    self.create_branch_source_target = target.clone();
+                    // The selectable field initially names the current branch.
+                    self.create_branch_source_target =
+                        if *source_selectable && !target.is_empty() && target != "HEAD" {
+                            format!("refs/heads/{target}")
+                        } else {
+                            target.clone()
+                        };
                     if *source_selectable {
                         let _ = self.ensure_branch_picker_search_input(window, cx);
                         if let Some(input) = &self.branch_picker_search_input {
@@ -2189,49 +2195,14 @@ impl PopoverHost {
                             });
                         }
                     }
-                    let name_prefix = name_prefix.clone();
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name_prefix, cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name(name_prefix, window, cx);
                 }
                 PopoverKind::StashBranchPrompt { .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text("", cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
+                    self.focus_branch_name("", window, cx);
                 }
-                PopoverKind::RenameBranchPrompt { name, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(name.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |input, _| input.focus_handle());
-                    window.focus(&focus, cx);
-                }
-                PopoverKind::CheckoutRemoteBranchPrompt { branch, .. } => {
-                    self.create_branch_input.update(cx, |input, cx| {
-                        input.clear_transient_key_presses();
-                        input.set_text(branch.clone(), cx);
-                        cx.notify();
-                    });
-                    let focus = self
-                        .create_branch_input
-                        .read_with(cx, |i, _| i.focus_handle());
-                    window.focus(&focus, cx);
+                PopoverKind::RenameBranchPrompt { name, .. }
+                | PopoverKind::CheckoutRemoteBranchPrompt { branch: name, .. } => {
+                    self.focus_branch_name(name, window, cx);
                 }
                 PopoverKind::StashPrompt => {
                     self.stash_message_input.update(cx, |input, cx| {

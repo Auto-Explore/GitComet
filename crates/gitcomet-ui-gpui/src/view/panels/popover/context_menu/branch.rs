@@ -72,7 +72,12 @@ pub(super) fn items(
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::CreateBranchFromRefPrompt {
                     repo_id,
-                    target: reference.to_owned(),
+                    // Creating a branch resolves its start as a revision.
+                    // A short name could select a same-named tag first.
+                    target: match target {
+                        BranchMenuTarget::Local { name } => format!("refs/heads/{name}"),
+                        BranchMenuTarget::Remote { .. } => reference.to_owned(),
+                    },
                     source_selectable: false,
                     name_prefix: String::new(),
                 },

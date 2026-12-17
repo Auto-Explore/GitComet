@@ -349,13 +349,15 @@ pub(super) fn ref_rows_cached(
             .saturating_add(usize::from(spec.with_refs));
         let mut items = Vec::with_capacity(capacity);
         let mut names = Vec::with_capacity(capacity);
-        let mut push = |name: String, icon: &'static str| {
-            items.push(components::PickerPromptItem::plain(name.clone()).icon(icon));
-            names.push(name);
+        // Source fields are resolved as revisions. Keep the full ref in
+        // the payload even if the corresponding section has not loaded yet.
+        let mut push = |name: &str, prefix: &str, icon: &'static str| {
+            items.push(components::PickerPromptItem::plain(name.to_owned()).icon(icon));
+            names.push(format!("{prefix}{name}"));
         };
 
         if spec.with_refs {
-            push("HEAD".to_string(), "icons/git_branch.svg");
+            push("HEAD", "", "icons/git_branch.svg");
         }
         if let Loadable::Ready(branches) = &repo.branches {
             for branch in branches.iter() {
@@ -365,14 +367,15 @@ pub(super) fn ref_rows_cached(
                 {
                     continue;
                 }
-                push(branch.name.clone(), "icons/git_branch.svg");
+                let prefix = if spec.with_refs { "refs/heads/" } else { "" };
+                push(&branch.name, prefix, "icons/git_branch.svg");
             }
         }
         if spec.with_refs
             && let Loadable::Ready(tags) = &repo.tags
         {
             for tag in tags.iter() {
-                push(tag.name.clone(), "icons/tag.svg");
+                push(&tag.name, "refs/tags/", "icons/tag.svg");
             }
         }
 
@@ -383,6 +386,14 @@ pub(super) fn ref_rows_cached(
             .and_then(|head| names.iter().position(|name| name == head));
         (items, names, marked_index)
     })
+}
+
+/// Keep the text field searchable by the same label the user just picked.
+pub(super) fn source_label(reference: &str) -> &str {
+    reference
+        .strip_prefix("refs/heads/")
+        .or_else(|| reference.strip_prefix("refs/tags/"))
+        .unwrap_or(reference)
 }
 
 pub(super) fn ref_nav_targets(this: &PopoverHost, spec: RefRowsSpec, query: &str) -> Vec<String> {
