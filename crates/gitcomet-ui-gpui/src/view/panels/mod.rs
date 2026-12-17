@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::settings_window::SettingsDestination;
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::InteractiveRebaseAction;
 
@@ -173,9 +174,6 @@ pub(in crate::view) enum ContextMenuAction {
     OpenRepositoryLocation {
         path: std::path::PathBuf,
     },
-    OpenRepositorySettings {
-        path: std::path::PathBuf,
-    },
     OpenInCodeEditor {
         repo_id: Option<RepoId>,
         path: std::path::PathBuf,
@@ -319,10 +317,7 @@ pub(in crate::view) enum ContextMenuAction {
     DeleteWorkspace {
         workspace_id: gitcomet_state::session::WorkspaceId,
     },
-    /// Settings › Workspaces with this workspace selected.
-    OpenWorkspaceSettings {
-        workspace_id: gitcomet_state::session::WorkspaceId,
-    },
+    OpenSettings(SettingsDestination),
     /// Keep a repository in the picker's Pinned section. Pins outlive both the
     /// recents cap and the repository being closed, so this is what keeps one
     /// reachable for good.

@@ -1656,22 +1656,13 @@ pub(super) fn repo_opened_ok(
     repository_mode: gitcomet_core::domain::RepositoryMode,
     head_commit: Option<gitcomet_core::domain::CommitId>,
 ) -> Vec<Effect> {
-    let Some(lifetime) = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| repo.lifetime_id())
-    else {
+    let Some(opening) = state.repos.iter().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
-
+    let resuming = opening.resumes_parked_backend();
     let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
     let is_linked_worktree = repo.is_linked_worktree();
-    repos.opened(repo_id, lifetime, repo);
-    let resuming = state
-        .repos
-        .iter()
-        .any(|repo| repo.id == repo_id && repo.resumes_parked_backend());
+    repos.opened(repo_id, opening.lifetime_id(), repo);
     if resuming {
         repo_load_trace::trace!("repo_opened_ok resuming_parked repo_id={:?}", repo_id);
         super::refresh_selected_head_gitlink(inputs, state, repo_id);

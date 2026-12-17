@@ -820,6 +820,21 @@ pub(crate) fn open_settings_window(cx: &mut App) {
     cx.activate(true);
 }
 
+#[derive(Clone, PartialEq)]
+pub(in crate::view) enum SettingsDestination {
+    Workspace(session::WorkspaceId),
+    Repository(PathBuf),
+}
+
+impl SettingsDestination {
+    pub(in crate::view) fn open(self, origin: gpui::AnyWindowHandle, cx: &mut App) {
+        match self {
+            Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
+            Self::Repository(path) => repository::open(path, origin, cx),
+        }
+    }
+}
+
 /// Open (or raise) Settings on the Workspaces page with `workspace_id` selected.
 pub(crate) fn open_settings_window_to_workspace(
     cx: &mut App,
@@ -1302,24 +1317,7 @@ impl SettingsWindowView {
                     this.commit_workspace_name(cx);
                 }
             });
-        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
-            if this.selected_category == SettingsCategory::Workspaces {
-                cx.notify();
-            }
-        })
-        .detach();
-        let workspaces_observer =
-            cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
-                this.reconcile_selected_workspace(cx);
-                if this.selected_category == SettingsCategory::Workspaces
-                    && let Some(workspace) = this
-                        .selected_workspace
-                        .and_then(|id| crate::workspaces::workspace(cx, id))
-                {
-                    repository_names::request_unseen(workspace.repositories.iter(), cx);
-                }
-                cx.notify();
-            });
+        let workspaces_observer = Self::observe_workspaces(cx);
 
         ExternalTool::initialize(&ui_session, cx);
         let external_editor_custom_path_input = Self::tool_input(
@@ -1641,6 +1639,26 @@ impl SettingsWindowView {
             #[cfg(test)]
             external_editor_browse_notify_count: 0,
         }
+    }
+
+    fn observe_workspaces(cx: &mut gpui::Context<Self>) -> gpui::Subscription {
+        cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
+            if this.selected_category == SettingsCategory::Workspaces {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.observe_global::<crate::workspaces::WorkspaceManager>(|this, cx| {
+            this.reconcile_selected_workspace(cx);
+            if this.selected_category == SettingsCategory::Workspaces
+                && let Some(workspace) = this
+                    .selected_workspace
+                    .and_then(|id| crate::workspaces::workspace(cx, id))
+            {
+                repository_names::request_unseen(workspace.repositories.iter(), cx);
+            }
+            cx.notify();
+        })
     }
 
     fn select_category(&mut self, category: SettingsCategory, cx: &mut gpui::Context<Self>) {

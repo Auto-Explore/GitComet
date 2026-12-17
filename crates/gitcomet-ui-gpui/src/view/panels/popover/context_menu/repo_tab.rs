@@ -8,9 +8,9 @@ pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextM
         icon: Some("icons/cog.svg".into()),
         shortcut: None,
         disabled,
-        action: Box::new(ContextMenuAction::OpenRepositorySettings {
-            path: path.to_owned(),
-        }),
+        action: Box::new(ContextMenuAction::OpenSettings(
+            SettingsDestination::Repository(path.to_owned()),
+        )),
     }
 }
 
@@ -352,7 +352,7 @@ mod tests {
         let (disabled, action) = entry_action(&model, "Repository Settings…");
         assert!(!disabled);
         assert!(
-            matches!(action, ContextMenuAction::OpenRepositorySettings { path } if path == &workdir)
+            matches!(action, ContextMenuAction::OpenSettings(SettingsDestination::Repository(path)) if path == &workdir)
         );
     }
 

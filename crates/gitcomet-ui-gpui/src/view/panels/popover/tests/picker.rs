@@ -1435,9 +1435,7 @@ fn workspace_row_menu_activates_other_workspaces_and_links_to_settings(
 
     activate(
         cx,
-        ContextMenuAction::OpenWorkspaceSettings {
-            workspace_id: work_id,
-        },
+        ContextMenuAction::OpenSettings(SettingsDestination::Workspace(work_id)),
     );
     assert!(
         cx.update(|_window, app| {
@@ -2423,7 +2421,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
             let model=host.repo_picker_row_menu_model(&entry);
             assert!(model.items.iter().any(|item| matches!(item,
                 ContextMenuItem::Entry { action,disabled:false,.. }
-                if matches!(action.as_ref(),ContextMenuAction::OpenRepositorySettings {path: selected} if selected==&path)
+                if matches!(action.as_ref(),ContextMenuAction::OpenSettings(SettingsDestination::Repository(selected)) if selected==&path)
             )));
             picker_row_menu::open(host,picker_row_menu::PickerRowMenuTarget::Repo(entry.clone()),1,gpui::point(gpui::px(80.),gpui::px(90.)),cx);
         });

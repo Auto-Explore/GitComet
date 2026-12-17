@@ -1,5 +1,10 @@
+use super::super::{
+    SETTINGS_WINDOW_MIN_WIDTH_PX, SettingsWindowView, open_settings_window_to_workspace,
+};
 use super::*;
+use gpui::size;
 use std::ops::Deref;
+use std::sync::Arc;
 
 fn windows(cx: &App) -> Vec<gpui::WindowHandle<RepositoryWindow>> {
     cx.windows()

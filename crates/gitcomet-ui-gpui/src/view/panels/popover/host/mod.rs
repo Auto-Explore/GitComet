@@ -169,6 +169,30 @@ impl PopoverHost {
         })
     }
 
+    fn prepare_repo_picker(
+        &mut self,
+        scope: RepoPickerScope,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let ui_session = session::load();
+        self.repo_picker_sort = repo_picker::sort_from_session(&ui_session);
+        self.cached_recent_repos = ui_session.recent_repos;
+        self.cached_pinned_repos = ui_session.pinned_repos;
+        self.repository_names = crate::view::repository_names::RepositoryNames::snapshot(cx);
+        if matches!(scope, RepoPickerScope::All) {
+            crate::view::repository_names::request_missing(
+                self.cached_pinned_repos
+                    .iter()
+                    .chain(&self.cached_recent_repos),
+                cx,
+            );
+        }
+        self.cached_collapsed_picker_sections = ui_session.repo_picker_collapsed_sections;
+        self.repo_picker_sort_menu_open = false;
+        let _ = self.ensure_repo_picker_search_input(window, cx);
+    }
+
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -193,13 +217,6 @@ impl PopoverHost {
         )
         .detach();
         let preferences = ui_model.read(cx).preferences.clone();
-        let theme_mode = preferences.appearance.theme_mode;
-        let date_time_format = preferences.appearance.date_time_format;
-        let timezone = preferences.appearance.timezone;
-        let show_timezone = preferences.appearance.show_timezone;
-        let history_relative_dates = preferences.history.relative_dates;
-        let git_activity_auto_open = preferences.activity.auto_open;
-        let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let hook_activity_repo_id = match this.popover.as_ref() {
@@ -843,13 +860,13 @@ impl PopoverHost {
             extension_dialog: None,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
-            theme_mode,
-            date_time_format,
-            timezone,
-            show_timezone,
-            history_relative_dates,
-            git_activity_auto_open,
-            change_tracking_view,
+            theme_mode: preferences.appearance.theme_mode,
+            date_time_format: preferences.appearance.date_time_format,
+            timezone: preferences.appearance.timezone,
+            show_timezone: preferences.appearance.show_timezone,
+            history_relative_dates: preferences.history.relative_dates,
+            git_activity_auto_open: preferences.activity.auto_open,
+            change_tracking_view: preferences.change_tracking.view,
             menu_generation: 0,
             diff_settings_subscription: None,
             _ui_model_subscription: subscription,
@@ -2065,31 +2082,7 @@ impl PopoverHost {
                     self.hook_activity_output_scroll = ScrollHandle::new();
                     self.hook_activity_output_scroll.scroll_to_bottom();
                 }
-                PopoverKind::RepoPicker { .. } => {
-                    let ui_session = session::load();
-                    self.repo_picker_sort = repo_picker::sort_from_session(&ui_session);
-                    self.cached_recent_repos = ui_session.recent_repos;
-                    self.cached_pinned_repos = ui_session.pinned_repos;
-                    self.repository_names =
-                        crate::view::repository_names::RepositoryNames::snapshot(cx);
-                    if !matches!(
-                        kind,
-                        PopoverKind::RepoPicker {
-                            scope: RepoPickerScope::WorkspacesOnly
-                        }
-                    ) {
-                        crate::view::repository_names::request_missing(
-                            self.cached_pinned_repos
-                                .iter()
-                                .chain(&self.cached_recent_repos),
-                            cx,
-                        );
-                    }
-                    self.cached_collapsed_picker_sections =
-                        ui_session.repo_picker_collapsed_sections;
-                    self.repo_picker_sort_menu_open = false;
-                    let _ = self.ensure_repo_picker_search_input(window, cx);
-                }
+                PopoverKind::RepoPicker { scope } => self.prepare_repo_picker(*scope, window, cx),
                 PopoverKind::BranchPicker { .. } => {
                     let _ = self.ensure_branch_picker_search_input(window, cx);
                 }

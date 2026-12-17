@@ -1,6 +1,16 @@
-use super::*;
+use super::{
+    ThemeMode, settings_window_client_inset_for_scale, settings_window_frame,
+    settings_window_options_for_scale,
+};
 use crate::kit::window_chrome::{self, TitleBarState, TitledWindow};
+use crate::theme::AppTheme;
+use crate::ui_scale;
+use crate::view::{GitCometTooltipExt, UiPreferences, components, path_display, repository_names};
+use gitcomet_state::session;
 use gitcomet_state::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
+use gpui::prelude::*;
+use gpui::{App, Bounds, Entity, FontWeight, Render, Stateful, Window, WindowOptions, div, px};
+use std::path::PathBuf;
 
 const TITLE: &str = "Repository Settings";
 const DEFAULT_WIDTH: f32 = 560.0;
@@ -42,12 +52,16 @@ pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
     .detach();
 }
 
-fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
-    for handle in cx
-        .windows()
+pub(super) fn open_windows(
+    cx: &App,
+) -> impl Iterator<Item = gpui::WindowHandle<RepositoryWindow>> + use<> {
+    cx.windows()
         .into_iter()
-        .filter_map(|handle| handle.downcast::<RepositoryWindow>())
-    {
+        .filter_map(|window| window.downcast::<RepositoryWindow>())
+}
+
+fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
+    for handle in open_windows(cx) {
         if handle
             .read_with(cx, |view, _| view.target.key == target.key)
             .unwrap_or(false)
@@ -133,8 +147,7 @@ impl RepositoryWindow {
                 }
                 let _ = view.update(app, |view, cx| {
                     if view.theme_mode.is_automatic() {
-                        view.theme = view.theme_mode.resolve_theme(window.appearance());
-                        cx.notify();
+                        view.apply_theme_mode(view.theme_mode.clone(), window, cx);
                     }
                 });
             })
@@ -180,6 +193,17 @@ impl RepositoryWindow {
         }
     }
 
+    pub(super) fn apply_theme_mode(
+        &mut self,
+        mode: ThemeMode,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.theme = mode.resolve_theme(window.appearance());
+        self.theme_mode = mode;
+        cx.notify();
+    }
+
     fn dirty(&self, cx: &App) -> bool {
         self.input.read(cx).text().trim() != self.target.custom_name.as_deref().unwrap_or_default()
     }
@@ -204,7 +228,7 @@ impl RepositoryWindow {
                 match result {
                     Ok(()) => {
                         this.target.custom_name = (!name.is_empty()).then(|| name.clone());
-                        crate::view::repository_names::saved(&this.target, cx);
+                        repository_names::saved(&this.target, cx);
                         this.input.update(cx, |input, cx| input.set_text(name, cx));
                         this.save_state = SaveState::Idle;
                     }
@@ -265,12 +289,12 @@ impl RepositoryWindow {
 
     fn content(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         let target = &self.target;
-        let name = crate::view::repository_names::label(
+        let name = repository_names::label(
             &target.workdir,
             target.custom_name.as_deref(),
             target.linked,
         );
-        let path = crate::view::path_display::home_relative_display(&target.workdir);
+        let path = path_display::home_relative_display(&target.workdir);
         let secondary = || {
             div()
                 .text_size(theme.ui_text(13.0))
@@ -367,26 +391,8 @@ impl RepositoryWindow {
     }
 }
 
-pub(super) fn set_theme(mode: &ThemeMode, cx: &mut App) {
-    for handle in cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| window.downcast::<RepositoryWindow>())
-    {
-        let _ = handle.update(cx, |view, window, cx| {
-            view.theme_mode = mode.clone();
-            view.theme = mode.resolve_theme(window.appearance());
-            cx.notify();
-        });
-    }
-}
-
 pub(crate) fn guard_quit(cx: &mut App) -> bool {
-    for handle in cx
-        .windows()
-        .into_iter()
-        .filter_map(|window| window.downcast::<RepositoryWindow>())
-    {
+    for handle in open_windows(cx) {
         if handle
             .read_with(cx, |view, cx| {
                 view.dirty(cx) || matches!(view.save_state, SaveState::Saving)

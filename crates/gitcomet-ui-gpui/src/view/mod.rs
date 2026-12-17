@@ -447,9 +447,7 @@ use panes::{
     DetailsPaneView, DiffRendererInit, HistoryPrimarySelection, HistoryView, MainPaneView,
     ReflogPaneInit, ReflogPaneView, SidebarPaneView, history_primary_selection,
 };
-pub(crate) use settings_window::{
-    SettingsWindowView, open_settings_window, open_settings_window_to_workspace,
-};
+pub(crate) use settings_window::{SettingsWindowView, open_settings_window};
 use toast_host::ToastHost;
 pub(crate) use tooltip::GitCometTooltipExt;
 use tooltip_host::TooltipHost;

@@ -325,8 +325,7 @@ impl PopoverHost {
             | ContextMenuAction::MoveRepoToWorkspace { .. }
             | ContextMenuAction::ActivateWorkspace { .. }
             | ContextMenuAction::DeleteWorkspace { .. }
-            | ContextMenuAction::OpenWorkspaceSettings { .. }
-            | ContextMenuAction::OpenRepositorySettings { .. }
+            | ContextMenuAction::OpenSettings(_)
             | ContextMenuAction::PinRepository { .. }
             | ContextMenuAction::UnpinRepository { .. }
             | ContextMenuAction::ForgetRecentRepository { .. }

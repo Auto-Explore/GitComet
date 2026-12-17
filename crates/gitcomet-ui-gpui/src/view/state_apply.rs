@@ -650,6 +650,24 @@ impl GitCometView {
         }
     }
 
+    fn sync_open_repositories(
+        &mut self,
+        previous: &FxHashMap<RepoId, &RepoState>,
+        next: &AppState,
+        cx: &mut gpui::Context<Self>,
+    ) -> FxHashSet<RepoId> {
+        repository_names::sync_open(next, previous, cx);
+        let ids = next.repos.iter().map(|repo| repo.id).collect();
+        note_opened_repos_for_activation(
+            previous,
+            next,
+            &ids,
+            &mut self.last_repo_activation_dispatch_at,
+            Instant::now(),
+        );
+        ids
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -658,15 +676,7 @@ impl GitCometView {
         let previous = Arc::clone(&self.state);
         let previous_repos: FxHashMap<_, _> =
             previous.repos.iter().map(|repo| (repo.id, repo)).collect();
-        repository_names::sync_open(&next, &previous_repos, cx);
-        let open_ids: FxHashSet<_> = next.repos.iter().map(|repo| repo.id).collect();
-        note_opened_repos_for_activation(
-            &previous_repos,
-            &next,
-            &open_ids,
-            &mut self.last_repo_activation_dispatch_at,
-            Instant::now(),
-        );
+        let open_ids = self.sync_open_repositories(&previous_repos, &next, cx);
         let workspace_membership_changed = workspace_membership_changed(&previous, &next);
         let repo_open_failed =
             next.repo_open_failure_revision > self.state.repo_open_failure_revision;

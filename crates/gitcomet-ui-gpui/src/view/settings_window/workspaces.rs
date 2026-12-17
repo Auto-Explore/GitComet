@@ -297,37 +297,7 @@ impl SettingsWindowView {
                     ),
             )
             .child(self.field_label("Name", theme))
-            .child(
-                div()
-                    .id("settings_window_workspace_name")
-                    .debug_selector(|| "settings_window_workspace_name".to_string())
-                    .px_2()
-                    .pb_1()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.workspace_name_input.clone()),
-                    )
-                    .child(
-                        // Enter also saves; the button makes that discoverable.
-                        components::Button::new("settings_window_workspace_name_save", "Save")
-                            .style(components::ButtonStyle::Filled)
-                            .disabled(
-                                self.workspace_name_draft.trim()
-                                    == selected.custom_name.as_deref().unwrap_or(""),
-                            )
-                            .on_click(theme, cx, |this, _e, _window, cx| {
-                                this.commit_workspace_name(cx);
-                                cx.notify();
-                            }),
-                    ),
-            )
+            .child(self.workspace_name_field(&selected, theme, cx))
             .child(self.field_label("Title bar color", theme))
             .child(self.color_swatches(id, selected.color, theme, cx));
 
@@ -375,6 +345,43 @@ impl SettingsWindowView {
 
         card.child(self.repository_list(&selected, theme, cx))
             .child(self.workspace_delete_zone(&selected, theme, cx))
+    }
+
+    fn workspace_name_field(
+        &self,
+        selected: &Workspace,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        div()
+            .id("settings_window_workspace_name")
+            .debug_selector(|| "settings_window_workspace_name".to_string())
+            .px_2()
+            .pb_1()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(self.workspace_name_input.clone()),
+            )
+            .child(
+                // Enter also saves; the button makes that discoverable.
+                components::Button::new("settings_window_workspace_name_save", "Save")
+                    .style(components::ButtonStyle::Filled)
+                    .disabled(
+                        self.workspace_name_draft.trim()
+                            == selected.custom_name.as_deref().unwrap_or(""),
+                    )
+                    .on_click(theme, cx, |this, _e, _window, cx| {
+                        this.commit_workspace_name(cx);
+                        cx.notify();
+                    }),
+            )
     }
 
     fn repository_list(
