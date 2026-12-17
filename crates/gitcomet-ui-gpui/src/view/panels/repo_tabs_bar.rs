@@ -3,6 +3,7 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::RepoIncomingState;
 use rustc_hash::FxHasher;
@@ -323,6 +324,8 @@ impl RepoTabsBarView {
         for repo in &state.repos {
             repo.id.hash(&mut hasher);
             repo.spec.workdir.hash(&mut hasher);
+            repository_names::custom_name(repo).hash(&mut hasher);
+            repo.is_linked_worktree.hash(&mut hasher);
             repo.feedback.missing_on_disk.hash(&mut hasher);
             Self::repo_tab_tracking(repo)
                 .map(|tracking| (tracking, repo.incoming_is_stale()))
@@ -923,7 +926,7 @@ impl Render for RepoTabsBarView {
             .state
             .repos
             .iter()
-            .map(|repo| path_display::repo_path_name(&repo.spec.workdir))
+            .map(repository_names::tab_parts)
             .collect::<Vec<_>>();
         let incoming_labels = self
             .state
@@ -951,9 +954,17 @@ impl Render for RepoTabsBarView {
             .iter()
             .zip(&repo_tab_labels)
             .zip(&status_slot_widths)
-            .map(|((repo, label), status_width)| {
-                let text_width =
+            .map(|((repo, (label, checkout)), status_width)| {
+                let mut text_width =
                     repo_tab_text_width(label.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+                if let Some(checkout) = checkout {
+                    text_width += px(REPO_TAB_LABEL_GAP_PX)
+                        + repo_tab_text_width(
+                            format!("· {checkout}").into(),
+                            px(REPO_TAB_FONT_SIZE_PX),
+                            window,
+                        );
+                }
                 let terminal_width = if self.open_terminal_repo_ids.contains(&repo.id) {
                     px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX)
                 } else {
@@ -988,7 +999,7 @@ impl Render for RepoTabsBarView {
             let context_menu_invoker_for_right_click = context_menu_invoker.clone();
             let is_hovered = self.hovered_repo_tab == Some(repo_id);
             let is_pressed = self.pressed_repo_tab == Some(repo_id);
-            let label = repo_tab_labels[ix].clone();
+            let (label, checkout) = repo_tab_labels[ix].clone();
             let incoming_label = incoming_labels[ix].clone();
             let initials: SharedString = components::repository_initials(label.as_ref()).into();
             let label_bg = controls::InteractionStyle::new(theme).resolved_background(
@@ -1156,6 +1167,19 @@ impl Render for RepoTabsBarView {
                     .debug_selector(move || format!("repo_tab_label_{}", repo_id.0))
                     .flex_1(),
                 )
+                .when_some(checkout, |d, checkout| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(0.55))
+                            .truncate()
+                            .debug_selector(move || format!("repo_tab_checkout_{}", repo_id.0))
+                            .text_size(px(REPO_TAB_FONT_SIZE_PX))
+                            .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
+                            .text_color(theme.colors.foreground.secondary)
+                            .child(format!("· {checkout}")),
+                    )
+                })
                 .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
                     d.child(
                         div()
@@ -1557,6 +1581,7 @@ mod tests {
         RepoTabsBarView, repo_tab_close_button_fill, repo_tab_drag_direction,
         repo_tab_insert_before_for_drag_cursor, repo_tab_insert_before_for_drop,
     };
+    use crate::view::repository_names;
     use gitcomet_core::domain::{HeadTracking, RepoSpec, Upstream, UpstreamDivergence};
     use gitcomet_state::model::{
         AppState, RepoId, RepoIncomingSnapshot, RepoIncomingState, RepoState,
@@ -1756,6 +1781,40 @@ mod tests {
         assert!(
             RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"),
             "the tooltip keeps the exact count"
+        );
+    }
+
+    #[test]
+    fn custom_name_changes_inactive_tab_and_preserves_linked_checkout() {
+        let mut state = AppState::test_default();
+        let mut repo = repo_state("/tmp/feature");
+        repo.is_linked_worktree = true;
+        repo.shared_preferences = Some(gitcomet_state::model::RepositoryPreferencesSnapshot {
+            key: repo.repository_key(),
+            revision: 1,
+            preferences: Default::default(),
+        });
+        state.repos.push(repo);
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0]),
+            ("feature".into(), None)
+        );
+        let snapshot = state.repos[0].shared_preferences.as_mut().unwrap();
+        std::sync::Arc::make_mut(&mut snapshot.preferences).custom_name = Some("Comet".into());
+        assert_ne!(before, RepoTabsBarView::notify_fingerprint(&state));
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0]),
+            ("Comet".into(), Some("feature".into()))
+        );
+        assert_eq!(
+            repository_names::display_name(&state.repos[0]).as_ref(),
+            "Comet · feature"
+        );
+        state.repos[0].is_linked_worktree = false;
+        assert_eq!(
+            repository_names::tab_parts(&state.repos[0]),
+            ("Comet".into(), None)
         );
     }
 

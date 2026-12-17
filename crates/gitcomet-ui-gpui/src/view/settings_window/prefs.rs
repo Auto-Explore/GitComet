@@ -690,6 +690,7 @@ impl SettingsWindowView {
         self.expanded_section = None;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::ThemeMode(mode.clone()), cx);
+        repository::set_theme(&mode, cx);
         cx.notify();
     }
 

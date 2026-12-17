@@ -173,6 +173,9 @@ pub(in crate::view) enum ContextMenuAction {
     OpenRepositoryLocation {
         path: std::path::PathBuf,
     },
+    OpenRepositorySettings {
+        path: std::path::PathBuf,
+    },
     OpenInCodeEditor {
         repo_id: Option<RepoId>,
         path: std::path::PathBuf,

@@ -151,7 +151,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
-  - Multi-repository workspaces and windows
+  - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
   - 2-way and 3-way merge tools
   - Interactive rebase, cherry-pick, blame, stashes, and submodules

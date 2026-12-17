@@ -2,6 +2,18 @@ use super::*;
 
 use crate::kit::components::secondary_shortcut;
 
+pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Repository Settings…".into(),
+        icon: Some("icons/cog.svg".into()),
+        shortcut: None,
+        disabled,
+        action: Box::new(ContextMenuAction::OpenRepositorySettings {
+            path: path.to_owned(),
+        }),
+    }
+}
+
 pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let workdir = host
         .state
@@ -102,6 +114,7 @@ fn model_for_state_with_editor(
 
     if let Some(ref workdir) = workdir {
         items.push(ContextMenuItem::Separator);
+        items.push(settings_entry(workdir, move_disabled));
         items.push(ContextMenuItem::Entry {
             label: "Open repository location".into(),
             icon: Some("icons/folder.svg".into()),
@@ -336,6 +349,11 @@ mod tests {
             action,
             ContextMenuAction::OpenRepositoryLocation { path } if path == &workdir
         ));
+        let (disabled, action) = entry_action(&model, "Repository Settings…");
+        assert!(!disabled);
+        assert!(
+            matches!(action, ContextMenuAction::OpenRepositorySettings { path } if path == &workdir)
+        );
     }
 
     #[test]

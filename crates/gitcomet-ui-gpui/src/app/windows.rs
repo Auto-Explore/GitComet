@@ -583,6 +583,12 @@ pub(crate) fn close_window_by_id_or_warn(cx: &mut App, window_id: gpui::WindowId
 }
 
 pub(crate) fn close_active_window_or_warn(cx: &mut App) {
+    if let Some(handle) = cx.active_window().and_then(|window| {
+        window.downcast::<crate::view::settings_window::repository::RepositoryWindow>()
+    }) {
+        let _ = handle.update(cx, |view, window, cx| view.request_close(false, window, cx));
+        return;
+    }
     if let Some(window) = cx.active_window()
         && window
             .downcast::<crate::view::settings_window::SettingsWindowView>()
@@ -648,6 +654,9 @@ pub(crate) fn finish_quit_or_restart(cx: &mut App) {
 }
 
 pub(crate) fn quit_app_or_warn(cx: &mut App) {
+    if crate::view::settings_window::repository::guard_quit(cx) {
+        return;
+    }
     let entries = gitcomet_window_entries(cx);
     if entries.is_empty() {
         if crate::view::settings_window::close_guards::request_settings_only_quit(cx) {

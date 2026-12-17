@@ -1731,6 +1731,7 @@ mod fallback_fonts;
 mod graphics_renderer;
 mod prefs;
 mod render;
+pub(crate) mod repository;
 mod rows;
 mod runtime;
 mod theme_grid;

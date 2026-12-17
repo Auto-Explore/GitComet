@@ -53,6 +53,13 @@ pub(super) struct GitCometBackendGlobal(pub(super) Arc<dyn GitBackend>);
 
 impl gpui::Global for GitCometBackendGlobal {}
 
+pub(crate) fn repository_settings(
+    cx: &App,
+) -> Option<gitcomet_state::store::repository_settings::RepositorySettings> {
+    let backend = &cx.try_global::<GitCometBackendGlobal>()?.0;
+    Some(gitcomet_state::store::repository_settings::RepositorySettings::shared(backend.clone()))
+}
+
 pub(super) type ShutdownCallback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

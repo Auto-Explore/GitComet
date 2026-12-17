@@ -582,6 +582,12 @@ impl PopoverHost {
                 // Deferred: it may close or reset the window this host is in.
                 cx.defer(move |cx| crate::app::delete_workspace(cx, workspace_id));
             }
+            ContextMenuAction::OpenRepositorySettings { path } => {
+                let origin = window.window_handle();
+                cx.defer(move |cx| {
+                    crate::view::settings_window::repository::open(path, origin, cx)
+                });
+            }
             ContextMenuAction::OpenWorkspaceSettings { workspace_id } => {
                 cx.defer(move |cx| {
                     crate::view::open_settings_window_to_workspace(cx, workspace_id);
