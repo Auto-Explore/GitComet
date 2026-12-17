@@ -1101,11 +1101,8 @@ pub(crate) struct DiffRenderer {
     /// supersede debounce work without materializing and scanning the document.
     pub(in crate::view) conflict_resolved_preview_source_revision:
         Option<ResolvedOutputSourceRevision>,
-    /// Editable-output snapshot at the last file load/save refresh. Snapshot
-    /// equality is O(1), and undo restores the matching snapshot, so this can
-    /// drive the user-facing Modified state without hashing the whole output.
-    pub(in crate::view) conflict_resolved_output_saved_snapshot: Option<TextModelSnapshot>,
-    pub(in crate::view) conflict_resolved_output_modified: bool,
+    pub(in crate::view::panes::diff) conflict_edits:
+        super::super::focused_save::ConflictEditSession,
     pub(in crate::view) conflict_resolved_output_projection:
         Option<conflict_resolver::ResolvedOutputProjection>,
     /// Byte ownership for displayed conflict blocks in the live output.

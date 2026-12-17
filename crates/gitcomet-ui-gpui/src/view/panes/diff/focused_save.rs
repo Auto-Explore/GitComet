@@ -1,0 +1,358 @@
+use super::helpers::{
+    FocusedMergetoolOutput, apply_focused_mergetool_output, build_focused_mergetool_save_payload,
+    checked_out_conflict_side, focused_mergetool_save_exit_code,
+};
+use super::{
+    DiffCommand, DiffRenderer, FOCUSED_MERGETOOL_EXIT_ERROR, FOCUSED_MERGETOOL_EXIT_SUCCESS,
+};
+use crate::kit::text_model::TextModelSnapshot;
+use crate::view::{RepoId, ThreeWayColumn, components, conflict_resolver};
+use gitcomet_core::filesystem::{OperationId, absolute_identity};
+use gpui::Context;
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub(super) struct ConflictEditSession {
+    pub(super) saved_snapshot: Option<TextModelSnapshot>,
+    pub(super) modified: bool,
+    focused: FocusedSave,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Action {
+    Save,
+    Checkout(ThreeWayColumn),
+    Delete,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct Submission {
+    repo_id: RepoId,
+    lifetime: Option<u64>,
+    path: PathBuf,
+    action: Action,
+}
+
+#[derive(Default)]
+enum FocusedSave {
+    #[default]
+    Idle,
+    Failed(Submission),
+    Choosing(Submission),
+    Pending {
+        submission: Submission,
+        id: OperationId,
+    },
+}
+
+impl DiffRenderer {
+    pub(super) fn holds_focused_output(&self) -> bool {
+        let submission = match &self.conflict_edits.focused {
+            FocusedSave::Idle => return false,
+            FocusedSave::Failed(job)
+            | FocusedSave::Choosing(job)
+            | FocusedSave::Pending {
+                submission: job, ..
+            } => job,
+        };
+        self.active_repo().is_some_and(|repo| {
+            repo.id == submission.repo_id && Some(repo.lifetime()) == submission.lifetime
+        })
+    }
+
+    pub(in crate::view) fn conflict_save_pending(&self) -> bool {
+        matches!(
+            self.conflict_edits.focused,
+            FocusedSave::Pending { .. } | FocusedSave::Choosing(_)
+        )
+    }
+
+    pub(in crate::view) fn focused_retry_available(&self) -> Option<bool> {
+        match &self.conflict_edits.focused {
+            FocusedSave::Failed(request) => Some(request.action != Action::Delete),
+            _ => None,
+        }
+    }
+
+    pub(in crate::view) fn retry_focused_save(&mut self, cx: &mut Context<Self>) {
+        if let FocusedSave::Failed(request) = &self.conflict_edits.focused {
+            self.begin_focused_save(request.clone(), None, cx);
+        }
+    }
+
+    pub(in crate::view) fn export_focused_save(&mut self, cx: &mut Context<Self>) {
+        let FocusedSave::Failed(request) = &self.conflict_edits.focused else {
+            return;
+        };
+        let Some(repo) = self
+            .repositories()
+            .iter()
+            .find(|repo| repo.id == request.repo_id)
+        else {
+            return;
+        };
+        let original = repo.spec.workdir.join(&request.path);
+        let answer = cx.prompt_for_new_path(original.parent().unwrap_or(&repo.spec.workdir), None);
+        self.conflict_edits.focused = FocusedSave::Choosing(request.clone());
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = answer.await;
+            let _ = view.update(cx, |this, cx| {
+                let FocusedSave::Choosing(request) = &this.conflict_edits.focused else {
+                    return;
+                };
+                let request = request.clone();
+                this.conflict_edits.focused = FocusedSave::Failed(request.clone());
+                match result {
+                    Ok(Ok(Some(path))) => this.begin_focused_save(request, Some(path), cx),
+                    Ok(Ok(None)) => cx.notify(),
+                    Ok(Err(err)) => this.focused_save_failed(request, err, cx),
+                    Err(err) => this.focused_save_failed(request, err, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::view) fn focused_mergetool_save_and_exit(
+        &mut self,
+        repo_id: RepoId,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_focused_save(
+            Submission {
+                repo_id,
+                lifetime: self.active_repo().map(|repo| repo.lifetime()),
+                path,
+                action: Action::Save,
+            },
+            None,
+            cx,
+        );
+    }
+
+    pub(in crate::view) fn focused_mergetool_write_side_and_exit(
+        &mut self,
+        repo_id: RepoId,
+        path: &Path,
+        side: ThreeWayColumn,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_focused_save(
+            Submission {
+                repo_id,
+                lifetime: self.active_repo().map(|repo| repo.lifetime()),
+                path: path.to_owned(),
+                action: Action::Checkout(side),
+            },
+            None,
+            cx,
+        );
+    }
+
+    pub(in crate::view) fn focused_mergetool_delete_and_exit(
+        &mut self,
+        repo_id: RepoId,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_focused_save(
+            Submission {
+                repo_id,
+                lifetime: self.active_repo().map(|repo| repo.lifetime()),
+                path: path.to_owned(),
+                action: Action::Delete,
+            },
+            None,
+            cx,
+        );
+    }
+
+    fn focused_bytes(
+        &mut self,
+        repo_id: RepoId,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<gitcomet_state::msg::ContentBytes> {
+        use gitcomet_core::conflict_output::ConflictMarkerLabels;
+        let labels = self.focused_mergetool_labels_or_default();
+        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
+            self.conflict_resolver_input
+                .read_with(cx, |input, _| input.text().to_string())
+        });
+        let save_payload = build_focused_mergetool_save_payload(
+            &self.conflict_resolver.marker_segments,
+            &self.conflict_resolver.conflict_region_indices,
+            &self.conflict_resolved_output_block_map,
+            materialized_output.as_deref(),
+            ConflictMarkerLabels {
+                local: labels.local.as_str(),
+                remote: labels.remote.as_str(),
+                base: labels.base.as_str(),
+            },
+        );
+        if focused_mergetool_save_exit_code(
+            save_payload.total_conflicts,
+            save_payload.resolved_conflicts,
+        ) != FOCUSED_MERGETOOL_EXIT_SUCCESS
+            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
+        {
+            cx.notify();
+            return None;
+        }
+
+        let output = self.conflict_output_text_for_save(repo_id, path, save_payload.output);
+        self.conflict_output_bytes_for_save(output, cx)
+    }
+
+    fn begin_focused_save(
+        &mut self,
+        submission: Submission,
+        export: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conflict_save_pending() || !self.store.admits_save(false) {
+            return;
+        }
+        let Some(repo) = self.repositories().iter().find(|repo| {
+            repo.id == submission.repo_id
+                && Some(repo.lifetime()) == submission.lifetime
+                && !repo.is_bare()
+        }) else {
+            self.focused_save_failed(submission, "The repository is no longer available.", cx);
+            return;
+        };
+        let workdir = repo.spec.workdir.clone();
+        let lifetime = repo.lifetime();
+        let contents = if submission.action == Action::Save {
+            if export.is_none()
+                && (self
+                    .text_conflict_save_target()
+                    .is_none_or(|(id, path)| id != submission.repo_id || path != submission.path)
+                    || self.conflict_save_check(cx).blocks_save())
+            {
+                self.focused_save_failed(
+                    submission,
+                    "Check the selected conflict and resolve all remaining regions before saving.",
+                    cx,
+                );
+                return;
+            }
+            let Some(contents) = self.focused_bytes(submission.repo_id, &submission.path, cx)
+            else {
+                return;
+            };
+            Some(contents)
+        } else {
+            None
+        };
+        let id = OperationId::allocate();
+        self.conflict_edits.focused = FocusedSave::Pending {
+            submission: submission.clone(),
+            id,
+        };
+        cx.notify();
+        let exporting = export.is_some();
+        let filesystem = self.store.filesystem();
+        let snapshot = self.conflict_resolver_input.read(cx).text_snapshot();
+        let format = self.conflict_resolver.output_save_format;
+        cx.spawn(async move |view, cx| {
+            let result = crate::ui_runtime::background_compute(move || {
+                let path = &submission.path;
+                let contents = match submission.action {
+                    Action::Checkout(side) => {
+                        Some(checked_out_conflict_side(&workdir, path, side)?.into())
+                    }
+                    Action::Save | Action::Delete => contents,
+                };
+                if let Some(copy) = export {
+                    let copy = absolute_identity(&copy)?;
+                    if copy == workdir.join(path) {
+                        return Err(std::io::Error::other(
+                            "Choose a different name for the copy.",
+                        ));
+                    }
+                    let data =
+                        contents.ok_or_else(|| std::io::Error::other("No output to export"))?;
+                    filesystem.lock().unwrap_or_else(|e| e.into_inner()).save(
+                        &copy,
+                        data.as_bytes(),
+                        None,
+                        false,
+                    )?;
+                    return Ok(());
+                }
+                let output = match &contents {
+                    Some(bytes) => FocusedMergetoolOutput::Write(bytes.as_bytes()),
+                    None => FocusedMergetoolOutput::Delete,
+                };
+                apply_focused_mergetool_output(&workdir, path, output)
+            })
+            .await;
+            let _ = view.update(cx, |this, cx| {
+                let FocusedSave::Pending {
+                    submission,
+                    id: pending,
+                } = &this.conflict_edits.focused
+                else {
+                    return;
+                };
+                if *pending != id {
+                    return;
+                }
+                let submission = submission.clone();
+                if !this
+                    .repositories()
+                    .iter()
+                    .any(|repo| repo.id == submission.repo_id && repo.lifetime() == lifetime)
+                {
+                    this.conflict_edits.focused = FocusedSave::Idle;
+                    cx.notify();
+                    return;
+                }
+                if let Err(error) = result {
+                    this.focused_save_failed(submission, error, cx);
+                } else if exporting {
+                    this.conflict_edits.focused = FocusedSave::Failed(submission);
+                    this.commands.defer(
+                        DiffCommand::Toast(
+                            components::ToastKind::Success,
+                            "Copy saved. The original conflict is still open.".into(),
+                        ),
+                        cx,
+                    );
+                    cx.notify();
+                } else if snapshot != this.conflict_resolver_input.read(cx).text_snapshot()
+                    || format != this.conflict_resolver.output_save_format
+                {
+                    this.focused_save_failed(submission, "Newer edits are still unsaved.", cx);
+                } else {
+                    this.conflict_edits.focused = FocusedSave::Idle;
+                    this.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_SUCCESS);
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn focused_save_failed(
+        &mut self,
+        request: Submission,
+        error: impl std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        let message = format!(
+            "Could not finish merging {}: {error}",
+            request.path.display()
+        );
+        self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
+        self.conflict_edits.focused = FocusedSave::Failed(request);
+        self.commands.defer(
+            DiffCommand::Toast(components::ToastKind::Error, message.into()),
+            cx,
+        );
+        cx.notify();
+    }
+}

@@ -95,6 +95,14 @@ impl GitCometView {
         action: UnsavedFileEditsAction,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if self.ui_model.read(cx).documents.conflict_save_pending(cx) {
+            self.push_toast(
+                components::ToastKind::Warning,
+                "Wait for the conflict save to finish.".into(),
+                cx,
+            );
+            return true;
+        }
         if self.pending_unsaved_file_edits_flush.is_some() {
             // Closing the window or quitting supersedes a pending move. Keep
             // the requested action until the existing receipts have drained.

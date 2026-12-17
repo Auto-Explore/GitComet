@@ -404,6 +404,13 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                     );
                 });
         });
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "restore checked out bytes",
+            |pane| !pane.conflict_save_pending(),
+            |pane| format!("pending={}", pane.conflict_save_pending()),
+        );
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }

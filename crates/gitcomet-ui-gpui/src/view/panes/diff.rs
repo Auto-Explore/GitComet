@@ -13,6 +13,7 @@ mod diff_stage;
 pub(in crate::view) mod diff_text;
 mod file_disk;
 pub(in crate::view) mod file_editor;
+mod focused_save;
 pub(in crate::view) mod helpers;
 mod hosted_binding;
 mod hosted_change_stops;

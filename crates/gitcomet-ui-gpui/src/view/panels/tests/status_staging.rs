@@ -1528,6 +1528,13 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
                 pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
             });
         });
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "write checked out line endings",
+            |pane| !pane.conflict_save_pending(),
+            |pane| format!("pending={}", pane.conflict_save_pending()),
+        );
     } else {
         let ops_before = store.snapshot().repos[0].ops_rev;
         click(cx, "conflict_save");

@@ -159,6 +159,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.conflict_save_pending() {
+            return;
+        }
         if !self.store.policy.close_button
             || clear_diff_selection_action(self.view_mode)
                 != ClearDiffSelectionAction::ExitFocusedMergetool
@@ -225,7 +228,7 @@ impl DiffRenderer {
         repo_id: RepoId,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.store.policy.close_button {
+        if !self.store.policy.close_button || self.conflict_save_pending() {
             return;
         }
         match clear_diff_selection_action(self.view_mode) {
@@ -254,143 +257,6 @@ impl DiffRenderer {
                 remote: "REMOTE".to_string(),
                 base: "BASE".to_string(),
             })
-    }
-
-    pub(in crate::view) fn focused_mergetool_save_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: std::path::PathBuf,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        use gitcomet_core::conflict_output::ConflictMarkerLabels;
-
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-
-        let labels = self.focused_mergetool_labels_or_default();
-        let materialized_output = (!self.conflict_resolved_output_is_streamed()).then(|| {
-            self.conflict_resolver_input
-                .read_with(cx, |input, _| input.text().to_string())
-        });
-        let save_payload = build_focused_mergetool_save_payload(
-            &self.conflict_resolver.marker_segments,
-            &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
-            materialized_output.as_deref(),
-            ConflictMarkerLabels {
-                local: labels.local.as_str(),
-                remote: labels.remote.as_str(),
-                base: labels.base.as_str(),
-            },
-        );
-        if save_payload.total_conflicts != save_payload.resolved_conflicts
-            || conflict_resolver::text_contains_conflict_markers(&save_payload.output)
-        {
-            cx.notify();
-            return;
-        }
-        let workdir = repo.spec.workdir.clone();
-        let exit_code = focused_mergetool_save_exit_code(
-            save_payload.total_conflicts,
-            save_payload.resolved_conflicts,
-        );
-        let output = self.conflict_output_text_for_save(repo_id, &path, save_payload.output);
-        let Some(output) = self.conflict_output_bytes_for_save(output, cx) else {
-            cx.notify();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            &path,
-            FocusedMergetoolOutput::Write(output.as_bytes()),
-            exit_code,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_write_side_and_exit(
-        &mut self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        side: ThreeWayColumn,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(workdir) = self
-            .repositories()
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .map(|repo| repo.spec.workdir.clone())
-        else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        // The side as Git checks it out, not the stage's blob: the current file
-        // may be absent, and its encoding can differ from the side's.
-        let bytes = match checked_out_conflict_side(&workdir, path, side) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                eprintln!(
-                    "Failed to read the {side:?} side of {}: {err}",
-                    path.display()
-                );
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-                cx.quit();
-                return;
-            }
-        };
-        self.finish_focused_mergetool_output(
-            &workdir,
-            path,
-            FocusedMergetoolOutput::Write(&bytes),
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    pub(in crate::view) fn focused_mergetool_delete_and_exit(
-        &self,
-        repo_id: RepoId,
-        path: &std::path::Path,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo) = self.repositories().iter().find(|repo| repo.id == repo_id) else {
-            self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            cx.quit();
-            return;
-        };
-        self.finish_focused_mergetool_output(
-            &repo.spec.workdir,
-            path,
-            FocusedMergetoolOutput::Delete,
-            FOCUSED_MERGETOOL_EXIT_SUCCESS,
-            cx,
-        );
-    }
-
-    fn finish_focused_mergetool_output(
-        &self,
-        workdir: &std::path::Path,
-        path: &std::path::Path,
-        output: FocusedMergetoolOutput<'_>,
-        success_exit_code: i32,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match apply_focused_mergetool_output(workdir, path, output) {
-            Ok(()) => self.set_focused_mergetool_exit_code(success_exit_code),
-            Err(err) => {
-                let operation = match output {
-                    FocusedMergetoolOutput::Write(_) => "write merged output to",
-                    FocusedMergetoolOutput::Delete => "delete merged output",
-                };
-                eprintln!("Failed to {operation} {}: {err}", path.display());
-                self.set_focused_mergetool_exit_code(FOCUSED_MERGETOOL_EXIT_ERROR);
-            }
-        }
-        cx.quit();
     }
 }
 
@@ -675,7 +541,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {
-        self.conflict_resolved_output_modified
+        self.conflict_edits.modified
     }
 
     pub(in crate::view) fn mark_conflict_resolved_output_saved(
@@ -686,12 +552,12 @@ impl DiffRenderer {
             self.conflict_resolver.output_saved_format = self.conflict_output_text_format();
             self.conflict_resolver.output_save_format = None;
         }
-        self.conflict_resolved_output_saved_snapshot =
+        self.conflict_edits.saved_snapshot =
             (!self.conflict_resolved_output_is_streamed()).then(|| {
                 self.conflict_resolver_input
                     .read_with(cx, |input, _| input.text_snapshot())
             });
-        self.conflict_resolved_output_modified = false;
+        self.conflict_edits.modified = false;
     }
 }
 

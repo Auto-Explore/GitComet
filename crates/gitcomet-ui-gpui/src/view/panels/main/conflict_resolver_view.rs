@@ -442,11 +442,32 @@ impl DiffRenderer {
         scale: crate::ui_scale::UiScale,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
+        if let Some(export) = self.focused_retry_available() {
+            let pane = cx.entity().downgrade();
+            let retry =
+                components::ActionButton::new("conflict_save_retry", "Retry", move |(), cx| {
+                    let _ = pane.update(cx, |pane, cx| pane.retry_focused_save(cx));
+                })
+                .render("conflict_save_retry", (), theme, scale);
+            if !export {
+                return vec![retry];
+            }
+            let pane = cx.entity().downgrade();
+            let copy =
+                components::ActionButton::new("conflict_save_as", "Save As…", move |(), cx| {
+                    let _ = pane.update(cx, |pane, cx| pane.export_focused_save(cx));
+                })
+                .with_tooltip("Export a new file and keep this conflict open")
+                .render("conflict_save_as", (), theme, scale);
+            return vec![copy, retry];
+        }
         if self.text_conflict_save_target().is_none() {
             return Vec::new();
         }
         let check = self.conflict_save_check(cx);
-        let blocked = if self.active_repo().is_some_and(RepoState::is_bare) {
+        let blocked = if self.conflict_save_pending() {
+            Some(SharedString::from("Saving conflict…"))
+        } else if self.active_repo().is_some_and(RepoState::is_bare) {
             Some(SharedString::from(
                 gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
             ))
@@ -485,7 +506,9 @@ impl DiffRenderer {
 
     /// Where the text resolver's output saves to: only while the pane shows
     /// the full text resolver, loaded for the conflict on screen.
-    fn text_conflict_save_target(&self) -> Option<(RepoId, std::path::PathBuf)> {
+    pub(in crate::view) fn text_conflict_save_target(
+        &self,
+    ) -> Option<(RepoId, std::path::PathBuf)> {
         if self.conflict_resolver.is_binary_conflict
             || self.conflict_resolver.strategy
                 != Some(gitcomet_core::conflict_session::ConflictResolverStrategy::FullTextResolver)
@@ -501,7 +524,7 @@ impl DiffRenderer {
 
     /// What keeps the resolved output from saving. The bar and the click both
     /// ask, so an enabled save is never refused.
-    fn conflict_save_check(
+    pub(in crate::view) fn conflict_save_check(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> conflict_resolver::ConflictStageSafetyCheck {

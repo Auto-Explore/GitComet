@@ -118,6 +118,14 @@ impl DocumentOwner {
         resolved
     }
 
+    pub fn conflict_save_pending(&self, cx: &App) -> bool {
+        self.repositories().iter().any(|presenter| {
+            presenter
+                .upgrade()
+                .is_some_and(|presenter| presenter.read(cx).conflict_save_pending())
+        })
+    }
+
     pub fn operations_drained(&self, cx: &App) -> bool {
         self.repositories().iter().all(|presenter| {
             presenter

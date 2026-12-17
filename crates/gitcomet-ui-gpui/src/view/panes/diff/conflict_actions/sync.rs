@@ -25,8 +25,7 @@ impl DiffRenderer {
     fn clear_conflict_resolver_state(&mut self, cx: &mut gpui::Context<Self>) {
         self.reset_conflict_image_preview_cache(cx);
         self.conflict_resolver = ConflictResolverUiState::default();
-        self.conflict_resolved_output_saved_snapshot = None;
-        self.conflict_resolved_output_modified = false;
+        self.conflict_edits = Default::default();
         self.conflict_resolved_output_block_map =
             conflict_resolver::ResolvedOutputBlockMap::default();
         self.conflict_resolver_invalidate_resolved_outline();
@@ -36,6 +35,10 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.holds_focused_output() {
+            self.conflict_resolver.refresh_deferred = true;
+            return;
+        }
         let Some(repo_id) = self.active_repo_id() else {
             self.clear_conflict_resolver_state(cx);
             return;
@@ -67,7 +70,8 @@ impl DiffRenderer {
         }
 
         if self.conflict_resolver.matches_target(repo_id, &path)
-            && self.conflict_resolver_has_unrepresented_local_choices(cx)
+            && (self.conflict_save_pending()
+                || self.conflict_resolver_has_unrepresented_local_choices(cx))
         {
             self.conflict_resolver.refresh_deferred = true;
             return;
@@ -1072,7 +1076,7 @@ impl DiffRenderer {
         // that branch exists for.
         let preserve_unmapped_live_output = live_materialized_output.is_some()
             && ((previous_output_is_protected && next_output_is_protected)
-                || (self.conflict_resolved_output_modified
+                || (self.conflict_edits.modified
                     && mapped_replacements.is_none()
                     && !previous_generated_output_matches_live));
         let mut preserved_materialized_output = preserve_unmapped_live_output;

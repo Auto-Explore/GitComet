@@ -138,11 +138,11 @@ impl DiffRenderer {
                 }
                 let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
                 let output_modified = resolved_output_snapshot_is_modified(
-                    this.conflict_resolved_output_saved_snapshot.as_ref(),
+                    this.conflict_edits.saved_snapshot.as_ref(),
                     &output_snapshot,
                 );
-                if this.conflict_resolved_output_modified != output_modified {
-                    this.conflict_resolved_output_modified = output_modified;
+                if this.conflict_edits.modified != output_modified {
+                    this.conflict_edits.modified = output_modified;
                     cx.notify();
                 }
                 let outline_delta = resolved_outline_delta_for_snapshot_transition(
@@ -601,8 +601,7 @@ impl DiffRenderer {
             conflict_three_way_syntax_inflight: ThreeWaySides::default(),
             conflict_resolved_preview_path: None,
             conflict_resolved_preview_source_revision: None,
-            conflict_resolved_output_saved_snapshot: None,
-            conflict_resolved_output_modified: false,
+            conflict_edits: Default::default(),
             conflict_resolved_output_projection: None,
             conflict_resolved_output_block_map: conflict_resolver::ResolvedOutputBlockMap::default(
             ),

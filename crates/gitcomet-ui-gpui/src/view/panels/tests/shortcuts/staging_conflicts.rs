@@ -1111,6 +1111,105 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     );
 }
 
+#[gpui::test]
+fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = RepoId(70579);
+    let workdir = tempfile::tempdir().unwrap();
+    let path = std::path::Path::new("nested/a.txt");
+    let target = workdir.path().join(path);
+    let parked = workdir.path().join("parked");
+    let sibling = workdir.path().join("a.txt");
+    std::fs::create_dir(target.parent().unwrap()).unwrap();
+    std::fs::write(&sibling, b"other conflict").unwrap();
+    let repo = simple_conflict_repo(
+        repo_id,
+        workdir.path(),
+        &CommitId("abcdef0011223396".into()),
+        path,
+    );
+    let Loadable::Ready(Some(file)) = &repo.conflict_state.conflict_file else {
+        panic!("missing conflict");
+    };
+    std::fs::write(&target, file.current.as_deref().unwrap()).unwrap();
+    apply_state(cx, &view, app_state_with_active_repo(repo));
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "loaded conflict",
+        |pane| pane.conflict_resolver_conflict_count() == 2,
+        |pane| format!("path={:?}", pane.conflict_resolver.path),
+    );
+    let exit_code = Arc::new(AtomicI32::new(-1));
+    let renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit_code.clone());
+            for ix in 0..2 {
+                pane.conflict_resolver_pick_at(
+                    ix,
+                    crate::view::conflict_resolver::ConflictChoice::Ours,
+                    cx,
+                );
+            }
+        })
+    });
+    draw_and_drain_test_window(cx);
+    std::fs::rename(&target, &parked).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.focused_mergetool_save_and_exit(repo_id, path.to_owned(), cx);
+        })
+    });
+    wait_until(cx, "failed focused save", |_| {
+        exit_code.load(Ordering::SeqCst) == 2
+    });
+    draw_and_drain_test_window(cx);
+    let copy = workdir.path().join("export.txt");
+    let save_as = cx.debug_bounds("conflict_save_as").expect("Save As");
+    cx.simulate_click(save_as.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert!(pane.conflict_save_pending());
+            pane.focused_mergetool_delete_and_exit(repo_id, path, cx);
+            pane.clear_diff_selection_or_exit(repo_id, cx);
+            assert!(pane.conflict_save_pending());
+        });
+    });
+    cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    wait_until(cx, "exported copy", |cx| {
+        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+    });
+    assert_eq!(exit_code.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        b"context before\nours one\nmiddle context\nours two\n"
+    );
+    draw_and_drain_test_window(cx);
+    let retry = cx.debug_bounds("conflict_save_retry").expect("Retry");
+    assert!(target.is_dir());
+    assert_eq!(std::fs::read(&sibling).unwrap(), b"other conflict");
+    std::fs::remove_dir(&target).unwrap();
+    std::fs::rename(&parked, &target).unwrap();
+    cx.simulate_click(retry.center(), Modifiers::default());
+    wait_until(cx, "retried focused save", |_| {
+        exit_code.load(Ordering::SeqCst) == 0
+    });
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"context before\nours one\nmiddle context\nours two\n"
+    );
+    assert_eq!(std::fs::read(&sibling).unwrap(), b"other conflict");
+}
+
 /// Taking a whole side in a mergetool window writes the file as Git's checkout
 /// of that side would: here with the CRLF `eol=crlf` gives it, which the
 /// side's blob in the index does not have, and on Unix through a filter.
