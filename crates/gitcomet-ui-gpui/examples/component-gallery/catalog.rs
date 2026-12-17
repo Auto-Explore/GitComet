@@ -8,7 +8,7 @@ pub struct Page {
     aliases: &'static str,
     pub source: &'static str,
     pub behavior: &'static str,
-    pub review: &'static str,
+    pub shared: &'static str,
     pub build: fn(&mut Window, &mut App) -> AnyView,
 }
 
@@ -39,8 +39,9 @@ pub const PAGES: &[Page] = &[
         behavior: "The action bar sets the open state from its active menu. Browse history \
                   supplies its own tint. Busy keeps an action available for cancellation \
                   unless the caller also disables it.",
-        review: "Buttons inherit Subtle styling, the standard open fill and a test \
-                selector matching the ID. Bounds wrappers can have their own selector.",
+        shared: "Buttons default to Subtle. They share the open fill and use their ID as \
+                 the test selector. A wrapper that measures bounds can have its own \
+                 selector.",
         build: |_, cx| cx.new(|_| Buttons::default()).into(),
     },
     Page {
@@ -54,8 +55,9 @@ pub const PAGES: &[Page] = &[
         behavior: "Diff actions supply availability and shortcuts. The framed style uses a \
                   primary icon and a subtle button inside a separate border. Pull and Push \
                   use the borderless split style in the action bar.",
-        review: "Button handles activation for each half of a split action. A framed \
-                action also dims its outer border and fill when disabled.",
+        shared: "Each half of a split button handles its own disabled state. A disabled \
+                 framed action dims the border and the fill. All shortcut hints use \
+                 compact keycaps.",
         build: |_, cx| cx.new(|_| crate::actions::Actions::default()).into(),
     },
     Page {
@@ -68,8 +70,9 @@ pub const PAGES: &[Page] = &[
         behavior: "The details pane uses selectable text for messages and a separate \
                   wrapped editor for rewording. The host chooses how Tab behaves, when to \
                   submit and what may be edited.",
-        review: "All fields use one window-free constructor. Focus events bind on the \
-                first render. The host can still change masking, editability and Tab behavior.",
+        shared: "TextInput::new takes options and a context. It binds focus listeners on \
+                 first render. Callers can change masking, editability and Tab behavior \
+                 later.",
         build: |_, cx| cx.new(crate::inputs::Inputs::new).into(),
     },
     Page {
@@ -77,13 +80,13 @@ pub const PAGES: &[Page] = &[
         icon: "icons/zoom.svg",
         calls: "QuickSearchBar::new quick_search_toggle \
                 QuickSearchState::new",
-        aliases: "QuickSearchStatus QuickSearchState SearchToggles TextSearchOptions",
+        aliases: "QuickSearchStatus QuickSearchState SearchToggles TextSearchOptions navigation",
         source: "panels/main/diff_view.rs",
         behavior: "Diff search adds newline insertion, history supplies its own navigation, \
                   review search is docked and the sidebar has a dedicated focus ring. Each \
                   bar retains its own width and menu state.",
-        review: "The bar and matcher share search options. Buttons, the overflow menu \
-                and the sidebar count use the same direction callback. Hosts own matching and shortcuts.",
+        shared: "The bar and matcher share search options. Buttons, the overflow menu and \
+                 the sidebar count use the same callback for previous and next.",
         build: |window, cx| cx.new(|cx| crate::search::Search::new(window, cx)).into(),
     },
     Page {
@@ -99,10 +102,11 @@ pub const PAGES: &[Page] = &[
                  PickerPromptGeometry",
         source: "panels/popover/repo_picker.rs",
         behavior: "The repository picker supplies ordering, row geometry, removal and \
-                  sections. The highlighted row is a position in the filtered list. The \
-                  check mark belongs to the original item.",
-        review: "PickerPromptLayout maps filtered rows to original items and back. \
-                Selection follows the visible order. Removal and check marks use the original item.",
+                   section headings. It can filter the list without losing the current \
+                   repository’s check mark.",
+        shared: "PickerPromptLayout maps filtered positions to original items and back. \
+                 Selection follows the visible order. Removal and check marks use the \
+                 original item.",
         build: |_, cx| cx.new(crate::picker::Picker::new).into(),
     },
     Page {
@@ -113,13 +117,14 @@ pub const PAGES: &[Page] = &[
                 context_menu_separator context_menu_scroll_arrow modal_surface \
                 modal_scrim popover_surface ContextMenuText::new \
                 ContextMenuText::single_line_with_tooltip ContextMenuText::path_single_line",
-        aliases: "ContextMenuTone ContextMenuText ContextMenuIconSlot MenuScrollDirection",
+        aliases: "ContextMenuTone ContextMenuText ContextMenuIconSlot MenuScrollDirection \
+                 TruncatedTextTooltipMode",
         source: "panels/popover/context_menu.rs",
         behavior: "The host infers icons and tones for Git commands, dispatches shortcuts \
-                  and handles keyboard selection. The kit draws each entry and supplies a \
-                  completed-click handler.",
-        review: "Menus and modal dialogs share a surface. Each host controls placement, \
-                focus and dismissal. A clipped menu label can reveal its full text.",
+                   and handles keyboard selection, focus and dismissal.",
+        shared: "Menus and dialogs share a surface. Entries check for a completed click \
+                 and ignore disabled actions. A clipped label can reveal its full text on \
+                 hover.",
         build: |_, cx| cx.new(crate::menus::Menus::new).into(),
     },
     Page {
@@ -132,11 +137,10 @@ pub const PAGES: &[Page] = &[
                 settings_nav_item settings_detail_container",
         aliases: "SettingsOptionDetail SettingsOptionLayout",
         source: "settings_window/rows.rs",
-        behavior: "The settings window connects rows to preferences and persistence. A \
-                  summary can lead with a theme swatch, and the same option row supports \
-                  three detail layouts.",
-        review: "The kit lays out standard summaries and the workspace theme swatch. \
-                Settings callbacks handle validation and saving.",
+        behavior: "The settings window supplies values and callbacks for validation and \
+                   saving. The workspace summary includes a theme swatch.",
+        shared: "The kit lays out summaries with or without a prefix. Option details can \
+                 appear inline, on a second line or as a wrapping description.",
         build: |_, cx| cx.new(|_| crate::settings::Settings::default()).into(),
     },
     Page {
@@ -150,8 +154,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Repository tabs use fixed window-chrome sizes and scroll to reveal the \
                   active tab. Panel tabs scale with density. Their nested close controls \
                   consume clicks before the parent can select.",
-        review: "ListLayoutButton handles cycling, right-click, disabled state and the \
-                tooltip. Each host updates its own list and opens its own menu.",
+        shared: "ListLayoutButton handles cycling, right-click, disabled state and the \
+                 tooltip. Each host updates its own list and places its own menu.",
         build: |_, cx| cx.new(|_| crate::navigation::Navigation::default()).into(),
     },
     Page {
@@ -160,13 +164,15 @@ pub const PAGES: &[Page] = &[
         calls: "InteractiveRowStyle::new InteractiveRowStyle::sidebar \
                 ScrollContainer::vertical Scrollbar::new Scrollbar::horizontal \
                 MinimapColumn::new flow_uniform_list variable_height_list",
-        aliases: "InteractiveRowState row_accent ScrollbarAxis ScrollbarMarker",
+        aliases: "InteractiveRowState row_accent ScrollbarAxis ScrollbarMarker \
+                 auto_hide visible_gutter",
         source: "panels/main/diff_text.rs",
         behavior: "A flow list leaves vertical scrolling to its outer diff stream. The \
                   sidebar supplies measured heights for its variable list. The conflict \
                   resolver connects a minimap to a shared scroll driver.",
-        review: "The editors share their gutter and scrollbar layout. Conflict columns \
-                share a vertical track when synced and keep individual horizontal tracks.",
+        shared: "Editors share line numbers, wrapping and scrollbar layout. Synced \
+                 conflict columns share a vertical track and scroll horizontally on their \
+                 own.",
         build: |_, cx| cx.new(|_| crate::lists::Lists::default()).into(),
     },
     Page {
@@ -182,8 +188,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Changed files align the ellipses across visible rows. Branch labels may \
                   keep only the leaf. The host handles dragging and sets the width, while \
                   the grip paints feedback.",
-        review: "File lists share path colors and alignment. The whole row shows the full \
-                path. Status labels only show a tooltip when clipped.",
+        shared: "File lists share path colors and alignment. Hovering a changed-file row \
+                 reveals its path. Status labels only show a tooltip when clipped.",
         build: |_, cx| cx.new(crate::text::Text::new).into(),
     },
     Page {
@@ -198,8 +204,9 @@ pub const PAGES: &[Page] = &[
         behavior: "The details pane overlays search matches on styled links and opens \
                   repository menus. The hover card shares the styling without the actions. \
                   File rows reserve columns for missing counts.",
-        review: "Diff counts share aligned columns. Missing values leave a blank column \
-                and zero stays visible. Commit links share styling and retain their own targets.",
+        shared: "Diff counts share aligned columns. Missing values leave a blank column \
+                 and zero stays visible. Commit links share styling and retain their own \
+                 targets.",
         build: |_, cx| cx.new(crate::identity::Identity::new).into(),
     },
     Page {
@@ -212,8 +219,9 @@ pub const PAGES: &[Page] = &[
         behavior: "The toast host owns dismissal, lifetime and history. The kit supplies \
                   the card, tone and badge. Empty sections can omit their heading when the \
                   surrounding view already supplies one.",
-        review: "Notifications share the status card. Progress cards share their accent border. \
-                The host manages timing and retry actions. Panel and pill helpers are test-only.",
+        shared: "Notifications use the same status card. Progress cards share the \
+                 background and border. The panel and pill helpers are available for \
+                 tests.",
         build: |_, cx| cx.new(|_| crate::feedback::Feedback::default()).into(),
     },
     Page {
@@ -225,8 +233,8 @@ pub const PAGES: &[Page] = &[
         behavior: "Callers set the icon path, color and size. Title-bar icons use a fixed \
                   size. File icons have separate language colors for light and dark \
                   themes.",
-        review: "Monochrome icons share svg_icon at pixel or font-relative sizes. Branding \
-                keeps its colors and the spinner follows the animation setting.",
+        shared: "Monochrome icons use svg_icon with pixel or font-relative sizes. \
+                 Branding keeps its colors and the spinner follows the animation setting.",
         build: |_, cx| cx.new(crate::icons::Icons::new).into(),
     },
     Page {
@@ -235,11 +243,10 @@ pub const PAGES: &[Page] = &[
         calls: "TerminalViewportView::new TerminalViewportView::with_backend",
         aliases: "ANSI color grid terminal_config alacritty",
         source: "terminal_panel.rs",
-        behavior: "The panel supplies a terminal backend, handles shortcuts and owns the \
-                  process. The viewport draws the grid, tracks selection and adapts to the \
-                  theme.",
-        review: "Tests and the gallery inject a backend without launching a shell. The panel \
-                owns the live process and repository actions.",
+        behavior: "The panel manages the shell process, shortcuts and repository actions. \
+                   Tests create sessions with the same focus settings as the live panel.",
+        shared: "TerminalViewportView accepts a backend and draws the grid, selection and \
+                 ANSI colors. Tests and the gallery can use it without starting a shell.",
         build: |_, cx| cx.new(crate::terminal::Terminal::new).into(),
     },
     Page {
@@ -247,13 +254,13 @@ pub const PAGES: &[Page] = &[
         icon: "icons/diff_split.svg",
         calls: "image_preview::viewport image_preview::toolbar \
                 rendered_preview::mode_toggle rendered_preview::render DiagramPreview",
-        aliases: "ImageViewport sampling zoom Mermaid PreviewContent SVG",
+        aliases: "ImageViewport ImageMenu SamplingChoice sampling zoom Mermaid PreviewContent SVG",
         source: "panes/diff/media.rs",
         behavior: "Diff and Documents open image menus in their own panels. The app \
                   saves sampling preferences across windows. The gallery resets them \
                   with the preview.",
-        review: "The toolbar and each pane use the same menu callback. Pixels disables \
-                smooth filters. Unlinked zoom stays with the image that opened the menu.",
+        shared: "The toolbar and each pane use the same menu callback. Pixels disables \
+                 smooth filters. Unlinked zoom stays with the image that opened the menu.",
         build: |_, cx| cx.new(crate::media::Media::new).into(),
     },
 ];

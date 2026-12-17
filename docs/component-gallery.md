@@ -15,7 +15,8 @@ launching a shell. Commit links show their targets inside the gallery.
   `SplitButton`, `TextInputOptions`, `selected_bg` or `repo_picker`.
   Enter opens the first match. Clear the field to see all 15 pages.
 - Open **Usage and overrides** for a real caller, the behavior it supplies
-  and a possible simplification. Paths in the app start at the UI host crate.
+  and the defaults it shares with other callers.
+  Paths start at the UI host crate.
 - Switch between the 34 [bundled themes](themes.md), change density or zoom
   from 80% to 200%. Compare the same live controls across appearances.
   At narrow widths the menu button opens the page list and zoom controls.
@@ -41,7 +42,7 @@ constructors and functions listed in the catalog.
 ```bash
 mkdir -p target
 cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage > target/component-usage.tsv
-cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage Button::new list_layout_button
+cargo run --quiet --locked -p gitcomet-ui-gpui --features component-gallery --example component-gallery -- --usage Button::new ListLayoutButton::new
 ```
 
 Each row gives the source location, enclosing function, matching name,
@@ -80,123 +81,92 @@ wrapper with its own interaction area.
 
 ## What callers change
 
-The baseline is `12283bbd6`, before the cleanup. The report found 1,123
-matching calls and struct literals in a scan of 1,132 source files. Counts
-include the example extension's source and kit internals. The gallery
-itself lives under `examples` and is excluded.
+At the end of the component cleanup the catalog matched 1,099 calls and
+struct literals in 1,133 source files. The scan includes kit internals and
+the example extension. It excludes the gallery itself. The original scan
+at `12283bbd6` matched 1,123 sites. The catalog has changed with the APIs,
+so compare individual controls when checking what moved.
 
 ### Buttons
 
-The baseline contains **293** direct `Button::new` calls across the host
-(270), example extension (16), kit (6) and media crate (1). Of those, 250
-chain `style` immediately or later in the same expression.
+The 288 direct `Button::new` calls include 265 in the UI host, 16 in the
+example extension, six in the kit and one in the media crate. The
+[button](../crates/gitcomet-ui-kit/src/components/button.rs) defaults to
+Subtle. Removing 56 explicit requests for that default leaves these choices.
 
-| Style choice | Calls | What to compare in the gallery |
+| Style on the constructor chain | Calls | What to compare in the gallery |
 | --- | ---: | --- |
-| Outlined | 76 | Resting border, hover border and press |
-| Subtle | 56 | Default styling, spacing and icon color |
+| Inherited | 100 | Starts with Subtle. Wrappers and later calls can change it. |
+| Outlined | 71 | Resting border, hover border and press |
 | Filled | 49 | Accent color on labels, icons and keycaps |
 | Transparent | 29 | Toolbar buttons and icon-only controls |
 | Danger | 29 | Destructive actions in both light and dark themes |
+| Computed | 8 | State-dependent actions, such as forced deletion |
 | Solid | 2 | Raised fill and outline |
-| Computed style | 9 | State-dependent actions, such as forced deletion |
-| No chained `style` | 43 | Starts with Subtle. A wrapper or subsequent statement can restyle it. |
 
-[Button](../crates/gitcomet-ui-kit/src/components/button.rs) applies geometry,
-colors, focus and activation. [InteractionStyle](../crates/gitcomet-ui-kit/src/interaction.rs)
-resolves persistent fill before hover and focus feedback. The following
-counts overlap.
+[InteractionStyle](../crates/gitcomet-ui-kit/src/interaction.rs) resolves
+persistent fill before hover and focus feedback. The counts below overlap.
+They count methods on the button's own chain. Check the receiver of a
+method inside arguments, such as an icon's `debug_selector`.
 
-| Setting | Calls | Override and consequence |
+| Setting | Calls | Effect |
 | --- | ---: | --- |
-| `disabled` | 101 | Dims slots and colors, removes the tab stop and gates activation. |
-| `debug_selector` | 75 | Names the rendered element for tests. The button already uses its ID. Eleven of these calls label a bounds wrapper. |
-| `borderless` | 45 | Removes the border and already suppresses hover and press border changes. |
-| `selected_bg` | 25 | Replaces the default fill for selection **and** for open or busy states. Thirteen callers repeated the default. |
-| `open` / `selected` / `busy` | 20 / 17 / 4 | Open or busy takes precedence and uses `control_open_background`. Selection alone uses `pressed_background`. Busy actions can still accept cancellation. |
-| `focus_handle` / `no_focus` | 18 / 2 | Explicit focus ownership or opting out of a tab stop. The [rebase arrows](../crates/gitcomet-ui-gpui/src/view/panes/main/interactive_rebase.rs) keep focus with the surrounding workflow. |
-| `unscaled` | 2 | The [app menu](../crates/gitcomet-ui-gpui/src/view/chrome.rs) and [repository tab strip](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) keep the operating system's chrome size. |
-| `on_click_with_bounds` | 16 | Adds a wrapper that measures the button for menu placement. A selector attached after this call refers to the wrapper. |
+| `disabled` | 96 | Dims slots and colors, removes the tab stop and gates activation. |
+| `borderless` | 40 | Suppresses the border, including hover and press changes. |
+| `debug_selector` | 27 | Sixteen supply a different test name. Eleven name the wrapper returned by `on_click_with_bounds`. |
+| `open` / `selected` / `busy` | 20 / 17 / 4 | Open or busy uses `control_open_background` and takes precedence over selection. Selection alone uses `pressed_background`. A busy action can still accept cancellation. |
+| `focus_handle` / `no_focus` | 18 / 2 | Set focus ownership or opt out of a tab stop. The [rebase arrows](../crates/gitcomet-ui-gpui/src/view/panes/main/interactive_rebase.rs) keep focus with the surrounding workflow. |
+| `on_click_with_bounds` | 16 | Adds a wrapper that measures the button for menu placement. |
+| `selected_bg` | 12 | Overrides the fill for selection, open and busy states. The [history button](../crates/gitcomet-ui-gpui/src/view/panels/action_bar.rs) has a purple tint. Two [diff menus](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs) use the pressed color while open. |
+| `unscaled` | 2 | The [app menu](../crates/gitcomet-ui-gpui/src/view/chrome.rs) and [repository tabs](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) keep the window chrome size. |
 
-**32 ordinary buttons repeat their literal ID as a test selector.**
-For example, the [file conflict dialog](../crates/gitcomet-ui-gpui/src/view/panels/popover/filesystem_conflict_prompt.rs)
-repeats all four action IDs. The button already sets each selector on
-the same element. Eight more literal matches occur after
-`on_click_with_bounds`, including the worktree badge. Removing those
-could change the bounds a test measures.
+The button already names its root after its ID. The cleanup removed 32
+repeated literal selectors and 14 computed ones from direct chains. The
+[file conflict dialog](../crates/gitcomet-ui-gpui/src/view/panels/popover/filesystem_conflict_prompt.rs)
+still exposes all four action IDs. A wrapper can have the same ID as its
+child while measuring a different area. Keep that distinction in tests.
 
-Find the first group in the report with this filter. It leaves out computed
-IDs, renamed selectors such as `app_menu_btn` becoming `app_menu`, and
-the bounds wrappers.
+A method search finds one additional `.selected_bg` call on the
+[sidebar search overflow button](../crates/gitcomet-ui-kit/src/components/quick_search_bar.rs).
+It applies a sidebar-specific style to a local variable.
 
-```bash
-awk -F '\t' '$3 == "Button::new" && $4 ~ /^\("/ && $5 ~ /\.on_click\(/ {
-  split($4, parts, "\"")
-  if (index($5, ".debug_selector(|| \"" parts[2] "\".")) print $1, parts[2]
-}' target/component-usage.tsv
-```
+### Shortcut keys
 
-### Changes made here
+The [shortcut renderer](../crates/gitcomet-ui-kit/src/components/shortcut_keys.rs)
+uses 16-pixel keycaps at 100% zoom in every density. Find **Shortcut keys**
+under **Actions and bars**. The command palette, shortcut reference, picker
+and home screen use `shortcut_keys_compact`. Menu entries use `.shortcut(...)`
+and tooltips use `.gitcomet_tooltip_keyed(...)`. They share the separator
+between alternative bindings. Row counts and the current commit marker
+remain plain text.
 
-- The [shortcut renderer](../crates/gitcomet-ui-kit/src/components/shortcut_keys.rs)
-  draws 16-pixel keycaps at 100% zoom in every density. Find **Shortcut keys**
-  under **Actions and bars**. The command palette, shortcut reference, picker
-  and home screen use `shortcut_keys_compact`. Menu entries use `.shortcut(...)`
-  and tooltips use `.gitcomet_tooltip_keyed(...)`. They share the separator
-  between alternative bindings. Row counts and the current commit marker
-  remain plain text. `ButtonSlot::keys(label, foreground, None)` inherits
-  zoom and disabled styling from the button. The last argument can name
-  the hint for a UI test. All 20 calls to `hotkey_hint` now use that slot.
-- The [conflict toolbar](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
-  builds six navigation buttons with one shared constructor. Each action
-  still supplies its own shortcuts, icon, availability and click handler.
-  This brings the current scan to 288 direct `Button::new` calls and 137
-  `svg_icon` calls.
-- Removed ten repeated open-state fills in the [action bar](../crates/gitcomet-ui-gpui/src/view/panels/action_bar.rs),
-  [zoom control](../crates/gitcomet-ui-gpui/src/view/panels/bottom_status_bar.rs)
-  and [commit form](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs).
-  Removed three repeated selected-state fills in the [conflict resolver](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
-  and [ignore prompt](../crates/gitcomet-ui-gpui/src/view/panels/popover/add_to_gitignore_prompt.rs).
-  Twelve direct constructor chains still override the fill. A separate
-  `.selected_bg` search finds one more on the [sidebar search overflow button](../crates/gitcomet-ui-kit/src/components/quick_search_bar.rs).
-  It uses a local variable and a sidebar-only style.
-  The terminal selects with the open color.
-  The history badge has a purple tint. Two [diff menus](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs)
-  use the pressed color while open.
-- Removed both `no_hover_border` calls from borderless buttons. The gallery
-  shows its distinct effect on a bordered button.
-- Removed a repeated enabled check and debug selector from
-  [ActionButton](../crates/gitcomet-ui-kit/src/components/action_button.rs).
-  The underlying button gates activation. The outer frame still needs its own
-  disabled appearance and selector.
-- Shared the [surface styling](../crates/gitcomet-ui-kit/src/components/modal.rs)
-  used by dialogs and popovers. Both entry points remain available.
-- Shared [commit-message styling](../crates/gitcomet-ui-gpui/src/view/commit_message_text.rs)
-  between the hover card and interactive text. The [link control](../crates/gitcomet-ui-gpui/src/view/components/commit_link_menu.rs)
-  accepts a menu callback so the gallery can inspect the same link ranges
-  without dispatching repository actions.
+`ButtonSlot::keys(label, foreground, None)` inherits zoom and disabled
+styling from its button. The last argument can name the hint for a UI test.
+The [conflict toolbar](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
+builds six navigation buttons with one constructor. Each action supplies
+its own shortcut, icon, availability and click handler.
 
-### Other controls and their callers
+### Shared behavior and caller decisions
 
-The links go to representative callers. Each row has a corresponding
-gallery page.
+The [UI kit migration notes](architecture.md#reusable-ui-components) cover
+the text input, quick search and scrollbar API changes for extensions.
 
-| Page | Usage and behavior to preserve |
-| --- | --- |
-| [Actions and bars](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs) | Four `ActionButton` calls supply a command, optional availability, shortcut and tooltip. The sole direct `BarButton` constructor is inside `ActionButton`. Framed actions use primary icon colors with a Subtle inner button and a separate frame. Both `SplitButton::action_menu` callers, Pull and Push, use Borderless. The commit form uses `filled_action_frame`. |
-| [Text inputs](../crates/gitcomet-ui-gpui/src/view/panes/details.rs) | Among 64 `TextInputOptions` literals, 17 set `chromeless`, 16 set `multiline`, ten set `soft_wrap` and eight set `tab`. Read-only message text still supports selection and links. Rewording uses an editor. The owner chooses when to submit or cancel. |
-| [Quick search](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs) | Four bars attach options, stepping and close handlers. Diff search floats with two inputs and newline insertion. [History](../crates/gitcomet-ui-gpui/src/view/panes/history/find.rs) adds a key context. [Review](../crates/gitcomet-ui-gpui/src/view/panes/details/review_search.rs) is docked. The [sidebar](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/search.rs) tracks input focus and resets folds or navigation on option changes. Each bar needs a persistent `QuickSearchState` for its measured width and overflow menu. |
-| [Pickers](../crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs) | All 12 `PickerPrompt` chains pass prebuilt items. Eleven set a selected index, six a marked index and five a context menu. Selection indexes visible results. Marks and removal use the original item. The repository picker supplies geometry for section headers and scrolling. |
-| [Menus and dialogs](../crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs) | Thirteen of 14 `ContextMenuEntry` chains use `on_select`, which handles disabled state and completed clicks. The host adds keyboard navigation, command-specific icons and tones. Four modal and seven popover surface calls share visuals. Their placement, focus and dismissal differ. |
-| [Settings](../crates/gitcomet-ui-gpui/src/view/settings_window/rows.rs) | Most row types have a single direct constructor behind a host helper. The host supplies preferences and persistence. Option details may be inline, on a second line or a wrapping description. A summary prefix can hold a theme swatch. |
-| [Tabs and navigation](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) | One `TabBar` loops over repository tabs. Two `PanelHeader` and six `SegmentedControl` calls cover folded and adaptive labels. Three `panel_tab` callers use nested controls. Closing a tab must consume its own click. |
-| [Lists and scrolling](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs) | 45 vertical and 14 horizontal scrollbar constructors use several drivers. All three flow lists leave vertical movement to the containing stream. Two variable-height lists use measured heights. The [resolver](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs) binds a minimap to its scroll position. |
-| [Text and layout](../crates/gitcomet-ui-gpui/src/view/rows/file_list/changed_rows.rs) | Of 20 `TruncatedText::new` calls, ten set a profile and six supply highlights. Four more use `path` and two use `aligned_path` to align ellipses. `FadingText` fades only clipped text. `trailing_fade` masks a tab label under an overlay. Twelve grip callers supply their own drag math. |
-| [Badges and links](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_metadata.rs) | Author avatars can specify size. Repository badges may show initials or a behind count. Two file-row callers choose a large-file chip by storage type. Message details layer search hits onto links. The [hover card](../crates/gitcomet-ui-gpui/src/view/commit_message_hover.rs) uses static styling. |
-| [Feedback and states](../crates/gitcomet-ui-gpui/src/view/toast_host.rs) | Two toast and two progress-bar calls separate presentation from timing, dismissal and retry. Five `empty_state_message` calls omit a heading where the surrounding view supplies context. The kit gates `panel` and `pill` behind test support. |
-| [Icons](../crates/gitcomet-ui-gpui/src/view/chrome.rs) | The baseline has 142 `svg_icon` and ten `svg_spinner` calls that supply size and color. The gallery reads all 197 bundled icon paths and applies the kit's theme-specific file colors. |
-| [Terminal](../crates/gitcomet-ui-gpui/src/view/terminal_panel.rs) | The panel creates the backend, handles shortcuts and owns the process. The viewport accepts an injected buffer and paints selection and ANSI colors. |
-| [Media previews](../crates/gitcomet-ui-gpui/src/view/panes/diff/media.rs) | The diff and Documents hosts share the image toolbar and preview controls. They supply menu placement and actions. The image group maintains linked or independent zoom. Three `DiagramPreview` literals use pane or inline placement. |
+| Gallery page | Shared behavior | What callers choose |
+| --- | --- | --- |
+| [Actions and bars](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs) | `Button` gates activation for each half of a split action. A disabled framed action dims both the border and the fill. | Four `ActionButton` sites supply a command, availability and hints. Pull and Push use the borderless split style. The commit form uses `filled_action_frame`. |
+| [Text inputs](../crates/gitcomet-ui-gpui/src/view/panes/details.rs) | All 69 production sites use `TextInput::new(options, cx)`. Focus listeners attach on first render. `TextInputOptions::selectable()` supports copying a read-only value. | Of 64 options literals, 17 set `chromeless`, 16 set `multiline`, ten set `soft_wrap` and eight set `tab`. Message text supports selection and links. Rewording uses an editor. |
+| [Quick search](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs) | Four bars share `TextSearchOptions` and one navigation callback per bar for buttons, overflow actions and the sidebar count. | Diff search handles newlines. [History](../crates/gitcomet-ui-gpui/src/view/panes/history/find.rs) adds a key context. [Review](../crates/gitcomet-ui-gpui/src/view/panes/details/review_search.rs) is docked. The [sidebar](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/search.rs) tracks focus and resets folds or navigation on option changes. Each bar owns its measured width and menu state. |
+| [Pickers](../crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs) | `PickerPromptLayout` maps filtered positions to original items and back. Keyboard selection follows visible order. Removal and marks refer to the original item. | All 12 prompts pass prebuilt items. Eleven set a selected index, six a marked index and five a context menu. Repository sections supply their own geometry. |
+| [Menus and dialogs](../crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs) | Dialogs and popovers share a [surface](../crates/gitcomet-ui-kit/src/components/modal.rs). Thirteen of 14 entry chains use `on_select` for completed clicks and disabled checks. Single-line labels can reveal clipped text on hover. | The host supplies placement, focus, dismissal and keyboard navigation. Git commands have their own icons and tones. |
+| [Settings](../crates/gitcomet-ui-gpui/src/view/settings_window/rows.rs) | Standard summaries use `settings_summary_row`. The prefix variant accepts the workspace theme swatch. Options support inline, second-line and wrapping details. | The window supplies preference values, validation, actions and persistence through callbacks. |
+| [Tabs and navigation](../crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs) | `ListLayoutButton` handles click and keyboard cycling, right-click, disabled state and the tooltip. Nested tab controls consume their own clicks. | The [workspace](../crates/gitcomet-ui-gpui/src/view/panels/layout/file_lists.rs), [hosted lists](../crates/gitcomet-ui-gpui/src/view/hosted/file_list.rs) and [stash picker](../crates/gitcomet-ui-gpui/src/view/panels/popover/stash_prompt/menus.rs) update their own layout and place their own menu. The workspace tracks the open state. |
+| [Lists and scrolling](../crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs) | The [editors](../crates/gitcomet-ui-gpui/src/view/documents/editor.rs) share line numbers, wrapping and scrollbar geometry. The [resolver](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs) shares column layout and keeps horizontal scrolling independent. | Of 38 vertical and eight horizontal scrollbar calls, three opt into auto-hide. Flow lists delegate vertical movement to the containing stream. Variable-height lists use measurements. Each minimap uses its own scroll coordinates. |
+| [Text and layout](../crates/gitcomet-ui-gpui/src/view/rows/file_list/changed_rows.rs) | Changed-file rows share path colors, alignment and full-path tooltips. Status labels only show a tooltip when clipped. | Of 17 `TruncatedText::new` calls, eight set a profile and six supply highlights. Branch labels may keep only the leaf. The file browser chooses leaf colors by state. Grip callers own drag handling. |
+| [Badges and links](../crates/gitcomet-ui-gpui/src/view/panels/layout/commit_metadata.rs) | Three count callers and one optional-count caller share [aligned columns](../crates/gitcomet-ui-kit/src/components/diff_stat.rs). Missing values reserve space, zeroes stay visible and large counts can grow. The details pane and [hover card](../crates/gitcomet-ui-gpui/src/view/commit_message_hover.rs) share [link styling](../crates/gitcomet-ui-gpui/src/view/commit_message_text.rs). | The details pane adds search highlights and repository menus. Avatars can specify size. Repository badges show initials or a behind count. Storage type determines the large-file chip. |
+| [Feedback and states](../crates/gitcomet-ui-gpui/src/view/toast_host.rs) | Notifications use the same status card. Progress cards share the border and background. The kit exposes `panel` and `pill` for tests. | The host manages lifetime, history, dismissal and retry. The hook notification has a compact layout. Five `empty_state_message` calls omit a heading where the surrounding view supplies context. |
+| [Icons](../crates/gitcomet-ui-gpui/src/view/chrome.rs) | Plain monochrome icons use `svg_icon` with pixel or font-relative sizes. The gallery reads all 197 bundled icon paths. | Callers supply size, color and hover state. Spinners honor the animation setting. Branding retains its original colors. |
+| [Terminal](../crates/gitcomet-ui-gpui/src/view/terminal_panel.rs) | The viewport paints selection and ANSI colors. Tests share a terminal session helper. The gallery injects a fixed buffer. | The panel owns the live process, repository actions and shortcut handling. |
+| [Media previews](../crates/gitcomet-ui-gpui/src/view/panes/diff/media.rs) | The toolbar and viewports share a menu callback. Pixels disables smooth filters. Opening Sampling clears the previous zoom target. Unlinked zoom applies only to the image that opened the menu. | Diff and Documents place menus and save preferences. The gallery resets preferences with the preview. Diagram hosts choose pane or inline placement. |
 
 ### Changes after construction
 
@@ -214,37 +184,6 @@ indentation. The [authentication prompt](../crates/gitcomet-ui-gpui/src/view/git
 changes masking depending on whether the user is verifying a host.
 These settings describe the current task and need to stay with its owner.
 
-### Next simplifications, in order
-
-1. **Consolidate layout-button gestures.** The [workspace](../crates/gitcomet-ui-gpui/src/view/panels/layout/file_lists.rs),
-   [hosted list](../crates/gitcomet-ui-gpui/src/view/hosted/file_list.rs) and
-   [stash picker](../crates/gitcomet-ui-gpui/src/view/panels/popover/stash_prompt/menus.rs)
-   all check for a standard click, cycle the layout, consume right-click and
-   attach the same tooltip. A shared control can take callbacks for cycling
-   and opening a menu. Keep the workspace's disabled guard on both paths,
-   its open-state highlight and each host's distinct state update. Verify
-   left-click, keyboard activation, right-click and disabled behavior.
-2. **Share [diff-stat columns](../crates/gitcomet-ui-kit/src/components/diff_stat.rs).**
-   Three callers supply counts and one supplies optional counts. Both
-   implementations repeat two right-aligned 30-unit columns, colors and
-   spacing. Extract that layout. Keep blank columns for unknown values,
-   visible zeroes and the current text metrics until compared at every density.
-3. **Review explicit defaults and selectors.** Start with the 32 repeated
-   selectors above and run the affected views' interaction tests. Subtle
-   is already the default on 56 explicitly styled buttons. Review ordinary
-   buttons before split controls, where another builder may restyle them.
-4. **Unify [text input construction](../crates/gitcomet-ui-kit/src/text_input/configuration.rs).**
-   All 56 `new` and 13 `new_inert` sites reach `from_options`. The former
-   accepts an unused window. Migrate toward a single window-free constructor
-   with a compatibility plan for extensions. Likewise, `selectable_field`
-   and `settings_summary_row` have no direct calls in this baseline. Check
-   public consumers before retiring either convenience function.
-5. **Keep host decisions explicit.** Share option conversion and repeated
-   navigation wiring where the quick-search callbacks agree. Retain the
-   per-host matching engine and keyboard handling. Keep distinct scroll
-   models, index spaces and terminal lifecycle rules. A low constructor
-   count alone says little about how widely a wrapper is used.
-
 ## Verify or extend a preview
 
 The example is opt-in. Run its tests explicitly alongside the regular
@@ -257,6 +196,7 @@ cargo clippy --locked -p gitcomet-ui-gpui --features component-gallery --example
 
 Add a page to the [catalog](../crates/gitcomet-ui-gpui/examples/component-gallery/catalog.rs)
 with the real factories in `calls` and additional search terms in `aliases`.
+Describe the caller in `behavior` and the reusable behavior in `shared`.
 Render the kit or host control and keep sample state local. Extend the
 [sidebar traversal](../crates/gitcomet-ui-gpui/examples/component-gallery/tests.rs)
 with a selector inside the preview. Exercise the interaction that distinguishes

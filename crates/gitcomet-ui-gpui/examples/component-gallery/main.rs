@@ -377,9 +377,9 @@ impl Gallery {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Simplification"),
+                            .child("Shared behavior"),
                     )
-                    .child(page.review),
+                    .child(page.shared),
             )
         })
     }
