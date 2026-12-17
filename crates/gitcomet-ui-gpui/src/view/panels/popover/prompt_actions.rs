@@ -19,6 +19,8 @@ impl PopoverHost {
         let anchor_is_bounds = matches!(&anchor_source, PopoverAnchor::Bounds(_));
         let surface = crate::kit::window_chrome::window_surface_bounds(window);
         let margin_x = scaled_px(16.0);
+        let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
+        let top_offset = scaled_px(80.0);
 
         let is_context_menu = popover_is_context_menu(&kind);
         if is_context_menu {
@@ -198,7 +200,13 @@ impl PopoverHost {
                 RepoPopoverKind::Submodule(submodule_kind) => {
                     self.submodule_popover_view(repo_id, submodule_kind, cx)
                 }
-                RepoPopoverKind::GitFlow(kind) => git_flow::panel(self, repo_id, kind, cx),
+                RepoPopoverKind::GitFlow(kind) => {
+                    let finish = matches!(kind, GitFlowPopoverKind::Finish { .. });
+                    git_flow::panel(self, repo_id, kind, cx).when(finish, |panel| {
+                        let top = if is_centered { top_offset } else { px(0.0) };
+                        panel.max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
+                    })
+                }
             },
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
@@ -798,7 +806,6 @@ impl PopoverHost {
 
         // Centered prompts are modal dialogs; anchored popovers (menus,
         // pickers) float just above the content and take the lighter lift.
-        let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let popover_surface = if is_centered {
             components::modal_surface(theme)
         } else {
@@ -832,7 +839,6 @@ impl PopoverHost {
         }
 
         if is_centered {
-            let top_offset = scaled_px(80.0);
             let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 this.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
                 if !this.dismiss_hook_activity_workflow(window, cx) {

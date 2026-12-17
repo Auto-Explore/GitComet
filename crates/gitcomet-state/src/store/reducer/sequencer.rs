@@ -54,6 +54,7 @@ pub(super) fn rebase_continue(
     }
     if git_flow::holds_git_operation(state, repo_id) {
         let command = GitFlowCommandKind::Continue {
+            worktree_cleanup: None,
             finished_locally: None,
         };
         return git_flow::command_effects(state, repo_id, command);

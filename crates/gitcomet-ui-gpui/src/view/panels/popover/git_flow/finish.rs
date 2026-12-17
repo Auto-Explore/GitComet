@@ -20,8 +20,8 @@ use crate::view::{GitFlowPopoverKind, PopoverKind, RepoPopoverKind};
 use gitcomet_core::git_flow::config::{FlowConfig, TopicType};
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::{
-    FinishOptions, FinishTag, MergeMethod, finish_fetch, finish_plan, finish_target,
-    stale_finish_branches, update_candidates,
+    FinishOptions, FinishTag, MergeMethod, branch_worktree, finish_fetch, finish_plan,
+    finish_target, finish_worktree, stale_finish_branches, update_candidates,
 };
 use gitcomet_core::git_flow::messages::default_merge_message;
 use gitcomet_core::git_flow::plan::{FlowPlan, PlanResult};
@@ -71,6 +71,7 @@ pub(in crate::view) enum FinishBox {
     Tag,
     Sign,
     DeleteBranch,
+    RemoveWorktree,
     DeleteRemote,
     Push,
     FastForward,
@@ -91,6 +92,7 @@ pub(in crate::view) struct FinishForm {
     pub(in crate::view::panels::popover) more_options: bool,
     /// The signing key the settings name, kept while the box is unticked.
     signing_key: Option<String>,
+    pub(in crate::view::panels::popover) scroll: gpui::ScrollHandle,
     submit_focus: FocusHandle,
     focus: Vec<(FinishBox, FocusHandle)>,
     update_focus: Vec<(String, FocusHandle)>,
@@ -233,6 +235,7 @@ impl PopoverHost {
             FinishBox::Tag,
             FinishBox::Sign,
             FinishBox::DeleteBranch,
+            FinishBox::RemoveWorktree,
             FinishBox::DeleteRemote,
             FinishBox::Push,
             FinishBox::FastForward,
@@ -252,6 +255,7 @@ impl PopoverHost {
             update_message,
             more_options: false,
             signing_key: None,
+            scroll: gpui::ScrollHandle::new(),
             submit_focus,
             focus: boxes
                 .into_iter()
@@ -404,6 +408,7 @@ impl PopoverHost {
                 }
             }
             FinishBox::DeleteBranch => options.delete_branch = !options.delete_branch,
+            FinishBox::RemoveWorktree => options.remove_worktree = !options.remove_worktree,
             FinishBox::DeleteRemote => options.delete_remote = !options.delete_remote,
             FinishBox::Push => options.push = !options.push,
             FinishBox::FastForward => options.fast_forward_stale = !options.fast_forward_stale,
@@ -646,7 +651,11 @@ fn option_sections(
     let mut sections = Vec::new();
     let target = finish_target(topic, &form.branch, facts);
     let bases = update_candidates(config, topic, &target, facts).bases;
-    sections.push(popover_detail(theme, format!("Into {target}")).into_any_element());
+    let destination = match finish_worktree(facts, &form.branch, &target) {
+        Some(path) if path != &repo.spec.workdir => format!("Into {target} in {}", path.display()),
+        _ => format!("Into {target}"),
+    };
+    sections.push(popover_detail(theme, destination).into_any_element());
     sections.push(input_label(theme, "Merge method").into_any_element());
     sections.push(method_pills(options.method, theme, cx).into_any_element());
     sections.push(check(
@@ -670,11 +679,36 @@ fn option_sections(
         form,
         FinishBox::DeleteBranch,
         "git_flow_finish_delete",
-        format!("Delete {}", form.branch),
+        format!("Delete local branch {}", form.branch),
         options.delete_branch,
         theme,
         cx,
     ));
+    if let Some(tree) = branch_worktree(facts, &form.branch) {
+        if tree.removable(&facts.main_worktree) {
+            sections.push(check(
+                form,
+                FinishBox::RemoveWorktree,
+                "git_flow_finish_remove_worktree",
+                format!("Remove worktree at {}", tree.path.display()),
+                options.remove_worktree,
+                theme,
+                cx,
+            ));
+        } else if tree.untracked && tree.path != facts.main_worktree {
+            sections.push(
+                note(
+                    theme,
+                    theme.colors.foreground.secondary,
+                    format!(
+                        "Keeping {} because it contains untracked files.",
+                        tree.path.display()
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+    }
     if facts.remote_branch(&form.branch).is_some() {
         sections.push(check(
             form,
@@ -789,7 +823,7 @@ pub(in crate::view::panels::popover) fn panel(
             ));
         }
     }
-    dialog.render(
+    dialog.scrollable_body(theme, form.scroll.clone()).render(
         theme,
         dialog_cancel_button(
             "git_flow_finish_cancel",

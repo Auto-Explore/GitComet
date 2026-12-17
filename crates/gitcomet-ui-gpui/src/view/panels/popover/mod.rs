@@ -997,6 +997,36 @@ impl ConfirmDialog {
         self
     }
 
+    /// Keep the title and actions visible when the panel has a height limit.
+    pub(super) fn scrollable_body(mut self, theme: AppTheme, scroll: ScrollHandle) -> Self {
+        let body = div()
+            .flex()
+            .flex_col()
+            .children(std::mem::take(&mut self.sections));
+        let surface = restrict_scroll_to_vertical_axis(
+            div()
+                .id("confirm_dialog_scroll")
+                .w_full()
+                .min_h(px(0.0))
+                .pr(components::Scrollbar::visible_gutter(
+                    scroll.clone(),
+                    components::ScrollbarAxis::Vertical,
+                ))
+                .overflow_y_scroll()
+                .track_scroll(&scroll),
+        );
+        let scrollbar =
+            components::Scrollbar::new("confirm_dialog_scrollbar", scroll).always_visible();
+        self.section(
+            div()
+                .relative()
+                .flex()
+                .min_h(px(0.0))
+                .child(surface.child(body))
+                .child(scrollbar.render(theme)),
+        )
+    }
+
     pub(super) fn render(
         self,
         theme: AppTheme,

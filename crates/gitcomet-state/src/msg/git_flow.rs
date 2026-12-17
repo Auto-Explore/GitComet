@@ -6,7 +6,7 @@ use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
-use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, FlowStep, StartOptions};
+use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, FlowStep, StartOptions, WorktreeCleanup};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::undo::FinishUndo;
 use gitcomet_core::git_flow::update::UpdateOptions;
@@ -122,6 +122,7 @@ pub enum GitFlowCommandKind {
     },
     Continue {
         finished_locally: Option<Box<CommandOutput>>,
+        worktree_cleanup: Option<WorktreeCleanup>,
     },
     Abort,
     RetryPush {
@@ -165,6 +166,16 @@ impl GitFlowCommandKind {
         }
     }
 
+    pub(crate) fn worktree_cleanup(&self) -> Option<WorktreeCleanup> {
+        match self {
+            Self::Finish { plan, .. } => plan.steps.iter().find_map(FlowStep::worktree_cleanup),
+            Self::Continue {
+                worktree_cleanup, ..
+            } => worktree_cleanup.clone(),
+            _ => None,
+        }
+    }
+
     /// Records that only the push failed, with the local steps' output, for
     /// the retry and the command log.
     pub(crate) fn mark_push_failed(&mut self, local: CommandOutput) {
@@ -175,7 +186,9 @@ impl GitFlowCommandKind {
             | Self::Integrate {
                 finished_locally, ..
             }
-            | Self::Continue { finished_locally }
+            | Self::Continue {
+                finished_locally, ..
+            }
             | Self::RetryPush { finished_locally } => *finished_locally = Some(Box::new(local)),
             Self::SaveSettings { .. }
             | Self::UseSharedSettings { .. }
@@ -198,7 +211,9 @@ impl GitFlowCommandKind {
             | Self::Integrate {
                 finished_locally, ..
             }
-            | Self::Continue { finished_locally }
+            | Self::Continue {
+                finished_locally, ..
+            }
             | Self::RetryPush { finished_locally } => finished_locally.as_deref(),
             Self::SaveSettings { .. }
             | Self::UseSharedSettings { .. }
@@ -277,6 +292,7 @@ impl GitFlowCommandKind {
             } => "Git Flow: Integrated locally, but the push",
             Self::Continue {
                 finished_locally: Some(_),
+                ..
             } => "Git Flow: Done locally, but the push",
             Self::Finish { .. } => "Git Flow finish",
             Self::Update { .. } => "Git Flow update",

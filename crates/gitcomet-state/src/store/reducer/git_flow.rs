@@ -1,3 +1,4 @@
+use super::prepared::ReducerInputs;
 use crate::model::{
     AppState, CommandSource, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
     RepositoryPreferenceUpdate,
@@ -16,9 +17,11 @@ use gitcomet_core::git_flow::plan::FlowFetch;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// Ask for the Git Flow snapshot, coalescing with a running load.
 pub(super) fn request_load(repo_state: &mut RepoState) -> Option<Effect> {
+    repo_state.pending.git_flow_reload = false;
     repo_state
         .loads_in_flight
         .request(LoadKind::GitFlow)
@@ -41,6 +44,8 @@ pub(super) fn reload_after_external_change(
 }
 
 pub(super) fn reduce_msg(
+    inputs: &ReducerInputs,
+    id_alloc: &AtomicU64,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     message: GitFlowMsg,
@@ -67,7 +72,7 @@ pub(super) fn reduce_msg(
             repo_id,
             options,
             plan,
-        } => return finish(state, repo_id, options, plan),
+        } => return finish(inputs, id_alloc, state, repo_id, options, plan),
         GitFlowMsg::Update {
             repo_id,
             options,
@@ -88,6 +93,7 @@ pub(super) fn reduce_msg(
         GitFlowMsg::Continue { repo_id } => (
             repo_id,
             GitFlowCommandKind::Continue {
+                worktree_cleanup: None,
                 finished_locally: None,
             },
         ),
@@ -127,25 +133,52 @@ pub(super) fn command_effects(
 /// Runs the finish, and remembers the remote-delete choice when the dialog
 /// showed that box.
 fn finish(
+    inputs: &ReducerInputs,
+    id_alloc: &AtomicU64,
     state: &mut AppState,
     repo_id: RepoId,
     options: FinishOptions,
     plan: gitcomet_core::git_flow::plan::FlowPlan,
 ) -> Vec<Effect> {
-    let remembered = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| remote_delete_choice(repo, &options));
-    let mut effects = command_effects(
-        state,
-        repo_id,
-        GitFlowCommandKind::Finish {
-            options: Box::new(options),
-            plan,
-            finished_locally: None,
-        },
-    );
+    let Some(origin) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    let remembered = remote_delete_choice(origin, &options);
+    let mut effects = Vec::new();
+    let target = match plan.command.finish_worktree() {
+        Some(path) if path != &origin.spec.workdir => {
+            effects.extend(super::repo_management::open_worktree_after_command(
+                inputs,
+                id_alloc,
+                state,
+                path.clone(),
+            ));
+            let Some(target) = state.repos.iter().find(|repo| repo.spec.workdir == *path) else {
+                return effects;
+            };
+            target.id
+        }
+        _ => repo_id,
+    };
+    let command = GitFlowCommandKind::Finish {
+        options: Box::new(options),
+        plan,
+        finished_locally: None,
+    };
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == target)
+        && (repo.backend_parked || !matches!(repo.open, Loadable::Ready(())))
+    {
+        if !repo.open.is_loading() {
+            repo.set_open(Loadable::Loading);
+            effects.push(Effect::OpenRepo {
+                repo_id: target,
+                path: repo.spec.workdir.clone(),
+            });
+        }
+        repo.pending.git_flow_finish = Some(Box::new(command));
+    } else {
+        effects.extend(command_effects(state, target, command));
+    }
     effects.extend(remembered);
     effects
 }
@@ -199,7 +232,7 @@ fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
 }
 
 /// Reads the facts at once and starts the dialog's fetch, after which they
-/// are read again. Facts already shown stay until the new ones arrive.
+/// are read again. Never seed a Finish with another branch's cleanup choices.
 fn load_facts(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -215,9 +248,10 @@ fn load_facts(
     }
     let facts = match repo_state.git_flow_facts.take() {
         Some(GitFlowFacts {
+            request: previous,
             facts: shown @ Loadable::Ready(_),
             ..
-        }) => shown,
+        }) if previous == request || (!request.finish && !previous.finish) => shown,
         _ => Loadable::Loading,
     };
     let fetch_state = fetch
@@ -249,10 +283,14 @@ pub(super) fn after_command(
 ) -> Vec<Effect> {
     if let RepoCommandKind::GitFlow(command) = command {
         let mut effects: Vec<Effect> = request_load(repo_state).into_iter().collect();
-        if command.changes_head() && repo_state.loads_in_flight.request(LoadKind::Tags) {
-            effects.push(Effect::References(ReferenceEffect::LoadTags {
-                repo_id: repo_state.id,
-            }));
+        if command.changes_head() {
+            // Finish can detach or remove another checkout before a push fails.
+            effects.extend(super::effects::request_worktrees_effect(repo_state));
+            if repo_state.loads_in_flight.request(LoadKind::Tags) {
+                effects.push(Effect::References(ReferenceEffect::LoadTags {
+                    repo_id: repo_state.id,
+                }));
+            }
         }
         return effects;
     }

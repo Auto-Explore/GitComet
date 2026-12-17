@@ -70,6 +70,8 @@ The remote is `gitflow.origin`, by default `origin`. Without that remote, the fe
 
 A branch finishes into its type's parent. A feature, bugfix or hotfix whose recorded base is an existing local branch finishes into that base instead, as in git-flow AVH; the update branches are then skipped.
 
+You can finish a hotfix from its own worktree. If another worktree has `main` checked out, the dialog shows its path. Finish switches to that tab or opens it for you. If the target is free and the topic has its own linked worktree, Finish uses the main worktree. Resolve any conflicts and choose **Continue** or **Abort** in the tab where the merge runs.
+
 | Step | What happens |
 | --- | --- |
 | Fast-forward | Each stale target or update branch moves to the remote commit the dialog showed, when ticked |
@@ -77,8 +79,8 @@ A branch finishes into its type's parent. A feature, bugfix or hotfix whose reco
 | Merge | The target takes the branch by the chosen method |
 | Tag | Releases and hotfixes tag the target with an annotated tag |
 | Update branches | `develop` takes the tag, or the target when there is no tag; a hotfix also merges into open release branches |
-| Worktree | The branch's own worktree is removed when Git Flow made it and it is clean, otherwise its HEAD is detached |
-| Delete | The landing branch is checked out and the branch and its keys are deleted |
+| Worktree | Remove the topic's linked worktree if selected, or detach its HEAD if deleting only the local branch |
+| Delete | Check out the landing branch and delete the local topic branch and its keys if selected |
 | Push | One atomic push of the target, the update branches, the new tag and the remote delete |
 
 `nobackmerge` makes `develop` take the branch itself, and `gitflow.release.finish.nodevelopmerge` skips `develop`. Merges into update branches always make a merge commit.
@@ -109,19 +111,15 @@ Rebase first starts ticked with `finish.rebase`, `finish.merge = rebase` or `ups
 - **Tag name** and **Tag message**: the tag prefix and the name, and `finish.message`, `finish.messagefile` or the tag name. `finish.notag` unticks the tag.
 - **Sign the tag**: `finish.sign` with `finish.signingkey`, otherwise Git's `tag.gpgSign` decides.
 - **Merge into `<base>`** and **Also merge into `<release>`**: one box per update branch.
-- **Delete `<branch>`**: ticked unless `finish.keep` or `finish.keeplocal` is set.
+- **Delete local branch `<branch>`** starts ticked unless `finish.keep` or `finish.keeplocal` is set.
+- **Remove worktree at `<path>`** is available for a clean, idle linked worktree with no untracked files. It starts ticked when Git Flow created the worktree and local deletion is on by default. You can keep either the branch or the worktree, keep both, or remove both. Removing only the worktree keeps the branch and its recorded base. Removing a worktree also closes its tab.
 - **Also delete `<remote>/<branch>`**: shown only for a published branch. It starts unticked, then remembers the last choice for the repository and branch type. No setting ticks it.
 - **Push to `<remote>` afterwards**: `finish.push`.
 - Under **More options**, the merge or squash message and the update message, with `finish.mergemessage` and `finish.updatemessage` templates, and **Skip commit hooks** from `finish.noverify`. An empty squash message commits Git's, which lists the squashed commits.
 
 ### What stops a finish
 
-A fresh finish needs:
-
-- a clean working tree, with no merge, rebase, cherry-pick or revert in progress;
-- the target and each update branch not checked out in another worktree, which the dialog names;
-- the branch's own worktree, if it has one, clean and idle;
-- no tag of that name, unless it already points where the finish would put it.
+Finish checks both the worktree where the merge runs and the topic's own worktree. Commit or stash tracked changes and complete any merge, rebase, cherry-pick or revert in progress first. If another worktree holds an additional update branch, untick that update or free the branch. A tag with the chosen name must already point where Finish would put it.
 
 The remote copies, as the dialog's fetch read them, decide the rest:
 

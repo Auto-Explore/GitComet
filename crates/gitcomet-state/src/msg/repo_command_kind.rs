@@ -1,4 +1,5 @@
 use gitcomet_core::domain::{CommitId, Upstream};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
     ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
     RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
@@ -456,6 +457,20 @@ impl RepoCommandKind {
             | Self::UnstageHunk => false,
             Self::LargeFile { command } => command.writes_worktree(),
             Self::GitFlow(command) => command.changes_head(),
+        }
+    }
+
+    pub(crate) fn worktree_cleanup(&self, succeeded: bool) -> Option<WorktreeCleanup> {
+        match self {
+            Self::RemoveWorktree { path, .. } | Self::ForceRemoveWorktree { path, .. }
+                if succeeded =>
+            {
+                Some(WorktreeCleanup::Removed(path.clone()))
+            }
+            Self::GitFlow(command) if succeeded || command.finished_locally().is_some() => {
+                command.worktree_cleanup()
+            }
+            _ => None,
         }
     }
 

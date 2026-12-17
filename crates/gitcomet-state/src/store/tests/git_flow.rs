@@ -128,6 +128,32 @@ fn external_changes_to_config_state_or_the_shared_file_reload_git_flow() {
 }
 
 #[test]
+fn returning_to_a_worktree_restarts_its_cancelled_git_flow_load() {
+    let mut state = open_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(3);
+    let other = RepoId(2);
+    let mut tab = RepoState::new_opening(
+        other,
+        RepoSpec {
+            workdir: "/tmp/other".into(),
+        },
+    );
+    tab.set_open(Loadable::Ready(()));
+    state.repos.push(tab);
+    let mut run = |msg| reduce(&mut repos, &ids, &mut state, msg);
+    // Both the first read and a refresh of an existing snapshot can be cancelled.
+    for _ in 0..2 {
+        assert_eq!(loads(&run(Msg::ReloadRepo { repo_id: REPO })), 1);
+        run(Msg::SetActiveRepo { repo_id: other });
+        assert_eq!(loads(&run(Msg::SetActiveRepo { repo_id: REPO })), 1);
+        assert_eq!(loads(&run(loaded(Ok(avh_snapshot())))), 0);
+    }
+    run(Msg::SetActiveRepo { repo_id: other });
+    assert_eq!(loads(&run(Msg::SetActiveRepo { repo_id: REPO })), 0);
+}
+
+#[test]
 fn reload_and_open_request_git_flow() {
     let mut state = open_state();
     let mut repos = RepositoryRuntimes::default();

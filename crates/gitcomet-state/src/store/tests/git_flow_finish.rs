@@ -19,7 +19,7 @@ use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
-use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan, FlowStep};
+use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan, FlowStep, WorktreeCleanup};
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions};
@@ -202,6 +202,7 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
         (
             Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }),
             GitFlowCommandKind::Continue {
+                worktree_cleanup: None,
                 finished_locally: None,
             },
         ),
@@ -229,6 +230,172 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
 fn run(state: &mut AppState, message: Msg) -> Vec<Effect> {
     let mut repos = RepositoryRuntimes::default();
     reduce(&mut repos, &AtomicU64::new(2), state, message)
+}
+
+fn linked_finish() -> Msg {
+    let (mut options, mut plan) = finish_command();
+    options.remove_worktree = true;
+    plan.command = FlowCommand::Finish {
+        type_id: options.type_id.clone(),
+        branch: options.branch.clone(),
+        worktree: Some("/tmp/main".into()),
+    };
+    plan.steps.insert(
+        0,
+        FlowStep::RemoveWorktree {
+            branch: options.branch.clone(),
+            path: "/tmp/repo".into(),
+        },
+    );
+    Msg::GitFlow(GitFlowMsg::Finish {
+        repo_id: REPO,
+        options,
+        plan,
+    })
+}
+
+#[test]
+fn finish_uses_the_open_target_tab_and_closes_the_source_only_after_removal() {
+    let mut state = state_with(None);
+    let target = RepoId(2);
+    let mut tab = RepoState::new_opening(
+        target,
+        RepoSpec {
+            workdir: "/tmp/main".into(),
+        },
+    );
+    tab.set_open(Loadable::Ready(()));
+    state.repos.push(tab);
+    let effects = run(&mut state, linked_finish());
+    assert_eq!(state.active_repo, Some(target));
+    assert_eq!(state.repos.len(), 2);
+    let command = effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::RepoCommand(RepoCommandEffect::GitFlow(run)) if run.repo_id == target => {
+                Some(run.command)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    assert_eq!(state.repos[1].local_actions_in_flight, 1);
+    let effects = run(
+        &mut state,
+        Msg::Internal(kind(command).finished(target, Ok(CommandOutput::empty_success("git flow")))),
+    );
+    assert_eq!(state.repos.len(), 1);
+    assert_eq!(state.repos[0].id, target);
+    assert!(effects.iter().any(|effect| matches!(
+        effect, Effect::Persistence(PersistenceEffect::PersistSession { repo_id: Some(id), .. }) if *id == target
+    )));
+}
+
+#[test]
+fn finish_waits_for_the_selected_branch_before_offering_cleanup() {
+    let mut state = state_with(None);
+    facts_listing_remote_branch(&mut state, true);
+    run(
+        &mut state,
+        Msg::GitFlow(GitFlowMsg::LoadFacts {
+            repo_id: REPO,
+            request: FinishOptions::dialog_facts_request("hotfix", "hotfix/fix"),
+            fetch: None,
+        }),
+    );
+    assert_eq!(
+        state.repos[0].git_flow_facts.as_ref().unwrap().facts,
+        Loadable::Loading
+    );
+}
+
+#[test]
+fn switching_tabs_keeps_the_open_for_a_confirmed_finish_running() {
+    let mut state = state_with(None);
+    run(&mut state, linked_finish());
+    run(&mut state, Msg::SetActiveRepo { repo_id: REPO });
+    assert!(state.repos[1].open.is_loading());
+    assert!(state.repos[1].pending.git_flow_finish.is_some());
+}
+
+#[test]
+fn a_failed_target_open_drops_the_command_and_a_fresh_finish_retries_the_open() {
+    let mut state = state_with(None);
+    run(&mut state, linked_finish());
+    let target = RepoId(2);
+    run(
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedErr {
+            repo_id: target,
+            spec: RepoSpec {
+                workdir: "/tmp/main".into(),
+            },
+            error: Error::new(ErrorKind::Backend("cannot open worktree".to_owned())),
+        }),
+    );
+    assert!(state.repos[1].pending.git_flow_finish.is_none());
+    state.active_repo = Some(REPO);
+    let effects = run(&mut state, linked_finish());
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenRepo { repo_id, .. } if *repo_id == target))
+    );
+    assert!(state.repos[1].pending.git_flow_finish.is_some());
+}
+
+#[test]
+fn finish_opens_a_closed_target_before_dispatching_the_command() {
+    let mut state = state_with(None);
+    let effects = run(&mut state, linked_finish());
+    assert_eq!(state.active_repo, Some(RepoId(2)));
+    assert!(effects.iter().any(|effect| matches!(
+        effect, Effect::OpenRepo { repo_id: RepoId(2), path } if path == std::path::Path::new("/tmp/main")
+    )));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::RepoCommand(_))));
+
+    let effects = run(
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
+            repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+            head_commit: None,
+            preferences: None,
+            repo_id: RepoId(2),
+            spec: RepoSpec {
+                workdir: "/tmp/main".into(),
+            },
+            repo: Arc::new(super::DummyRepo::new("/tmp/main")),
+        }),
+    );
+    let command = effects
+        .into_iter()
+        .find_map(|effect| match effect {
+            Effect::RepoCommand(RepoCommandEffect::GitFlow(run)) if run.repo_id == RepoId(2) => {
+                Some(run.command)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(command, GitFlowCommandKind::Finish { .. }));
+    let error = Error::new(ErrorKind::Backend("conflict".to_owned()));
+    run(
+        &mut state,
+        Msg::Internal(kind(command).finished(RepoId(2), Err(error))),
+    );
+    assert_eq!(state.repos.len(), 2);
+    assert_eq!(state.active_repo, Some(RepoId(2)));
+    let continued = GitFlowCommandKind::Continue {
+        worktree_cleanup: Some(WorktreeCleanup::Removed("/tmp/repo".into())),
+        finished_locally: None,
+    };
+    run(
+        &mut state,
+        Msg::Internal(
+            kind(continued).finished(RepoId(2), Ok(CommandOutput::empty_success("git flow"))),
+        ),
+    );
+    assert_eq!(state.repos.len(), 1);
+    assert_eq!(state.repos[0].id, RepoId(2));
 }
 
 #[test]
@@ -268,7 +435,7 @@ fn each_command_message_runs_exactly_its_command() {
 }
 
 #[test]
-fn a_finished_command_releases_its_count_and_reloads_the_snapshot_and_tags() {
+fn a_finished_command_releases_its_count_and_reloads_the_snapshot_tags_and_worktrees() {
     for ix in 0..every_command().len() {
         for result in [
             Ok(CommandOutput::empty_success("git flow")),
@@ -302,6 +469,10 @@ fn a_finished_command_releases_its_count_and_reloads_the_snapshot_and_tags() {
                 command != GitFlowCommandKind::DiscardRecord,
                 "{command:?}"
             );
+            let worktrees = effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::LoadWorktrees { repo_id: REPO }));
+            assert_eq!(worktrees, tags, "checkout or detach after {command:?}");
         }
     }
 }
@@ -463,6 +634,7 @@ fn continue_and_abort_of_a_merge_or_rebase_act_on_a_paused_finish() {
         (
             Msg::RebaseContinue { repo_id: REPO },
             GitFlowCommandKind::Continue {
+                worktree_cleanup: None,
                 finished_locally: None,
             },
         ),
@@ -644,6 +816,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
     ));
     assert!(matches!(
         replay(GitFlowCommandKind::Continue {
+            worktree_cleanup: None,
             finished_locally: finished_locally(),
         }),
         Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
@@ -696,6 +869,7 @@ fn a_retried_command_carries_the_staged_sign_in() {
     let mut effect = Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
         repo_id: REPO,
         command: GitFlowCommandKind::Continue {
+            worktree_cleanup: None,
             finished_locally: None,
         },
         auth: None,

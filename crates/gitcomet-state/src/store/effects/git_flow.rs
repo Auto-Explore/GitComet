@@ -133,6 +133,12 @@ pub(super) fn schedule_command(
             }
             GitFlowCommandKind::Undo => undo_finish(repo, &token).map(FlowOutcome::completed),
         })?;
+        if let RepoCommandKind::GitFlow(GitFlowCommandKind::Continue {
+            worktree_cleanup, ..
+        }) = kind
+        {
+            *worktree_cleanup = outcome.worktree_cleanup().cloned();
+        }
         match outcome {
             FlowOutcome::Completed { output, .. } => Ok(output),
             FlowOutcome::PushFailed { local, error, .. } => {

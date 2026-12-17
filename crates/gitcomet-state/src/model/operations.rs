@@ -243,6 +243,9 @@ pub struct InteractiveCherryPickSetup {
 /// queued large-file commands.
 #[derive(Clone, Debug, Default)]
 pub struct RepoPendingState {
+    /// Switching tabs cancelled a snapshot read. Resume it on activation.
+    pub(crate) git_flow_reload: bool,
+    pub(crate) git_flow_finish: Option<Box<crate::msg::GitFlowCommandKind>>,
     pub commit_retry: Option<CommitRequest>,
     pub force_push_lease: Option<ForcePushLease>,
     /// Annex operations waiting for a conflicting pull or push to finish.

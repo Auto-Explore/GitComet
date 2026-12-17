@@ -6,8 +6,8 @@ use super::{
     maintenance, refresh_selected_head_gitlink, repo_management, util, worktree_removal,
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
-use crate::model::{AuthPromptKind, AuthPromptStatus};
-use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
+use crate::model::{AuthPromptKind, AuthPromptStatus, LoadKind, Loadable};
+use crate::msg::{Effect, FetchMsg, Msg, ReferenceEffect, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 #[cfg(test)]
@@ -17,6 +17,7 @@ use gitcomet_core::auth::{
     StagedGitAuth, clear_staged_git_auth,
 };
 use gitcomet_core::error::{Error, ErrorKind, GitFailure};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
     CommandOutput, CommitOperationOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
 };
@@ -926,11 +927,7 @@ pub(super) fn repo_command_finished(
             )
         });
     }
-    let removed_worktree_path = match (&command, &result) {
-        (RepoCommandKind::RemoveWorktree { path, .. }, Ok(_)) => Some(path.clone()),
-        (RepoCommandKind::ForceRemoveWorktree { path, .. }, Ok(_)) => Some(path.clone()),
-        _ => None,
-    };
+    let cleanup = command.worktree_cleanup(result.is_ok());
     let force_remove_prompt = worktree_removal::force_prompt(
         state
             .force_remove_worktree_prompt_generation
@@ -987,7 +984,7 @@ pub(super) fn repo_command_finished(
         inputs, repos, state, repo_id,
     ));
 
-    if let Some(path) = removed_worktree_path {
+    if let Some(WorktreeCleanup::Removed(path)) = cleanup {
         let repo_ids_to_close = state
             .repos
             .iter()
@@ -995,7 +992,26 @@ pub(super) fn repo_command_finished(
             .map(|repo| repo.id)
             .collect::<Vec<_>>();
         for repo_id in repo_ids_to_close {
-            let _ = repo_management::close_repo(inputs, repos, state, repo_id);
+            effects.extend(repo_management::move_repo_out(
+                inputs, repos, state, repo_id,
+            ));
+        }
+    } else if let Some(WorktreeCleanup::Detached(path)) = cleanup {
+        // The sidebar uses the open tab's HEAD in preference to the worktree list.
+        for tab in state
+            .repos
+            .iter_mut()
+            .filter(|repo| repo.spec.workdir == path)
+        {
+            tab.set_head_branch(Loadable::NotLoaded);
+            if !tab.backend_parked
+                && matches!(tab.open, Loadable::Ready(()))
+                && tab.loads_in_flight.request(LoadKind::HeadBranch)
+            {
+                effects.push(Effect::References(ReferenceEffect::LoadHeadBranch {
+                    repo_id: tab.id,
+                }));
+            }
         }
     }
 

@@ -159,10 +159,69 @@ fn the_remote_delete_box_starts_off_then_follows_the_remembered_choice(
 }
 
 #[gpui::test]
+fn finish_offers_independent_worktree_and_branch_cleanup(cx: &mut gpui::TestAppContext) {
+    let mut input = facts(false, true);
+    input.head = Some("develop".to_owned());
+    input.worktrees = vec![
+        ("develop".to_owned(), "/repo".into()),
+        (FEATURE.to_owned(), "/topic".into()),
+    ];
+    input.topic.as_mut().unwrap().worktree = Some(gitcomet_core::git_flow::facts::BranchWorktree {
+        path: "/topic".into(),
+        managed: true,
+        state: WorktreeFacts {
+            clean: true,
+            operation: None,
+        },
+        untracked: false,
+    });
+    let (_temp, view, cx) = open_finish(None, input, cx);
+    assert!(cx.debug_bounds("git_flow_finish_remove_worktree").is_some());
+    assert!(options(&view, cx).remove_worktree);
+    click(cx, "git_flow_finish_delete");
+    assert!(!options(&view, cx).delete_branch);
+    assert!(options(&view, cx).remove_worktree);
+    click(cx, "git_flow_finish_remove_worktree");
+    assert!(!options(&view, cx).delete_branch);
+    assert!(!options(&view, cx).remove_worktree);
+}
+
+#[gpui::test]
+fn expanded_finish_keeps_its_actions_in_a_short_window(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    click(cx, "git_flow_finish_more");
+    let height = gpui::px(480.0);
+    cx.simulate_resize(gpui::size(gpui::px(960.0), height));
+    crate::view::test_support::redraw(cx);
+    let dialog = cx.debug_bounds("app_popover").expect("Finish dialog");
+    let submit = cx
+        .debug_bounds("git_flow_finish_submit")
+        .expect("Finish button");
+    assert!(dialog.bottom() <= height, "{dialog:?}");
+    assert!(submit.bottom() <= height, "{submit:?}");
+    let scroll = cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        host.git_flow.finish.as_ref().unwrap().scroll.clone()
+    });
+    assert!(
+        scroll.bounds().bottom() <= submit.top(),
+        "{:?} {submit:?}",
+        scroll.bounds()
+    );
+    assert!(scroll.max_offset().y > gpui::px(0.0));
+    scroll.scroll_to_bottom();
+    crate::view::test_support::redraw(cx);
+    let steps = cx.debug_bounds("git_flow_finish_steps").unwrap();
+    assert!(steps.bottom() <= submit.top(), "{steps:?} {submit:?}");
+    assert_eq!(cx.debug_bounds("git_flow_finish_submit").unwrap(), submit);
+}
+
+#[gpui::test]
 fn an_unpublished_branch_has_no_remote_delete_box(cx: &mut gpui::TestAppContext) {
     let (_temp, view, cx) = open_finish(Some(true), facts(false, true), cx);
     assert!(!options(&view, cx).delete_remote);
     assert!(cx.debug_bounds("git_flow_finish_delete_remote").is_none());
+    assert!(cx.debug_bounds("git_flow_finish_remove_worktree").is_none());
     assert!(cx.debug_bounds("git_flow_finish_steps").is_some());
 }
 

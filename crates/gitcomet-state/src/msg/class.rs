@@ -213,12 +213,12 @@ fn fetch(message: &FetchMsg) -> MsgClass<'_> {
 
 fn git_flow(message: &GitFlowMsg) -> MsgClass<'_> {
     match message {
+        GitFlowMsg::Finish { .. } => GIT.prepares(QUERIES),
         GitFlowMsg::SaveSettings { .. }
         | GitFlowMsg::UseSharedSettings { .. }
         | GitFlowMsg::SaveSharedFile { .. }
         | GitFlowMsg::LoadFacts { .. }
         | GitFlowMsg::Start { .. }
-        | GitFlowMsg::Finish { .. }
         | GitFlowMsg::Update { .. }
         | GitFlowMsg::Integrate { .. }
         | GitFlowMsg::Continue { .. }

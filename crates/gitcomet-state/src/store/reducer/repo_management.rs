@@ -137,6 +137,8 @@ fn clear_loading<T>(loadable: &mut Loadable<T>) -> bool {
 }
 
 fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
+    repo_state.pending.git_flow_reload |=
+        repo_state.loads_in_flight.is_in_flight(LoadKind::GitFlow);
     if repo_state
         .loads_in_flight
         .is_in_flight(LoadKind::UpstreamDivergence)
@@ -290,20 +292,22 @@ pub(in crate::store::reducer) fn append_cancel_repo_loads_effect_for_repo(
     }
 }
 
-/// Cancels the loads of the tab being switched away from, except a dropped
-/// folder still being validated: its open is all it has in flight, and
-/// cancelling it would strand the tab unvalidated until it is clicked again.
+/// Keep an open running when it validates a dropped folder or a confirmed
+/// Finish depends on it. Cancelling would defer that work until activation.
 fn append_cancel_loads_for_deactivated_repo(
     state: &mut AppState,
     repo_id: Option<RepoId>,
     effects: &mut impl Extend<Effect>,
 ) {
-    let validating_drop = repo_id.is_some_and(|repo_id| {
+    let open_required = repo_id.is_some_and(|repo_id| {
         state.repos.iter().any(|repo| {
-            repo.id == repo_id && repo.is_provisional_external_drop_open() && repo.open.is_loading()
+            repo.id == repo_id
+                && repo.open.is_loading()
+                && (repo.is_provisional_external_drop_open()
+                    || repo.pending.git_flow_finish.is_some())
         })
     });
-    if !validating_drop {
+    if !open_required {
         append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
     }
 }
@@ -1368,6 +1372,7 @@ fn fill_set_active_repo_inline_impl(
     // keeps the UI correct and responsive.
     let file_browser_load = file_browser_load_for_active_files_mode(sidebar_mode, repo_state);
     let extra_effect_capacity = background_metadata_effect_capacity()
+        + usize::from(changed && repo_state.pending.git_flow_reload)
         + usize::from(selected_diff_reload.is_some())
         + selected_history_reloads.len()
         + usize::from(persist_effect.is_some())
@@ -1413,6 +1418,9 @@ fn fill_set_active_repo_inline_impl(
         effects.push(effect);
     }
     if changed {
+        if repo_state.pending.git_flow_reload {
+            effects.extend(super::git_flow::request_load(repo_state));
+        }
         append_auto_background_metadata_effects(repo_state, git_log_settings, effects);
         effects.extend(super::maintenance::request_check_for(
             inputs,
@@ -1679,6 +1687,7 @@ pub(super) fn repo_opened_ok(
     let maintenance_settings = state.maintenance_settings;
 
     let mut committed_external_drop = None;
+    let mut pending_finish = None;
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1713,6 +1722,7 @@ pub(super) fn repo_opened_ok(
             ));
         }
         repo_state.set_open(Loadable::Ready(()));
+        pending_finish = repo_state.pending.git_flow_finish.take();
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1761,6 +1771,9 @@ pub(super) fn repo_opened_ok(
     }
 
     let mut effects = Vec::new();
+    if let Some(command) = pending_finish {
+        effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+    }
     if let Some((workdir, history_mode)) = committed_external_drop {
         effects.push(persist_recent_repo_effect(Some(repo_id), workdir.clone()));
         effects.push(persist_session_effect(
@@ -2020,6 +2033,7 @@ pub(super) fn repo_opened_err(
 
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
+        repo_state.pending.git_flow_finish = None;
         repo_state.set_open(Loadable::Error(error.to_string()));
         if error.is_file_descriptor_exhaustion() {
             // Explicit activation can retry even if the first open never
