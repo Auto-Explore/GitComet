@@ -970,7 +970,7 @@ impl SidebarPaneView {
         self.clear_branch_filter(cx);
         if let Some((repo_id, path)) = self
             .active_repo()
-            .map(|repo| (repo.id, repo.spec.workdir.clone()))
+            .map(|repo| (repo.id, branch_sidebar::layout_path(repo).to_owned()))
         {
             let before = self
                 .sidebar_collapsed_items_by_repo
@@ -2042,7 +2042,7 @@ mod tests {
         let store = cx.update(|_, app| view.read(app).store.clone());
         cx.update(|_, app| {
             pane.update(app, |pane, cx| {
-                let path = pane.active_repo().unwrap().spec.workdir.clone();
+                let path = branch_sidebar::layout_path(pane.active_repo().unwrap()).to_owned();
                 pane.sidebar_collapsed_items_by_repo
                     .entry(path)
                     .or_default()

@@ -483,7 +483,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
     let empty = BTreeSet::new();
     let collapsed_items = collapsed_items_by_repo
-        .get(&repo.spec.workdir)
+        .get(branch_sidebar::layout_path(repo))
         .unwrap_or(&empty);
     let pinned_branches = pinned_branches_by_repo
         .get(&repo.spec.workdir)

@@ -280,6 +280,16 @@ pub(super) fn pinned_row_storage_key(row: &BranchSidebarRow) -> Option<(BranchSe
     }
 }
 
+/// Use the same Git directory as the preference store, including its
+/// canonicalization. Before discovery only the checkout path is known.
+pub(super) fn layout_path(repo: &RepoState) -> &std::path::Path {
+    use gitcomet_state::model::RepositoryKey;
+    match repo.shared_preferences.as_ref().map(|prefs| &prefs.key) {
+        Some(RepositoryKey::CommonDir(path) | RepositoryKey::Worktree(path)) => path,
+        None => repo.common_dir.as_deref().unwrap_or(&repo.spec.workdir),
+    }
+}
+
 pub(super) const fn local_section_storage_key() -> &'static str {
     LOCAL_SECTION_KEY
 }

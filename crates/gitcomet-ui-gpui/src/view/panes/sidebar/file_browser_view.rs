@@ -394,7 +394,7 @@ impl SidebarPaneView {
     pub(super) fn unsaved_section_is_collapsed(&self) -> bool {
         self.active_repo().is_some_and(|repo| {
             self.sidebar_collapsed_items_by_repo
-                .get(&repo.spec.workdir)
+                .get(branch_sidebar::layout_path(repo))
                 .is_some_and(|items| {
                     branch_sidebar::is_collapsed(items, FILE_BROWSER_UNSAVED_SECTION_KEY)
                 })

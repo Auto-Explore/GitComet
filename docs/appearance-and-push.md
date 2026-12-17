@@ -230,8 +230,9 @@ step, even when the header is stuck to the top or bottom of the list. If the
 section is already open, clicking its stuck header scrolls to its rows and
 leaves it open.
 
-Folded sections are remembered per repository, and shared by its worktrees as
-folded branch folders are. The sidebar requests the Submodules, Stashes and
+Opening or folding a section or branch folder updates all linked worktrees,
+including those in other windows. GitComet remembers the layout when you
+reopen the repository. The sidebar requests the Submodules, Stashes and
 Tags lists when you unfold those sections or search across them. Search
 looks inside folded sections too. Within results, click a header or
 press Space to fold it temporarily. Changing the query or stepping through

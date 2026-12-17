@@ -226,7 +226,8 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
             Some(CollapsedSidebarSection::Remote)
         );
         for repo in &pane.state.repos {
-            let collapsed = &pane.sidebar_collapsed_items_by_repo[&repo.spec.workdir];
+            let collapsed =
+                &pane.sidebar_collapsed_items_by_repo[branch_sidebar::layout_path(repo)];
             assert!(collapsed.contains(&unrelated));
             for key in [&header, &group, &nested] {
                 assert!(!collapsed.contains(key));
@@ -450,7 +451,8 @@ fn shared_snapshots_update_sidebar_menus_and_every_file_list(cx: &mut gpui::Test
                 let repo = pane.active_repo().unwrap();
                 assert!(pane.sidebar_pinned_branches_by_repo[&repo.spec.workdir].contains(&pin));
                 assert!(
-                    pane.sidebar_collapsed_items_by_repo[&repo.spec.workdir].contains(&collapsed)
+                    pane.sidebar_collapsed_items_by_repo[branch_sidebar::layout_path(repo)]
+                        .contains(&collapsed)
                 );
                 let list = pane.branch_sidebar_presentation_cached().unwrap();
                 assert!(!list.pins.is_empty());
@@ -588,6 +590,53 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
         test_support::tooltip_text(cx, &view).as_deref(),
         Some("Hidden from the history graph (right-click to show it again)")
     );
+}
+
+#[gpui::test]
+fn linked_tabs_share_section_folds_before_the_store_echoes_the_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = long_list_tests::branch_fixture(2);
+    let first = &mut Arc::make_mut(&mut state).repos[0];
+    first.shared_preferences = Some(RepositoryPreferencesSnapshot {
+        key: RepositoryKey::CommonDir(first.spec.workdir.join(".git")),
+        revision: 1,
+        preferences: Arc::default(),
+    });
+    let first_id = first.id;
+    let mut linked = first.clone();
+    linked.id = RepoId(first_id.0 + 1);
+    linked.spec.workdir = "/tmp/sidebar-linked".into();
+    let linked_id = linked.id;
+    let (_store, view, pane, cx) = details_tests::open_with_state(cx, state.clone());
+    // The linked tab opens with the previous saved layout. Switching back
+    // also exercises an already open tab with that same revision.
+    Arc::make_mut(&mut state).repos.push(linked);
+    let key = branch_sidebar::tags_section_storage_key();
+    let fold = branch_sidebar::section_fold_storage_key(key);
+    // Simulate tab changes arriving before the preference worker's reply.
+    for (next, folded) in [(linked_id, true), (first_id, false)] {
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.toggle_active_repo_collapse_key(fold.clone().into(), cx);
+            });
+            Arc::make_mut(&mut state).active_repo = Some(next);
+            view.update(app, |view, cx| {
+                test_support::push_test_state(view, state.clone(), cx)
+            });
+        });
+        let list = details_tests::rows(&pane, cx);
+        let BranchSidebarRow::TagsHeader { collapsed, .. } = list.rows[list.structure.headers[key]]
+        else {
+            panic!("expected the Tags header");
+        };
+        assert_eq!(collapsed, folded);
+        cx.update(|_, app| {
+            let (id, _, request) = pane.read(app).last_sidebar_request.unwrap();
+            assert_eq!(id, next);
+            assert_eq!(request.tags, !folded);
+        });
+    }
 }
 
 #[gpui::test]

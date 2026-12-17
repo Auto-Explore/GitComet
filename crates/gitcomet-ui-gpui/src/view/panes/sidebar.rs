@@ -485,6 +485,7 @@ pub(in super::super) struct SidebarPaneView {
     /// The active repository's branch colours.
     branch_lane_colors: crate::view::lane_colors::BranchLaneColorsCache,
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
+    // Folds use the shared layout path. The pin menu still looks up pins by checkout.
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     /// Section keys hidden in every repository; a global preference.
@@ -1201,7 +1202,7 @@ impl SidebarPaneView {
         let Some(repo) = self.active_repo() else {
             return;
         };
-        let repo_path = repo.spec.workdir.clone();
+        let repo_path = branch_sidebar::layout_path(repo).to_owned();
         self.sidebar_collapsed_items_by_repo.insert(
             repo_path,
             keys.iter().map(|key| (*key).to_string()).collect(),
@@ -1211,6 +1212,7 @@ impl SidebarPaneView {
 
     fn sync_shared_sidebar_preferences(&mut self, next: &AppState, cx: &mut gpui::Context<Self>) {
         let mut changed = false;
+        let mut synced_folds = FxHashSet::default();
         for repo in &next.repos {
             let Some(snapshot) = &repo.shared_preferences else {
                 continue;
@@ -1225,16 +1227,29 @@ impl SidebarPaneView {
             {
                 continue;
             }
-            let path = repo.spec.workdir.clone();
-            self.sidebar_pinned_branches_by_repo
-                .insert(path.clone(), snapshot.preferences.pinned_items.clone());
+            self.sidebar_pinned_branches_by_repo.insert(
+                repo.spec.workdir.clone(),
+                snapshot.preferences.pinned_items.clone(),
+            );
+            changed = true;
+            // Install each layout once. A newly opened tab can still have
+            // the previous snapshot while a local fold is being saved.
+            if !synced_folds.insert(&snapshot.key)
+                || self
+                    .state
+                    .repos
+                    .iter()
+                    .filter_map(|old| old.shared_preferences.as_ref())
+                    .any(|old| old.key == snapshot.key && old.revision >= snapshot.revision)
+            {
+                continue;
+            }
             let items = self
                 .sidebar_collapsed_items_by_repo
-                .entry(path)
+                .entry(branch_sidebar::layout_path(repo).to_owned())
                 .or_default();
             items.retain(|key| branch_sidebar::is_top_level_collapse_key(key));
             items.extend(snapshot.preferences.collapsed_items.iter().cloned());
-            changed = true;
         }
         if changed {
             self.sidebar_presentation_cache.invalidate_tree();
@@ -1246,11 +1261,11 @@ impl SidebarPaneView {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
             return;
         };
+        let empty = BTreeSet::new();
         let after = self
             .sidebar_collapsed_items_by_repo
-            .get(&repo.spec.workdir)
-            .cloned()
-            .unwrap_or_default();
+            .get(branch_sidebar::layout_path(repo))
+            .unwrap_or(&empty);
         let persistent = |key: &&String| !branch_sidebar::is_top_level_collapse_key(key);
         let added = after
             .difference(before)
@@ -1258,7 +1273,7 @@ impl SidebarPaneView {
             .cloned()
             .collect::<BTreeSet<_>>();
         let removed = before
-            .difference(&after)
+            .difference(after)
             .filter(persistent)
             .cloned()
             .collect::<BTreeSet<_>>();
@@ -1469,7 +1484,7 @@ impl SidebarPaneView {
                     && !branch_sidebar::is_top_level_collapse_key(key)
             });
         if !filtered || single_key.is_none() {
-            let repo_path = repo.spec.workdir.clone();
+            let repo_path = branch_sidebar::layout_path(repo).to_owned();
             let repo_id = repo.id;
             let submodules = branch_sidebar::submodules_section_storage_key();
             let retry_submodules =
@@ -1603,7 +1618,7 @@ impl SidebarPaneView {
             let empty = BTreeSet::new();
             let collapsed = self
                 .sidebar_collapsed_items_by_repo
-                .get(&repo.spec.workdir)
+                .get(branch_sidebar::layout_path(repo))
                 .unwrap_or(&empty);
             sidebar_presentation::sidebar_data_request(
                 collapsed,
@@ -1995,7 +2010,7 @@ impl SidebarPaneView {
                 let (branch_name, commit_id) = active_local_branch_target(repo)?;
                 Some((
                     repo.id,
-                    repo.spec.workdir.clone(),
+                    branch_sidebar::layout_path(repo).to_owned(),
                     branch_name.to_string(),
                     commit_id.clone(),
                 ))
