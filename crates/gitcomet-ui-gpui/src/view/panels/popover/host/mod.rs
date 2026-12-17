@@ -4,6 +4,7 @@
 use super::*;
 
 mod branch_prompts;
+mod ref_menus;
 mod remote_prompts;
 mod repository_prompts;
 mod settings_sync;
@@ -239,7 +240,10 @@ impl PopoverHost {
                     self.popover,
                     Some(PopoverKind::StashPrompt | PopoverKind::StashSectionMenu { .. })
                 ));
-        if changed_repository || self.diff_menu_invalidated_by(&next_state) {
+        if changed_repository
+            || self.diff_menu_invalidated_by(&next_state)
+            || ref_menus::target_changed(&self.state, &next_state, self.popover.as_ref())
+        {
             self.close_popover(cx);
         }
         let shown_menu = self.open_menu_model(cx);

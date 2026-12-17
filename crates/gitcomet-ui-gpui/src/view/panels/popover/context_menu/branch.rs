@@ -38,8 +38,8 @@ pub(super) fn items(
     // A custom fetch refspec can rename a remote-tracking ref. Local operations
     // use its loaded tip, while pull and delete use the original remote and branch.
     let reference = match target {
-        BranchMenuTarget::Local { .. } => name.as_str(),
-        BranchMenuTarget::Remote { .. } => tip.as_ref().map_or(name.as_str(), CommitId::as_ref),
+        BranchMenuTarget::Local { .. } => Some(name.as_str()),
+        BranchMenuTarget::Remote { .. } => tip.as_ref().map(CommitId::as_ref),
     };
     let (header, checkout) = match target {
         BranchMenuTarget::Local { name } => (
@@ -65,7 +65,11 @@ pub(super) fn items(
         ContextMenuItem::Label(target.label().into()),
         ContextMenuItem::Separator,
         branch_entry("Checkout", "icons/git_branch.svg", false, checkout),
-        branch_entry(
+    ];
+    // A click can outlive a prune. Never resolve a missing remote by
+    // display name, which may now identify an unrelated local branch.
+    if let Some(reference) = reference {
+        items.push(branch_entry(
             "Create branch",
             "icons/plus.svg",
             false,
@@ -82,10 +86,10 @@ pub(super) fn items(
                     name_prefix: String::new(),
                 },
             },
-        ),
-    ];
-    if let Some(repo) = repo {
-        items.extend(worktree_entries(repo, &this.state.repos, target));
+        ));
+        if let Some(repo) = repo {
+            items.extend(worktree_entries(repo, &this.state.repos, target));
+        }
     }
     if let BranchMenuTarget::Local { name } = target {
         items.push(branch_entry(
@@ -200,7 +204,7 @@ fn push_integration_entries(
     repo: Option<&RepoState>,
     target: &BranchMenuTarget,
     name: &str,
-    reference: &str,
+    reference: Option<&str>,
 ) {
     let (remote, branch) = target.remote_parts().unwrap_or((".", name));
     items.push(branch_entry(
@@ -213,6 +217,7 @@ fn push_integration_entries(
             branch: branch.to_owned(),
         },
     ));
+    let Some(reference) = reference else { return };
     let merge_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
         repo,
         &this.state.large_file_settings,

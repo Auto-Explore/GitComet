@@ -2260,6 +2260,12 @@ fn review_adjusted_branch_menus_disable_merge_and_squash(cx: &mut gpui::TestAppC
         view.update(app, |this, cx| {
             let mut repo = commit_menu_test_repo(repo_id, &commit_id);
             repo.head_branch = Loadable::Ready("adjusted/main(unlocked)".into());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature".into(),
+                    target: commit_id.clone(),
+                }]));
             repo.large_file_support = Loadable::Ready(Arc::new(annex_support(true)));
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });

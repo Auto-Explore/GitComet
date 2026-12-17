@@ -102,6 +102,55 @@ fn remove_confirm(repo_id: RepoId, branch: Option<&str>) -> PopoverKind {
 }
 
 #[gpui::test]
+fn worktree_removal_and_branch_actions_close_when_the_checkout_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let initial = repo_with_feature_worktree(repo_id);
+    let (view, cx) = open_view(cx, initial.clone(), repo_id);
+    for kind in [
+        remove_confirm(repo_id, Some("feat/x")),
+        PopoverKind::ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt {
+            generation: 1,
+            repo_id,
+            path: PathBuf::from(FEATURE),
+            delete_branch: Some("feat/x".to_string()),
+            blocker: gitcomet_core::error::WorktreeRemovalBlocker::Changes,
+        }),
+        PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::Menu {
+                path: FEATURE.into(),
+                branch: Some("feat/x".to_owned()),
+            },
+        ),
+    ] {
+        let update = |cx: &mut gpui::VisualTestContext, repo| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+                })
+            });
+            redraw(cx);
+        };
+        update(cx, initial.clone());
+        open_popover(&view, cx, kind.clone());
+        assert_eq!(popover_kind(&view, cx), Some(kind));
+        let mut next = initial.clone();
+        next.worktrees = Loadable::Ready(Arc::new(vec![
+            worktree(MAIN, Some("main")),
+            worktree(FEATURE, Some("feat/y")),
+        ]));
+        next.worktrees_rev += 1;
+        update(cx, next);
+        assert!(
+            popover_kind(&view, cx).is_none(),
+            "feat/x is no longer checked out here"
+        );
+    }
+}
+
+#[gpui::test]
 fn remove_worktree_offers_to_delete_its_branch(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (_view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
@@ -226,6 +275,47 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
         default_branch: Some("main".to_string()),
     }]));
     repo
+}
+
+#[gpui::test]
+fn an_open_remote_branch_menu_cannot_fall_back_to_a_different_ref_after_pruning(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_default_branch(repo_id);
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+        remote: "feat".into(),
+        name: "free".into(),
+        target: CommitId("2222222222222222222222222222222222222222".into()),
+    }]));
+    let (view, cx) = open_view(cx, repo.clone(), repo_id);
+    let menu = PopoverKind::BranchMenu {
+        repo_id,
+        target: BranchMenuTarget::remote("feat", "free"),
+    };
+    open_popover(&view, cx, menu.clone());
+    assert!(
+        cx.debug_bounds("context_menu_squash_into_current")
+            .is_some()
+    );
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![]));
+    repo.remote_branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        })
+    });
+    redraw(cx);
+    assert!(
+        popover_kind(&view, cx).is_none(),
+        "the local feat/free must never take over the menu"
+    );
+    // A click can also arrive from the old frame just after the refresh.
+    open_popover(&view, cx, menu);
+    assert!(
+        cx.debug_bounds("context_menu_squash_into_current")
+            .is_none()
+    );
 }
 
 #[gpui::test]

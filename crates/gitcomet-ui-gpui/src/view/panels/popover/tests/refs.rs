@@ -1613,7 +1613,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
 
     let repo_id = RepoId(23);
-    let branch_name = "origin/feature/awesome".to_string();
+    let tip = "cafebabe";
     let workdir = std::env::temp_dir().join(format!(
         "gitcomet_ui_test_{}_remote_branch_menu_merge",
         std::process::id()
@@ -1628,6 +1628,12 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1703,7 +1709,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
@@ -1718,7 +1724,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                             repo_id: rid,
                             reference,
                             fast_forward: MergeFastForward::Never,
-                        } if *rid == repo_id && *reference == branch_name
+                        } if *rid == repo_id && *reference == tip
                     )
         )));
 
@@ -1741,7 +1747,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 disabled,
             )) => {
                 assert_eq!(rid, repo_id);
-                assert_eq!(reference, branch_name);
+                assert_eq!(reference, tip);
                 assert!(!disabled);
             }
             _ => panic!("expected Squash into current entry with SquashRef action"),
@@ -1761,7 +1767,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                     target,
                     ..
                 }
-            }) if rid == repo_id && target == branch_name
+            }) if rid == repo_id && target == tip
         ));
     });
 }
@@ -1926,6 +1932,12 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "feature/awesome".into(),
+                    target: CommitId("cafebabe".into()),
+                }]));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1998,19 +2010,6 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 publication: Default::default(),
                 committed_at: None,
             }]));
-            repo.remote_branches = Loadable::Ready(Arc::new(vec![
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "feature/awesome".to_string(),
-                    target: CommitId("cafebabe".into()),
-                },
-                gitcomet_core::domain::RemoteBranch {
-                    remote: "origin".to_string(),
-                    name: "main".to_string(),
-                    target: CommitId("deadbeef".into()),
-                },
-            ]));
-
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
                     remote: "origin".to_string(),
