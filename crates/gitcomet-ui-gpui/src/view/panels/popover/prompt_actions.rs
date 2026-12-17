@@ -111,11 +111,9 @@ impl PopoverHost {
             PopoverKind::StashPickerPrompt { repo_id, purpose } => {
                 stash_picker_prompt::panel(self, repo_id, purpose, cx)
             }
-            PopoverKind::StashDropConfirm {
-                repo_id,
-                index,
-                message,
-            } => stash_drop_confirm::panel(self, repo_id, index, message, cx),
+            PopoverKind::StashDropConfirm { repo_id, stash } => {
+                stash_drop_confirm::panel(self, repo_id, stash, cx)
+            }
             PopoverKind::CloneRepo => clone_repo::panel(self, cx),
             PopoverKind::ResetPrompt {
                 repo_id,
@@ -541,18 +539,7 @@ impl PopoverHost {
             PopoverKind::TagSectionMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::TagSectionMenu { repo_id }, cx)
             }
-            PopoverKind::StashMenu {
-                repo_id,
-                index,
-                message,
-            } => self.context_menu_view(
-                PopoverKind::StashMenu {
-                    repo_id,
-                    index,
-                    message,
-                },
-                cx,
-            ),
+            kind @ PopoverKind::StashMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::ChangeFileMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::WorktreeFileMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {

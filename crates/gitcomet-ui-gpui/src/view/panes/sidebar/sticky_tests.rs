@@ -1879,22 +1879,23 @@ fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
         )
         .into_iter()
         .filter_map(|row| match row {
-            BranchSidebarRow::StashItem { key, .. } => Some(key),
+            BranchSidebarRow::StashItem { stash, .. } => Some(stash.key),
             _ => None,
         })
         .collect::<Vec<_>>()
     };
     repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20), entry(1, 10)]));
     let before = keys(repo);
-    let first = branch_sidebar::StashRowKey::find(repo.stashes.ready().unwrap(), |entry| {
+    let first = branch_sidebar::StashKey::find(repo.stashes.ready().unwrap(), |entry| {
         entry.id == before[0].id
     })
     .unwrap();
     assert_eq!(first, before[0]);
     repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20)]));
     let after = keys(repo);
-    assert_eq!(after[0].row_key(), before[0].row_key());
-    assert_ne!(after[0].row_key(), before[1].row_key());
+    let key = branch_sidebar::stash_row_key;
+    assert_eq!(key(&after[0]), key(&before[0]));
+    assert_ne!(key(&after[0]), key(&before[1]));
     let remaining = repo.stashes.ready().unwrap();
     assert_eq!(before[0].resolve(remaining), remaining.first());
     assert!(before[1].resolve(remaining).is_none());
@@ -1914,8 +1915,8 @@ fn sticky_sidebar_stash_identity_survives_reindexing_and_invalidates_cached_rows
         .find(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
         .unwrap();
     let mut reindexed = old.clone();
-    if let BranchSidebarRow::StashItem { index, .. } = &mut reindexed {
-        *index += 1;
+    if let BranchSidebarRow::StashItem { stash, .. } = &mut reindexed {
+        stash.index += 1;
     }
     assert!(crate::view::sidebar_sticky::same_row(old, &reindexed));
     let repo = &mut Arc::make_mut(&mut state).repos[0];

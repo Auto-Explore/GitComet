@@ -9,7 +9,7 @@ use super::worktree_checkouts::WorktreeCheckouts;
 use super::{PopoverKind, WorktreePopoverKind, branch_sidebar, repo_open};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::domain::SubmoduleStatus;
-use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_state::model::{Loadable, RepoId, RepoState, StashTarget};
 use gpui::SharedString;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use std::sync::Arc;
 pub(in crate::view) enum DetailsOwner {
     Worktree(PathBuf),
     Branch(BranchMenuTarget),
-    Stash(branch_sidebar::StashRowKey),
+    Stash(branch_sidebar::StashKey),
     Submodule(PathBuf),
     Tag(SharedString),
 }
@@ -71,7 +71,7 @@ impl DetailsToggle {
             BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
             BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
             BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
-            BranchSidebarRow::StashItem { key, .. } => DetailsOwner::Stash(key.clone()),
+            BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.key.clone()),
             BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
             _ => return None,
         };
@@ -273,8 +273,8 @@ pub(in crate::view) enum DetailAction {
         remote: String,
         branch: String,
     },
-    ApplyStash(usize),
-    PopStash(usize),
+    ApplyStash(StashTarget),
+    PopStash(StashTarget),
     /// The submodule's folder, joined to the repository's.
     OpenSubmodule(PathBuf),
     LoadSubmodule(PathBuf),
@@ -340,8 +340,8 @@ impl DetailAction {
                     branch,
                 },
             },
-            Self::ApplyStash(index) => ContextMenuAction::ApplyStash { repo_id, index },
-            Self::PopStash(index) => ContextMenuAction::PopStash { repo_id, index },
+            Self::ApplyStash(stash) => ContextMenuAction::ApplyStash { repo_id, stash },
+            Self::PopStash(stash) => ContextMenuAction::PopStash { repo_id, stash },
             Self::LoadSubmodule(path) | Self::CheckOutRecordedCommit(path) => {
                 ContextMenuAction::LoadSubmodule { repo_id, path }
             }
@@ -495,18 +495,16 @@ pub(in crate::view) fn item_details(
                 branch: branch.clone(),
             }]));
         }
-        BranchSidebarRow::StashItem {
-            key, index, branch, ..
-        } => {
+        BranchSidebarRow::StashItem { stash, branch, .. } => {
             lines.push(DetailLine::Stash {
-                index: *index,
-                id: key.id.clone(),
+                index: stash.index,
+                id: stash.key.id.clone(),
             });
-            lines.extend(key.created_at.map(DetailLine::Date));
+            lines.extend(stash.key.created_at.map(DetailLine::Date));
             lines.push(DetailLine::MadeOn(branch.clone()));
             lines.push(DetailLine::Actions(vec![
-                DetailAction::ApplyStash(*index),
-                DetailAction::PopStash(*index),
+                DetailAction::ApplyStash(stash.clone()),
+                DetailAction::PopStash(stash.clone()),
             ]));
         }
         BranchSidebarRow::SubmoduleItem {

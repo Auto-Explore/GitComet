@@ -8,7 +8,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = RepoId(8);
     let index = 3usize;
-    let message = "WIP".to_string();
+    let target = crate::view::test_support::stash_target(index, "a", "WIP", None);
 
     cx.update(|_window, app| {
         let model = view
@@ -17,8 +17,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
                     host.context_menu_model(
                         &PopoverKind::StashMenu {
                             repo_id,
-                            index,
-                            message: message.clone(),
+                            stash: target.clone(),
                         },
                         cx,
                     )
@@ -36,8 +35,8 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
             apply_action,
             Some(ContextMenuAction::ApplyStash {
                 repo_id: rid,
-                index: ix
-            }) if rid == repo_id && ix == index
+                stash
+            }) if rid == repo_id && stash == target
         ));
 
         let pop_action = model.items.iter().find_map(|item| match item {
@@ -50,8 +49,8 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
             pop_action,
             Some(ContextMenuAction::PopStash {
                 repo_id: rid,
-                index: ix
-            }) if rid == repo_id && ix == index
+                stash
+            }) if rid == repo_id && stash == target
         ));
 
         let drop_action = model.items.iter().find_map(|item| match item {
@@ -64,9 +63,8 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
             drop_action,
             Some(ContextMenuAction::DropStashConfirm {
                 repo_id: rid,
-                index: ix,
-                message: ref msg
-            }) if rid == repo_id && ix == index && msg == &message
+                stash
+            }) if rid == repo_id && stash == target
         ));
 
         let labels = model.entry_labels_with_extension_entry("Extension entry");
@@ -85,7 +83,7 @@ fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppConte
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = RepoId(9);
     let index = 1usize;
-    let message = "Drop me".to_string();
+    let target = crate::view::test_support::stash_target(index, "a", "Drop me", None);
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -94,8 +92,7 @@ fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppConte
                 host.context_menu_activate_action(
                     ContextMenuAction::DropStashConfirm {
                         repo_id,
-                        index,
-                        message: message.clone(),
+                        stash: target.clone(),
                     },
                     window,
                     cx,
@@ -104,12 +101,10 @@ fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppConte
                 match host.popover.as_ref() {
                     Some(PopoverKind::StashDropConfirm {
                         repo_id: rid,
-                        index: ix,
-                        message: msg,
+                        stash,
                     }) => {
                         assert_eq!(*rid, repo_id);
-                        assert_eq!(*ix, index);
-                        assert_eq!(msg, &message);
+                        assert_eq!(stash, &target);
                     }
                     _ => panic!("expected stash drop confirm popover to open"),
                 }

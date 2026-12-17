@@ -66,8 +66,7 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                     .context_menu_model(
                         &PopoverKind::StashMenu {
                             repo_id: RepoId(1),
-                            index: 0,
-                            message: "saved".into(),
+                            stash: crate::view::test_support::stash_target(0, "a", "saved", None),
                         },
                         cx,
                     )

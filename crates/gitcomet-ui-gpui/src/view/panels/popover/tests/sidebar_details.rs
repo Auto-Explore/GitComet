@@ -238,20 +238,13 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
         ),
         (
             BranchSidebarRow::StashItem {
-                key: crate::view::branch_sidebar::StashRowKey {
-                    id: CommitId("5a5".into()),
-                    message: "On main: wip".into(),
-                    created_at: None,
-                    older_copies: 0,
-                },
-                index: 0,
+                stash: StashTarget::at(repo.stashes.ready().unwrap(), 0).unwrap(),
                 title: "wip".into(),
                 branch: Some("main".into()),
             },
             PopoverKind::StashMenu {
                 repo_id,
-                index: 0,
-                message: "On main: wip".into(),
+                stash: StashTarget::at(repo.stashes.ready().unwrap(), 0).unwrap(),
             },
             vec![
                 ("Apply", "Apply stash"),

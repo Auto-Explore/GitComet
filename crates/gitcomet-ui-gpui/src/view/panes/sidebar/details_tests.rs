@@ -76,7 +76,7 @@ fn stash_ix(
         .rows
         .iter()
         .position(
-            |row| matches!(row, BranchSidebarRow::StashItem { index: ix, .. } if *ix == index),
+            |row| matches!(row, BranchSidebarRow::StashItem { stash, .. } if stash.index == index),
         )
         .expect("the stash is listed")
 }
@@ -323,7 +323,7 @@ fn an_open_rows_actions_button_stays_shown_without_the_pointer(cx: &mut gpui::Te
     assert!(
         matches!(
             cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
-            Some(PopoverKind::StashMenu { index: 0, .. })
+            Some(PopoverKind::StashMenu { stash, .. }) if stash.index == 0
         ),
         "the shown button opens the stash's menu"
     );
@@ -434,7 +434,7 @@ fn expanded_stash_headers_highlight_without_changing_their_details_or_selection(
         let (fill, menu) = check_expanded_header(&view, ix, row, cx);
         assert_ne!(fill, surface.into());
         assert_eq!(fill == selected, index == 0);
-        assert!(matches!(menu, PopoverKind::StashMenu { index: opened, .. } if opened == index));
+        assert!(matches!(menu, PopoverKind::StashMenu { stash, .. } if stash.index == index));
     }
 }
 

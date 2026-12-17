@@ -2917,9 +2917,27 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             },
             1,
         ),
-        (Effect::ApplyStash { repo_id, index: 0 }, 1),
-        (Effect::PopStash { repo_id, index: 0 }, 1),
-        (Effect::DropStash { repo_id, index: 0 }, 2),
+        (
+            Effect::ApplyStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::PopStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
+        (
+            Effect::DropStash {
+                repo_id,
+                stash: stash_target(0),
+            },
+            2,
+        ),
     ];
 
     let repo_load_executor = super::super::executor::TaskExecutor::new(1);

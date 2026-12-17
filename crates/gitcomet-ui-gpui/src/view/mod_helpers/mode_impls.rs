@@ -166,8 +166,7 @@ pub(crate) enum PopoverKind {
     StashPrompt,
     StashDropConfirm {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     StashPickerPrompt {
         repo_id: RepoId,
@@ -178,8 +177,7 @@ pub(crate) enum PopoverKind {
     },
     StashMenu {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     /// The Stashes section header's menu.
     StashSectionMenu {
@@ -189,7 +187,7 @@ pub(crate) enum PopoverKind {
     /// again by its reflog entry when submitted, since indices shift.
     StashBranchPrompt {
         repo_id: RepoId,
-        stash: branch_sidebar::StashTarget,
+        stash: StashTarget,
     },
     CloneRepo,
     ResetPrompt {

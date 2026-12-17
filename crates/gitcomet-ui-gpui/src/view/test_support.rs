@@ -1,6 +1,21 @@
 use super::*;
 use std::time::Duration;
 
+pub(in crate::view) fn stash_target(
+    index: usize,
+    id: &str,
+    message: &str,
+    created_at: Option<std::time::SystemTime>,
+) -> StashTarget {
+    let entry = gitcomet_core::domain::StashEntry {
+        index,
+        id: CommitId(id.into()),
+        message: message.into(),
+        created_at,
+    };
+    StashTarget::at(&[entry], index).unwrap()
+}
+
 pub(in crate::view) fn diff_renderer(
     cx: &mut gpui::VisualTestContext,
     view: &Entity<GitCometView>,

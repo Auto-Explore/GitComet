@@ -23,7 +23,7 @@ use gitcomet_state::model::{
     AppNotificationKind, AppState, AuthPromptKind, AuthPromptStatus, BranchExistsPromptOperation,
     BranchExistsPromptState, CloneOpState, CloneOpStatus, DefaultTagType, DiagnosticKind,
     FileBrowserSettings, GitHookOperation, GitHookOperationStatus, GitHookRunStatus, Loadable,
-    MaintenanceSettings, RepoId, RepoState, SubmoduleTrustPromptOperation,
+    MaintenanceSettings, RepoId, RepoState, StashTarget, SubmoduleTrustPromptOperation,
 };
 use gitcomet_state::msg::{BranchExistsChoice, Msg, StoreEvent};
 use gitcomet_state::session;

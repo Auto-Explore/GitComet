@@ -592,16 +592,15 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 branch.hash(&mut h);
             }
             BranchSidebarRow::StashItem {
-                index,
-                key,
+                stash,
                 title,
                 branch,
             } => {
-                index.hash(&mut h);
-                key.message.len().hash(&mut h);
+                stash.index.hash(&mut h);
+                stash.key.message.len().hash(&mut h);
                 title.hash(&mut h);
                 branch.hash(&mut h);
-                key.created_at.hash(&mut h);
+                stash.key.created_at.hash(&mut h);
             }
             BranchSidebarRow::TagItem {
                 name,

@@ -83,7 +83,7 @@ impl ShaChip {
 enum CardRef {
     Branch(BranchMenuTarget),
     Tag(String),
-    Stash { index: usize, message: String },
+    Stash(StashTarget),
 }
 
 /// What a chip's chevron opens, anchored under the whole chip. `invoker`
@@ -173,14 +173,11 @@ impl DetailsPaneView {
             return Vec::new();
         };
         let mut refs = commit_refs(repo, commit);
-        if let Some(stash) = self.listed_stash(commit) {
-            refs.insert(
-                0,
-                CardRef::Stash {
-                    index: stash.index,
-                    message: stash.message.to_string(),
-                },
-            );
+        if let Some(stashes) = repo.stashes.ready()
+            && let Some(entry) = self.listed_stash(commit)
+            && let Some(stash) = StashTarget::at(stashes, entry.index)
+        {
+            refs.insert(0, CardRef::Stash(stash));
         }
         refs
     }
@@ -402,14 +399,11 @@ impl DetailsPaneView {
                 };
                 (name, key, icon, color, Some(menu))
             }
-            CardRef::Stash { index, message } => {
+            CardRef::Stash(stash) => {
+                let index = stash.index;
                 let menu = ChipMenu {
                     invoker: format!("commit_card_stash_menu_{index}").into(),
-                    kind: PopoverKind::StashMenu {
-                        repo_id,
-                        index,
-                        message,
-                    },
+                    kind: PopoverKind::StashMenu { repo_id, stash },
                     tooltip: "Stash actions",
                     enabled: current,
                 };

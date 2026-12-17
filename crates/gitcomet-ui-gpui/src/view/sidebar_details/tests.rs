@@ -203,17 +203,12 @@ fn a_branch_says_its_upstream_where_it_is_checked_out_and_how_to_get_it() {
 fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
     let repo = repo();
     let made = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let stash = crate::view::test_support::stash_target(2, "5a5", "On main: wip", Some(made));
     assert_eq!(
         details(
             &repo,
             &BranchSidebarRow::StashItem {
-                key: crate::view::branch_sidebar::StashRowKey {
-                    id: CommitId("5a5".into()),
-                    message: "On main: wip".into(),
-                    created_at: Some(made),
-                    older_copies: 0,
-                },
-                index: 2,
+                stash: stash.clone(),
                 title: "wip".into(),
                 branch: None,
             }
@@ -226,7 +221,10 @@ fn stashes_submodules_and_tags_keep_to_their_ref_and_state() {
             // The full date gets a line of its own, so it is never cut.
             DetailLine::Date(made),
             DetailLine::MadeOn(None),
-            DetailLine::Actions(vec![DetailAction::ApplyStash(2), DetailAction::PopStash(2)]),
+            DetailLine::Actions(vec![
+                DetailAction::ApplyStash(stash.clone()),
+                DetailAction::PopStash(stash)
+            ]),
         ]
     );
     let submodule =
@@ -326,7 +324,7 @@ fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
     for (key, owner) in [
         (
             "tree:stash",
-            DetailsOwner::Stash(branch_sidebar::StashRowKey::new(
+            DetailsOwner::Stash(branch_sidebar::StashKey::new(
                 &repo.stashes.ready().unwrap()[0],
                 0,
             )),

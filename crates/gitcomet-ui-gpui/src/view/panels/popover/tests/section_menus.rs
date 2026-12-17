@@ -257,18 +257,18 @@ fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppContext) {
     let message = "WIP on main: 1a2b3c4 Add x";
+    let chosen = stash(1, "bbbb", message);
     let model = menu_model(
         cx,
         |repo| {
             repo.stashes = Loadable::Ready(Arc::new(vec![
                 stash(0, "aaaa", "On main: newer"),
-                stash(1, "bbbb", message),
+                chosen.clone(),
             ]))
         },
         PopoverKind::StashMenu {
             repo_id: REPO,
-            index: 1,
-            message: message.into(),
+            stash: StashTarget::at(std::slice::from_ref(&chosen), 1).unwrap(),
         },
     );
     assert!(description(&model).starts_with("stash@{1} · on main · "));
@@ -321,8 +321,11 @@ fn open_stash_branch(
             view.popover_host.update(cx, |host, cx| {
                 let menu = PopoverKind::StashMenu {
                     repo_id,
-                    index: chosen.index,
-                    message: chosen.message.to_string(),
+                    stash: StashTarget::at(
+                        host.state.repos[0].stashes.ready().unwrap(),
+                        chosen.index,
+                    )
+                    .unwrap(),
                 };
                 let model = host.context_menu_model(&menu, cx).unwrap();
                 let action = entry(&model, "Create branch from stash…").2.clone();
@@ -351,7 +354,9 @@ fn the_branch_prompt_follows_the_chosen_copy_of_a_stash_when_a_new_stash_arrives
     open_stash_branch(&view, cx, repo_id, &chosen);
     newest.index += 1;
     chosen.index += 1;
-    replace_stashes(&view, cx, vec![stash(0, "cccc", "third"), newest, chosen]);
+    let entries = vec![stash(0, "cccc", "third"), newest, chosen];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.popover_host.update(cx, |host, cx| {
@@ -363,6 +368,45 @@ fn the_branch_prompt_follows_the_chosen_copy_of_a_stash_when_a_new_stash_arrives
     });
     super::branch::wait_until("create branch from stash", || !repo.actions().is_empty());
     assert_eq!(repo.actions(), ["stash branch restored 2"]);
+}
+
+#[gpui::test]
+fn pop_refuses_another_stash_at_the_same_index_before_refresh(cx: &mut gpui::TestAppContext) {
+    let (store, events, repo, _workdir) = super::branch::create_tracking_store("stash-pop-stale");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let chosen = stash(0, "chosen", "same message");
+    let other = stash(0, "other", "same message");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    // A previous pop already finished, but the sidebar still has its old list.
+    *repo.stashes.lock().unwrap() = vec![other.clone()];
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                let menu = PopoverKind::StashMenu {
+                    repo_id,
+                    stash: StashTarget::at(
+                        host.state.repos[0].stashes.ready().unwrap(),
+                        chosen.index,
+                    )
+                    .unwrap(),
+                };
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                let action = entry(&model, "Pop stash").2.clone();
+                host.context_menu_activate_action(action, window, cx);
+            })
+        })
+    });
+    super::branch::wait_until("pop to refresh the stale stash list", || {
+        !repo.actions().is_empty()
+            || store.snapshot().repos[0]
+                .stashes
+                .ready()
+                .is_some_and(|entries| entries.as_slice() == std::slice::from_ref(&other))
+    });
+    assert_eq!(repo.actions(), Vec::<String>::new());
+    assert_eq!(*repo.stashes.lock().unwrap(), [other]);
 }
 
 #[gpui::test]
@@ -392,19 +436,18 @@ fn renumbering_stashes_dismisses_an_open_menu_or_drop_confirmation_for_the_old_s
     let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let saved = stash(0, "aaaa", "save");
+    let target = StashTarget::at(std::slice::from_ref(&saved), 0).unwrap();
     for kind in [
         PopoverKind::StashMenu {
             repo_id,
-            index: 0,
-            message: "save".into(),
+            stash: target.clone(),
         },
         PopoverKind::StashDropConfirm {
             repo_id,
-            index: 0,
-            message: "save".into(),
+            stash: target.clone(),
         },
     ] {
-        let saved = stash(0, "aaaa", "save");
         replace_stashes(&view, cx, vec![saved.clone()]);
         cx.update(|window, app| {
             view.update(app, |view, cx| {
@@ -418,7 +461,10 @@ fn renumbering_stashes_dismisses_an_open_menu_or_drop_confirmation_for_the_old_s
                 Some(&kind)
             )
         });
-        let renumbered = StashEntry { index: 1, ..saved };
+        let renumbered = StashEntry {
+            index: 1,
+            ..saved.clone()
+        };
         replace_stashes(&view, cx, vec![stash(0, "bbbb", "save"), renumbered]);
         cx.update(|_, app| {
             assert!(

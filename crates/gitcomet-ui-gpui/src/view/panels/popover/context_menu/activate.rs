@@ -1123,24 +1123,16 @@ impl PopoverHost {
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });
             }
-            ContextMenuAction::ApplyStash { repo_id, index } => {
-                self.store.dispatch(Msg::ApplyStash { repo_id, index });
+            ContextMenuAction::ApplyStash { repo_id, stash } => {
+                self.store.dispatch(Msg::ApplyStash { repo_id, stash });
             }
-            ContextMenuAction::PopStash { repo_id, index } => {
-                self.store.dispatch(Msg::PopStash { repo_id, index });
+            ContextMenuAction::PopStash { repo_id, stash } => {
+                self.store.dispatch(Msg::PopStash { repo_id, stash });
             }
-            ContextMenuAction::DropStashConfirm {
-                repo_id,
-                index,
-                message,
-            } => {
+            ContextMenuAction::DropStashConfirm { repo_id, stash } => {
                 let anchor = self.popover_anchor_point();
                 self.open_popover_at(
-                    PopoverKind::StashDropConfirm {
-                        repo_id,
-                        index,
-                        message,
-                    },
+                    PopoverKind::StashDropConfirm { repo_id, stash },
                     anchor,
                     window,
                     cx,

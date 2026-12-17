@@ -346,7 +346,7 @@ pub(in super::super) struct PopoverHost {
     worktree_badge_picker_rows_cache:
         rows_cache::RowsCache<worktree_badge_picker::WorktreeBadgeRow>,
     repo_picker_rows_cache: rows_cache::RowsCache<repo_picker::RepoPickerEntry>,
-    stash_picker_rows_cache: rows_cache::RowsCache<stash_picker_prompt::StashRow>,
+    stash_picker_rows_cache: rows_cache::RowsCache<StashTarget>,
     file_history_file_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     submodule_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,
     worktree_picker_rows_cache: rows_cache::RowsCache<std::path::PathBuf>,

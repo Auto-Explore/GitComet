@@ -2095,12 +2095,93 @@ fn stash_effect_requests_stash_reload_on_success() {
 }
 
 #[test]
+fn two_worktrees_popping_the_same_stash_leave_the_next_one_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    let linked = dir.path().join("linked");
+    fs::create_dir(&main).unwrap();
+    run_git(&main, &["init", "-q", "-b", "main"]);
+    run_git(&main, &["config", "user.name", "Test"]);
+    run_git(&main, &["config", "user.email", "test@example.com"]);
+    run_git(&main, &["config", "commit.gpgsign", "false"]);
+    fs::write(main.join("tracked"), "base").unwrap();
+    run_git(&main, &["add", "tracked"]);
+    run_git(&main, &["commit", "-qm", "base"]);
+    run_git(&main, &["worktree", "add", "--detach", "../linked", "HEAD"]);
+    for content in ["first", "second"] {
+        fs::write(main.join("tracked"), content).unwrap();
+        run_git(&main, &["stash", "push", "-qm", "same message"]);
+    }
+
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let primary = backend.open(&main).unwrap();
+    let entries = primary.stash_list(&CancellationToken::new()).unwrap();
+    let stash = crate::model::StashTarget::at(&entries, 0).unwrap();
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(RepoId(1), primary.clone());
+    repos.attach_repository_for_test(RepoId(2), backend.open(&linked).unwrap());
+    let executor = super::super::executor::TaskExecutor::new(2);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for repo_id in [RepoId(1), RepoId(2)] {
+        schedule_effect_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            tx.clone(),
+            Effect::PopStash {
+                repo_id,
+                stash: stash.clone(),
+            },
+        );
+    }
+    drop(tx);
+    let mut results = Vec::new();
+    while results.len() < 2 {
+        if let Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
+            action: RepoActionKind::PopStash,
+            result,
+            ..
+        }) = recv_effect_message(&rx, Duration::from_secs(10)).unwrap()
+        {
+            results.push(result);
+        }
+    }
+    assert_eq!(
+        results.iter().filter(|result| result.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    let remaining = primary.stash_list(&CancellationToken::new()).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, entries[1].id);
+    let mut files = [main, linked].map(|path| fs::read_to_string(path.join("tracked")).unwrap());
+    files.sort();
+    assert_eq!(files, ["base", "second"]);
+}
+
+#[test]
 fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
+    let (result, calls) = run_pop_with_stash_change(false);
+    result.unwrap();
+    assert_eq!(calls, ["apply 3", "drop 3"]);
+}
+
+#[test]
+fn pop_stash_does_not_drop_a_replacement_after_apply() {
+    let (result, calls) = run_pop_with_stash_change(true);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("applied but not dropped"), "{error}");
+    assert_eq!(calls, ["apply 3"]);
+}
+
+fn run_pop_with_stash_change(replace_on_apply: bool) -> (Result<()>, Vec<String>) {
     use std::sync::Mutex;
 
     struct RecordingRepo {
         spec: RepoSpec,
         calls: Arc<Mutex<Vec<String>>>,
+        replace_on_apply: bool,
     }
 
     impl GitRepository for RecordingRepo {
@@ -2182,7 +2263,11 @@ fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
             cancellation: &gitcomet_core::services::CancellationToken,
         ) -> Result<Vec<StashEntry>> {
             cancellation.check_cancelled()?;
-            unimplemented!()
+            let mut entry = stash_entry(3);
+            if self.replace_on_apply && !self.calls.lock().unwrap().is_empty() {
+                entry.id = CommitId("another".into());
+            }
+            Ok(vec![entry])
         }
         fn stash_apply(&self, index: usize) -> Result<()> {
             self.calls.lock().unwrap().push(format!("apply {index}"));
@@ -2236,6 +2321,7 @@ fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
             workdir: PathBuf::from("/tmp/repo"),
         },
         calls: Arc::clone(&calls),
+        replace_on_apply,
     });
 
     let executor = super::super::executor::TaskExecutor::new(1);
@@ -2252,44 +2338,28 @@ fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
         msg_tx,
         Effect::PopStash {
             repo_id: RepoId(1),
-            index: 3,
+            stash: stash_target(3),
         },
     );
 
-    let start = Instant::now();
     let mut saw_load_stashes = false;
-    let mut saw_finished = false;
-    while start.elapsed() < Duration::from_secs(5) {
-        let msg = match recv_effect_message(&msg_rx, Duration::from_millis(100)) {
-            Ok(msg) => msg,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(e) => panic!("channel closed: {e:?}"),
-        };
-
-        match msg {
+    loop {
+        match recv_effect_message(&msg_rx, Duration::from_secs(5)).unwrap() {
             Msg::LoadStashes { repo_id: RepoId(1) } => saw_load_stashes = true,
             Msg::Internal(crate::msg::InternalMsg::RepoActionFinished {
                 repo_id: RepoId(1),
                 action: RepoActionKind::PopStash,
-                result: Ok(()),
-            }) => saw_finished = true,
+                result,
+            }) => {
+                assert!(
+                    saw_load_stashes,
+                    "expected pop to refresh the list after apply"
+                );
+                return (result, calls.lock().unwrap().clone());
+            }
             _ => {}
         }
-
-        if saw_load_stashes && saw_finished {
-            break;
-        }
     }
-
-    assert!(
-        saw_load_stashes,
-        "expected pop stash effect to request stash reload"
-    );
-    assert!(saw_finished, "expected pop stash effect to complete");
-    assert_eq!(
-        *calls.lock().unwrap(),
-        vec!["apply 3".to_string(), "drop 3".to_string()]
-    );
 }
 
 #[test]
@@ -2380,7 +2450,7 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
             cancellation: &gitcomet_core::services::CancellationToken,
         ) -> Result<Vec<StashEntry>> {
             cancellation.check_cancelled()?;
-            unimplemented!()
+            Ok(vec![stash_entry(7)])
         }
         fn stash_apply(&self, index: usize) -> Result<()> {
             self.calls.lock().unwrap().push(format!("apply {index}"));
@@ -2450,7 +2520,7 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
         msg_tx,
         Effect::PopStash {
             repo_id: RepoId(1),
-            index: 7,
+            stash: stash_target(7),
         },
     );
 
@@ -2577,7 +2647,7 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
             cancellation: &gitcomet_core::services::CancellationToken,
         ) -> Result<Vec<StashEntry>> {
             cancellation.check_cancelled()?;
-            unimplemented!()
+            Ok(vec![stash_entry(3)])
         }
         fn stash_apply(&self, _index: usize) -> Result<()> {
             unimplemented!()
@@ -2646,7 +2716,7 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
         msg_tx,
         Effect::DropStash {
             repo_id: RepoId(1),
-            index: 3,
+            stash: stash_target(3),
         },
     );
 
@@ -2771,7 +2841,7 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
             cancellation: &gitcomet_core::services::CancellationToken,
         ) -> Result<Vec<StashEntry>> {
             cancellation.check_cancelled()?;
-            unimplemented!()
+            Ok(vec![stash_entry(4)])
         }
         fn stash_apply(&self, _index: usize) -> Result<()> {
             unimplemented!()
@@ -2840,7 +2910,7 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
         msg_tx,
         Effect::DropStash {
             repo_id: RepoId(1),
-            index: 4,
+            stash: stash_target(4),
         },
     );
 

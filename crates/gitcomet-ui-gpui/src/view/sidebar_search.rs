@@ -145,9 +145,9 @@ impl SidebarSearch {
                 BranchSidebarRow::SubmoduleItem { path, .. } => {
                     self.matcher.is_match(&path.to_string_lossy())
                 }
-                BranchSidebarRow::StashItem { index, key, .. } => self
+                BranchSidebarRow::StashItem { stash, .. } => self
                     .matcher
-                    .is_match(&format!("stash@{{{index}}}: {}", key.message)),
+                    .is_match(&format!("stash@{{{}}}: {}", stash.index, stash.key.message)),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::ContributionItem { search_text, .. } => {
                     self.matches_ref(search_text)
@@ -266,13 +266,12 @@ mod tests {
                 branch: None,
             },
             BranchSidebarRow::StashItem {
-                key: crate::view::branch_sidebar::StashRowKey {
-                    id: gitcomet_core::domain::CommitId("s".into()),
-                    message: "On main: release work".into(),
-                    created_at: None,
-                    older_copies: 0,
-                },
-                index: 12,
+                stash: crate::view::test_support::stash_target(
+                    12,
+                    "s",
+                    "On main: release work",
+                    None,
+                ),
                 title: "release work".into(),
                 branch: Some("main".into()),
             },

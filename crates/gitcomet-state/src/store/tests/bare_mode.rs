@@ -79,7 +79,10 @@ fn bare_worktree_commands_refuse_without_mutating_operation_counters() {
                 hooks: gitcomet_core::services::GitHooks::Run,
             },
         },
-        Msg::DropStash { repo_id, index: 0 },
+        Msg::DropStash {
+            repo_id,
+            stash: stash_target(0),
+        },
         Msg::Reset {
             repo_id,
             mode: ResetMode::Mixed,

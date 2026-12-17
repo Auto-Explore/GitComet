@@ -2312,22 +2312,22 @@ fn reduce_inner(
                 include_untracked,
             }]
         }
-        Msg::ApplyStash { repo_id, index } => {
+        Msg::ApplyStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, index }]
+            vec![Effect::ApplyStash { repo_id, stash }]
         }
-        Msg::PopStash { repo_id, index } => {
+        Msg::PopStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, index }]
+            vec![Effect::PopStash { repo_id, stash }]
         }
-        Msg::DropStash { repo_id, index } => {
+        Msg::DropStash { repo_id, stash } => {
             begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, index }]
+            vec![Effect::DropStash { repo_id, stash }]
         }
         Msg::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         } => {
             // The branch is checked out before the stash is applied, so HEAD
             // moves even when the apply then fails.
@@ -2338,7 +2338,7 @@ fn reduce_inner(
             vec![Effect::StashBranch {
                 repo_id,
                 name,
-                index,
+                stash,
             }]
         }
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),

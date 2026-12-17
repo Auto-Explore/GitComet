@@ -2,33 +2,20 @@
 
 use super::*;
 
-/// What a stash row draws, carried from the row list.
-pub(super) struct StashRowData {
-    pub(super) id: CommitId,
-    pub(super) index: usize,
-    pub(super) message: SharedString,
-    pub(super) title: SharedString,
-    pub(super) branch: Option<SharedString>,
-    pub(super) created_at: Option<std::time::SystemTime>,
-}
-
 impl SidebarPaneView {
     /// One stash entry; click reveals its commit, double-click applies it.
     pub(super) fn sidebar_stash_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
         slot: SidebarRowSlot,
-        stash: StashRowData,
+        stash: StashTarget,
+        title: SharedString,
+        branch: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let StashRowData {
-            id,
-            index,
-            message,
-            title,
-            branch,
-            created_at,
-        } = stash;
+        let index = stash.index;
+        let id = stash.key.id.clone();
+        let created_at = stash.key.created_at;
         let ix = slot.ix;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
@@ -112,7 +99,7 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
             .gitcomet_rich_tooltip(theme, {
-                let message = message.clone();
+                let message = stash.key.message.clone();
                 let id = id.clone();
                 let age = age.clone();
                 let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
@@ -157,7 +144,10 @@ impl SidebarPaneView {
                             this.reveal_ref_commit(repo_id, id.clone(), cx);
                         }
                         Some(controls::RowClick::Double) => {
-                            this.store.dispatch(Msg::ApplyStash { repo_id, index });
+                            this.store.dispatch(Msg::ApplyStash {
+                                repo_id,
+                                stash: stash.clone(),
+                            });
                             cx.notify();
                         }
                         None => {}

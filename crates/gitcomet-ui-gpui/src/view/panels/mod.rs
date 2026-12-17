@@ -572,16 +572,15 @@ pub(in crate::view) enum ContextMenuAction {
     },
     ApplyStash {
         repo_id: RepoId,
-        index: usize,
+        stash: StashTarget,
     },
     PopStash {
         repo_id: RepoId,
-        index: usize,
+        stash: StashTarget,
     },
     DropStashConfirm {
         repo_id: RepoId,
-        index: usize,
-        message: String,
+        stash: StashTarget,
     },
     PushWithTags {
         repo_id: RepoId,

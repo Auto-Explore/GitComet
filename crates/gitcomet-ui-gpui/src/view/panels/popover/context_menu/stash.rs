@@ -2,27 +2,17 @@ use super::*;
 
 /// A stash's menu: its title, where and when it was made, then using it
 /// (apply, pop, a branch from it), comparing and copying it, and dropping it.
-pub(super) fn model(
-    this: &PopoverHost,
-    repo_id: RepoId,
-    index: usize,
-    message: &str,
-) -> ContextMenuModel {
+pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
+    let index = stash.index;
+    let message = stash.key.message.as_ref();
     let parsed = gitcomet_core::domain::StashMessage::parse(message);
-    let entry = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.stashes.ready())
-        .and_then(|stashes| branch_sidebar::StashTarget::at(stashes, index));
     let reference = format!("stash@{{{index}}}");
     let mut facts = vec![reference.clone()];
     facts.push(match parsed.branch {
         Some(branch) => format!("on {branch}"),
         None => "detached".to_owned(),
     });
-    if let Some(at) = entry.as_ref().and_then(|entry| entry.key.created_at) {
+    if let Some(at) = stash.key.created_at {
         let secs = at
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() as i64);
@@ -42,18 +32,22 @@ pub(super) fn model(
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some("A".into()),
             disabled: false,
-            action: Box::new(ContextMenuAction::ApplyStash { repo_id, index }),
+            action: Box::new(ContextMenuAction::ApplyStash {
+                repo_id,
+                stash: stash.clone(),
+            }),
         },
         ContextMenuItem::Entry {
             label: "Pop stash".into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("P".into()),
             disabled: false,
-            action: Box::new(ContextMenuAction::PopStash { repo_id, index }),
+            action: Box::new(ContextMenuAction::PopStash {
+                repo_id,
+                stash: stash.clone(),
+            }),
         },
-    ];
-    if let Some(entry) = entry {
-        items.push(ContextMenuItem::Entry {
+        ContextMenuItem::Entry {
             label: "Create branch from stash…".into(),
             icon: Some("icons/git_branch.svg".into()),
             shortcut: Some("B".into()),
@@ -61,43 +55,41 @@ pub(super) fn model(
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashBranchPrompt {
                     repo_id,
-                    stash: entry.clone(),
+                    stash: stash.clone(),
                 },
             }),
-        });
-        items.push(ContextMenuItem::Separator);
-        items.push(ContextMenuItem::Entry {
+        },
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
             label: "Compare with working tree".into(),
             icon: Some("icons/git_compare.svg".into()),
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::CompareWithWorkingTree {
                 repo_id,
-                commit_id: entry.key.id.clone(),
+                commit_id: stash.key.id.clone(),
                 label: reference.clone(),
             }),
-        });
-        items.push(ContextMenuItem::Entry {
+        },
+        ContextMenuItem::Entry {
             label: "Copy stash SHA".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: entry.key.id.clone(),
+                commit_id: stash.key.id.clone(),
             }),
-        });
-    } else {
-        items.push(ContextMenuItem::Separator);
-    }
-    items.push(ContextMenuItem::Entry {
-        label: "Copy message".into(),
-        icon: Some("icons/copy.svg".into()),
-        shortcut: None,
-        disabled: message.is_empty(),
-        action: Box::new(ContextMenuAction::CopyText {
-            text: message.to_owned(),
-        }),
-    });
+        },
+        ContextMenuItem::Entry {
+            label: "Copy message".into(),
+            icon: Some("icons/copy.svg".into()),
+            shortcut: None,
+            disabled: message.is_empty(),
+            action: Box::new(ContextMenuAction::CopyText {
+                text: message.to_owned(),
+            }),
+        },
+    ];
     let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
@@ -107,8 +99,7 @@ pub(super) fn model(
         disabled: false,
         action: Box::new(ContextMenuAction::DropStashConfirm {
             repo_id,
-            index,
-            message: message.to_owned(),
+            stash: stash.clone(),
         }),
     });
 

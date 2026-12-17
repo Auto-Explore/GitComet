@@ -3262,8 +3262,12 @@ fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppCont
         cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
         Some(PopoverKind::StashMenu {
             repo_id,
-            index: 1,
-            message: "On main: saved".into(),
+            stash: crate::view::test_support::stash_target(
+                1,
+                CHIP_COMMIT_SHA,
+                "On main: saved",
+                None
+            ),
         })
     );
     cx.update(|_window, app| {

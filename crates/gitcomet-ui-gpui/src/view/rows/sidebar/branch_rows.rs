@@ -1616,10 +1616,9 @@ impl SidebarPaneView {
                     },
                 )
             }
-            BranchSidebarRow::StashItem { key, index, .. } => PopoverKind::StashMenu {
+            BranchSidebarRow::StashItem { stash, .. } => PopoverKind::StashMenu {
                 repo_id,
-                index: *index,
-                message: key.message.to_string(),
+                stash: stash.clone(),
             },
             BranchSidebarRow::TagItem { name, target, .. } => PopoverKind::TagMenu {
                 repo_id,
@@ -1657,8 +1656,8 @@ impl SidebarPaneView {
                     .and_then(|tree| tree.head.as_ref()),
                 branch.as_deref().filter(|_| !detached),
             ),
-            BranchSidebarRow::StashItem { key, .. } => {
-                ctx.selected_commit.as_ref() == Some(&key.id)
+            BranchSidebarRow::StashItem { stash, .. } => {
+                ctx.selected_commit.as_ref() == Some(&stash.key.id)
             }
             BranchSidebarRow::TagItem { target, .. } => {
                 ctx.selected_commit.as_ref() == Some(target)
@@ -1735,24 +1734,10 @@ impl SidebarPaneView {
                 ctx.placeholder_row("stash_placeholder", slot.ix, message)
             }
             BranchSidebarRow::StashItem {
-                key,
-                index,
+                stash,
                 title,
                 branch,
-            } => Self::sidebar_stash_item_row(
-                this,
-                ctx,
-                slot,
-                stash::StashRowData {
-                    id: key.id,
-                    index,
-                    message: key.message,
-                    title,
-                    branch,
-                    created_at: key.created_at,
-                },
-                cx,
-            ),
+            } => Self::sidebar_stash_item_row(this, ctx, slot, stash, title, branch, cx),
             BranchSidebarRow::TagsHeader {
                 collapsed,
                 collapse_key,

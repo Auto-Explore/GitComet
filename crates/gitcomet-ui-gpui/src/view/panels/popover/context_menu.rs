@@ -807,11 +807,7 @@ impl PopoverHost {
                 commit_id,
                 *edit_message,
             )),
-            PopoverKind::StashMenu {
-                repo_id,
-                index,
-                message,
-            } => Some(stash::model(self, *repo_id, *index, message)),
+            PopoverKind::StashMenu { repo_id, stash } => Some(stash::model(*repo_id, stash)),
             PopoverKind::StashSectionMenu { repo_id } => Some(stash_section::model(self, *repo_id)),
             PopoverKind::TagSectionMenu { repo_id } => Some(tag_section::model(self, *repo_id)),
             PopoverKind::ChangeFileMenu {

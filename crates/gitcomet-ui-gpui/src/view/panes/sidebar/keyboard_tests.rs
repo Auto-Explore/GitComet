@@ -261,7 +261,9 @@ fn space_and_focus_stay_on_one_stash_when_two_reference_the_same_commit(
     let second_ix = list
         .rows
         .iter()
-        .position(|row| matches!(row, BranchSidebarRow::StashItem { index: 1, .. }))
+        .position(
+            |row| matches!(row, BranchSidebarRow::StashItem { stash, .. } if stash.index == 1),
+        )
         .unwrap();
     focus_rect(cx, second_ix);
     press(cx, "space");
@@ -330,7 +332,7 @@ fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
     let second_ix = rows(&pane, cx)
         .rows
         .iter()
-        .position(|r| matches!(r, BranchSidebarRow::StashItem { index: 1, .. }))
+        .position(|r| matches!(r, BranchSidebarRow::StashItem { stash, .. } if stash.index == 1))
         .unwrap();
     press(cx, "down");
     focus_rect(cx, second_ix);

@@ -34,10 +34,12 @@ fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&Popo
             .stashes
             .ready()
             .is_some_and(|entries| stash.resolve(entries).is_none()),
-        PopoverKind::StashMenu { index, .. } | PopoverKind::StashDropConfirm { index, .. } => {
-            let at =
-                |repo: &RepoState| branch_sidebar::StashTarget::at(repo.stashes.ready()?, *index);
-            at(previous) != at(current)
+        PopoverKind::StashMenu { stash, .. } | PopoverKind::StashDropConfirm { stash, .. } => {
+            current
+                .stashes
+                .ready()
+                .and_then(|entries| stash.resolve(entries))
+                .is_none_or(|entry| entry.index != stash.index)
         }
         _ => false,
     }

@@ -483,11 +483,18 @@ impl GitRepository for TrackingRepo {
         Ok(())
     }
 
-    fn stash_apply(&self, _index: usize) -> Result<()> {
+    fn stash_apply(&self, index: usize) -> Result<()> {
+        self.record(format!("stash apply {index}"));
         Ok(())
     }
 
-    fn stash_drop(&self, _index: usize) -> Result<()> {
+    fn stash_drop(&self, index: usize) -> Result<()> {
+        self.record(format!("stash drop {index}"));
+        let mut stashes = self.stashes.lock().unwrap();
+        stashes.retain(|entry| entry.index != index);
+        for (index, entry) in stashes.iter_mut().enumerate() {
+            entry.index = index;
+        }
         Ok(())
     }
 

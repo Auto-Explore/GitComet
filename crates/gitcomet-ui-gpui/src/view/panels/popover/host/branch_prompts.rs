@@ -325,7 +325,9 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(PopoverKind::StashBranchPrompt { repo_id, stash, .. }) = self.popover.clone()
+        let Some(PopoverKind::StashBranchPrompt {
+            repo_id, mut stash, ..
+        }) = self.popover.clone()
         else {
             return;
         };
@@ -358,10 +360,11 @@ impl PopoverHost {
             });
             return;
         };
+        stash.index = index;
         self.store.dispatch(Msg::StashBranch {
             repo_id,
             name,
-            index,
+            stash,
         });
     }
 

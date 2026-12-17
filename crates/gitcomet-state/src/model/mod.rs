@@ -14,6 +14,7 @@ mod repository;
 mod repository_preferences;
 mod reword;
 mod signature_map;
+mod stash;
 mod watch;
 
 pub use app::*;
@@ -30,6 +31,7 @@ pub use repository::*;
 pub use repository_preferences::*;
 pub use reword::*;
 pub use signature_map::CommitSignatureMap;
+pub use stash::{StashKey, StashTarget};
 pub use watch::{RepoWatchCoverage, WatchDisabledReason};
 
 pub type Shared<T> = Arc<T>;

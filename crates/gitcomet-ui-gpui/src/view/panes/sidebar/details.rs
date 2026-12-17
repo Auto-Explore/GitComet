@@ -116,8 +116,8 @@ impl SidebarPaneView {
                 cx.notify();
                 !selects_summary
             }
-            BranchSidebarRow::StashItem { key, .. } => {
-                self.reveal_ref_commit(repo_id, key.id.clone(), cx);
+            BranchSidebarRow::StashItem { stash, .. } => {
+                self.reveal_ref_commit(repo_id, stash.key.id.clone(), cx);
                 false
             }
             BranchSidebarRow::TagItem { name, target, .. } => {

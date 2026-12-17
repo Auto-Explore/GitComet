@@ -43,7 +43,7 @@ fn is_tag(name: &'static str) -> impl Fn(&BranchSidebarRow) -> bool {
 }
 
 fn is_stash(index: usize) -> impl Fn(&BranchSidebarRow) -> bool {
-    move |row| matches!(row, BranchSidebarRow::StashItem { index: ix, .. } if *ix == index)
+    move |row| matches!(row, BranchSidebarRow::StashItem { stash, .. } if stash.index == index)
 }
 
 fn details_rows(p: &SidebarPresentation) -> Vec<usize> {
@@ -59,7 +59,7 @@ fn open_row(open: &mut OpenDetails, state: &AppState, p: &SidebarPresentation, i
     let owner = match &p.rows[ix] {
         BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
         BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
-        BranchSidebarRow::StashItem { key, .. } => DetailsOwner::Stash(key.clone()),
+        BranchSidebarRow::StashItem { stash, .. } => DetailsOwner::Stash(stash.key.clone()),
         BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
         row => panic!("{row:?} opens no details"),
     };

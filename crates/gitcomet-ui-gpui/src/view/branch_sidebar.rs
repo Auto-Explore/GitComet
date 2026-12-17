@@ -1,5 +1,6 @@
 use super::*;
-use gitcomet_core::domain::{StashEntry, SubmoduleStatus};
+use gitcomet_core::domain::SubmoduleStatus;
+pub(super) use gitcomet_state::model::StashKey;
 use rustc_hash::{FxHashMap, FxHasher};
 use smallvec::SmallVec;
 use std::{
@@ -299,79 +300,11 @@ pub(super) fn remote_group_storage_key(remote: &str, path: &str) -> String {
     key
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct StashRowKey {
-    pub id: CommitId,
-    pub message: SharedString,
-    pub created_at: Option<std::time::SystemTime>,
-    pub older_copies: usize,
-}
-
-impl StashRowKey {
-    pub(super) fn new(entry: &StashEntry, older_copies: usize) -> Self {
-        Self {
-            id: entry.id.clone(),
-            message: entry.message.clone().into(),
-            created_at: entry.created_at,
-            older_copies,
-        }
-    }
-
-    fn matches(&self, entry: &StashEntry) -> bool {
-        entry.id == self.id
-            && entry.created_at == self.created_at
-            && entry.message.as_ref() == self.message.as_ref()
-    }
-
-    fn copies(&self, entries: &[StashEntry]) -> usize {
-        entries.iter().filter(|entry| self.matches(entry)).count()
-    }
-
-    pub(super) fn find(
-        entries: &[StashEntry],
-        matches: impl Fn(&StashEntry) -> bool,
-    ) -> Option<Self> {
-        let mut entries = entries.iter();
-        let mut key = Self::new(entries.find(|entry| matches(entry))?, 0);
-        key.older_copies = entries.filter(|entry| key.matches(entry)).count();
-        Some(key)
-    }
-
-    pub(super) fn resolve<'a>(&self, entries: &'a [StashEntry]) -> Option<&'a StashEntry> {
-        entries
-            .iter()
-            .rev()
-            .filter(|entry| self.matches(entry))
-            .nth(self.older_copies)
-    }
-
-    pub(super) fn row_key(&self) -> String {
-        format!(
-            "stash:{}:{:?}:{}:{}",
-            self.id.0, self.created_at, self.older_copies, self.message
-        )
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct StashTarget {
-    pub(super) key: StashRowKey,
-    copies: usize,
-}
-
-impl StashTarget {
-    pub(super) fn at(entries: &[StashEntry], index: usize) -> Option<Self> {
-        let key = StashRowKey::find(entries, |entry| entry.index == index)?;
-        let copies = key.copies(entries);
-        Some(Self { key, copies })
-    }
-
-    pub(super) fn resolve<'a>(&self, entries: &'a [StashEntry]) -> Option<&'a StashEntry> {
-        if self.key.copies(entries) != self.copies {
-            return None;
-        }
-        self.key.resolve(entries)
-    }
+pub(super) fn stash_row_key(key: &StashKey) -> String {
+    format!(
+        "stash:{}:{:?}:{}:{}",
+        key.id.0, key.created_at, key.older_copies, key.message
+    )
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -525,8 +458,7 @@ pub(super) enum BranchSidebarRow {
         message: SharedString,
     },
     StashItem {
-        key: StashRowKey,
-        index: usize,
+        stash: StashTarget,
         /// The message's one-line name, without git's "On main:" prefix.
         title: SharedString,
         /// The branch the stash was made on; `None` on a detached HEAD.
@@ -2153,23 +2085,14 @@ fn sidebar_rows(
                 push_empty_card(&mut rows, EmptySection::Stashes);
             }
             Loadable::Ready(stashes) => {
-                let start = rows.len();
-                let mut seen = FxHashMap::default();
-                for stash in stashes.iter().rev() {
-                    let count = seen
-                        .entry((&stash.id, stash.created_at, &stash.message))
-                        .or_insert(0);
-                    let key = StashRowKey::new(stash, *count);
-                    *count += 1;
-                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.message);
+                for stash in StashTarget::list(stashes) {
+                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.key.message);
                     rows.push(BranchSidebarRow::StashItem {
-                        key,
-                        index: stash.index,
                         title: parsed.title().into(),
                         branch: parsed.branch.map(|branch| branch.to_owned().into()),
+                        stash,
                     });
                 }
-                rows[start..].reverse();
             }
             Loadable::Loading => rows.push(BranchSidebarRow::StashPlaceholder {
                 message: "Loading".into(),
