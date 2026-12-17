@@ -1284,20 +1284,6 @@ impl SidebarPaneView {
             .collect()
     }
 
-    pub(in super::super) fn toggle_pinned_branch(
-        &mut self,
-        repo_id: RepoId,
-        section: BranchSection,
-        name: &str,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.toggle_sidebar_pin(
-            repo_id,
-            branch_sidebar::branch_pin_storage_key(section, name),
-            cx,
-        );
-    }
-
     pub(in crate::view) fn toggle_sidebar_pin(
         &mut self,
         repo_id: RepoId,
@@ -1313,22 +1299,25 @@ impl SidebarPaneView {
             .sidebar_pinned_branches_by_repo
             .entry(repo_path.clone())
             .or_default();
-        if !items.insert(key.clone()) {
+        use gitcomet_state::model::RepositoryPreferenceUpdate;
+        let update = if let Some(saved) = branch_sidebar::legacy_pin_for_key(repo, items, &key) {
+            items.remove(&saved);
             items.remove(&key);
-        }
+            RepositoryPreferenceUpdate::RemovePins(BTreeSet::from([saved, key]))
+        } else {
+            let pinned = items.insert(key.clone());
+            if !pinned {
+                items.remove(&key);
+            }
+            RepositoryPreferenceUpdate::Pin { key, pinned }
+        };
         if items.is_empty() {
             self.sidebar_pinned_branches_by_repo.remove(&repo_path);
         }
 
         self.sidebar_presentation_cache.invalidate_tree();
-        let pinned = self
-            .sidebar_pinned_branches_by_repo
-            .get(&repo_path)
-            .is_some_and(|items| items.contains(&key));
-        self.store.dispatch(Msg::UpdateRepositoryPreference {
-            repo_id,
-            update: gitcomet_state::model::RepositoryPreferenceUpdate::Pin { key, pinned },
-        });
+        self.store
+            .dispatch(Msg::UpdateRepositoryPreference { repo_id, update });
         self.sync_popover_pinned_branches(cx);
         cx.notify();
     }
@@ -1367,6 +1356,7 @@ impl SidebarPaneView {
         };
 
         let before = items.clone();
+        let aliases = branch_sidebar::legacy_remote_pins(repo, items);
         for row in branch_sidebar::matching_pinned_roots(
             repo,
             items,
@@ -1376,6 +1366,9 @@ impl SidebarPaneView {
                 && candidate == section
             {
                 items.remove(&key);
+                if let Some(saved) = aliases.get(&key) {
+                    items.remove(saved);
+                }
             }
         }
         if *items == before {

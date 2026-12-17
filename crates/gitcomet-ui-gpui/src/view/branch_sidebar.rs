@@ -128,6 +128,18 @@ impl BranchMenuTarget {
         }
     }
 
+    /// Tree labels show the leaf. Reuse the cached full name on pinned
+    /// and compact rows unless the remote name needs a visible boundary.
+    pub(super) fn row_label(&self, name: &SharedString, full: bool) -> SharedString {
+        if !full {
+            return SharedString::new(branch_sidebar_branch_label(name));
+        }
+        match self {
+            Self::Remote { remote, .. } if remote.contains('/') => self.label().into(),
+            _ => name.clone(),
+        }
+    }
+
     /// A colon cannot occur in either ref component, unlike a slash.
     pub(super) fn key(&self) -> String {
         match self {
@@ -155,81 +167,77 @@ impl BranchMenuTarget {
 
 type BranchSidebarDepth = u16;
 
-/// Build the persisted key identifying a pinned branch (`local:<name>` or
-/// `remote:<remote>/<name>`).
+/// Pin spelling used before remote pins stored their slash boundary.
+#[cfg(test)]
 pub(super) fn branch_pin_storage_key(section: BranchSection, name: &str) -> String {
-    let prefix = match section {
-        BranchSection::Local => PIN_LOCAL_PREFIX,
-        BranchSection::Remote => PIN_REMOTE_PREFIX,
-    };
-    let mut key = String::with_capacity(prefix.len() + name.len());
-    key.push_str(prefix);
-    key.push_str(name);
-    key
+    match section {
+        BranchSection::Local => format!("{PIN_LOCAL_PREFIX}{name}"),
+        BranchSection::Remote => format!("{PIN_REMOTE_PREFIX}{name}"),
+    }
 }
 
-/// Whether a stored pin key would render a row in `section`.
-///
-/// The row builder drops a pin whose branch no longer exists and one the branch
-/// filter excludes, so anything reporting "how many are pinned" has to ask the
-/// same question or it disagrees with what is on screen.
 #[cfg(test)]
-pub(super) fn pinned_branch_renders(
+fn pinned_branch_renders(
     repo: &RepoState,
     key: &str,
     section: BranchSection,
     raw_filter: &str,
 ) -> bool {
-    if let Some((key_section, remote, path)) = parse_group_pin_key(key) {
-        if key_section != section {
-            return false;
-        }
-        let prefix = format!("{path}/");
-        return match section {
-            BranchSection::Local => repo.branches.ready().is_some_and(|branches| {
-                branches.iter().any(|branch| {
-                    branch.name.starts_with(&prefix)
-                        && branch_matches_raw_filter(&branch.name, raw_filter)
-                })
-            }),
-            BranchSection::Remote => repo.remote_branches.ready().is_some_and(|branches| {
-                branches.iter().any(|branch| {
-                    Some(branch.remote.as_str()) == remote
-                        && branch.name.starts_with(&prefix)
-                        && remote_branch_matches_raw_filter(
-                            &branch.remote,
-                            &branch.name,
-                            raw_filter,
-                        )
-                })
-            }),
-        };
-    }
-    let Some((key_section, name)) = parse_branch_pin_key(key) else {
-        return false;
-    };
-    if key_section != section {
-        return false;
-    }
-    if !branch_matches_raw_filter(name, raw_filter) {
-        return false;
-    }
+    pinned_root_rows(repo, &BTreeSet::from([key.to_owned()]), raw_filter)
+        .iter()
+        .filter_map(pinned_row_storage_key)
+        .any(|(candidate, _)| candidate == section)
+}
 
-    match section {
-        BranchSection::Local => matches!(
-            &repo.branches,
-            Loadable::Ready(branches) if branches.iter().any(|branch| branch.name == name)
-        ),
-        BranchSection::Remote => {
-            let Loadable::Ready(branches) = &repo.remote_branches else {
-                return false;
-            };
-            let mut matching = branches
-                .iter()
-                .filter(|branch| format!("{}/{}", branch.remote, branch.name) == name);
-            matching.next().is_some() && matching.next().is_none()
+/// Older sessions stored `remote:remote/name`. Only honor a flat pin if
+/// exactly one loaded ref has that spelling. Resolve all such pins in one
+/// pass and retain the saved keys so Unpin removes them from preferences.
+pub(super) fn legacy_remote_pins(
+    repo: &RepoState,
+    pins: &BTreeSet<String>,
+) -> FxHashMap<String, String> {
+    let mut matches = FxHashMap::default();
+    let has_flat_pins = pins.iter().any(|key| {
+        key.strip_prefix(PIN_REMOTE_PREFIX)
+            .is_some_and(|name| !name.contains(':'))
+    });
+    if has_flat_pins && let Some(branches) = repo.remote_branches.ready() {
+        let mut key = String::new();
+        for branch in branches.iter() {
+            key.clear();
+            key.push_str(PIN_REMOTE_PREFIX);
+            key.push_str(&branch.remote);
+            key.push('/');
+            key.push_str(&branch.name);
+            if let Some(saved) = pins.get(&key) {
+                matches
+                    .entry(saved)
+                    .and_modify(|candidate| *candidate = None)
+                    .or_insert(Some(branch));
+            }
         }
     }
+    matches
+        .into_iter()
+        .filter_map(|(saved, branch)| {
+            let branch = branch?;
+            let key = BranchMenuTarget::remote(&branch.remote, &branch.name).key();
+            Some((key, saved.clone()))
+        })
+        .collect()
+}
+
+/// Avoid walking remote refs on menu open unless there is a matching old pin.
+pub(super) fn legacy_pin_for_key(
+    repo: &RepoState,
+    pins: &BTreeSet<String>,
+    key: &str,
+) -> Option<String> {
+    let (remote, branch) = key.strip_prefix(PIN_REMOTE_PREFIX)?.split_once(':')?;
+    if !pins.contains(&format!("{PIN_REMOTE_PREFIX}{remote}/{branch}")) {
+        return None;
+    }
+    legacy_remote_pins(repo, pins).remove(key)
 }
 
 /// Parse a stored pin key back into its section and branch name. Unknown
@@ -258,10 +266,10 @@ pub(super) fn pinned_row_storage_key(row: &BranchSidebarRow) -> Option<(BranchSe
     match row {
         BranchSidebarRow::Branch {
             section,
-            name,
+            target,
             depth: 0,
             ..
-        } => Some((*section, branch_pin_storage_key(*section, name))),
+        } => Some((*section, target.key())),
         BranchSidebarRow::GroupHeader {
             section,
             collapse_key,
@@ -2758,22 +2766,6 @@ fn matches_branch_filter(name: &str, filter: &str) -> bool {
     name.to_ascii_lowercase().contains(filter)
 }
 
-/// [`matches_branch_filter`] for callers holding a raw, un-normalised query.
-///
-/// The row builder lowercases and trims once up front; menus acting on the same
-/// rows get here instead of repeating that normalisation and drifting from it.
-#[cfg(test)]
-pub(super) fn branch_matches_raw_filter(name: &str, filter: &str) -> bool {
-    matches_branch_filter(name, &filter.trim().to_ascii_lowercase())
-}
-
-/// [`matches_remote_branch_filter`] for a raw query, matching against the full
-/// `remote/name` form the tree filters on.
-#[cfg(test)]
-pub(super) fn remote_branch_matches_raw_filter(remote: &str, branch: &str, filter: &str) -> bool {
-    matches_remote_branch_filter(remote, branch, &filter.trim().to_ascii_lowercase())
-}
-
 /// Matches a remote branch against the filter using its full `remote/name` form,
 /// so a query can hit either the remote or the branch portion.
 fn matches_remote_branch_filter(remote: &str, branch: &str, filter: &str) -> bool {
@@ -2835,7 +2827,12 @@ fn pinned_rows(
         Loadable::Ready(head) => Some(head.as_str()),
         _ => None,
     };
-    let (mut local, remote) = build_pinned_branch_rows(repo, head, pins, filter, collapsed_items);
+    let mut pins = std::borrow::Cow::Borrowed(pins);
+    for (key, saved) in legacy_remote_pins(repo, &pins) {
+        pins.to_mut().remove(&saved);
+        pins.to_mut().insert(key);
+    }
+    let (mut local, remote) = build_pinned_branch_rows(repo, head, &pins, filter, collapsed_items);
     local.extend(remote);
     local
 }
@@ -2854,21 +2851,30 @@ fn build_pinned_branch_rows(
 
     let upstream = head_upstream(repo);
 
-    // Resolve all pins in linear passes rather than scanning every branch for
-    // each pin. Remote spellings can be ambiguous in legacy persisted keys.
+    // Index only the sections the pins use, once per section.
     let local_index: FxHashMap<&str, _> = match &repo.branches {
-        Loadable::Ready(branches) => branches.iter().map(|b| (b.name.as_str(), b)).collect(),
+        Loadable::Ready(branches)
+            if pinned_branches.iter().any(|key| {
+                key.starts_with(PIN_LOCAL_PREFIX) || key.starts_with(LOCAL_GROUP_PREFIX)
+            }) =>
+        {
+            branches.iter().map(|b| (b.name.as_str(), b)).collect()
+        }
         _ => FxHashMap::default(),
     };
-    let mut remote_index = FxHashMap::default();
-    if let Loadable::Ready(branches) = &repo.remote_branches {
-        for branch in branches.iter() {
-            remote_index
-                .entry(format!("{}/{}", branch.remote, branch.name))
-                .and_modify(|value| *value = None)
-                .or_insert(Some(branch));
+    let remote_index: rustc_hash::FxHashSet<_> = match &repo.remote_branches {
+        Loadable::Ready(branches)
+            if pinned_branches
+                .iter()
+                .any(|key| key.starts_with(PIN_REMOTE_PREFIX)) =>
+        {
+            branches
+                .iter()
+                .map(|b| (b.remote.as_str(), b.name.as_str()))
+                .collect()
         }
-    }
+        _ => rustc_hash::FxHashSet::default(),
+    };
     let mut local_rows: Vec<BranchSidebarRow> = Vec::new();
     let mut remote_rows: Vec<BranchSidebarRow> = Vec::new();
 
@@ -2999,15 +3005,18 @@ fn build_pinned_branch_rows(
                 });
             }
             BranchSection::Remote => {
-                if !matches_branch_filter(name, filter) {
-                    continue;
-                }
-                let Some(Some(branch)) = remote_index.get(name) else {
+                let Some((remote, name)) = name.split_once(':') else {
                     continue;
                 };
+                if !remote_index.contains(&(remote, name))
+                    || !matches_remote_branch_filter(remote, name, filter)
+                {
+                    continue;
+                }
+                let target = BranchMenuTarget::remote(remote, name);
                 remote_rows.push(BranchSidebarRow::Branch {
-                    name: SharedString::new(name),
-                    target: BranchMenuTarget::remote(&branch.remote, &branch.name),
+                    name: target.display_name().into(),
+                    target,
                     section: BranchSection::Remote,
                     depth: 0,
                     muted: false,
@@ -3015,7 +3024,7 @@ fn build_pinned_branch_rows(
                     divergence_behind: None,
                     upstream: SidebarUpstream::Untracked,
                     is_head: false,
-                    is_upstream: upstream == Some((&branch.remote, &branch.name)),
+                    is_upstream: upstream == Some((remote, name)),
                     committed_at: None,
                 });
             }

@@ -408,15 +408,10 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         name: String,
     },
-    /// Pins/unpins a branch in the sidebar's dedicated "Pinned" section.
-    ToggleBranchPin {
+    /// A branch or group, addressed by its exact sidebar key.
+    ToggleSidebarPin {
         repo_id: RepoId,
-        section: BranchSection,
-        name: String,
-    },
-    ToggleBranchGroupPin {
-        repo_id: RepoId,
-        group_key: String,
+        key: String,
     },
     /// The message itself: the store filters the history as asked.
     HistoryFilter(gitcomet_state::history_filter::HistoryFilterMsg),

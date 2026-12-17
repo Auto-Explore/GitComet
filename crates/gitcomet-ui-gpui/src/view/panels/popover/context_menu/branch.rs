@@ -177,17 +177,13 @@ fn push_view_entries(
             text: name.to_owned(),
         },
     ));
-    let section = target.section();
-    let pinned = this.is_branch_pinned(repo_id, section, name);
+    let key = target.key();
+    let pinned = this.is_sidebar_item_pinned(repo_id, &key);
     items.push(branch_entry(
         if pinned { "Unpin branch" } else { "Pin branch" },
         "icons/pin.svg",
         false,
-        ContextMenuAction::ToggleBranchPin {
-            repo_id,
-            section,
-            name: name.to_owned(),
-        },
+        ContextMenuAction::ToggleSidebarPin { repo_id, key },
     ));
 }
 

@@ -50,9 +50,9 @@ pub(super) fn model(
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
         disabled: false,
-        action: Box::new(ContextMenuAction::ToggleBranchGroupPin {
+        action: Box::new(ContextMenuAction::ToggleSidebarPin {
             repo_id,
-            group_key: collapse_key.clone(),
+            key: collapse_key.clone(),
         }),
     });
 

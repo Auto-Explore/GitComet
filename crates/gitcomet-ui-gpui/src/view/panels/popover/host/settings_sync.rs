@@ -59,35 +59,36 @@ impl PopoverHost {
         repo_id: RepoId,
         section: BranchSection,
     ) -> usize {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
+        let Some((repo, items)) = self.sidebar_pins(repo_id) else {
             return 0;
         };
-        repo.shared_preferences.as_ref().map(|snapshot| &snapshot.preferences.pinned_items)
-            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir)).map_or(0, |items| {
-            crate::view::branch_sidebar::matching_pinned_roots(repo, items, &self.branch_search).iter()
-                .filter(|row| matches!(row, BranchSidebarRow::Branch { section: candidate, .. } | BranchSidebarRow::GroupHeader { section: candidate, .. } if *candidate == section)).count()
-        })
+        crate::view::branch_sidebar::matching_pinned_roots(repo, items, &self.branch_search)
+            .iter()
+            .filter(|row| matches!(row,
+                BranchSidebarRow::Branch { section: candidate, .. }
+                | BranchSidebarRow::GroupHeader { section: candidate, .. } if *candidate == section
+            ))
+            .count()
     }
 
-    pub(in crate::view) fn is_branch_pinned(
+    fn sidebar_pins(
         &self,
         repo_id: RepoId,
-        section: BranchSection,
-        name: &str,
-    ) -> bool {
-        let key = crate::view::branch_sidebar::branch_pin_storage_key(section, name);
-        self.is_sidebar_item_pinned(repo_id, &key)
+    ) -> Option<(&RepoState, &std::collections::BTreeSet<String>)> {
+        let repo = self.state.repos.iter().find(|r| r.id == repo_id)?;
+        let pins = repo
+            .shared_preferences
+            .as_ref()
+            .map(|snapshot| &snapshot.preferences.pinned_items)
+            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir))?;
+        Some((repo, pins))
     }
 
     pub(in crate::view) fn is_sidebar_item_pinned(&self, repo_id: RepoId, key: &str) -> bool {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
-            return false;
-        };
-        repo.shared_preferences
-            .as_ref()
-            .map(|snapshot| &snapshot.preferences.pinned_items)
-            .or_else(|| self.pinned_branches_by_repo.get(&repo.spec.workdir))
-            .is_some_and(|items| items.contains(key))
+        self.sidebar_pins(repo_id).is_some_and(|(repo, items)| {
+            items.contains(key)
+                || crate::view::branch_sidebar::legacy_pin_for_key(repo, items, key).is_some()
+        })
     }
 
     pub(in crate::view) fn set_date_time_format(

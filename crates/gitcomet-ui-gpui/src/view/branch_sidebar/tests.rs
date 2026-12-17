@@ -487,6 +487,19 @@ fn pinned_remote_branch_resolution_does_not_guess_a_slash_boundary() {
         ""
     ));
 
+    let alice = BranchMenuTarget::remote("team/alice", "main");
+    let full_name: SharedString = alice.display_name().into();
+    assert_eq!(alice.row_label(&full_name, true), "team/alice / main");
+    assert_eq!(alice.row_label(&full_name, false), "main");
+    let pins = BTreeSet::from([pin.clone(), alice.key()]);
+    assert_eq!(
+        legacy_remote_pins(&repo, &pins).get(&alice.key()),
+        Some(&pin)
+    );
+    assert_eq!(
+        expanded_pinned_rows(&repo, &pins, &BTreeSet::new()).len(),
+        1
+    );
     repo.remote_branches = Loadable::Ready(Arc::new(vec![
         RemoteBranch {
             remote: "team/alice".to_string(),
@@ -503,6 +516,11 @@ fn pinned_remote_branch_resolution_does_not_guess_a_slash_boundary() {
         !pinned_branch_renders(&repo, &pin, BranchSection::Remote, ""),
         "a legacy flat pin must not be attached to either ambiguous identity"
     );
+    assert!(legacy_remote_pins(&repo, &pins).is_empty());
+    let resolved = expanded_pinned_rows(&repo, &pins, &BTreeSet::new());
+    assert!(matches!(resolved.as_slice(), [BranchSidebarRow::Branch {
+        target, is_upstream: true, ..
+    }] if target == &alice));
     let rows = branch_sidebar_rows(&repo, &BTreeSet::new(), &BTreeSet::new(), "");
     let upstreams = rows
         .iter()

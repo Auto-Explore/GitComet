@@ -1513,6 +1513,16 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 },
             );
             repo.head_branch = Loadable::Ready("main".to_string());
+            repo.remote_branches = Loadable::Ready(Arc::new(
+                [("team", "alice/main"), ("team/alice", "main")]
+                    .into_iter()
+                    .map(|(remote, name)| gitcomet_core::domain::RemoteBranch {
+                        remote: remote.into(),
+                        name: name.into(),
+                        target: gitcomet_core::domain::CommitId("aaaaaaaa".into()),
+                    })
+                    .collect(),
+            ));
 
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -1531,17 +1541,11 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     // click path never does.
     let host = cx.update(|_window, app| view.read(app).popover_host.clone());
 
-    let pin_entry = |cx: &mut gpui::VisualTestContext| {
+    let pin_entry = |cx: &mut gpui::VisualTestContext, target: BranchMenuTarget| {
         cx.update(|_window, app| {
             let model = host
                 .update(app, |host, cx| {
-                    host.context_menu_model(
-                        &PopoverKind::BranchMenu {
-                            repo_id,
-                            target: BranchMenuTarget::local(branch_name.clone()),
-                        },
-                        cx,
-                    )
+                    host.context_menu_model(&PopoverKind::BranchMenu { repo_id, target }, cx)
                 })
                 .expect("expected branch context menu model");
 
@@ -1550,7 +1554,7 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
                 .iter()
                 .find_map(|item| match item {
                     ContextMenuItem::Entry { label, action, .. }
-                        if matches!(**action, ContextMenuAction::ToggleBranchPin { .. }) =>
+                        if matches!(**action, ContextMenuAction::ToggleSidebarPin { .. }) =>
                     {
                         Some((label.to_string(), (**action).clone()))
                     }
@@ -1560,15 +1564,14 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
         })
     };
 
-    let (label, action) = pin_entry(cx);
+    let (label, action) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(label, "Pin branch");
     assert!(matches!(
         action,
-        ContextMenuAction::ToggleBranchPin {
+        ContextMenuAction::ToggleSidebarPin {
             repo_id: rid,
-            section: BranchSection::Local,
-            ref name,
-        } if rid == repo_id && *name == branch_name
+            ref key,
+        } if rid == repo_id && *key == format!("local:{branch_name}")
     ));
 
     cx.update(|window, app| {
@@ -1578,11 +1581,29 @@ fn branch_menu_pin_entry_toggles_and_relabels(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
 
-    let (label, _) = pin_entry(cx);
+    let (label, _) = pin_entry(cx, BranchMenuTarget::local(branch_name.clone()));
     assert_eq!(
         label, "Unpin branch",
         "expected the pin entry to flip once the branch is pinned"
     );
+    let first = BranchMenuTarget::remote("team", "alice/main");
+    let other = BranchMenuTarget::remote("team/alice", "main");
+    for target in [first.clone(), other.clone()] {
+        let (label, action) = pin_entry(cx, target.clone());
+        assert_eq!(label, "Pin branch", "{target:?} has its own pin");
+        cx.update(|window, app| {
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(action, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(pin_entry(cx, target).0, "Unpin branch");
+    }
+    let count = cx.update(|_, app| {
+        host.read(app)
+            .pinned_branch_count(repo_id, BranchSection::Remote)
+    });
+    assert_eq!(count, 2, "both pinned rows must be visible");
 }
 
 #[gpui::test]

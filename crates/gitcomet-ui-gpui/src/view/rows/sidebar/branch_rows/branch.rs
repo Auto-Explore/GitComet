@@ -85,13 +85,7 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let full_label = (surface == SidebarRowSurface::Pins && depth == 0)
             || matches!(surface, SidebarRowSurface::Sticky { compact: true });
-        let label: SharedString = if full_label {
-            name.clone()
-        } else {
-            crate::view::branch_sidebar::branch_sidebar_branch_label(name.as_ref())
-                .to_owned()
-                .into()
-        };
+        let label = target.row_label(&name, full_label);
         let badge_worktree_path = (section == BranchSection::Local)
             .then(|| ctx.worktree_badges.listed_path(name.as_ref()).cloned())
             .flatten();

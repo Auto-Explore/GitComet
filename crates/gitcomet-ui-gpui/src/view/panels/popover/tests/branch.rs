@@ -3718,7 +3718,8 @@ fn activate_sidebar_action_with(
     cx.update(|_window, app| {
         pane.update(app, |pane, cx| {
             for (section, name) in pins {
-                pane.toggle_pinned_branch(repo_id, *section, name, cx);
+                let key = crate::view::branch_sidebar::branch_pin_storage_key(*section, name);
+                pane.toggle_sidebar_pin(repo_id, key, cx);
             }
             pane.set_branch_filter_query_for_test(filter);
             if !collapsed_keys.is_empty() {

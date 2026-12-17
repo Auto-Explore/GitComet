@@ -339,8 +339,7 @@ impl PopoverHost {
             | ContextMenuAction::SetFileListFolderCollapsed { .. }
             | ContextMenuAction::SquashSelectedCommits { .. }
             | ContextMenuAction::DeleteBranch { .. }
-            | ContextMenuAction::ToggleBranchPin { .. }
-            | ContextMenuAction::ToggleBranchGroupPin { .. }
+            | ContextMenuAction::ToggleSidebarPin { .. }
             | ContextMenuAction::HistoryFilter(..)
             | ContextMenuAction::SetBranchGroupFocus { .. }
             | ContextMenuAction::SetRemoteHistoryVisibility { .. }

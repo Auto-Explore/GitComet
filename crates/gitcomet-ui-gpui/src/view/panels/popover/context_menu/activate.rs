@@ -777,18 +777,9 @@ impl PopoverHost {
                     .request(RootRequest::SetForceDeleteBranchCentered(false), None, cx);
                 self.store.dispatch(Msg::DeleteBranch { repo_id, name });
             }
-            ContextMenuAction::ToggleBranchGroupPin { repo_id, group_key } => {
+            ContextMenuAction::ToggleSidebarPin { repo_id, key } => {
                 self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_sidebar_pin(repo_id, group_key, cx);
-                });
-            }
-            ContextMenuAction::ToggleBranchPin {
-                repo_id,
-                section,
-                name,
-            } => {
-                self.sidebar_pane.update(cx, |pane, cx| {
-                    pane.toggle_pinned_branch(repo_id, section, &name, cx);
+                    pane.toggle_sidebar_pin(repo_id, key, cx);
                 });
             }
             ContextMenuAction::HistoryFilter(message) => self.store.dispatch(message),

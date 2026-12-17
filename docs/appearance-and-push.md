@@ -258,6 +258,11 @@ load the data they need. For example, the stash picker can load stashes and
 branch rows still show worktree badges. Pinned branches stay visible when
 you hide Local Branches or Remote Branches.
 
+GitComet distinguishes remotes whose names include slashes. For example,
+`team/alice / main` is the branch `main` on the remote `team/alice`. If an
+older pin could refer to two different branches, GitComet hides that pin.
+Pin the branch you want from its remote’s section.
+
 **Settings → Sidebar** lists the sections with a switch each. Turn a switch on
 to show its section again, or off to hide it. When every section is hidden,
 the sidebar says so and offers a button that opens that page.
