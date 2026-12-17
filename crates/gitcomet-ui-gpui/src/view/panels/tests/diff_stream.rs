@@ -2,6 +2,7 @@
 
 use super::shortcuts::{app_state_with_active_repo, apply_state, sync_store_snapshot, wait_until};
 use super::*;
+use crate::view::test_support::drain_store_worker;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
 
@@ -56,7 +57,7 @@ fn the_stream_stacks_the_list_and_loads_only_the_files_near_the_viewport(
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
 
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
 
     assert!(
         cx.debug_bounds("diff_stream").is_some(),
@@ -103,7 +104,7 @@ fn turning_the_stream_off_closes_its_sessions(cx: &mut gpui::TestAppContext) {
     });
     let paths: Vec<String> = (0..10).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
     let sessions = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| view.read(app).store.snapshot().repos[0].diff_sessions.len())
     };
@@ -114,7 +115,7 @@ fn turning_the_stream_off_closes_its_sessions(cx: &mut gpui::TestAppContext) {
     off.diff_selection_mode = DiffSelectionMode::Single;
     off.repos[0].diff_state.stream_scope = None;
     apply_state(cx, &view, Arc::new(off));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
 
     assert_eq!(sessions(cx), 0, "every stream session is closed");
 }
@@ -834,7 +835,7 @@ fn a_conflicted_file_is_a_card_with_resolve_not_a_loaded_diff(cx: &mut gpui::Tes
         .into(),
     );
     apply_state(cx, &view, Arc::new(state));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
 
     let conflicted = DiffTarget::working_tree("file_01.rs".into(), DiffArea::Unstaged);
     let loads_it = cx.update(|_, app| {

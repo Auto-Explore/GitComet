@@ -404,7 +404,7 @@ fn the_file_replacing_a_held_selection_is_selected(cx: &mut gpui::TestAppContext
 
 #[gpui::test]
 fn a_replacement_file_cannot_inherit_a_pinned_stage_press(cx: &mut gpui::TestAppContext) {
-    use crate::view::test_support::{drain_store_worker, repo_ops_rev};
+    use crate::view::test_support::repo_ops_rev;
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -507,7 +507,7 @@ fn a_submodule_is_a_card_that_opens_its_summary(cx: &mut gpui::TestAppContext) {
     let mut state = (*stream_state(&paths, "z.rs")).clone();
     state.repos[0].submodules = Loadable::Ready(vec![submodule("vendor/lib")].into());
     apply_state(cx, &view, Arc::new(state));
-    draw_and_drain_test_window(cx);
+    drain_store_worker(&view, cx);
 
     let submodule = DiffTarget::working_tree("vendor/lib".into(), DiffArea::Unstaged);
     let loads_it = cx.update(|_, app| {
