@@ -1,14 +1,15 @@
 //! Generic building blocks for clients preparing several related revisions.
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, run_git_capture, run_git_with_output, validate_hex_commit_id,
-    validate_ref_like_arg,
+    git_workdir_cmd_for, push_read_only_diff_flags, run_git_capture, run_git_capture_cancellable,
+    run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::{
     domain::CommitId,
     error::{Error, ErrorKind},
     services::{
-        BranchUpdate, CommandOutput, GitBackend, RebaseRange, RefUpdate, RemoteRefUpdate, Result,
+        BranchUpdate, CancellationToken, CommandOutput, GitBackend, GitRepository, RebaseRange,
+        RefUpdate, RemoteRefUpdate, Result, SequencerState,
     },
 };
 use std::{
@@ -352,20 +353,8 @@ impl GixRepo {
                 {
                     return Err(failed("A checked-out branch changed"));
                 }
-                let mut marker_cmd = git_workdir_cmd_for(path);
-                marker_cmd.args([
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-path",
-                    "MERGE_HEAD",
-                ]);
-                let marker = run_git_capture(marker_cmd, "git merge marker")?;
-                if repo.sequencer_state(&gitcomet_core::services::CancellationToken::new())?
-                    != gitcomet_core::services::SequencerState::None
-                    || Path::new(marker.trim()).exists()
-                {
-                    return Err(failed("Finish the current Git operation before applying"));
-                }
+                let cancellation = CancellationToken::new();
+                require_idle_checkout(repo.as_ref(), path, &cancellation)?;
                 let old = u
                     .update
                     .expected
@@ -419,14 +408,7 @@ impl GixRepo {
                     }
                     from
                 } else {
-                    let mut status = git_workdir_cmd_for(path);
-                    status.args(["status", "--porcelain", "--untracked-files=all"]);
-                    if !run_git_capture(status, "git status")?.is_empty() {
-                        return Err(failed(format!(
-                            "Finish or save changes in {} before applying",
-                            path.display()
-                        )));
-                    }
+                    require_clean_checkout(path, &cancellation)?;
                     old.clone()
                 };
                 sync_tree(path, &from, &u.update.new, true)?;
@@ -528,6 +510,43 @@ impl GixRepo {
         })
     }
 }
+pub(super) fn require_idle_checkout(
+    repo: &dyn GitRepository,
+    path: &Path,
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    let mut marker_cmd = git_workdir_cmd_for(path);
+    marker_cmd.args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "MERGE_HEAD",
+    ]);
+    let marker = run_git_capture_cancellable(marker_cmd, "git merge marker", cancellation)?;
+    if repo.sequencer_state(cancellation)? != SequencerState::None
+        || Path::new(marker.trim()).exists()
+    {
+        return Err(failed(format!(
+            "Finish the current Git operation in {} first.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn require_clean_checkout(path: &Path, cancellation: &CancellationToken) -> Result<()> {
+    let mut status = git_workdir_cmd_for(path);
+    push_read_only_diff_flags(&mut status);
+    status.args(["status", "--porcelain", "--untracked-files=all"]);
+    if !run_git_capture_cancellable(status, "git status", cancellation)?.is_empty() {
+        return Err(failed(format!(
+            "Commit or stash changes in {} first, including untracked files.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 fn sync_tree(path: &Path, old: &CommitId, new: &CommitId, dry: bool) -> Result<CommandOutput> {
     let mut cmd = git_workdir_cmd_for(path);
     cmd.args(["read-tree", "-u", "-m"]);

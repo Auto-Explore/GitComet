@@ -64,6 +64,7 @@ mod difftool;
 mod discard;
 mod file_browser;
 mod git_flow;
+mod git_flow_preflight;
 mod git_ops;
 mod history;
 mod history_rebase;
@@ -1085,6 +1086,15 @@ impl GitRepository for GixRepo {
     ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
         let _operation = self.operation_lease()?;
         self.git_flow_inputs_impl(cancellation)
+    }
+
+    fn git_flow_preflight(
+        &self,
+        checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
+        let _operation = self.operation_lease()?;
+        self.check_flow_plan(checks, cancellation)
     }
 
     fn store_git_flow_operation(&self, record: Option<&str>) -> Result<()> {

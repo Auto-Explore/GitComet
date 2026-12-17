@@ -594,6 +594,32 @@ pub(super) fn run_command_with_timeout(
     run_command_with_timeout_auth(cmd, label, timeout, cancellation, true)
 }
 
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) struct GitPreviewBatch<'a> {
+    cancellation: &'a CancellationToken,
+    clock: LivenessClock,
+}
+
+impl<'a> GitPreviewBatch<'a> {
+    pub(crate) fn new(cancellation: &'a CancellationToken) -> Self {
+        Self {
+            cancellation,
+            clock: LivenessClock::new(),
+        }
+    }
+
+    pub(crate) fn run(&self, command: Command, label: &str) -> Result<GitOutput> {
+        self.cancellation.check_cancelled()?;
+        let Some(remaining) = PREVIEW_TIMEOUT.checked_sub(self.clock.idle()) else {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "{label} took too long to finish."
+            ))));
+        };
+        run_command_with_timeout_auth(command, label, remaining, Some(self.cancellation), false)
+    }
+}
+
 /// Read-only network probes must not open auth prompts or consume credentials
 /// staged for a user-initiated command.
 pub(crate) fn run_git_preview_output(
@@ -601,13 +627,7 @@ pub(crate) fn run_git_preview_output(
     label: &str,
     cancellation: &CancellationToken,
 ) -> Result<GitOutput> {
-    run_command_with_timeout_auth(
-        cmd,
-        label,
-        Duration::from_secs(30),
-        Some(cancellation),
-        false,
-    )
+    run_command_with_timeout_auth(cmd, label, PREVIEW_TIMEOUT, Some(cancellation), false)
 }
 
 /// Background reads leave credentials staged for a user-initiated command

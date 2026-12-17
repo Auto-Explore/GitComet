@@ -1092,6 +1092,17 @@ pub trait GitRepository: Send + Sync {
         Ok(Default::default())
     }
 
+    fn git_flow_preflight(
+        &self,
+        _checks: &[crate::git_flow::preflight::FlowCheck],
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::git_flow::preflight::FlowPrediction>> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "This backend cannot check for Git Flow conflicts.",
+        )))
+    }
+
     /// Sets and unsets `gitflow.*` keys in the local config in one locked write.
     fn apply_git_flow_config(
         &self,

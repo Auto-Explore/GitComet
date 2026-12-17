@@ -11,6 +11,7 @@ pub mod integrate;
 pub mod messages;
 pub mod next_action;
 pub mod plan;
+pub mod preflight;
 pub mod record;
 pub mod run;
 pub mod settings;

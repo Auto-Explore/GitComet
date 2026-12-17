@@ -26,6 +26,7 @@ mod git_cli_scoreboard;
 mod git_flow;
 mod git_flow_finish;
 mod git_flow_hooks;
+mod git_flow_preflight;
 mod git_flow_shared;
 mod git_flow_undo;
 mod git_flow_update;
