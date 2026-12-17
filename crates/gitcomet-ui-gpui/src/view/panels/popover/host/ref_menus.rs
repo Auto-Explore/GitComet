@@ -12,6 +12,25 @@ pub(super) fn target_changed(
     popover: Option<&PopoverKind>,
 ) -> bool {
     let (repo_id, path) = match popover {
+        Some(PopoverKind::UpstreamPicker { repo_id, branch }) => {
+            // The first action switches between Create and Unlink. A
+            // concurrent tracking change invalidates both that action
+            // and the branch the user intended to replace.
+            let Some(previous) = before
+                .repos
+                .iter()
+                .find(|repo| repo.id == *repo_id)
+                .and_then(|repo| repo.local_branch(branch))
+            else {
+                return false;
+            };
+            return after
+                .repos
+                .iter()
+                .find(|repo| repo.id == *repo_id)
+                .and_then(|repo| repo.local_branch(branch))
+                .is_none_or(|current| previous.upstream != current.upstream);
+        }
         Some(PopoverKind::BranchMenu { repo_id, target }) => {
             let exists = |state: &AppState| {
                 state

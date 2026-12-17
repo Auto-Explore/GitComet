@@ -222,6 +222,36 @@ impl<T> Default for RowsCache<T> {
 }
 
 impl<T> RowsCache<T> {
+    /// Reconcile a keyboard cursor with a refresh of the same search.
+    /// Use the payload the user saw, even when filtering had clamped the
+    /// cursor. A new row at the old index must never inherit Enter.
+    pub(super) fn refreshed_selection(
+        &self,
+        query: &str,
+        index: usize,
+        current: impl FnOnce() -> Rc<CachedRows<T>>,
+    ) -> Option<usize>
+    where
+        T: Eq,
+    {
+        let previous = self
+            .slot
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key.query == query)
+            .map(|(_, rows)| Rc::clone(rows))?;
+        let rows = current();
+        if Rc::ptr_eq(&previous, &rows) {
+            return Some(index);
+        }
+        let old_index = index.min(previous.filtered_len().saturating_sub(1));
+        let target = previous.filtered_payload(old_index)?;
+        if rows.filtered_payload(old_index) == Some(target) {
+            return Some(old_index);
+        }
+        (0..rows.filtered_len()).find(|&ix| rows.filtered_payload(ix) == Some(target))
+    }
+
     /// Observe completed filtering without doing the work being measured.
     pub(in crate::view) fn filtered_len_for_query(&self, query: &str) -> Option<usize> {
         self.slot

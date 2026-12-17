@@ -268,6 +268,7 @@ impl PopoverHost {
         self.sync_bare_mode_confirmation(cx);
         self.close_working_tree_prompt_in_bare_mode(cx);
         self.follow_open_menu(shown_menu, cx);
+        self.follow_ref_selection(cx);
         self.sync_tag_push_previews(cx);
         if matches!(
             self.popover,

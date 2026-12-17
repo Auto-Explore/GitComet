@@ -298,6 +298,125 @@ impl PopoverHost {
         input
     }
 
+    pub(super) fn follow_ref_selection(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.picker_row_menu.is_some() {
+            return;
+        }
+        if self.inline_branch_picker_active()
+            && let Some(index) = self.branch_picker_selected_index
+            && let Some(input) = &self.branch_picker_search_input
+        {
+            let text = input.read(cx).text();
+            let query = text.trim();
+            let selected = if branch_picker::is_checkout_picker(self) {
+                self.branch_picker_rows_cache
+                    .refreshed_selection(query, index, || branch_picker::cached(self, query))
+            } else {
+                self.branch_ref_rows_cache
+                    .refreshed_selection(query, index, || {
+                        branch_picker::ref_rows_cached(self, ref_rows_spec(self), query)
+                    })
+            };
+            if selected != Some(index) {
+                self.branch_picker_selected_index = selected;
+                if let Some(selected) = selected {
+                    self.reveal_branch_row(selected, cx);
+                } else if branch_picker::is_checkout_picker(self) {
+                    // With a typed query, an empty checkout selection activates
+                    // the first match, which could be Create branch.
+                    self.close_popover(cx);
+                }
+                cx.notify();
+            }
+        }
+        if let Some(index) = self.upstream_picker_selected_index
+            && let Some((repo_id, branch)) = upstream_picker_state(self)
+            && let Some(input) = &self.remote_picker_search_input
+        {
+            let leading = upstream_picker::leading_action_count(self, repo_id, &branch);
+            let Some(row) = index.checked_sub(leading) else {
+                return;
+            };
+            let text = input.read(cx).text();
+            let query = text.trim();
+            let selected = self
+                .upstream_picker_rows_cache
+                .refreshed_selection(query, row, || {
+                    upstream_picker::cached(self, repo_id, &branch, query)
+                })
+                .map(|ix| ix + leading);
+            if selected != Some(index) {
+                self.upstream_picker_selected_index = selected;
+                if let Some(selected) = selected {
+                    self.reveal_upstream_row(selected, cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn reveal_branch_row(&mut self, sel: usize, cx: &mut gpui::Context<Self>) {
+        // The selection indexes the open menu's entries, not a row.
+        if self.picker_row_menu.is_some() {
+            return;
+        }
+        let query = self
+            .branch_picker_search_input
+            .as_ref()
+            .map(|input| input.read(cx).text().trim().to_string())
+            .unwrap_or_default();
+        // The checkout picker's sectioned rows and the plain ref
+        // lists are laid out differently, so each scrolls by its own
+        // geometry — and each was built for its own viewport.
+        if branch_picker::is_checkout_picker(self) {
+            let rows = branch_picker::cached(self, &query);
+            self.scroll_picker_prompt_to_row(
+                &rows.geometry(super::popover_ui_scale(cx)),
+                sel,
+                components::PICKER_LIST_MAX_HEIGHT_PX,
+                cx,
+            );
+            return;
+        }
+        let rows = branch_picker::ref_rows_cached(self, ref_rows_spec(self), &query);
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            sel,
+            branch_picker::REF_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
+    }
+
+    fn reveal_upstream_row(&mut self, sel: usize, cx: &mut gpui::Context<Self>) {
+        let Some((repo_id, branch)) = upstream_picker_state(self) else {
+            return;
+        };
+        let query = self
+            .remote_picker_search_input
+            .as_ref()
+            .map(|input| input.read(cx).text().trim().to_string())
+            .unwrap_or_default();
+        let rows = upstream_picker::cached(self, repo_id, &branch, &query);
+        // The fixed Create new / unlink action leads the branch
+        // list in the same navigation model and sits outside its
+        // scroll viewport. Translate global navigation indices to
+        // branch-row indices before revealing a row.
+        let Some(branch_sel) = sel.checked_sub(upstream_picker::leading_action_count(
+            self, repo_id, &branch,
+        )) else {
+            return;
+        };
+        if branch_sel >= rows.layout.item_indices.len() {
+            return;
+        }
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            branch_sel,
+            upstream_picker::UPSTREAM_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
+    }
+
     pub(super) fn ensure_branch_picker_search_input(
         &mut self,
         window: &mut Window,
@@ -358,37 +477,7 @@ impl PopoverHost {
                     }
                     this.handle_inline_branch_picker_escape(cx)
                 },
-                |this, sel, cx| {
-                    // The selection indexes the open menu's entries, not a row.
-                    if this.picker_row_menu.is_some() {
-                        return;
-                    }
-                    let query = this
-                        .branch_picker_search_input
-                        .as_ref()
-                        .map(|input| input.read(cx).text().trim().to_string())
-                        .unwrap_or_default();
-                    // The checkout picker's sectioned rows and the plain ref
-                    // lists are laid out differently, so each scrolls by its own
-                    // geometry — and each was built for its own viewport.
-                    if branch_picker::is_checkout_picker(this) {
-                        let rows = branch_picker::cached(this, &query);
-                        this.scroll_picker_prompt_to_row(
-                            &rows.geometry(super::popover_ui_scale(cx)),
-                            sel,
-                            components::PICKER_LIST_MAX_HEIGHT_PX,
-                            cx,
-                        );
-                        return;
-                    }
-                    let rows = branch_picker::ref_rows_cached(this, ref_rows_spec(this), &query);
-                    this.scroll_picker_prompt_to_row(
-                        &rows.geometry(super::popover_ui_scale(cx)),
-                        sel,
-                        branch_picker::REF_PICKER_LIST_MAX_HEIGHT_PX,
-                        cx,
-                    );
-                },
+                Self::reveal_branch_row,
                 |this, payload, query, window, cx| {
                     // Enter runs the highlighted menu entry while a menu is up.
                     if let Some(branch_picker::BranchPickerNavTarget::RowAction(ix)) = payload {
@@ -477,35 +566,7 @@ impl PopoverHost {
                         Some(targets)
                     },
                     |this, cx| this.close_popover(cx),
-                    |this, sel, cx| {
-                        let Some((repo_id, branch)) = upstream_picker_state(this) else {
-                            return;
-                        };
-                        let query = this
-                            .remote_picker_search_input
-                            .as_ref()
-                            .map(|input| input.read(cx).text().trim().to_string())
-                            .unwrap_or_default();
-                        let rows = upstream_picker::cached(this, repo_id, &branch, &query);
-                        // The fixed Create new / unlink action leads the branch
-                        // list in the same navigation model and sits outside its
-                        // scroll viewport. Translate global navigation indices to
-                        // branch-row indices before revealing a row.
-                        let Some(branch_sel) = sel.checked_sub(
-                            upstream_picker::leading_action_count(this, repo_id, &branch),
-                        ) else {
-                            return;
-                        };
-                        if branch_sel >= rows.layout.item_indices.len() {
-                            return;
-                        }
-                        this.scroll_picker_prompt_to_row(
-                            &rows.geometry(super::popover_ui_scale(cx)),
-                            branch_sel,
-                            upstream_picker::UPSTREAM_PICKER_LIST_MAX_HEIGHT_PX,
-                            cx,
-                        );
-                    },
+                    Self::reveal_upstream_row,
                     |this, payload, _query, window, cx| {
                         let (Some(target), Some((repo_id, branch))) =
                             (payload, upstream_picker_state(this))

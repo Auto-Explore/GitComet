@@ -532,6 +532,87 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn upstream_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let branch = "feature/current".to_string();
+    let mut repo = tracked_repo(repo_id);
+    let (view, cx) = open_popover(
+        cx,
+        repo.clone(),
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: branch.clone(),
+        },
+    );
+    let selected = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            let targets = upstream_picker::nav_targets(host, repo_id, &branch, "");
+            host.upstream_picker_selected_index
+                .and_then(|index| targets.get(index).cloned())
+        })
+    };
+    simulate_key_press(cx, "down");
+    redraw(cx);
+    let target = UpstreamNavTarget::Branch(UpstreamTarget {
+        remote: "origin".into(),
+        branch: "main".into(),
+    });
+    assert_eq!(selected(cx), Some(target.clone()));
+    let mut after = (**repo.remote_branches.ready().unwrap()).clone();
+    after.insert(
+        0,
+        RemoteBranch {
+            remote: "origin".into(),
+            name: "added".into(),
+            target: oid("4444444444444444444444444444444444444444"),
+        },
+    );
+    repo.remote_branches = Loadable::Ready(Arc::new(after));
+    repo.remote_branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_eq!(selected(cx), Some(target));
+}
+
+#[gpui::test]
+fn upstream_selection_cannot_turn_create_into_unlink(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let branch = "feature/current".to_string();
+    let (view, cx) = open_popover(
+        cx,
+        untracked_repo(repo_id),
+        PopoverKind::UpstreamPicker { repo_id, branch },
+    );
+    simulate_key_press(cx, "up");
+    let selection = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.upstream_picker_selected_index
+                .filter(|_| host.is_open())
+        })
+    };
+    assert_eq!(selection(cx), Some(0));
+    let mut repo = tracked_repo(repo_id);
+    repo.branches_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    assert_ne!(
+        selection(cx),
+        Some(0),
+        "Enter must not unlink the new upstream"
+    );
+}
+
+#[gpui::test]
 fn upstream_unlink_is_reachable_from_the_search_box_with_the_keyboard(
     cx: &mut gpui::TestAppContext,
 ) {

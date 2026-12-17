@@ -2895,6 +2895,67 @@ mod checkout_picker {
     }
 
     #[gpui::test]
+    fn refresh_cannot_redirect_a_keyboard_branch_deletion(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let mut repo = repo_with_branches(repo_id);
+        let (view, cx) = open_checkout_picker(cx, repo.clone(), repo_id);
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.open_popover_centered(
+                    PopoverKind::BranchPicker {
+                        purpose: BranchPickerPurpose::Delete,
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        simulate_key_press(cx, "down");
+        redraw(cx);
+        let selected = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, app| {
+                let host = view.read(app).popover_host.read(app);
+                let rows = branch_picker::ref_nav_targets(
+                    host,
+                    branch_picker::RefRowsSpec::branches(true),
+                    "",
+                );
+                if !host.is_open() {
+                    return None;
+                }
+                host.branch_picker_selected_index
+                    .and_then(|index| rows.get(index).cloned())
+            })
+        };
+        assert_eq!(selected(cx).as_deref(), Some("feat/badges"));
+        let refresh = |cx: &mut gpui::VisualTestContext, repo| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+                });
+            });
+            redraw(cx);
+        };
+        repo.branches = Loadable::Ready(Arc::new(vec![
+            local("a"),
+            local("feat/badges"),
+            local("main"),
+        ]));
+        repo.branches_rev += 1;
+        refresh(cx, repo.clone());
+        assert_eq!(
+            selected(cx).as_deref(),
+            Some("feat/badges"),
+            "Enter must still address the chosen branch"
+        );
+        repo.branches = Loadable::Ready(Arc::new(vec![local("a"), local("main")]));
+        repo.branches_rev += 1;
+        refresh(cx, repo);
+        assert!(selected(cx).is_none());
+    }
+
+    #[gpui::test]
     fn delete_picker_keeps_the_plain_list(cx: &mut gpui::TestAppContext) {
         let repo_id = RepoId(1);
         let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
