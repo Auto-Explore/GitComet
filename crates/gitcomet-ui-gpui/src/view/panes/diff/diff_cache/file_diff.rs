@@ -195,15 +195,6 @@ pub(in crate::view) fn line_starts_describe(text: &str, line_starts: &[usize]) -
 }
 
 const FILE_DIFF_INDEX_SCAN_BUFFER_BYTES: usize = 64 * 1024;
-const FILE_DIFF_INDEX_LINE_CAPACITY_MAX: usize = 64 * 1024;
-
-#[inline]
-fn file_diff_index_line_capacity_hint(source_len_hint: usize) -> usize {
-    source_len_hint
-        .saturating_div(64)
-        .saturating_add(1)
-        .min(FILE_DIFF_INDEX_LINE_CAPACITY_MAX)
-}
 
 #[derive(Clone, Debug)]
 enum IndexedFileDiffContent {
@@ -251,20 +242,12 @@ impl IndexedFileDiffSource {
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             return Self::empty();
         };
-        let line_starts: Arc<[usize]> = Arc::from(build_line_starts(text.as_ref()));
-        let line_count = file_diff_line_count_from_starts(text.len(), line_starts.as_ref());
-        let mut line_flags = Vec::with_capacity(line_count);
-        for line_ix in 0..line_count {
-            let range = line_byte_range(text.as_ref(), line_starts.as_ref(), line_ix);
-            line_flags.push(preview_line_flags_for_text(
-                text.get(range).unwrap_or_default(),
-            ));
-        }
+        let index = LineIndexBuilder::from_text(text, LineIndexMode::FileDiff);
         Self {
             content: IndexedFileDiffContent::Shared(Arc::clone(text)),
-            source_len: text.len(),
-            line_starts,
-            line_flags: Arc::from(line_flags),
+            source_len: index.source_len,
+            line_starts: index.starts,
+            line_flags: index.flags,
         }
     }
 
@@ -274,23 +257,11 @@ impl IndexedFileDiffSource {
             return Err("file diff source is a directory".to_string().into());
         }
 
-        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut reader = std::io::BufReader::with_capacity(FILE_DIFF_INDEX_SCAN_BUFFER_BYTES, file);
+        let mut reader = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let source_len_hint = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-        let line_capacity_hint = file_diff_index_line_capacity_hint(source_len_hint);
-        let mut line_starts = Vec::with_capacity(line_capacity_hint);
-        let mut line_flags = Vec::with_capacity(line_capacity_hint);
+        let mut lines = LineIndexBuilder::new(source_len_hint);
         let mut utf8 = gitcomet_core::text_format::Utf8Validator::default();
         let mut scan_buffer = vec![0u8; FILE_DIFF_INDEX_SCAN_BUFFER_BYTES];
-        let mut source_len = 0usize;
-        let mut line_ascii_only = true;
-        let mut line_has_tabs = false;
-        let mut line_ends_with_cr = false;
-        let mut ended_with_newline = false;
-
-        if source_len_hint > 0 {
-            line_starts.push(0);
-        }
 
         loop {
             let read_len = reader
@@ -299,57 +270,23 @@ impl IndexedFileDiffSource {
             if read_len == 0 {
                 break;
             }
-            if source_len == 0 && line_starts.is_empty() {
-                line_starts.push(0);
-            }
             let chunk = &scan_buffer[..read_len];
             if !utf8.feed(chunk) {
                 return Err(IndexedSourceError::NotUtf8);
             }
 
-            for &byte in chunk {
-                ended_with_newline = byte == b'\n';
-                if byte == b'\n' {
-                    line_flags.push(preview_line_flags_from_bools(
-                        line_ascii_only,
-                        line_has_tabs,
-                        line_ends_with_cr,
-                    ));
-                    source_len = source_len.saturating_add(1);
-                    line_starts.push(source_len);
-                    line_ascii_only = true;
-                    line_has_tabs = false;
-                    line_ends_with_cr = false;
-                    continue;
-                }
-
-                if !byte.is_ascii() {
-                    line_ascii_only = false;
-                }
-                if byte == b'\t' {
-                    line_has_tabs = true;
-                }
-                line_ends_with_cr = byte == b'\r';
-                source_len = source_len.saturating_add(1);
-            }
+            lines.feed(chunk);
         }
 
         if !utf8.is_complete() {
             return Err(IndexedSourceError::NotUtf8);
         }
-        if source_len > 0 && !ended_with_newline {
-            line_flags.push(preview_line_flags_from_bools(
-                line_ascii_only,
-                line_has_tabs,
-                line_ends_with_cr,
-            ));
-        }
-
+        let index = lines.finish(LineIndexMode::FileDiff);
         Ok(Self {
             content: IndexedFileDiffContent::File(Arc::new(path.to_path_buf()), Arc::default()),
-            source_len,
-            line_starts: Arc::from(line_starts),
-            line_flags: Arc::from(line_flags),
+            source_len: index.source_len,
+            line_starts: index.starts,
+            line_flags: index.flags,
         })
     }
 
@@ -418,15 +355,6 @@ impl IndexedFileDiffSource {
             }
         }
     }
-}
-
-fn file_diff_line_count_from_starts(source_len: usize, line_starts: &[usize]) -> usize {
-    if source_len == 0 {
-        return 0;
-    }
-    line_starts
-        .len()
-        .saturating_sub(usize::from(line_starts.last().copied() == Some(source_len)))
 }
 
 /// Why a source file could not be indexed. `NotUtf8` is the binary case the

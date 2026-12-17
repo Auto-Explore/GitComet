@@ -755,16 +755,6 @@ fn file_backed_diff_sides_report_their_source_path() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn file_diff_index_line_capacity_hint_is_bounded_for_massive_files() {
-    assert_eq!(file_diff_index_line_capacity_hint(0), 1);
-    assert_eq!(file_diff_index_line_capacity_hint(128), 3);
-    assert_eq!(
-        file_diff_index_line_capacity_hint(usize::MAX),
-        FILE_DIFF_INDEX_LINE_CAPACITY_MAX
-    );
-}
-
 /// The staleness guard the click path leans on, against the indexer that
 /// produced the index it is checking.
 ///
