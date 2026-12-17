@@ -194,6 +194,7 @@ mod tests {
                 Effect::Persistence(PersistenceEffect::PersistSession {
                     repo_id: Some(RepoId(7)),
                     action: "save session",
+                    recent: Vec::new(),
                 }),
                 "PersistSession",
             ),

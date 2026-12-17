@@ -838,10 +838,23 @@ fn session_value_version(value: &serde_json::Value) -> u32 {
         .unwrap_or(SESSION_FILE_VERSION_V1 as u64) as u32
 }
 
+#[cfg(test)]
+thread_local! {
+    static SESSION_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn session_writes_on_this_thread() -> usize {
+    SESSION_WRITES.get()
+}
+
 fn persist_to_path(path: &Path, session: &impl Serialize) -> io::Result<()> {
     let contents = serde_json::to_vec(session).expect("serializing session file should succeed");
     // Records every open repository path; keep it owner-only.
-    gitcomet_core::fs_utils::write_private_file(path, &contents)
+    gitcomet_core::fs_utils::write_private_file(path, &contents)?;
+    #[cfg(test)]
+    SESSION_WRITES.set(SESSION_WRITES.get() + 1);
+    Ok(())
 }
 
 pub use extensions::{
@@ -862,6 +875,7 @@ mod locations;
 mod maintenance;
 mod parse;
 mod paths;
+mod repo_update;
 mod repos;
 mod settings;
 mod survey;
@@ -879,6 +893,8 @@ pub use maintenance::{
     persist_repo_maintenance_snooze_to_path,
 };
 pub use paths::*;
+pub use repo_update::RecentRepoChange;
+pub(crate) use repo_update::RepoUpdate;
 pub use repos::*;
 pub use settings::*;
 pub use survey::*;

@@ -66,8 +66,7 @@ pub(super) enum StoreWorkerCommand {
     #[cfg(any(test, feature = "test-support"))]
     DisableRepoMonitorsForTest,
     /// An ordering barrier, never a priority control command.
-    #[cfg(any(test, feature = "test-support"))]
-    BarrierForTest(mpsc::Sender<u64>),
+    Barrier(mpsc::Sender<u64>),
     #[cfg(any(test, feature = "test-support"))]
     PauseForTest {
         parked: mpsc::Sender<()>,
@@ -537,7 +536,7 @@ impl StoreWorkerSender {
         if self.is_alive()
             && let StoreWorkerSenderInner::Command(sender) = &self.inner
         {
-            let _ = sender.send(StoreWorkerCommand::BarrierForTest(reply));
+            let _ = sender.send(StoreWorkerCommand::Barrier(reply));
         }
         receive
     }

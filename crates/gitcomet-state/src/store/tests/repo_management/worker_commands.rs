@@ -361,7 +361,7 @@ fn worker_barrier_cannot_overtake_results_or_be_overtaken_by_later_controls() {
         },
     ))))
     .unwrap();
-    tx.send(StoreWorkerCommand::BarrierForTest(ack)).unwrap();
+    tx.send(StoreWorkerCommand::Barrier(ack)).unwrap();
     tx.send(StoreWorkerCommand::Msg(Box::new(Msg::CloseRepo {
         repo_id: RepoId(7),
     })))
@@ -373,7 +373,7 @@ fn worker_barrier_cannot_overtake_results_or_be_overtaken_by_later_controls() {
     );
     assert!(matches!(
         recv_next_worker_command(&rx, &mut deferred).unwrap(),
-        StoreWorkerCommand::BarrierForTest(_)
+        StoreWorkerCommand::Barrier(_)
     ));
     assert!(
         matches!(recv_next_worker_command(&rx, &mut deferred).unwrap(),

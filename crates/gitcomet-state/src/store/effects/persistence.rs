@@ -20,18 +20,19 @@ pub(super) fn schedule(
                 }
             });
         }
-        PersistenceEffect::PersistSession { .. } => {
+        PersistenceEffect::PersistSession { recent, .. } => {
             let Some(session_file_path) = session::default_session_file_path() else {
                 return;
             };
-            let state_snapshot = {
-                let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-                Arc::clone(&state)
+            // The queue must not retain an AppState (history, diffs, previews).
+            // Release the read lock before projecting the ordered tab keys.
+            let state = Arc::clone(&thread_state.read().unwrap_or_else(|e| e.into_inner()));
+            let update = session::RepoUpdate {
+                tabs: session::snapshot_repos_from_state(&state),
+                recent,
             };
             session_persist_executor.spawn(move || {
-                if let Err(error) =
-                    session::persist_from_state_to_path(&state_snapshot, &session_file_path)
-                {
+                if let Err(error) = update.persist(&session_file_path) {
                     util::send_or_log(&msg_tx, failure.message(error));
                 }
             });
@@ -148,6 +149,9 @@ pub(super) fn schedule(
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 struct PersistenceFailure {
     repo_id: Option<crate::model::RepoId>,
     action: &'static str,
@@ -170,7 +174,9 @@ impl PersistenceEffect {
                 repo_id: Some(*repo_id),
                 action: "updating repository preferences",
             },
-            Self::PersistSession { repo_id, action }
+            Self::PersistSession {
+                repo_id, action, ..
+            }
             | Self::PersistRecentRepo {
                 repo_id, action, ..
             }

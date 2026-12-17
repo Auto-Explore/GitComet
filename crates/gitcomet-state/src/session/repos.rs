@@ -233,19 +233,7 @@ pub fn persist_repos_snapshot_to_path(
     snapshot: &SessionReposSnapshot,
     path: &Path,
 ) -> io::Result<()> {
-    update_session_file(path, |file| {
-        file.open_repos = snapshot
-            .open_repos
-            .iter()
-            .map(|path| path.to_string())
-            .collect();
-        file.active_repo = snapshot
-            .active_repo_index
-            .and_then(|ix| snapshot.open_repos.get(ix))
-            .map(|path| path.to_string());
-
-        SessionUpdate::Write
-    })
+    update_session_file(path, |file| super::repo_update::apply_tabs(file, snapshot))
 }
 
 /// Moves `value` to the front of an MRU list, dropping any earlier copy of it
@@ -297,26 +285,7 @@ fn recent_repo_storage_key(workdir: &Path) -> String {
 
 pub fn persist_recent_repo_to_path(workdir: &Path, session_file_path: &Path) -> io::Result<()> {
     update_session_file(session_file_path, |file| {
-        let workdir_key = recent_repo_storage_key(workdir);
-        let raw_key = path_storage_key(workdir);
-        let recent_repos = file.recent_repos.get_or_insert_with(Vec::new);
-        // Blanks go, and a key a hand-edited file padded is normalized in place
-        // so the promotion below still recognizes it as the same repository.
-        // The uncanonicalized form an older build wrote goes too, so re-opening
-        // a repository heals the list instead of duplicating it.
-        recent_repos.retain_mut(|path| {
-            let trimmed = path.trim();
-            if trimmed.is_empty() || trimmed == raw_key {
-                return false;
-            }
-            if trimmed.len() != path.len() {
-                *path = trimmed.to_owned();
-            }
-            true
-        });
-        promote_within_recents_cap(recent_repos, workdir_key);
-
-        SessionUpdate::Write
+        apply_recent_promotion(file, workdir)
     })
 }
 
@@ -329,41 +298,68 @@ pub fn remove_recent_repo(workdir: &Path) -> io::Result<()> {
 
 pub fn remove_recent_repo_to_path(workdir: &Path, session_file_path: &Path) -> io::Result<()> {
     update_session_file(session_file_path, |file| {
-        // Must key exactly as `persist_recent_repo_to_path` does, or removal
-        // silently misses entries written in the other form.
-        let workdir_key = recent_repo_storage_key(workdir);
-        let raw_key = path_storage_key(workdir);
-        let Some(recent_repos) = file.recent_repos.as_mut() else {
-            return SessionUpdate::Unchanged;
-        };
-        // `raw_key` also clears entries left by older builds, which stored the
-        // path uncanonicalized. Entries are normalized on their own side as
-        // well, so an entry and a caller that spell the same directory
-        // differently -- one through a symlink, one not -- still match: keying
-        // off `workdir` alone cannot bridge that once the directory is gone,
-        // because `canonicalize` no longer resolves it.
-        recent_repos.retain(|path| {
-            let path = path.trim();
-            if path == workdir_key || path == raw_key {
-                return false;
-            }
-            // Through the storage-key decoder, not `Path::new`: a non-UTF-8
-            // workdir is stored hex-encoded, and canonicalizing that encoding
-            // as a literal path would quietly never match.
-            let decoded = path_from_storage_key(path);
-            // Only absolute entries are resolved. A relative one -- which only
-            // a hand-edited file can produce -- would canonicalize against the
-            // process working directory and could match a repository the user
-            // never asked to forget.
-            if !decoded.is_absolute() {
-                return true;
-            }
-            let normalized = recent_repo_storage_key(&decoded);
-            normalized != workdir_key && normalized != raw_key
-        });
-
-        SessionUpdate::Write
+        apply_recent_removal(file, workdir)
     })
+}
+
+pub(super) fn apply_recent_promotion(file: &mut UiSessionFile, workdir: &Path) -> SessionUpdate {
+    let workdir_key = recent_repo_storage_key(workdir);
+    let raw_key = path_storage_key(workdir);
+    let recent_repos = file.recent_repos.get_or_insert_with(Vec::new);
+    // Blanks go, and a key a hand-edited file padded is normalized in place
+    // so the promotion below still recognizes it as the same repository.
+    // The uncanonicalized form an older build wrote goes too, so re-opening
+    // a repository heals the list instead of duplicating it.
+    recent_repos.retain_mut(|path| {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || trimmed == raw_key {
+            return false;
+        }
+        if trimmed.len() != path.len() {
+            *path = trimmed.to_owned();
+        }
+        true
+    });
+    promote_within_recents_cap(recent_repos, workdir_key);
+
+    SessionUpdate::Write
+}
+
+pub(super) fn apply_recent_removal(file: &mut UiSessionFile, workdir: &Path) -> SessionUpdate {
+    // Must key exactly as `persist_recent_repo_to_path` does, or removal
+    // silently misses entries written in the other form.
+    let workdir_key = recent_repo_storage_key(workdir);
+    let raw_key = path_storage_key(workdir);
+    let Some(recent_repos) = file.recent_repos.as_mut() else {
+        return SessionUpdate::Unchanged;
+    };
+    // `raw_key` also clears entries left by older builds, which stored the
+    // path uncanonicalized. Entries are normalized on their own side as
+    // well, so an entry and a caller that spell the same directory
+    // differently -- one through a symlink, one not -- still match: keying
+    // off `workdir` alone cannot bridge that once the directory is gone,
+    // because `canonicalize` no longer resolves it.
+    recent_repos.retain(|path| {
+        let path = path.trim();
+        if path == workdir_key || path == raw_key {
+            return false;
+        }
+        // Through the storage-key decoder, not `Path::new`: a non-UTF-8
+        // workdir is stored hex-encoded, and canonicalizing that encoding
+        // as a literal path would quietly never match.
+        let decoded = path_from_storage_key(path);
+        // Only absolute entries are resolved. A relative one -- which only
+        // a hand-edited file can produce -- would canonicalize against the
+        // process working directory and could match a repository the user
+        // never asked to forget.
+        if !decoded.is_absolute() {
+            return true;
+        }
+        let normalized = recent_repo_storage_key(&decoded);
+        normalized != workdir_key && normalized != raw_key
+    });
+
+    SessionUpdate::Write
 }
 
 pub fn persist_pinned_repo(workdir: &Path) -> io::Result<()> {

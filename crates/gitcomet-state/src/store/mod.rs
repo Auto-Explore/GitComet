@@ -229,8 +229,9 @@ fn is_control_command(command: &StoreWorkerCommand) -> bool {
         StoreWorkerCommand::InsertRepoForTest { .. } => true,
         #[cfg(any(test, feature = "test-support"))]
         StoreWorkerCommand::DisableRepoMonitorsForTest => true,
+        StoreWorkerCommand::Barrier(_) => false,
         #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::BarrierForTest(_) | StoreWorkerCommand::PauseForTest { .. } => false,
+        StoreWorkerCommand::PauseForTest { .. } => false,
         #[cfg(test)]
         StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => false,
     }
@@ -842,7 +843,36 @@ impl Clone for AppStore {
     }
 }
 
+fn flush_session_updates(
+    workers: impl Iterator<Item = mpsc::Sender<StoreWorkerCommand>>,
+    writer: &TaskExecutor,
+) {
+    // A worker barrier accounts for publication and scheduling, not I/O.
+    let (reply, responses) = mpsc::channel();
+    for sender in workers {
+        let _ = sender.send(StoreWorkerCommand::Barrier(reply.clone()));
+    }
+    drop(reply);
+    for _ in responses {}
+
+    let (done, wait) = mpsc::channel();
+    writer.spawn(move || {
+        let _ = done.send(());
+    });
+    let _ = wait.recv();
+}
+
 impl AppStore {
+    /// On application exit, let live stores schedule their pending effects,
+    /// then drain the shared session writer, including work from closed windows.
+    pub fn flush_session_updates() {
+        let workers = repository_registry::subscribers()
+            .into_iter()
+            .map(|(_, sender)| sender);
+        let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+        flush_session_updates(workers, &writer);
+    }
+
     pub fn shutdown_background_fetches() {
         auto_fetch::AutoFetchCoordinator::shared().shutdown();
     }
@@ -1014,8 +1044,7 @@ impl AppStore {
                         repo_monitors.disable();
                         continue;
                     }
-                    #[cfg(any(test, feature = "test-support"))]
-                    StoreWorkerCommand::BarrierForTest(reply) => {
+                    StoreWorkerCommand::Barrier(reply) => {
                         let _ = reply.send(thread_publication.load(Ordering::Acquire));
                         continue;
                     }

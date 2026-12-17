@@ -5,8 +5,8 @@ use super::effects::append_ensure_sidebar_data_effects;
 use super::util::{
     EffectAccumulator, SelectedConflictTarget, append_auto_background_metadata_effects,
     append_refresh_full_effects, append_refresh_primary_effects,
-    background_metadata_effect_capacity, format_failure_summary, handle_session_persist_result,
-    push_diagnostic, push_notification, refresh_full_effect_capacity, refresh_full_effects,
+    background_metadata_effect_capacity, format_failure_summary, push_diagnostic,
+    push_notification, refresh_full_effect_capacity, refresh_full_effects,
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
@@ -16,7 +16,7 @@ use crate::model::{
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
-use crate::session;
+use crate::session::{self, RecentRepoChange};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
@@ -87,11 +87,15 @@ fn is_missing_repo_error(error: &Error) -> bool {
 }
 
 fn persist_session_effect(
-    _state: &AppState,
+    recent: Vec<RecentRepoChange>,
     repo_id: Option<RepoId>,
     action: &'static str,
 ) -> Effect {
-    Effect::Persistence(PersistenceEffect::PersistSession { repo_id, action })
+    Effect::Persistence(PersistenceEffect::PersistSession {
+        repo_id,
+        action,
+        recent,
+    })
 }
 
 fn persist_recent_repo_effect(repo_id: Option<RepoId>, workdir: PathBuf) -> Effect {
@@ -663,7 +667,16 @@ fn open_repo_with_mode(
         // status/diff data gets reconciled immediately.
         let mut effects = set_active_repo(inputs, state, repo_id);
         if mode == OpenRepoMode::Standard || !existing_is_provisional_drop {
-            effects.push(persist_recent_repo_effect(Some(repo_id), path));
+            if let Some(recent) = effects.iter_mut().find_map(|effect| match effect {
+                Effect::Persistence(PersistenceEffect::PersistSession { recent, .. }) => {
+                    Some(recent)
+                }
+                _ => None,
+            }) {
+                recent.push(RecentRepoChange::Promote(path));
+            } else {
+                effects.push(persist_recent_repo_effect(Some(repo_id), path));
+            }
         }
         return effects;
     }
@@ -721,12 +734,8 @@ fn open_repo_with_mode(
         path: spec.workdir.clone(),
     });
     if mode != OpenRepoMode::ProvisionalExternalDrop {
-        effects.push(persist_recent_repo_effect(
-            Some(repo_id),
-            spec.workdir.clone(),
-        ));
         effects.push(persist_session_effect(
-            state,
+            vec![RecentRepoChange::Promote(spec.workdir.clone())],
             Some(repo_id),
             "opening a repository",
         ));
@@ -842,7 +851,7 @@ pub(super) fn restore_session(
     }
 
     effects.push(persist_session_effect(
-        state,
+        Vec::new(),
         state.active_repo,
         "restoring repository session",
     ));
@@ -877,7 +886,7 @@ fn remove_repo(
     let mut effects = Vec::with_capacity(3 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
     let Some(removed_repo_ix) = state.repos.iter().position(|repo| repo.id == repo_id) else {
         effects.push(persist_session_effect(
-            state,
+            Vec::new(),
             state.active_repo,
             "closing a repository",
         ));
@@ -893,11 +902,9 @@ fn remove_repo(
     retire::retire_repository(state, repos, repo_id);
     let closed_repo = state.repos.remove(removed_repo_ix);
     retire::cancel_history(&closed_repo);
+    let mut recent = Vec::new();
     if record_recent && !closed_repo.is_provisional_external_drop_open() {
-        effects.push(persist_recent_repo_effect(
-            Some(repo_id),
-            closed_repo.spec.workdir,
-        ));
+        recent.push(RecentRepoChange::Promote(closed_repo.spec.workdir));
     }
     if was_active {
         let next_active_repo = if state.repos.is_empty() {
@@ -924,7 +931,7 @@ fn remove_repo(
         }
     }
     effects.push(persist_session_effect(
-        state,
+        recent,
         state.active_repo,
         "closing a repository",
     ));
@@ -990,7 +997,8 @@ pub(super) fn close_repos(
     let next_active_repo = active_after_closing(state, &close_ids, activate_after);
 
     let mut effects =
-        Vec::with_capacity(2 * closing.len() + 2 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
+        Vec::with_capacity(closing.len() + 1 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
+    let mut recent = Vec::with_capacity(closing.len());
     // Tab order, not `close_ids` iteration order: a `FxHashSet` would leave the
     // Recently Closed entries for one bulk close in an order that varies run to
     // run. Walking left to right puts the rightmost tab at the top of the list.
@@ -998,10 +1006,7 @@ pub(super) fn close_repos(
         append_cancel_repo_loads_at(state, index, &mut effects);
         let repo = &state.repos[index];
         if !repo.is_provisional_external_drop_open() {
-            effects.push(persist_recent_repo_effect(
-                Some(repo_id),
-                repo.spec.workdir.clone(),
-            ));
+            recent.push(RecentRepoChange::Promote(repo.spec.workdir.clone()));
         }
         retire::retire_repository(state, repos, repo_id);
     }
@@ -1035,7 +1040,7 @@ pub(super) fn close_repos(
     }
 
     effects.push(persist_session_effect(
-        state,
+        recent,
         state.active_repo,
         "closing repositories",
     ));
@@ -1265,7 +1270,7 @@ fn fill_set_active_repo_inline_impl(
     }
     state.active_repo = Some(repo_id);
     let persist_effect = (changed && persist_on_change)
-        .then(|| persist_session_effect(state, Some(repo_id), "switching active repository"));
+        .then(|| persist_session_effect(Vec::new(), Some(repo_id), "switching active repository"));
     let git_log_settings = state.git_log_settings;
     let maintenance_settings = state.maintenance_settings;
     let sidebar_mode = state.sidebar_mode;
@@ -1479,7 +1484,7 @@ pub(super) fn fill_reorder_repo_tabs_inline(
     };
 
     effects.push(persist_session_effect(
-        state,
+        Vec::new(),
         state.active_repo,
         "reordering repository tabs",
     ));
@@ -1733,9 +1738,8 @@ pub(super) fn repo_opened_ok(
 
     let mut effects = Vec::new();
     if let Some((workdir, history_mode)) = committed_external_drop {
-        effects.push(persist_recent_repo_effect(Some(repo_id), workdir.clone()));
         effects.push(persist_session_effect(
-            state,
+            vec![RecentRepoChange::Promote(workdir.clone())],
             Some(repo_id),
             "opening a dropped repository",
         ));
@@ -1832,17 +1836,6 @@ fn discard_failed_repo_open(
     let mut effects = Vec::new();
     push_notification(inputs, state, AppNotificationKind::Warning, message);
 
-    if remove_from_recents {
-        let remove_recent_result = session::remove_recent_repo(workdir);
-        handle_session_persist_result(
-            inputs,
-            state,
-            Some(repo_id),
-            "removing an invalid repository from recent repositories",
-            remove_recent_result,
-        );
-    }
-
     retire::retire_repository(state, repos, repo_id);
     if let Some(ix) = state.repos.iter().position(|r| r.id == repo_id) {
         // Drops opened after this one fall back past it, so several failed
@@ -1892,14 +1885,15 @@ fn discard_failed_repo_open(
                 state.active_repo = None;
             }
         }
-        let persist_result = session::persist_from_state(state);
-        handle_session_persist_result(
-            inputs,
-            state,
+        let mut recent = Vec::new();
+        if remove_from_recents {
+            recent.push(RecentRepoChange::Remove(workdir.to_owned()));
+        }
+        effects.push(persist_session_effect(
+            recent,
             state.active_repo,
             "discarding a failed repository open from the session",
-            persist_result,
-        );
+        ));
     }
     effects
 }

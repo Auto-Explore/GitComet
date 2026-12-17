@@ -42,7 +42,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 598 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_worktree_dirty 173 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 540 -
-fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 447 -
+fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 446 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1545 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 312 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
@@ -52,7 +52,7 @@ fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 240 
 fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 537 -
 fn-lines crates/gitcomet-state/src/store/reducer/prepared.rs::capture_internal 245 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_active_repo_inline_impl 207 -
-fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 195 -
+fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 194 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 490 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -
