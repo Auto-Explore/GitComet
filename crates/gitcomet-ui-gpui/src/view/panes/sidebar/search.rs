@@ -322,14 +322,17 @@ impl SidebarPaneView {
     }
 
     /// The path a file-browser row shows, for matching and selecting it.
-    fn file_browser_row_path(&self, row: &FileBrowserVisibleRow) -> Option<std::path::PathBuf> {
+    fn file_browser_row_path<'a>(
+        &'a self,
+        row: &'a FileBrowserVisibleRow,
+    ) -> Option<&'a std::path::Path> {
         match row {
-            FileBrowserVisibleRow::FileSetFile { path, .. } => Some(path.to_path_buf()),
+            FileBrowserVisibleRow::FileSetFile { path, .. } => Some(path.as_path()),
             FileBrowserVisibleRow::Entry { entry_index, .. } => self
                 .active_repo()
                 .and_then(|repo| repo.file_browser.entries.ready())
                 .and_then(|entries| entries.get(*entry_index))
-                .map(|entry| entry.path.to_path_buf()),
+                .map(|entry| entry.path.as_path()),
             FileBrowserVisibleRow::FileSetHeader { .. }
             | FileBrowserVisibleRow::NameEntry { .. } => None,
         }
@@ -348,29 +351,31 @@ impl SidebarPaneView {
             return Rc::clone(matches);
         }
         let matchers = self.cached_file_matchers();
-        let entries = self
-            .active_repo()
-            .and_then(|repo| repo.file_browser.entries.ready());
-        let matches: Rc<[usize]> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match row {
-                FileBrowserVisibleRow::FileSetFile { path, .. } => {
-                    file_search_matches(&matchers, &path.to_string_lossy())
-                }
-                FileBrowserVisibleRow::Entry { entry_index, .. } => {
-                    entries.is_some_and(|entries| {
-                        file_search_matches(
-                            &matchers,
-                            &entries[*entry_index].path.to_string_lossy(),
-                        )
-                    })
-                }
-                FileBrowserVisibleRow::FileSetHeader { .. }
-                | FileBrowserVisibleRow::NameEntry { .. } => false,
-            })
-            .map(|(ix, _)| ix)
-            .collect();
+        // Selection is a path. Stepping from an unsaved file to its copy
+        // in the tree would land on the same match forever. Prefer the
+        // tree, where the selection is drawn. Keep unsaved-only matches
+        // in the same path order as the pinned section.
+        let mut unsaved = std::collections::BTreeMap::new();
+        let mut tree = Vec::new();
+        for (ix, row) in rows.iter().enumerate() {
+            let Some(path) = self.file_browser_row_path(row) else {
+                continue;
+            };
+            if !file_search_matches(&matchers, &path.to_string_lossy()) {
+                continue;
+            }
+            if matches!(row, FileBrowserVisibleRow::FileSetFile { .. }) {
+                unsaved.insert(path, ix);
+            } else {
+                unsaved.remove(path);
+                tree.push(ix);
+            }
+        }
+        let matches: Rc<[usize]> = if unsaved.is_empty() {
+            tree.into()
+        } else {
+            unsaved.into_values().chain(tree).collect()
+        };
         *self.file_match_count_cache.borrow_mut() = Some((rows, Rc::clone(&matches)));
         matches
     }
@@ -396,11 +401,11 @@ impl SidebarPaneView {
     /// The zero-based position of the current match among all matches.
     fn sidebar_search_current(&self, files: bool, cx: &gpui::App) -> Option<usize> {
         if files {
-            let focused = self.explorer_focused_path()?.to_path_buf();
+            let focused = self.explorer_focused_path()?;
             let rows = self.file_rows_before_search_folds(cx);
-            self.file_search_match_rows(cx).iter().position(|&ix| {
-                self.file_browser_row_path(&rows[ix]).as_deref() == Some(focused.as_path())
-            })
+            self.file_search_match_rows(cx)
+                .iter()
+                .position(|&ix| self.file_browser_row_path(&rows[ix]) == Some(focused))
         } else {
             self.branch_search_cursor
                 .as_ref()
@@ -453,7 +458,13 @@ impl SidebarPaneView {
         let input = if files {
             let rows = self.file_rows_before_search_folds(cx);
             if let Some(path) = self.file_browser_row_path(&rows[row_ix]) {
-                self.explorer_select(path, gpui::Modifiers::default(), false, window, cx);
+                self.explorer_select(
+                    path.to_owned(),
+                    gpui::Modifiers::default(),
+                    false,
+                    window,
+                    cx,
+                );
             }
             self.file_browser_scroll
                 .scroll_to_item(row_ix, gpui::ScrollStrategy::Center);
@@ -1973,6 +1984,62 @@ mod tests {
     }
 
     #[gpui::test]
+    fn stepping_file_matches_visits_an_unsaved_path_once(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::filesystem::DocumentIdentity;
+        let mut state = nested_files();
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        let id = repo.id;
+        let document = DocumentIdentity(repo.spec.workdir.join("src/core/lib.rs"));
+        repo.file_browser.search_query = "rs".into();
+        repo.file_browser.bump_rev();
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        cx.update(|window, app| {
+            pane.update(app, |pane, cx| {
+                let buffer = pane.documents.create(document, Some(id));
+                buffer.seat_text(1, None, cx);
+                buffer.edit(2, None, cx);
+                let rows = pane.file_rows_before_search_folds(cx);
+                let first = std::path::Path::new("src/core/lib.rs");
+                let second = std::path::Path::new("src2/main.rs");
+                assert_eq!(
+                    rows.iter()
+                        .filter(|row| pane.file_browser_row_path(row) == Some(first))
+                        .count(),
+                    2,
+                    "visible in both Unsaved and the tree"
+                );
+                for (forward, expected) in [
+                    (true, first),
+                    (true, second),
+                    (true, first),
+                    (false, second),
+                ] {
+                    pane.sidebar_search_step(true, forward, window, cx);
+                    assert_eq!(pane.explorer_focused_path(), Some(expected));
+                }
+                let matches = pane.file_search_match_rows(cx);
+                assert_eq!(matches.len(), 2);
+                assert!(
+                    rows[matches[0]].entry_index().is_some(),
+                    "prefer the tree copy"
+                );
+                let extra =
+                    DocumentIdentity(pane.active_repo().unwrap().spec.workdir.join("lost.rs"));
+                let missing = pane.documents.create(extra, Some(id));
+                missing.seat_text(1, None, cx);
+                missing.edit(2, None, cx);
+                let rows = pane.file_rows_before_search_folds(cx);
+                let matches = pane.file_search_match_rows(cx);
+                assert_eq!(matches.len(), 3);
+                assert_eq!(
+                    pane.file_browser_row_path(&rows[matches[0]]),
+                    Some(std::path::Path::new("lost.rs"))
+                );
+            });
+        });
+    }
+
+    #[gpui::test]
     fn slash_search_returns_keyboard_navigation_to_the_files_list(cx: &mut gpui::TestAppContext) {
         let (pane, view, cx) = mount_sidebar(cx, nested_files());
         click(cx, "file_browser_row_0");
@@ -2065,7 +2132,10 @@ mod tests {
                 let rows = pane.file_browser_visible_rows(app);
                 assert!(Rc::ptr_eq(&rows, &pane.file_browser_visible_rows(app)));
                 rows.iter()
-                    .filter_map(|row| pane.file_browser_row_path(row))
+                    .filter_map(|row| {
+                        pane.file_browser_row_path(row)
+                            .map(std::path::Path::to_path_buf)
+                    })
                     .collect::<Vec<_>>()
             })
         };
