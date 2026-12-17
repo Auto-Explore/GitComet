@@ -304,6 +304,11 @@ checks the original file again. **Save As** exports a new copy and leaves the
 Git conflict unresolved. If another program changed the file, export your
 edits before reopening the conflict.
 
+Both modes refuse a symbolic link as the output file. Headless merges work
+outside a repository and write only the final result. Replacing an existing
+file preserves its permissions and leaves other hard links on the original
+contents.
+
 #### Compatibility
 
 KDiff3 and Meld invocation forms are supported (`--L1/--L2/--L3`, `-o/--output/--out`, `--base`, positional arguments), so GitComet can be a drop-in replacement.
