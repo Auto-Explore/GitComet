@@ -90,26 +90,29 @@ pub(super) struct ToastHost {
     pub(in crate::view) render_count: usize,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ToastViewportCorner {
-    BottomLeft,
-}
-
 #[derive(Debug, Eq, PartialEq)]
 struct CloneProgressSyncAction {
     progress_changed: bool,
     notice: Option<(components::ToastKind, String)>,
 }
 
-fn clone_progress_shell_border_color(theme: AppTheme) -> gpui::Rgba {
+fn progress_border_color(theme: AppTheme) -> gpui::Rgba {
     with_alpha(
         theme.colors.accent.foreground,
         if theme.is_dark { 0.36 } else { 0.28 },
     )
 }
 
-fn toast_viewport_corner() -> ToastViewportCorner {
-    ToastViewportCorner::BottomLeft
+fn progress_surface(theme: AppTheme) -> gpui::Div {
+    div()
+        .bg(with_alpha(
+            theme.colors.surface.raised,
+            if theme.is_dark { 0.96 } else { 0.98 },
+        ))
+        .border_1()
+        .border_color(progress_border_color(theme))
+        .rounded(px(theme.radii.popover))
+        .text_color(theme.colors.foreground.primary)
 }
 
 fn looks_like_code_message(message: &str) -> bool {
@@ -898,22 +901,9 @@ impl ToastHost {
         ui_scale: crate::ui_scale::UiScale,
         content: impl IntoElement,
     ) -> AnyElement {
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        let shell_border = clone_progress_shell_border_color(theme);
-
-        // No edge stripe: the rounded card would clip it. The spinner carries
-        // the accent.
-        div()
+        progress_surface(theme)
             .w(ui_scale.px(components::TOAST_WIDTH_PX))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(shell_border)
-            .rounded(px(theme.radii.popover))
             .text_size(theme.ui_text(14.0))
-            .text_color(theme.colors.foreground.primary)
             .px(ui_scale.px(14.0))
             .py(ui_scale.px(12.0))
             .child(content)
@@ -1540,11 +1530,7 @@ impl ToastHost {
                 })
                 .debug_selector(|| "hook_progress_open".to_string());
 
-        let shell_bg = with_alpha(
-            theme.colors.surface.raised,
-            if theme.is_dark { 0.96 } else { 0.98 },
-        );
-        div()
+        progress_surface(theme)
             .debug_selector(|| "hook_progress_toast".to_string())
             .w(scaled_px(300.0))
             .min_w(scaled_px(300.0))
@@ -1554,12 +1540,7 @@ impl ToastHost {
             .gap(scaled_px(10.0))
             .px(scaled_px(12.0))
             .py(scaled_px(10.0))
-            .bg(shell_bg)
-            .border_1()
-            .border_color(clone_progress_shell_border_color(theme))
-            .rounded(px(theme.radii.popover))
             .overflow_hidden()
-            .text_color(theme.colors.foreground.primary)
             .child(svg_spinner(
                 ("hook_progress_spinner", operation_id.0),
                 theme.colors.accent.foreground,
@@ -1937,7 +1918,7 @@ impl Render for ToastHost {
         children.extend(more_errors);
         children.extend(progress_toasts);
 
-        let root = div()
+        div()
             .id("toast_layer")
             .absolute()
             .top_0()
@@ -1945,6 +1926,8 @@ impl Render for ToastHost {
             .size_full()
             .p(scaled_px(16.0))
             .flex()
+            .justify_start()
+            .items_end()
             .child(
                 div()
                     .id("toast_stack")
@@ -1956,11 +1939,8 @@ impl Render for ToastHost {
                     .items_start()
                     .gap(scaled_px(12.0))
                     .children(children),
-            );
-
-        match toast_viewport_corner() {
-            ToastViewportCorner::BottomLeft => root.justify_start().items_end().into_any_element(),
-        }
+            )
+            .into_any_element()
     }
 }
 

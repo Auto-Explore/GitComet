@@ -212,8 +212,8 @@ pub const PAGES: &[Page] = &[
         behavior: "The toast host owns dismissal, lifetime and history. The kit supplies \
                   the card, tone and badge. Empty sections can omit their heading when the \
                   surrounding view already supplies one.",
-        review: "Reuse the status card for notifications. Keep timing and retry actions \
-                with the host. The panel and pill helpers are test-only.",
+        review: "Notifications share the status card. Progress cards share their accent border. \
+                The host manages timing and retry actions. Panel and pill helpers are test-only.",
         build: |_, cx| cx.new(|_| crate::feedback::Feedback::default()).into(),
     },
     Page {

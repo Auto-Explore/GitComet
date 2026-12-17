@@ -571,16 +571,16 @@ fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
-fn clone_progress_shell_uses_a_subtle_accent_border() {
+fn progress_cards_use_a_subtle_accent_border() {
     let dark = AppTheme::gitcomet_dark();
     let light = AppTheme::gitcomet_light();
 
     assert_eq!(
-        clone_progress_shell_border_color(dark),
+        progress_border_color(dark),
         with_alpha(dark.colors.accent.foreground, 0.36)
     );
     assert_eq!(
-        clone_progress_shell_border_color(light),
+        progress_border_color(light),
         with_alpha(light.colors.accent.foreground, 0.28)
     );
 }
