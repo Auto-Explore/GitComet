@@ -8,6 +8,13 @@ pub(super) trait PickerNavRows: 'static {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    #[cfg(test)]
+    fn to_vec(&self) -> Vec<Self::Item> {
+        (0..self.len())
+            .map(|i| self.get(i).expect("picker row"))
+            .collect()
+    }
 }
 
 impl<T: Clone + 'static> PickerNavRows for Vec<T> {

@@ -2163,6 +2163,7 @@ fn create_branch_popover_enter_with_a_bare_group_prefix_does_not_close_or_create
 
 mod checkout_picker {
     use super::super::super::branch_picker::{self, BranchPickerNavTarget};
+    use super::super::super::picker_nav::PickerNavRows as _;
     use super::*;
     use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
     use crate::view::test_support::{push_test_state, redraw};
@@ -2401,7 +2402,7 @@ mod checkout_picker {
         let (targets, rendered) = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
             let query = "main";
-            let targets = branch_picker::nav_targets(host, query);
+            let targets = branch_picker::nav_targets(host, query).to_vec();
             let built = branch_picker::cached(host, query);
             // What the panel renders, resolved independently of the cached layout.
             let layout = crate::view::components::picker_prompt_layout(&built.items, query);
@@ -2430,7 +2431,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "brand-new")
+            branch_picker::nav_targets(host, "brand-new").to_vec()
         });
 
         assert_eq!(
@@ -2450,7 +2451,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "release")
+            branch_picker::nav_targets(host, "release").to_vec()
         });
 
         assert!(
@@ -2468,7 +2469,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2527,7 +2528,7 @@ mod checkout_picker {
             let host = view.read(app).popover_host.read(app);
             // "Lovelace" is the author on every row; filtering is by branch
             // name only, so it must not pull branches in.
-            branch_picker::nav_targets(host, "Lovelace")
+            branch_picker::nav_targets(host, "Lovelace").to_vec()
         });
 
         assert_eq!(
@@ -2842,7 +2843,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "main")
+            branch_picker::nav_targets(host, "main").to_vec()
         });
 
         assert!(
@@ -2865,7 +2866,7 @@ mod checkout_picker {
 
         let targets = cx.update(|_window, app| {
             let host = view.read(app).popover_host.read(app);
-            branch_picker::nav_targets(host, "MAIN")
+            branch_picker::nav_targets(host, "MAIN").to_vec()
         });
 
         assert!(
@@ -2916,7 +2917,7 @@ mod checkout_picker {
         let selected = |cx: &mut gpui::VisualTestContext| {
             cx.update(|_, app| {
                 let host = view.read(app).popover_host.read(app);
-                let rows = branch_picker::ref_nav_targets(
+                let rows = branch_picker::ref_rows_cached(
                     host,
                     branch_picker::RefRowsSpec::branches(true),
                     "",
@@ -2925,7 +2926,7 @@ mod checkout_picker {
                     return None;
                 }
                 host.branch_picker_selected_index
-                    .and_then(|index| rows.get(index).cloned())
+                    .and_then(|index| rows.filtered_payload(index).cloned())
             })
         };
         assert_eq!(selected(cx).as_deref(), Some("feat/badges"));

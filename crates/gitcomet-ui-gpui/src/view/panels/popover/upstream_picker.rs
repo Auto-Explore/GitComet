@@ -39,20 +39,16 @@ fn repo_for(this: &PopoverHost, repo_id: RepoId) -> Option<&RepoState> {
 }
 
 fn current_upstream<'a>(repo: &'a RepoState, branch: &str) -> Option<&'a Upstream> {
-    repo.branches
-        .ready()?
-        .iter()
-        .find(|candidate| candidate.name == branch)?
-        .upstream
-        .as_ref()
+    repo.local_branch(branch)?.upstream.as_ref()
 }
 
 fn can_unlink(repo: &RepoState, branch: &str) -> bool {
-    local_branch_exists(repo, branch) && current_upstream(repo, branch).is_some()
+    current_upstream(repo, branch).is_some()
 }
 
 fn can_create_new(repo: &RepoState, branch: &str) -> bool {
-    local_branch_exists(repo, branch) && current_upstream(repo, branch).is_none()
+    repo.local_branch(branch)
+        .is_some_and(|local| local.upstream.is_none())
 }
 
 fn rows_signature(repo: &RepoState, branch: &str) -> u64 {
@@ -154,25 +150,49 @@ pub(super) fn cached(
     })
 }
 
+/// The fixed action leads the filtered list but lives outside the scroll area.
+pub(super) struct NavRows {
+    leading: Option<UpstreamNavTarget>,
+    branches: Rc<super::rows_cache::CachedRows<UpstreamTarget>>,
+}
+
+impl super::picker_nav::PickerNavRows for NavRows {
+    type Item = UpstreamNavTarget;
+
+    fn len(&self) -> usize {
+        usize::from(self.leading.is_some()) + self.branches.filtered_len()
+    }
+
+    fn get(&self, index: usize) -> Option<Self::Item> {
+        let Some(row) = index.checked_sub(usize::from(self.leading.is_some())) else {
+            return self.leading.clone();
+        };
+        self.branches
+            .filtered_payload(row)
+            .cloned()
+            .map(UpstreamNavTarget::Branch)
+    }
+}
+
 pub(super) fn nav_targets(
     this: &PopoverHost,
     repo_id: RepoId,
     branch: &str,
     query: &str,
-) -> Vec<UpstreamNavTarget> {
-    let mut targets = Vec::new();
-    if repo_for(this, repo_id).is_some_and(|repo| can_unlink(repo, branch)) {
-        targets.push(UpstreamNavTarget::Unlink);
-    } else if repo_for(this, repo_id).is_some_and(|repo| can_create_new(repo, branch)) {
-        targets.push(UpstreamNavTarget::CreateNew);
+) -> NavRows {
+    let leading = repo_for(this, repo_id)
+        .and_then(|repo| repo.local_branch(branch))
+        .map(|local| {
+            if local.upstream.is_some() {
+                UpstreamNavTarget::Unlink
+            } else {
+                UpstreamNavTarget::CreateNew
+            }
+        });
+    NavRows {
+        leading,
+        branches: cached(this, repo_id, branch, query),
     }
-    targets.extend(
-        cached(this, repo_id, branch, query)
-            .filtered_payloads()
-            .into_iter()
-            .map(UpstreamNavTarget::Branch),
-    );
-    targets
 }
 
 /// A disappearing branch selection must never clamp onto a fixed action.
@@ -189,10 +209,7 @@ pub(super) fn clear_missing_branch_selection(
 }
 
 pub(super) fn leading_action_count(this: &PopoverHost, repo_id: RepoId, branch: &str) -> usize {
-    usize::from(
-        repo_for(this, repo_id)
-            .is_some_and(|repo| can_unlink(repo, branch) || can_create_new(repo, branch)),
-    )
+    usize::from(repo_for(this, repo_id).is_some_and(|repo| local_branch_exists(repo, branch)))
 }
 
 /// Keep the current (first) remote branch selected when the picker opens. The
@@ -219,9 +236,7 @@ pub(super) fn initial_selected_index(
 /// can be set or unlinked; it need not be checked out, and the picker shows
 /// which branch it changes.
 pub(super) fn local_branch_exists(repo: &RepoState, branch: &str) -> bool {
-    repo.branches
-        .ready()
-        .is_some_and(|branches| branches.iter().any(|candidate| candidate.name == branch))
+    repo.local_branch(branch).is_some()
 }
 
 fn activate_branch(
@@ -239,11 +254,7 @@ fn activate_branch(
         .remotes
         .ready()
         .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == target.remote))
-        && repo.remote_branches.ready().is_some_and(|remote_branches| {
-            remote_branches.iter().any(|candidate| {
-                candidate.remote == target.remote && candidate.name == target.branch
-            })
-        });
+        && repo.remote_branch(&target.remote, &target.branch).is_some();
     if !local_branch_exists(repo, branch) || !target_is_live {
         this.close_popover(cx);
         return;

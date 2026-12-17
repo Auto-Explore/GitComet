@@ -183,6 +183,13 @@ impl<T> CachedRows<T> {
         self.payloads.get(*self.layout.item_indices.get(index)?)
     }
 
+    pub(super) fn position(&self, target: &T) -> Option<usize>
+    where
+        T: Eq,
+    {
+        (0..self.filtered_len()).find(|&ix| self.filtered_payload(ix) == Some(target))
+    }
+
     /// Used when there is no repository to build rows from.
     pub(in crate::view) fn empty() -> Rc<Self> {
         Rc::new(Self {
@@ -249,7 +256,7 @@ impl<T> RowsCache<T> {
         if rows.filtered_payload(old_index) == Some(target) {
             return Some(old_index);
         }
-        (0..rows.filtered_len()).find(|&ix| rows.filtered_payload(ix) == Some(target))
+        rows.position(target)
     }
 
     /// Observe completed filtering without doing the work being measured.

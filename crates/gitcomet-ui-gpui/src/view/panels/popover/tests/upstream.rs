@@ -1,4 +1,5 @@
 use super::super::host::upstream_prompt_submission;
+use super::super::picker_nav::PickerNavRows as _;
 use super::super::upstream_picker::{self, UpstreamNavTarget, UpstreamTarget};
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
@@ -182,7 +183,7 @@ fn upstream_picker_filters_by_full_remote_branch_name(cx: &mut gpui::TestAppCont
 
     let targets = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        upstream_picker::nav_targets(host, repo_id, &branch, "mirror/feature")
+        upstream_picker::nav_targets(host, repo_id, &branch, "mirror/feature").to_vec()
     });
     assert_eq!(
         targets,
@@ -213,7 +214,7 @@ fn untracked_upstream_picker_offers_create_new_instead_of_unlink(cx: &mut gpui::
     let targets = cx.update(|_window, app| {
         upstream_picker::nav_targets(view.read(app).popover_host.read(app), repo_id, &branch, "")
     });
-    assert_eq!(targets.first(), Some(&UpstreamNavTarget::CreateNew));
+    assert_eq!(targets.get(0), Some(UpstreamNavTarget::CreateNew));
     assert!(cx.debug_bounds("upstream_create_new").is_some());
     assert!(cx.debug_bounds("upstream_unlink").is_none());
     let create = cx
@@ -532,6 +533,59 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn navigating_a_cached_branch_picker_does_not_copy_every_ref(cx: &mut gpui::TestAppContext) {
+    use super::super::branch_picker;
+
+    const N: usize = 4096;
+    let repo_id = RepoId(1);
+    let branch = "feature/current";
+    let mut repo = tracked_repo(repo_id);
+    repo.remote_branches = Loadable::Ready(Arc::new(
+        (0..N)
+            .map(|i| RemoteBranch {
+                name: format!("topic/{i:04}"),
+                remote: "origin".into(),
+                target: oid("4444444444444444444444444444444444444444"),
+            })
+            .collect(),
+    ));
+    let (view, cx) = open_popover(
+        cx,
+        repo,
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: branch.into(),
+        },
+    );
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        let navigate = || {
+            let upstream = upstream_picker::nav_targets(host, repo_id, branch, "");
+            let checkout = branch_picker::nav_targets(host, "");
+            assert_eq!(upstream.len(), N + 1);
+            assert_eq!(checkout.len(), N + 1);
+            assert!(matches!(
+                upstream.get(N),
+                Some(UpstreamNavTarget::Branch(_))
+            ));
+            assert!(matches!(
+                checkout.get(N),
+                Some(branch_picker::BranchPickerNavTarget::RemoteBranch { .. })
+            ));
+        };
+        navigate();
+        // Allocation tracking is process-wide. Concurrent tests can
+        // inflate a sample, so use the quietest of several warm passes.
+        let mut fewest = u64::MAX;
+        for _ in 0..5 {
+            let (_, metrics) = crate::perf_alloc::measure_allocations(navigate);
+            fewest = fewest.min(metrics.alloc_ops);
+        }
+        assert!(fewest < 200, "{fewest} allocations to navigate one row");
+    });
+}
+
+#[gpui::test]
 fn upstream_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let branch = "feature/current".to_string();
@@ -549,7 +603,7 @@ fn upstream_picker_follows_the_selected_remote_after_a_fetch(cx: &mut gpui::Test
             let host = view.read(app).popover_host.read(app);
             let targets = upstream_picker::nav_targets(host, repo_id, &branch, "");
             host.upstream_picker_selected_index
-                .and_then(|index| targets.get(index).cloned())
+                .and_then(|index| targets.get(index))
         })
     };
     simulate_key_press(cx, "down");

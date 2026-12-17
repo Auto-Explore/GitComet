@@ -446,11 +446,7 @@ impl PopoverHost {
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
                     if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                        return Some(
-                            (0..actions.len())
-                                .map(branch_picker::BranchPickerNavTarget::RowAction)
-                                .collect::<Vec<_>>(),
-                        );
+                        return Some(branch_picker::NavRows::RowMenu(actions.len()));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -462,12 +458,9 @@ impl PopoverHost {
                         return Some(branch_picker::nav_targets(this, query));
                     }
 
-                    Some(
-                        branch_picker::ref_nav_targets(this, ref_rows_spec(this), query)
-                            .into_iter()
-                            .map(branch_picker::BranchPickerNavTarget::Ref)
-                            .collect::<Vec<_>>(),
-                    )
+                    Some(branch_picker::NavRows::Refs(
+                        branch_picker::ref_rows_cached(this, ref_rows_spec(this), query),
+                    ))
                 },
                 |this, cx| {
                     // Escape backs out of the menu before it closes the picker.
@@ -493,11 +486,7 @@ impl PopoverHost {
                         // without arrowing to it first.
                         let target = payload.or_else(|| {
                             (!query.trim().is_empty())
-                                .then(|| {
-                                    branch_picker::nav_targets(this, query.trim())
-                                        .into_iter()
-                                        .next()
-                                })
+                                .then(|| branch_picker::nav_targets(this, query.trim()).get(0))
                                 .flatten()
                         });
                         if let Some(target) = target {
