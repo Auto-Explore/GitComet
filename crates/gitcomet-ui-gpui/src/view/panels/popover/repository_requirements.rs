@@ -182,6 +182,34 @@ impl PopoverHost {
         }
     }
 
+    fn app_menu_working_tree_repository(&self, action: &AppMenuAction) -> Option<RepoId> {
+        match action {
+            AppMenuAction::ApplyPatch { repo_id } => *repo_id,
+            AppMenuAction::ExtensionCommand { id } => self
+                .extension_app_menu
+                .iter()
+                .find(|entry| entry.id == *id)
+                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
+                .and(self.active_repo_id()),
+            AppMenuAction::CommandPalette
+            | AppMenuAction::LocateFileInExplorer
+            | AppMenuAction::OpenRemoteInBrowser
+            | AppMenuAction::Settings
+            | AppMenuAction::RepositorySettings { .. }
+            | AppMenuAction::OpenWorkspace
+            | AppMenuAction::ZoomIn
+            | AppMenuAction::ZoomOut
+            | AppMenuAction::ResetZoom
+            | AppMenuAction::OpenInCodeEditor { .. }
+            | AppMenuAction::CheckForUpdates
+            | AppMenuAction::ShowReflog { .. }
+            | AppMenuAction::Quit
+            | AppMenuAction::CloseWindow => None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            AppMenuAction::InstallDesktopIntegration => None,
+        }
+    }
+
     pub(in crate::view) fn bare_action_reason(
         &self,
         action: &ContextMenuAction,
@@ -252,13 +280,7 @@ impl PopoverHost {
             // An extension entry needs nothing of the working tree to run;
             // the extension checks what it goes on to do.
             ContextMenuAction::RunRefMenuItem { .. } => None,
-            ContextMenuAction::AppMenu(AppMenuAction::ApplyPatch { repo_id }) => *repo_id,
-            ContextMenuAction::AppMenu(AppMenuAction::ExtensionCommand { id }) => self
-                .extension_app_menu
-                .iter()
-                .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
-                .and(self.active_repo_id()),
+            ContextMenuAction::AppMenu(action) => self.app_menu_working_tree_repository(action),
             ContextMenuAction::AddGitattributesRule { .. }
             | ContextMenuAction::UseCommitMessage { .. }
             | ContextMenuAction::SetInteractiveRebaseAction { .. }
@@ -271,23 +293,6 @@ impl PopoverHost {
             | ContextMenuAction::ConflictResolverJoinRegions { .. }
             | ContextMenuAction::ConflictResolverOutputCut { .. }
             | ContextMenuAction::ConflictResolverOutputPaste => self.active_repo_id(),
-            ContextMenuAction::AppMenu(
-                AppMenuAction::CommandPalette
-                | AppMenuAction::LocateFileInExplorer
-                | AppMenuAction::OpenRemoteInBrowser
-                | AppMenuAction::Settings
-                | AppMenuAction::OpenWorkspace
-                | AppMenuAction::ZoomIn
-                | AppMenuAction::ZoomOut
-                | AppMenuAction::ResetZoom
-                | AppMenuAction::OpenInCodeEditor { .. }
-                | AppMenuAction::CheckForUpdates
-                | AppMenuAction::ShowReflog { .. }
-                | AppMenuAction::Quit
-                | AppMenuAction::CloseWindow,
-            ) => None,
-            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            ContextMenuAction::AppMenu(AppMenuAction::InstallDesktopIntegration) => None,
             ContextMenuAction::PreviewDisableBareMode { .. }
             | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
@@ -326,7 +331,7 @@ impl PopoverHost {
             | ContextMenuAction::MoveRepoToWorkspace { .. }
             | ContextMenuAction::ActivateWorkspace { .. }
             | ContextMenuAction::DeleteWorkspace { .. }
-            | ContextMenuAction::OpenWorkspaceSettings { .. }
+            | ContextMenuAction::OpenSettings(_)
             | ContextMenuAction::PinRepository { .. }
             | ContextMenuAction::UnpinRepository { .. }
             | ContextMenuAction::ForgetRecentRepository { .. }

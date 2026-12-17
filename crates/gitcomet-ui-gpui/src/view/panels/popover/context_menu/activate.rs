@@ -82,7 +82,7 @@ impl PopoverHost {
             let _ = host.update(cx, |host, cx| match result {
                 Ok(DifftoolOutcome::Launched) => {}
                 Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
-                    "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff.",
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Global Settings → Diff.",
                     cx,
                 ),
                 Err(error) => host.push_toast(
@@ -574,10 +574,9 @@ impl PopoverHost {
                 // Deferred: it may close or reset the window this host is in.
                 cx.defer(move |cx| crate::app::delete_workspace(cx, workspace_id));
             }
-            ContextMenuAction::OpenWorkspaceSettings { workspace_id } => {
-                cx.defer(move |cx| {
-                    crate::view::open_settings_window_to_workspace(cx, workspace_id);
-                });
+            ContextMenuAction::OpenSettings(destination) => {
+                let origin = window.window_handle();
+                cx.defer(move |cx| destination.open(origin, cx));
             }
             ContextMenuAction::PinRepository { path } => {
                 let _ = crate::session_writes::persist_pinned_repo(&path);

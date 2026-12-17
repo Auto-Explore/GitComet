@@ -213,7 +213,6 @@ fn manual_update_check_activates_its_feedback_window(cx: &mut gpui::TestAppConte
     });
 }
 
-#[cfg(target_os = "macos")]
 fn menu_action_entries(menu: &Menu) -> Vec<(String, String)> {
     menu.items
         .iter()
@@ -226,7 +225,6 @@ fn menu_action_entries(menu: &Menu) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn macos_app_menus_use_gitcomet_terminology_and_actions() {
     let menus = macos_app_menus_with_external_editor(true);
@@ -241,15 +239,19 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
 
     let app_entries = menu_action_entries(app_menu);
     assert_eq!(
-        &app_entries[..2],
+        &app_entries[..3],
         &[
             (
                 crate::menu_labels::COMMAND_PALETTE.to_string(),
                 ToggleCommandPalette.name().to_string(),
             ),
             (
-                crate::menu_labels::SETTINGS.to_string(),
-                OpenSettings.name().to_string(),
+                "Global Settings".to_string(),
+                OpenSettings.name().to_string()
+            ),
+            (
+                "Repository Settings".to_string(),
+                OpenRepositorySettings.name().to_string(),
             ),
         ]
     );
@@ -305,7 +307,6 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn macos_file_menu_hides_unconfigured_external_editor_action() {
     let menus = macos_app_menus_with_external_editor(false);
@@ -325,17 +326,42 @@ fn macos_file_menu_hides_unconfigured_external_editor_action() {
     }));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn macos_apply_patch_menu_is_disabled_for_bare_repositories() {
-    for bare in [false, true] {
-        let menus = macos_app_menus_with_options(true, true, bare, false);
+fn macos_repository_settings_and_apply_patch_follow_the_active_checkout() {
+    use gitcomet_core::domain::{RepoSpec, RepositoryMode};
+    use gitcomet_state::model::{RepoId, RepoState};
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: PathBuf::from("checkout"),
+        },
+    );
+    let disabled = |menu: &Menu, action_name: &str| {
+        menu.items.iter().find(|item| {
+            matches!(item, MenuItem::Action { action, .. } if action.name() == action_name)
+        }).unwrap().is_disabled()
+    };
+    for (available, mode) in [
+        (false, None),
+        (true, None),
+        (true, Some(RepositoryMode::WorkingTree)),
+        (true, Some(RepositoryMode::Bare)),
+    ] {
+        repo.repository_mode = mode;
+        let repository = RepositoryMenuState::new(available.then_some(&repo));
+        let menus = macos_app_menus_with_options(true, true, repository, false, Vec::new());
+        assert_eq!(
+            disabled(&menus[0], OpenRepositorySettings.name()),
+            !available
+        );
         let file = menus
             .iter()
             .find(|menu| menu.name.as_ref() == "File")
             .unwrap();
-        let patch = file.items.iter().find(|item| matches!(item, MenuItem::Action { action, .. } if action.name() == ApplyPatch.name())).unwrap();
-        assert_eq!(patch.is_disabled(), bare);
+        assert_eq!(
+            disabled(file, ApplyPatch.name()),
+            mode == Some(RepositoryMode::Bare)
+        );
     }
 }
 
@@ -2777,7 +2803,12 @@ fn explicit_repository_launch_config_marks_initial_path_as_explicit() {
 
 #[test]
 fn recent_repository_label_formats_repo_name_and_parent() {
-    let label = recent_repository_label(Path::new("/Users/sampo/projects/gitcomet"));
+    let path = Path::new("/Users/sampo/projects/gitcomet");
+    assert_eq!(
+        recent_repository_label(path, Some("Apollo")),
+        format!("Apollo - {}", path.display())
+    );
+    let label = recent_repository_label(path, None);
     assert_eq!(label, "gitcomet - /Users/sampo/projects");
 }
 
@@ -2806,7 +2837,10 @@ fn recent_repositories_menu_lists_only_the_newest_repositories() {
 #[test]
 fn recent_repository_label_falls_back_to_display_when_file_name_is_missing() {
     let path = PathBuf::from(std::path::MAIN_SEPARATOR.to_string());
-    assert_eq!(recent_repository_label(&path), path.display().to_string());
+    assert_eq!(
+        recent_repository_label(&path, None),
+        path.display().to_string()
+    );
 }
 
 #[gpui::test]

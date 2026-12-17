@@ -328,7 +328,7 @@ where
         }
 
         Err(
-            "No supported terminal launcher was found on PATH. Configure a custom launcher in Settings > Terminal."
+            "No supported terminal launcher was found on PATH. Configure a custom launcher in Global Settings > Terminal."
                 .to_string(),
         )
     }
@@ -352,7 +352,9 @@ fn resolve_custom_external_terminal_launch_spec(
 ) -> Result<ExternalTerminalLaunchSpec, String> {
     let program = preferences.external_terminal_program.trim();
     if program.is_empty() {
-        return Err("Set a custom terminal launcher program in Settings > Terminal.".to_string());
+        return Err(
+            "Set a custom terminal launcher program in Global Settings > Terminal.".to_string(),
+        );
     }
 
     let substituted_args = preferences
@@ -907,7 +909,7 @@ mod tests {
             .expect_err("blank external launcher program");
         assert_eq!(
             err,
-            "Set a custom terminal launcher program in Settings > Terminal."
+            "Set a custom terminal launcher program in Global Settings > Terminal."
         );
     }
 
@@ -1009,7 +1011,7 @@ mod tests {
         .expect_err("missing launcher should error");
         assert_eq!(
             err,
-            "No supported terminal launcher was found on PATH. Configure a custom launcher in Settings > Terminal."
+            "No supported terminal launcher was found on PATH. Configure a custom launcher in Global Settings > Terminal."
         );
 
         let _ = fs::remove_dir_all(&dir);

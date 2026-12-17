@@ -4,7 +4,14 @@ use super::*;
 fn workspaces_category_is_listed_after_appearance_and_matches_its_search_terms() {
     assert_eq!(SettingsCategory::ALL[1], SettingsCategory::Appearance);
     assert_eq!(SettingsCategory::ALL[2], SettingsCategory::Workspaces);
-    for query in ["workspace", "title bar color", "rename"] {
+    for query in [
+        "workspace",
+        "title bar color",
+        "rename",
+        "repository settings",
+        "custom name",
+        "display name",
+    ] {
         assert!(
             SettingsCategory::Workspaces.matches_query(query),
             "{query} should find the Workspaces page"
@@ -259,7 +266,17 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
         "the page explains how to start a new workspace"
     );
     let row: &'static str = format!("settings_window_workspace_{id}").leak();
-    assert!(settings_cx.debug_bounds(row).is_some());
+    let bounds = settings_cx.debug_bounds(row).expect("workspace row");
+    let list = settings_cx
+        .debug_bounds("settings_window_workspaces_list")
+        .unwrap();
+    assert_eq!(bounds.left(), list.left() + px(1.));
+    assert_eq!(bounds.right(), list.right() - px(1.));
+    let mark = format!("settings_window_item_trailing_check_{id}").leak();
+    assert!(
+        settings_cx.debug_bounds(mark).is_some(),
+        "selection is visible independently of the workspace colour"
+    );
     let dot: &'static str = format!("settings_window_swatch_{id}").leak();
     assert!(
         settings_cx.debug_bounds(dot).is_some(),

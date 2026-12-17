@@ -201,7 +201,7 @@ mod tests {
                 "open_repos": [],
                 "window_width": 1400,
                 "repository_preferences": {
-                    "common:/good": {"pinned_items": ["local:dev"]},
+                    "common:/good": {"pinned_items": ["local:dev"], "custom_name": 23},
                     "common:/bad": {"history_mode": "invalid"}
                 }
             }))
@@ -212,6 +212,7 @@ mod tests {
         assert_eq!(file.window_width, Some(1400));
         assert_eq!(file.repository_preferences.len(), 1);
         let good = &file.repository_preferences["common:/good"];
+        assert_eq!(good.custom_name, None);
         assert!(good.show_hidden_files);
         assert!(!good.show_ignored_files);
         assert!(good.pinned_items.contains("local:dev"));
@@ -274,6 +275,7 @@ mod tests {
         // Migration and several updates succeeded only in memory. The next
         // successful save must seed the missing disk record with all of them.
         let preferences = SharedRepositoryPreferences {
+            custom_name: Some("Comet".into()),
             history_mode: HistoryMode::FirstParent,
             pinned_items: BTreeSet::from(["local:main".into(), "local:dev".into()]),
             collapsed_items: BTreeSet::from(["group:local:existing".into()]),

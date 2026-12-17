@@ -298,6 +298,186 @@ fn expanded_settings_sections_render_scrollable_list_containers(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn settings_choices_fill_their_frame_at_each_density(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(1075.0), px(1800.0)));
+    for (zoom, density, font) in [
+        (100, UiDensity::Compact, 14),
+        (125, UiDensity::Comfortable, 16),
+        (90, UiDensity::Spacious, 15),
+    ] {
+        cx.update(|window, app| {
+            settings.update(app, |view, cx| {
+                view.apply_ui_scale_percent(zoom, window, cx);
+                view.set_density(density, cx);
+                view.set_font_size(FontRole::Ui, font, cx);
+                view.set_expanded_section(Some(SettingsSection::DateFormat), cx);
+            });
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let frame = cx
+            .debug_bounds("settings_window_date_format_list_container")
+            .unwrap();
+        let rows = [
+            "settings_window_date_format_ymd_hm",
+            "settings_window_date_format_ymd_hms",
+            "settings_window_date_format_dmy_hm",
+            "settings_window_date_format_mdy_hm",
+        ]
+        .map(|selector| cx.debug_bounds(selector).expect(selector));
+        assert_eq!(frame.top() + px(1.), rows[0].top());
+        assert_eq!(
+            frame.bottom() - px(1.),
+            rows[3].bottom(),
+            "unused space under choices at {zoom}%"
+        );
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].bottom(), pair[1].top());
+        }
+        assert_eq!(rows[0].left(), frame.left() + px(1.));
+        assert_eq!(rows[0].right(), frame.right() - px(1.));
+    }
+}
+
+#[gpui::test]
+fn settings_choices_are_contiguous_in_static_and_scrolling_lists(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(1075.), px(657.)));
+    for (section, first, second) in [
+        (
+            SettingsSection::DiffEngine,
+            "settings_window_diff_engine_line_by_line",
+            "settings_window_diff_engine_difftastic",
+        ),
+        (
+            SettingsSection::AllowedRemoteProtocols,
+            "settings_window_remote_protocol_https",
+            "settings_window_remote_protocol_ssh",
+        ),
+    ] {
+        settings.update(cx, |view, cx| view.set_expanded_section(Some(section), cx));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let first = cx.debug_bounds(first).expect(first);
+        let second = cx.debug_bounds(second).expect(second);
+        assert_eq!(
+            first.bottom(),
+            second.top(),
+            "gap between {section:?} choices"
+        );
+        assert_eq!(first.size, second.size);
+        if section == SettingsSection::AllowedRemoteProtocols {
+            let frame = cx
+                .debug_bounds("settings_window_remote_protocols_list_container")
+                .unwrap();
+            let height = frame.size.height - px(2.);
+            assert_eq!(height, first.size.height * 5);
+            cx.update(|_, app| {
+                let scroll = &settings.read(app).remote_protocols_scroll;
+                assert_eq!(scroll.0.borrow().base_handle.bounds().size.height, height);
+                assert!(uniform_list_vertical_scroll_metrics(scroll).2 > px(0.));
+            });
+        }
+    }
+}
+
+#[gpui::test]
+fn narrow_settings_wrap_choice_descriptions_without_overlapping(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    settings.update(cx, |view, cx| {
+        view.select_category(SettingsCategory::GitActivity, cx)
+    });
+    let [wide, narrow] = [1120., 620.].map(|width| {
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let first = cx
+            .debug_bounds("settings_window_git_activity_on_start")
+            .unwrap();
+        let second = cx
+            .debug_bounds("settings_window_git_activity_on_failure")
+            .unwrap();
+        assert_eq!(first.bottom(), second.top());
+        first.size.height
+    });
+    assert!(narrow > wide, "the longer description needs a second line");
+}
+
+#[gpui::test]
+fn dropdowns_scroll_by_whole_rows_for_lines_and_exact_pixels_for_trackpads(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(1075.), px(657.)));
+    settings.update(cx, |view, cx| {
+        view.set_expanded_section(Some(SettingsSection::AllowedRemoteProtocols), cx);
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    let row = cx
+        .debug_bounds("settings_window_remote_protocol_https")
+        .unwrap();
+    let position = row.center();
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    let mut scroll = |delta| {
+        cx.simulate_event(ScrollWheelEvent {
+            position,
+            delta,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        cx.update(|_, app| {
+            uniform_list_vertical_scroll_metrics(&settings.read(app).remote_protocols_scroll).1
+        })
+    };
+    let three_rows = row.size.height * 3;
+    assert_eq!(scroll(ScrollDelta::Lines(point(0., -3.))), three_rows);
+    assert_eq!(
+        scroll(ScrollDelta::Pixels(point(px(0.), px(-7.)))),
+        three_rows + px(7.)
+    );
+}
+
+#[gpui::test]
+fn protocol_checkboxes_toggle_independently_from_either_the_box_or_row(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(px(1075.), px(657.)));
+    settings.update(cx, |view, cx| {
+        view.set_expanded_section(Some(SettingsSection::AllowedRemoteProtocols), cx);
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    for (selector, enabled) in [
+        ("settings_window_remote_protocol_http_box", true),
+        ("settings_window_remote_protocol_http", false),
+    ] {
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        assert_eq!(
+            cx.debug_bounds("settings_window_remote_protocol_http_check")
+                .is_some(),
+            enabled
+        );
+        assert!(
+            cx.debug_bounds("settings_window_remote_protocol_https_check")
+                .is_some()
+        );
+        cx.update(|_, app| {
+            let policy = settings.read(app).remote_url_policy;
+            assert_eq!(policy.allows(RemoteProtocol::Http), enabled);
+            assert!(policy.allows(RemoteProtocol::Https));
+        });
+    }
+}
+
+#[gpui::test]
 fn settings_dropdowns_fit_without_inner_scroll(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_main_view, cx) =

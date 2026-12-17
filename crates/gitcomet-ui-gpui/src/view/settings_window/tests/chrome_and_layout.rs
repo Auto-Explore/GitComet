@@ -44,9 +44,13 @@ fn restart_cancellation_only_applies_to_application_close_prompts(cx: &mut gpui:
     }
 }
 
-#[test]
-fn settings_window_titlebar_options_match_platform_chrome_strategy() {
-    let options = settings_window_titlebar_options();
+#[gpui::test]
+fn settings_window_titlebar_options_match_platform_chrome_strategy(cx: &mut gpui::TestAppContext) {
+    let options = cx.update(|app| {
+        settings_window_options(settings_window_title(), 100, app)
+            .titlebar
+            .unwrap()
+    });
     assert_eq!(
         options.appears_transparent,
         cfg!(any(target_os = "macos", target_os = "windows")),
@@ -54,7 +58,7 @@ fn settings_window_titlebar_options_match_platform_chrome_strategy() {
     );
     assert_eq!(
         options.title.as_ref().map(ToString::to_string),
-        Some("Settings: GitComet".to_string()),
+        Some("GitComet Global Settings".to_string()),
         "settings window titlebar should keep the OS-visible title"
     );
     assert_eq!(
@@ -83,15 +87,30 @@ fn settings_window_frame_strategy_matches_platform_chrome() {
 }
 
 #[test]
-fn settings_window_options_request_client_chrome_and_resize_behavior() {
-    let bounds = Bounds::new(
-        point(px(12.0), px(24.0)),
-        size(
-            px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
-            px(SETTINGS_WINDOW_DEFAULT_HEIGHT_PX),
-        ),
+fn settings_windows_open_at_the_larger_default_size_before_display_fitting() {
+    assert_eq!(
+        settings_window_default_size_for_percent(100),
+        size(px(1120.), px(860.))
     );
-    let options = settings_window_options(bounds);
+    assert_eq!(
+        settings_window_default_size_for_percent(125),
+        size(px(1400.), px(1075.))
+    );
+}
+
+#[gpui::test]
+fn settings_window_options_request_client_chrome_and_resize_behavior(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (options, bounds) = cx.update(|app| {
+        let options = settings_window_options(settings_window_title(), 100, app);
+        let size = crate::app::fit_default_window_size(
+            settings_window_default_size_for_percent(100),
+            settings_window_min_size_for_percent(100),
+            app,
+        );
+        (options, Bounds::centered(None, size, app))
+    });
 
     assert_eq!(
         options.window_bounds,
@@ -182,7 +201,7 @@ fn settings_window_sets_platform_title(cx: &mut gpui::TestAppContext) {
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected settings window to expose the native OS title"
     );
 }
@@ -482,7 +501,7 @@ fn settings_window_open_source_licenses_row_switches_content(cx: &mut gpui::Test
 
     assert_eq!(
         settings_cx.window_title().as_deref(),
-        Some("Settings: GitComet"),
+        Some("GitComet Global Settings"),
         "expected the settings window to keep its OS title"
     );
     assert!(
@@ -577,6 +596,64 @@ fn settings_window_professional_edition_upgrade_row_opens_editions_page(
         cx.opened_url(),
         Some(crate::view::editions_url().unwrap().to_string())
     );
+}
+
+#[gpui::test]
+fn short_settings_windows_scroll_the_navigation_without_squeezing_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    let mut row_size = None;
+    for (height, scrollable) in [(860., false), (460., true), (860., false)] {
+        cx.simulate_resize(size(px(620.), px(height)));
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        let row = cx.debug_bounds("settings_window_nav_general").unwrap();
+        assert_eq!(*row_size.get_or_insert(row.size), row.size);
+        let nav = cx.debug_bounds("settings_window_nav").unwrap();
+        assert_eq!(
+            nav.right() - row.right(),
+            components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+        );
+        assert_eq!(
+            cx.update(|_, app| settings.read(app).nav_scroll.max_offset().y > px(0.)),
+            scrollable
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_content_keeps_its_width_when_sections_start_and_stop_scrolling(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    for (category, scrollable) in [
+        (SettingsCategory::Tags, false),
+        (SettingsCategory::GitLog, true),
+        (SettingsCategory::Tags, false),
+    ] {
+        settings.update(cx, |view, cx| view.select_category(category, cx));
+        cx.run_until_parked();
+        for _ in 0..2 {
+            crate::view::test_support::redraw(cx);
+            let pane = cx.debug_bounds("settings_window_content_pane").unwrap();
+            let content = cx.debug_bounds("settings_window_scroll").unwrap();
+            assert_eq!(
+                cx.update(
+                    |_, app| settings.read(app).settings_window_scroll.max_offset().y > px(0.)
+                ),
+                scrollable
+            );
+            assert_eq!(
+                pane.right() - content.right(),
+                components::Scrollbar::gutter(components::ScrollbarAxis::Vertical),
+            );
+        }
+    }
 }
 
 #[gpui::test]

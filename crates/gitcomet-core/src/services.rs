@@ -1691,6 +1691,9 @@ pub trait GitRepository: Send + Sync {
     fn common_dir(&self) -> Option<std::path::PathBuf> {
         None
     }
+    fn is_linked_worktree(&self) -> bool {
+        false
+    }
     /// Whether the repository needs substantial maintenance: git's gc
     /// thresholds (`gc.auto` loose objects, `gc.autoPackLimit` packs), or
     /// thousands of commits outside the commit-graph.
@@ -2556,8 +2559,27 @@ fn unsupported_repository_options() -> Error {
     ))
 }
 
+pub struct RepositoryLocation {
+    pub common_dir: Option<PathBuf>,
+    pub linked: bool,
+}
+
 pub trait GitBackend: Send + Sync {
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>>;
+
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        let repo = self.open_for_settings(workdir)?;
+        Ok(RepositoryLocation {
+            common_dir: repo.common_dir(),
+            linked: repo.is_linked_worktree(),
+        })
+    }
+
+    fn open_for_settings(&self, _workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Repository settings are unavailable for this backend",
+        )))
+    }
 
     /// Releases the object stores of every repository this backend opened on
     /// `common_dir`, in every window, so git can delete the packs they map.
@@ -2632,6 +2654,14 @@ impl ConfiguredBackend {
 }
 
 impl GitBackend for ConfiguredBackend {
+    fn repository_location(&self, workdir: &Path) -> Result<RepositoryLocation> {
+        self.inner.repository_location(workdir)
+    }
+
+    fn open_for_settings(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
+        self.inner.open_for_settings(workdir)
+    }
+
     fn open(&self, workdir: &Path) -> Result<Arc<dyn GitRepository>> {
         self.inner.open_with_options(workdir, &self.options)
     }

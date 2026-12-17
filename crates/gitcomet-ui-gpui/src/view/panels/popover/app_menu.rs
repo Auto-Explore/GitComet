@@ -22,6 +22,36 @@ fn push_entry(
     debug_selectors.insert(ix, debug_selector.into());
 }
 
+fn push_settings_entries(
+    items: &mut Vec<ContextMenuItem>,
+    debug_selectors: &mut FxHashMap<usize, SharedString>,
+    active_repo: Option<&RepoState>,
+) {
+    let settings_path = active_repo
+        .and_then(crate::view::settings_window::repository::menu_path)
+        .map(std::path::Path::to_owned);
+    push_entry(
+        items,
+        debug_selectors,
+        "app_menu_settings",
+        crate::menu_labels::GLOBAL_SETTINGS,
+        Shortcut::Secondary(","),
+        false,
+        AppMenuAction::Settings,
+    );
+    push_entry(
+        items,
+        debug_selectors,
+        "app_menu_repository_settings",
+        crate::menu_labels::REPOSITORY_SETTINGS,
+        Shortcut::None,
+        settings_path.is_none(),
+        AppMenuAction::RepositorySettings {
+            path: settings_path,
+        },
+    );
+}
+
 pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     model_with_update_checks_disabled(
         this,
@@ -33,8 +63,8 @@ pub(super) fn model_with_update_checks_disabled(
     this: &PopoverHost,
     update_checks_disabled: bool,
 ) -> ContextMenuModel {
-    let active_repo_id = this.active_repo().map(|repo| repo.id);
-    let active_repo_workdir = this.active_repo().map(|repo| repo.spec.workdir.clone());
+    let active_repo = this.active_repo();
+    let active_repo_id = active_repo.map(|repo| repo.id);
     let external_editor_configured = this.external_editor_available();
     let show_command_palette = command_palette_available(this.root_view_mode);
 
@@ -52,15 +82,7 @@ pub(super) fn model_with_update_checks_disabled(
             AppMenuAction::CommandPalette,
         );
     }
-    push_entry(
-        &mut items,
-        &mut debug_selectors,
-        "app_menu_settings",
-        crate::menu_labels::SETTINGS,
-        Shortcut::Secondary(","),
-        false,
-        AppMenuAction::Settings,
-    );
+    push_settings_entries(&mut items, &mut debug_selectors, active_repo);
     push_entry(
         &mut items,
         &mut debug_selectors,
@@ -77,22 +99,16 @@ pub(super) fn model_with_update_checks_disabled(
             "app_menu_open_in_code_editor",
             crate::menu_labels::OPEN_IN_CODE_EDITOR,
             Shortcut::Secondary("Shift+E"),
-            active_repo_workdir.is_none(),
+            active_repo.is_none(),
             AppMenuAction::OpenInCodeEditor {
-                path: active_repo_workdir,
+                path: active_repo.map(|repo| repo.spec.workdir.clone()),
             },
         );
     }
 
     // Placed with the other file actions rather than up by the palette: the two
     // are about the file on screen, and the entries above are app-wide.
-    let can_locate = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| Some(repo.id) == this.state.active_repo)
-        .and_then(|repo| repo.open_file_path())
-        .is_some();
+    let can_locate = active_repo.and_then(RepoState::open_file_path).is_some();
     push_entry(
         &mut items,
         &mut debug_selectors,
@@ -102,9 +118,8 @@ pub(super) fn model_with_update_checks_disabled(
         !can_locate,
         AppMenuAction::LocateFileInExplorer,
     );
-    let can_open_remote = this
-        .active_repo()
-        .is_some_and(|repo| remote_web_request(repo).unavailable_reason().is_none());
+    let can_open_remote =
+        active_repo.is_some_and(|repo| remote_web_request(repo).unavailable_reason().is_none());
     push_entry(
         &mut items,
         &mut debug_selectors,
@@ -258,6 +273,13 @@ pub(super) fn activate(
         AppMenuAction::Settings => {
             this.close_popover_and_restore_focus(window, cx);
             cx.defer(crate::view::open_settings_window);
+        }
+        AppMenuAction::RepositorySettings { path } => {
+            this.close_popover_and_restore_focus(window, cx);
+            if let Some(path) = path {
+                let origin = window.window_handle();
+                cx.defer(move |cx| SettingsDestination::Repository(path).open(origin, cx));
+            }
         }
         AppMenuAction::ZoomIn | AppMenuAction::ZoomOut | AppMenuAction::ResetZoom => {
             this.close_popover_and_restore_focus(window, cx);

@@ -380,11 +380,7 @@ impl SettingsWindowView {
         }
 
         self.ui_scale_percent = percent;
-        ui_scale::apply_to_window(window, percent);
-        crate::app::ensure_window_respects_min_size(
-            window,
-            settings_window_min_size_for_percent(percent),
-        );
+        apply_settings_window_scale(window, percent);
         cx.notify();
     }
 
@@ -692,6 +688,11 @@ impl SettingsWindowView {
         self.expanded_section = None;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::ThemeMode(mode.clone()), cx);
+        for handle in repository::open_windows(cx) {
+            let _ = handle.update(cx, |view, window, cx| {
+                view.apply_theme_mode(mode.clone(), window, cx);
+            });
+        }
         cx.notify();
     }
 

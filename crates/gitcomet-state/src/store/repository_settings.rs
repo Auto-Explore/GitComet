@@ -1,0 +1,128 @@
+use super::executor::{StoreExecutorPool, TaskExecutor};
+use super::repository_preferences::PreferenceHub;
+use crate::model::{RepositoryKey, RepositoryPreferenceUpdate};
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::services::{GitBackend, Result};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositorySettingsTarget {
+    pub key: RepositoryKey,
+    pub workdir: PathBuf,
+    pub linked: bool,
+    pub custom_name: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct RepositorySettings {
+    backend: Arc<dyn GitBackend>,
+    hub: Arc<PreferenceHub>,
+}
+
+pub struct RepositoryLookup {
+    settings: RepositorySettings,
+    names: BTreeMap<String, String>,
+}
+
+impl RepositorySettings {
+    pub fn shared(backend: Arc<dyn GitBackend>) -> Self {
+        Self::new(backend, PreferenceHub::shared())
+    }
+
+    pub(super) fn new(backend: Arc<dyn GitBackend>, hub: Arc<PreferenceHub>) -> Self {
+        Self { backend, hub }
+    }
+
+    pub fn lookup(&self) -> RepositoryLookup {
+        RepositoryLookup {
+            settings: self.clone(),
+            names: self
+                .hub
+                .session_path
+                .as_deref()
+                .map(crate::session::repository_names)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub fn save_name(
+        &self,
+        target: RepositorySettingsTarget,
+        name: String,
+    ) -> smol::channel::Receiver<Result<()>> {
+        let (tx, rx) = smol::channel::bounded(1);
+        let settings = self.clone();
+        TaskExecutor::shared_for_store(
+            StoreExecutorPool::Metadata,
+            super::executor::metadata_worker_threads(),
+        )
+        .spawn(move || {
+            if let Err(error) = settings.prepare_save(&target) {
+                let _ = tx.try_send(Err(error));
+                return;
+            }
+            TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1).spawn(move || {
+                let update = RepositoryPreferenceUpdate::CustomName(Some(name));
+                let _ = tx.try_send(
+                    settings
+                        .hub
+                        .update(target.key, &update)
+                        .map_err(Error::from),
+                );
+            });
+        });
+        rx
+    }
+
+    fn prepare_save(&self, target: &RepositorySettingsTarget) -> Result<()> {
+        if let Some(snapshot) = self.hub.latest(&target.key) {
+            let (key, _) = self.location(&target.workdir)?;
+            target.verify(&key)?;
+            target.verify(&snapshot.key)?;
+            return Ok(());
+        }
+        let repo = self.backend.open_for_settings(&target.workdir)?;
+        let key = RepositoryKey::for_repository(repo.as_ref(), &target.workdir);
+        target.verify(&key)?;
+        let (current, _) = self.hub.initialize(key, &target.workdir, repo.as_ref());
+        target.verify(&current.key)
+    }
+
+    fn location(&self, workdir: &Path) -> Result<(RepositoryKey, bool)> {
+        let location = self.backend.repository_location(workdir)?;
+        let key = location
+            .common_dir
+            .map(RepositoryKey::CommonDir)
+            .unwrap_or_else(|| RepositoryKey::Worktree(workdir.to_owned()));
+        Ok((key, location.linked))
+    }
+}
+
+impl RepositorySettingsTarget {
+    fn verify(&self, key: &RepositoryKey) -> Result<()> {
+        if self.key != *key {
+            return Err(Error::new(ErrorKind::Backend(
+                "The repository has changed. Reopen Repository Settings.".into(),
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl RepositoryLookup {
+    pub fn resolve(&self, workdir: &Path) -> Result<RepositorySettingsTarget> {
+        let (key, linked) = self.settings.location(workdir)?;
+        let custom_name = match self.settings.hub.latest(&key) {
+            Some(snapshot) => snapshot.preferences.custom_name.clone(),
+            None => self.names.get(&key.storage_key()).cloned(),
+        };
+        Ok(RepositorySettingsTarget {
+            key,
+            workdir: workdir.to_owned(),
+            linked,
+            custom_name,
+        })
+    }
+}

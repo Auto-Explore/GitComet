@@ -4,6 +4,8 @@ fn row(path: &str, recency: usize) -> SortableRow {
     sortable_row(
         RepoPickerEntry::Closed(std::path::PathBuf::from(path)),
         std::path::Path::new(path),
+        &RepositoryNames::default(),
+        None,
         RECENTLY_CLOSED_SECTION,
         recency,
         true,

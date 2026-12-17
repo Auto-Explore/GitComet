@@ -199,7 +199,7 @@ impl GitCometView {
                 // background, so promote them here rather than race that write.
                 let closed = self.persisted_workspace_repo_paths.clone();
                 self.home.update(cx, |home, cx| {
-                    home.enter(&closed);
+                    home.enter(&closed, cx);
                     home.defer_search_focus(true, cx);
                 });
             } else if !session_repo_paths.is_empty()
@@ -457,7 +457,7 @@ impl GitCometView {
 
             if entry.failure_id == Some(gitcomet_core::error::GitFailureId::MergetoolNotConfigured)
             {
-                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Settings → Diff.".into(), cx);
+                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Global Settings → Diff.".into(), cx);
                 super::external_tools::open_settings(cx);
                 continue;
             }
@@ -650,6 +650,24 @@ impl GitCometView {
         }
     }
 
+    fn sync_open_repositories(
+        &mut self,
+        previous: &FxHashMap<RepoId, &RepoState>,
+        next: &AppState,
+        cx: &mut gpui::Context<Self>,
+    ) -> FxHashSet<RepoId> {
+        repository_names::sync_open(next, previous, cx);
+        let ids = next.repos.iter().map(|repo| repo.id).collect();
+        note_opened_repos_for_activation(
+            previous,
+            next,
+            &ids,
+            &mut self.last_repo_activation_dispatch_at,
+            Instant::now(),
+        );
+        ids
+    }
+
     fn sync_pending_prompts(&mut self, previous: &AppState, cx: &mut gpui::Context<Self>) {
         if previous.auth_prompt != self.state.auth_prompt {
             self.reset_auth_prompt_input(previous.auth_prompt.as_ref(), cx);
@@ -689,14 +707,7 @@ impl GitCometView {
         let previous = Arc::clone(&self.state);
         let previous_repos: FxHashMap<_, _> =
             previous.repos.iter().map(|repo| (repo.id, repo)).collect();
-        let open_ids: FxHashSet<_> = next.repos.iter().map(|repo| repo.id).collect();
-        note_opened_repos_for_activation(
-            &previous_repos,
-            &next,
-            &open_ids,
-            &mut self.last_repo_activation_dispatch_at,
-            Instant::now(),
-        );
+        let open_ids = self.sync_open_repositories(&previous_repos, &next, cx);
         let workspace_membership_changed = workspace_membership_changed(&previous, &next);
         let repo_open_failed =
             next.repo_open_failure_revision > self.state.repo_open_failure_revision;
@@ -764,13 +775,10 @@ impl GitCometView {
 
         #[cfg(target_os = "macos")]
         if self.view_mode == GitCometViewMode::Normal {
-            let next_mode = self
-                .repositories
-                .active
-                .get(&next)
-                .and_then(|repo| repo.repository_mode);
+            let next_menu =
+                crate::app::RepositoryMenuState::new(self.repositories.active.get(&next));
             if self.state.active_repo != next.active_repo
-                || self.active_repo().and_then(|repo| repo.repository_mode) != next_mode
+                || crate::app::RepositoryMenuState::new(self.active_repo()) != next_menu
             {
                 cx.defer(crate::app::refresh_macos_app_menus);
             }

@@ -303,17 +303,15 @@ impl GitCometView {
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let settings_tooltip: SharedString = "Open settings".into();
-
         components::interstitial_cta_button(
             "git_unavailable_open_settings",
-            "Open Settings",
+            crate::menu_labels::OPEN_GLOBAL_SETTINGS,
             "icons/cog.svg",
             true,
             self.theme,
             crate::ui_scale::UiScale::from_percent(self.ui_scale_percent),
         )
-        .gitcomet_tooltip(self.theme, settings_tooltip)
+        .gitcomet_tooltip(self.theme, crate::menu_labels::OPEN_GLOBAL_SETTINGS.into())
         .on_activate(
             false,
             controls::ControlActivation::Action,
@@ -903,7 +901,8 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let home_active = self.is_home_screen_active();
-        self.home.update(cx, |home, _| home.set_active(home_active));
+        self.home
+            .update(cx, |home, cx| home.set_active(home_active, cx));
         if let Some(pane) = &self.focused_diff_pane {
             return self.focused_diff_content(pane);
         }

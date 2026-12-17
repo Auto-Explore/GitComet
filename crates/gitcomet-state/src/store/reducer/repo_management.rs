@@ -1664,21 +1664,13 @@ pub(super) fn repo_opened_ok(
     repository_mode: gitcomet_core::domain::RepositoryMode,
     head_commit: Option<gitcomet_core::domain::CommitId>,
 ) -> Vec<Effect> {
-    let Some(lifetime) = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| repo.lifetime_id())
-    else {
+    let Some(opening) = state.repos.iter().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
-
+    let resuming = opening.resumes_parked_backend();
     let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
-    repos.opened(repo_id, lifetime, repo);
-    let resuming = state
-        .repos
-        .iter()
-        .any(|repo| repo.id == repo_id && repo.resumes_parked_backend());
+    let is_linked_worktree = repo.is_linked_worktree();
+    repos.opened(repo_id, opening.lifetime_id(), repo);
     if resuming {
         repo_load_trace::trace!("repo_opened_ok resuming_parked repo_id={:?}", repo_id);
         super::refresh_selected_head_gitlink(inputs, state, repo_id);
@@ -1691,6 +1683,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
         repo_state.common_dir = common_dir;
+        repo_state.is_linked_worktree = is_linked_worktree;
         let first_open = repo_state.repository_mode.is_none();
         repo_state.repository_mode = Some(repository_mode);
         repo_state.head_commit = head_commit;

@@ -53,6 +53,13 @@ pub(super) struct GitCometBackendGlobal(pub(super) Arc<dyn GitBackend>);
 
 impl gpui::Global for GitCometBackendGlobal {}
 
+pub(crate) fn repository_settings(
+    cx: &App,
+) -> Option<gitcomet_state::store::repository_settings::RepositorySettings> {
+    let backend = &cx.try_global::<GitCometBackendGlobal>()?.0;
+    Some(gitcomet_state::store::repository_settings::RepositorySettings::shared(backend.clone()))
+}
+
 pub(super) type ShutdownCallback = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -699,6 +706,7 @@ pub(super) fn open_initial_gitcomet_windows(
     }
 
     let ui_session = session::load();
+    crate::view::repository_names::initialize(ui_session.has_custom_repository_names, cx);
     let all_workspaces = ui_session.workspaces.clone();
     crate::workspaces::initialize(cx, all_workspaces.clone());
     open_initial_gitcomet_windows_after_workspace_initialization(
@@ -1043,9 +1051,15 @@ fn apply_ui_scale_to_window(cx: &mut App, handle: AnyWindowHandle, percent: u32)
             return;
         }
 
-        // A pop-out: its views read the scale while rendering, so redraw.
         if window.rem_size() != ui_scale::rem_size_for_percent(percent) {
-            ui_scale::apply_to_window(window, percent);
+            if handle
+                .downcast::<crate::view::settings_window::repository::RepositoryWindow>()
+                .is_some()
+            {
+                crate::view::settings_window::apply_settings_window_scale(window, percent);
+            } else {
+                ui_scale::apply_to_window(window, percent);
+            }
             window.refresh();
         }
     });

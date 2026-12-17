@@ -26,7 +26,7 @@ These shortcuts apply in the normal GitComet window.
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | Open a new window | `Cmd-N`, `Cmd-Shift-N` | `Ctrl-N`, `Ctrl-Shift-N` | |
-| Open Settings | `Cmd-,` | `Ctrl-,` | |
+| Open Global Settings | `Cmd-,` | `Ctrl-,` | |
 | Open the command palette | `Cmd-P`, `Cmd-Shift-P` | `Ctrl-P`, `Ctrl-Shift-P` | Search for an action; its shortcut is shown beside it. |
 | Show keyboard shortcuts | `Cmd-/`, `Cmd-?` | `Ctrl-/`, `Ctrl-?` | Also the keyboard button in the bottom bar. Opens the searchable cheat sheet; Escape closes it and restores focus. With terminal focus on Windows/Linux, use `Ctrl-Shift-/`. |
 | Open a repository | `Cmd-O` | `Ctrl-O` | |
@@ -419,7 +419,7 @@ section's files and open each file in the diff. Keyboard focus stays in the list
 
 When `S`, `U`, the gutter buttons, a diff menu or Discard leaves the open file
 with no changes in its list, the diff opens the next file in that list, or the
-previous one at the end. Settings → Change tracking → "Automatically open the
+previous one at the end. Global Settings → Change tracking → "Automatically open the
 next file when the current one has no changes left" turns this off; the diff
 then stays on the file, or closes if you discarded the whole file. `Space` and
 the Stage/Unstage button move to the next file either way.

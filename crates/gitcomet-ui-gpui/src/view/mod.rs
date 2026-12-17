@@ -336,6 +336,7 @@ mod preference_sync;
 mod preferences;
 mod reflog_panel;
 mod repo_open;
+pub(crate) mod repository_names;
 mod repository_views;
 mod reveal_commit;
 pub(crate) mod rows;
@@ -448,9 +449,7 @@ use panes::{
     DetailsPaneView, DiffRendererInit, HistoryPrimarySelection, HistoryView, MainPaneView,
     ReflogPaneInit, ReflogPaneView, SidebarPaneView, history_primary_selection,
 };
-pub(crate) use settings_window::{
-    SettingsWindowView, open_settings_window, open_settings_window_to_workspace,
-};
+pub(crate) use settings_window::{SettingsWindowView, open_settings_window};
 use toast_host::ToastHost;
 pub(crate) use tooltip::GitCometTooltipExt;
 use tooltip_host::TooltipHost;

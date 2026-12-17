@@ -8,7 +8,6 @@ const SETTINGS_LICENSE_ROW_HEIGHT_PX: f32 = 24.0;
 const SETTINGS_LICENSE_ROW_COMFORTABLE_HEIGHT_PX: f32 = 32.0;
 pub(super) const SETTINGS_LICENSE_NAME_COLUMN_PX: f32 = 200.0;
 pub(super) const SETTINGS_LICENSE_VERSION_COLUMN_PX: f32 = 90.0;
-use crate::view::components::SETTINGS_NAV_COLUMN_WIDTH_PX;
 
 impl SettingsWindowView {
     pub(super) fn row_scale(&self, theme: AppTheme) -> crate::ui_scale::UiScale {
@@ -19,170 +18,107 @@ impl SettingsWindowView {
         &self,
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
-        detail: Option<SharedString>,
+        detail: impl Into<components::SettingsOptionDetail>,
         selected: bool,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
         components::settings_option_row(id, label, detail, selected, theme, self.row_scale(theme))
     }
 
-    pub(super) fn setting_option_row(
+    /// Short sets of mutually exclusive choices share a frame and one
+    /// activation path. Larger option sets use the virtualized dropdown.
+    pub(super) fn choice_list<
+        T: Copy + Eq + 'static,
+        Id: Into<SharedString>,
+        Description: Into<SharedString>,
+    >(
         &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        detail: Option<SharedString>,
-        selected: bool,
+        id: &'static str,
+        options: impl IntoIterator<Item = (T, Id, &'static str, Description)>,
+        selected: T,
+        select: fn(&mut Self, T, &mut gpui::Context<Self>),
         theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
     ) -> Stateful<gpui::Div> {
-        self.option_row(id, label, detail, selected, theme)
-            .rounded(px(0.0))
-            .pb_3()
-            .border_b_1()
-            .border_color(settings_row_separator_color(theme))
+        let mut list = self.detail_container(id, theme);
+        for (value, id, label, description) in options {
+            let row = self
+                .option_row(
+                    id,
+                    label,
+                    components::SettingsOptionDetail::Description(description.into()),
+                    value == selected,
+                    theme,
+                )
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| select(this, value, cx)),
+                );
+            list = list.child(row);
+        }
+        list
     }
 
-    pub(super) fn dense_detail_option_row(
+    pub(super) fn empty_dropdown_list(
         &self,
-        id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
-        detail: impl Into<SharedString>,
-        selected: bool,
+        id: &'static str,
+        message: &'static str,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        let ui_scale = self.row_scale(theme);
-        let id: SharedString = id.into();
-        let debug_id = id.clone();
-        let text_color = if selected {
-            theme.colors.foreground.primary
-        } else {
-            theme.colors.foreground.secondary
-        };
-        let selected_bg = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.16 } else { 0.10 },
-        );
-
-        div()
-            .id(id)
-            .debug_selector(move || debug_id.to_string())
-            .w_full()
-            .min_h(ui_scale.px(SETTINGS_DROPDOWN_DENSE_DETAIL_ROW_HEIGHT_PX))
+        self.detail_container(id, theme)
+            .h(SettingsOptionLayout::SingleLine.height(self.row_scale(theme)) + px(2.0))
+            .justify_center()
             .px_2()
-            .py(ui_scale.px(2.0))
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(px(theme.radii.row))
-            .control_interaction(
-                InteractionStyle::new(theme),
-                InteractionState::default().selected(selected, selected_bg),
-            )
-            .child(
-                div()
-                    .w(ui_scale.px(16.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(selected, |d| {
-                        d.child(svg_icon(
-                            "icons/check.svg",
-                            theme.colors.accent.foreground,
-                            ui_scale.px(12.0),
-                        ))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(theme.ui_text(14.0))
-                            .text_color(text_color)
-                            .line_clamp(1)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(label.into()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(theme.ui_text(12.0))
-                            .text_color(theme.colors.foreground.secondary)
-                            .line_clamp(1)
-                            .whitespace_nowrap()
-                            .overflow_hidden()
-                            .child(detail.into()),
-                    ),
-            )
-    }
-
-    pub(super) fn empty_dropdown_list(&self, message: &'static str, theme: AppTheme) -> AnyElement {
-        div()
-            .w_full()
-            .h_full()
-            .min_w(px(0.0))
-            .min_h(px(0.0))
-            .px_2()
-            .py_1()
             .text_size(theme.ui_text(14.0))
             .text_color(theme.colors.foreground.secondary)
             .child(message)
-            .into_any_element()
     }
 
-    pub(super) fn dropdown_list_container(
+    /// Let GPUI measure short lists. For long lists the viewport fits an
+    /// integral number of the same rows the kit draws, including at zoom.
+    pub(super) fn dropdown_list(
         &self,
         container_id: &'static str,
         scrollbar_id: &'static str,
-        scroll: UniformListScrollHandle,
-        item_count: usize,
-        estimated_row_height_px: f32,
-        extra_height_px: f32,
-        list: AnyElement,
+        scroll: &UniformListScrollHandle,
+        layout: SettingsOptionLayout,
+        list: gpui::UniformList,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        let height = settings_dropdown_height(
-            item_count,
-            estimated_row_height_px,
-            extra_height_px,
-            self.ui_scale_percent,
-        );
-        // `h` includes the 1px border on each edge, so keep the requested
-        // dropdown height available to the inner list viewport.
-        let outer_height = height + px(2.0);
-
-        div()
-            .id(container_id)
-            .debug_selector(move || container_id.to_string())
+        let visible_rows = match layout {
+            SettingsOptionLayout::SingleLine => 8,
+            SettingsOptionLayout::TwoLines => 5,
+        };
+        let row_height = layout.height(self.row_scale(theme));
+        let max_height = row_height * visible_rows;
+        let list = list
+            .with_sizing_behavior(gpui::ListSizingBehavior::Infer)
+            // GPUI uses this for line-based wheel events. Pixel deltas pass through.
+            .line_height(row_height)
             .w_full()
             .min_w(px(0.0))
+            .flex_none()
+            .max_h(max_height)
+            .track_scroll(scroll)
+            .on_scroll_wheel({
+                let scroll = scroll.clone();
+                move |event, _, cx| {
+                    let delta_y = event.delta.pixel_delta(row_height).y;
+                    if uniform_list_should_stop_scroll_propagation(&scroll, delta_y) {
+                        cx.stop_propagation();
+                    }
+                }
+            });
+        // An inferred list reports its full content height to the frame.
+        // Cap both, allowing for the frame's 1px top and bottom borders.
+        self.detail_container(container_id, theme)
+            .max_h(max_height + px(2.0))
+            .flex_none()
             .relative()
-            .h(outer_height)
-            .min_h(outer_height)
-            .rounded(px(theme.radii.row))
-            .border_1()
-            .border_color(settings_dropdown_border_color(theme))
-            .bg(settings_dropdown_background(theme))
-            .overflow_hidden()
+            .child(restrict_scroll_to_vertical_axis(list))
             .child(
-                div()
-                    .w_full()
-                    .h_full()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .pr(components::Scrollbar::visible_gutter(
-                        scroll.clone(),
-                        components::ScrollbarAxis::Vertical,
-                    ))
-                    .child(list),
-            )
-            .child(
-                components::Scrollbar::new(scrollbar_id, scroll)
+                components::Scrollbar::new(scrollbar_id, scroll.clone())
                     .always_visible()
                     .render(theme),
             )
@@ -931,10 +867,10 @@ impl SettingsWindowView {
                     .map(|timezone| (ix, timezone))
             })
             .map(|(_ix, timezone)| {
-                this.dense_detail_option_row(
+                this.option_row(
                     format!("settings_window_timezone_{}", timezone.key()),
                     timezone.label(),
-                    timezone.cities(),
+                    components::SettingsOptionDetail::Inline(timezone.cities().into()),
                     this.timezone == timezone,
                     theme,
                 )
@@ -1192,12 +1128,13 @@ impl SettingsWindowView {
         range
             .filter_map(|ix| REMOTE_PROTOCOL_OPTIONS.get(ix).copied())
             .map(|(id, protocol, label, detail)| {
-                this.option_row(
+                components::settings_checkbox_row(
                     id,
                     label,
-                    Some(detail.into()),
+                    detail,
                     this.remote_url_policy.allows(protocol),
                     theme,
+                    this.row_scale(theme),
                 )
                 .on_activate(
                     false,
@@ -1270,68 +1207,25 @@ impl SettingsWindowView {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let query = self.search_query.clone();
-
-        let mut list = div()
-            .id("settings_window_nav_list")
-            .debug_selector(|| "settings_window_nav_list".to_string())
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.nav_scroll)
-            .flex()
-            .flex_col()
-            .gap(px(1.0));
-
-        let mut any_match = false;
-        let extension_selected = self.extension_page.is_some();
+        let query = &self.search_query;
+        let mut items = Vec::new();
         for category in SettingsCategory::ALL.iter().copied() {
-            if !category.matches_query(&query) {
-                continue;
+            if category.matches_query(query) {
+                items.push(self.settings_nav_item(
+                    category,
+                    self.extension_page.is_none() && category == active,
+                    theme,
+                    cx,
+                ));
             }
-            any_match = true;
-            list = list.child(self.settings_nav_item(
-                category,
-                !extension_selected && category == active,
-                theme,
-                cx,
-            ));
         }
-        let extension_items = self.extension_nav_items(&query, theme, cx);
-        any_match |= !extension_items.is_empty();
-        list = list.children(extension_items);
-
-        if !any_match {
-            list = list.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_size(theme.ui_text(14.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child("No matching settings"),
-            );
-        }
-
-        div()
-            .id("settings_window_nav")
-            .debug_selector(|| "settings_window_nav".to_string())
-            .flex_none()
-            .w(self.row_scale(theme).px(SETTINGS_NAV_COLUMN_WIDTH_PX))
-            .h_full()
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_2()
-            .bg(theme.colors.surface.chrome)
-            .child(
-                div()
-                    .id("settings_window_nav_search")
-                    .flex_none()
-                    .w_full()
-                    .child(self.search_input.clone()),
-            )
-            .child(list)
+        items.extend(self.extension_nav_items(query, theme, cx));
+        layout::navigation(
+            &self.search_input,
+            &self.nav_scroll,
+            items,
+            theme,
+            self.row_scale(theme),
+        )
     }
 }

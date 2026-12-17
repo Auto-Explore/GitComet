@@ -478,7 +478,7 @@ fn model_with_header(
     if add_tag_disabled {
         entry_tooltips.insert(
             add_tag_ix,
-            "Enable “Show tags in history view” in Settings > Git log to add tags.".into(),
+            "Enable “Show tags in history view” in Global Settings > Git log to add tags.".into(),
         );
     }
     items.push(ContextMenuItem::Entry {
