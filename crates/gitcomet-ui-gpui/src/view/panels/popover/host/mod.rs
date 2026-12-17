@@ -197,6 +197,10 @@ impl PopoverHost {
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let state = Arc::clone(&ui_model.read(cx).state);
+        cx.observe_global::<crate::view::repository_names::RepositoryNames>(
+            repo_picker::names_changed,
+        )
+        .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let hook_activity_repo_id = match this.popover.as_ref() {
                 Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
@@ -913,6 +917,7 @@ impl PopoverHost {
             repo_picker_selected_index: None,
             repo_picker_search_query: String::new(),
             cached_recent_repos: Vec::new(),
+            repository_names: Default::default(),
             cached_pinned_repos: Vec::new(),
             cached_workspaces: Vec::new(),
             cached_workspace_id: None,
@@ -1471,6 +1476,7 @@ impl PopoverHost {
         self.save_commit_prompt_draft(cx);
         self.sync_popover_overlays(None, cx);
         self.popover = None;
+        self.repository_names = Default::default();
         self.popover_anchor = None;
         if self.diff_renderer.entity_id() != self.primary_diff_renderer.entity_id() {
             let pane = cx.weak_entity();
@@ -2064,6 +2070,21 @@ impl PopoverHost {
                     self.repo_picker_sort = repo_picker::sort_from_session(&ui_session);
                     self.cached_recent_repos = ui_session.recent_repos;
                     self.cached_pinned_repos = ui_session.pinned_repos;
+                    self.repository_names =
+                        crate::view::repository_names::RepositoryNames::snapshot(cx);
+                    if !matches!(
+                        kind,
+                        PopoverKind::RepoPicker {
+                            scope: RepoPickerScope::WorkspacesOnly
+                        }
+                    ) {
+                        crate::view::repository_names::request_missing(
+                            self.cached_pinned_repos
+                                .iter()
+                                .chain(&self.cached_recent_repos),
+                            cx,
+                        );
+                    }
                     self.cached_collapsed_picker_sections =
                         ui_session.repo_picker_collapsed_sections;
                     self.repo_picker_sort_menu_open = false;

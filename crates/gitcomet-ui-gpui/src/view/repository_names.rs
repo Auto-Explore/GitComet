@@ -51,7 +51,8 @@ pub(crate) fn label(path: &Path, name: Option<&str>, linked: bool) -> SharedStri
 #[derive(Clone, Default)]
 pub(crate) struct RepositoryNames {
     entries: Rc<FxHashMap<PathBuf, Option<RepositorySettingsTarget>>>,
-    pub(crate) revision: u64,
+    revision: u64,
+    pub(crate) label_revision: u64,
     saves: u64,
 }
 
@@ -84,6 +85,13 @@ impl RepositoryNames {
         if self.entries.get(&path) == Some(&target) {
             return;
         }
+        if self.custom_name(&path).is_some()
+            || target
+                .as_ref()
+                .is_some_and(|target| target.custom_name.is_some())
+        {
+            self.label_revision += 1;
+        }
         Rc::make_mut(&mut self.entries).insert(path, target);
         self.revision += 1;
     }
@@ -92,9 +100,15 @@ impl RepositoryNames {
         if cx.try_global::<Self>().map_or(0, |names| names.revision) == self.revision {
             return;
         }
-        cx.set_global(self);
         #[cfg(target_os = "macos")]
-        cx.defer(crate::app::refresh_macos_app_menus);
+        if cx
+            .try_global::<Self>()
+            .map_or(0, |names| names.label_revision)
+            != self.label_revision
+        {
+            cx.defer(crate::app::refresh_macos_app_menus);
+        }
+        cx.set_global(self);
     }
 }
 
@@ -106,6 +120,7 @@ pub(super) fn saved(target: &RepositorySettingsTarget, cx: &mut App) {
     for other in Rc::make_mut(&mut names.entries).values_mut().flatten() {
         if other.key == target.key && other.custom_name != target.custom_name {
             other.custom_name.clone_from(&target.custom_name);
+            names.label_revision += 1;
             names.revision += 1;
         }
     }

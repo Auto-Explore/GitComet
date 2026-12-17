@@ -99,6 +99,9 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
 
     if let Some(workdir) = workdir.clone() {
         items.push(ContextMenuItem::Separator);
+        let provisional = matches!(entry, repo_picker::RepoPickerEntry::Open(id)
+            if host.state.repos.iter().any(|repo|repo.id==*id && repo.is_provisional_external_drop_open()));
+        items.push(super::repo_tab::settings_entry(&workdir, provisional));
         items.push(ContextMenuItem::Entry {
             label: "Open repository location".into(),
             icon: Some("icons/folder.svg".into()),

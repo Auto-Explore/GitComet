@@ -62,6 +62,7 @@ pub(super) fn macos_app_menus(cx: &mut App) -> Vec<Menu> {
         find_normal_gitcomet_window(cx).is_some(),
         bare,
         crate::view::extension_host::provides_update_check(cx),
+        recent_repo_menu_items(cx),
     );
     let extension_items = crate::view::extension_host::macos_menu_items(bare, cx);
     if !extension_items.is_empty()
@@ -81,7 +82,7 @@ pub(super) fn macos_app_menus(cx: &mut App) -> Vec<Menu> {
 /// about the external-editor item do not have to restate that half.
 #[cfg(all(test, target_os = "macos"))]
 pub(super) fn macos_app_menus_with_external_editor(external_editor_configured: bool) -> Vec<Menu> {
-    macos_app_menus_with_options(external_editor_configured, true, false, false)
+    macos_app_menus_with_options(external_editor_configured, true, false, false, Vec::new())
 }
 
 #[cfg(target_os = "macos")]
@@ -90,6 +91,7 @@ pub(super) fn macos_app_menus_with_options(
     normal_window_available: bool,
     bare: bool,
     extension_update_check: bool,
+    recent_repo_items: Vec<MenuItem>,
 ) -> Vec<Menu> {
     let mut file_items = vec![
         MenuItem::action("New Window", NewWindow),
@@ -104,7 +106,6 @@ pub(super) fn macos_app_menus_with_options(
         MenuItem::action("Open Workspace…", OpenWorkspace),
     ];
 
-    let recent_repo_items = recent_repo_menu_items();
     if !recent_repo_items.is_empty() {
         file_items.push(MenuItem::submenu(Menu {
             name: "Recent Repositories".into(),
@@ -213,11 +214,13 @@ pub(crate) fn refresh_macos_app_menus(cx: &mut App) {
 pub(super) fn refresh_macos_app_menus_for_external_editor(cx: &mut App, configured: bool) {
     let normal_window_available = find_normal_gitcomet_window(cx).is_some();
     let bare = normal_window_repository_is_bare(cx);
+    let recent_repo_items = recent_repo_menu_items(cx);
     cx.set_menus(macos_app_menus_with_options(
         configured,
         normal_window_available,
         bare,
         crate::view::extension_host::provides_update_check(cx),
+        recent_repo_items,
     ));
 }
 
@@ -241,11 +244,18 @@ pub(crate) fn recent_repository_menu_paths(
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn recent_repo_menu_items() -> Vec<MenuItem> {
-    recent_repository_menu_paths(session::load().recent_repos)
+fn recent_repo_menu_items(cx: &mut App) -> Vec<MenuItem> {
+    let session = session::load();
+    let paths = recent_repository_menu_paths(session.recent_repos).collect::<Vec<_>>();
+    if session.has_custom_repository_names {
+        crate::view::repository_names::request_missing(paths.iter(), cx);
+    }
+    let names = crate::view::repository_names::RepositoryNames::snapshot(cx);
+    paths
+        .into_iter()
         .map(|path| {
             MenuItem::action(
-                recent_repository_label(&path),
+                recent_repository_label(&path, names.alias(&path).as_deref()),
                 OpenRecentRepository {
                     storage_key: session::path_storage_key(&path),
                 },
@@ -257,7 +267,10 @@ pub(super) fn recent_repo_menu_items() -> Vec<MenuItem> {
 /// Labels the macOS "Recent Repositories" menu items. Other platforms only
 /// reach the recents through the repository switcher, which builds its own rows.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(crate) fn recent_repository_label(path: &Path) -> String {
+pub(crate) fn recent_repository_label(path: &Path, alias: Option<&str>) -> String {
+    if let Some(alias) = alias {
+        return format!("{alias} - {}", path.display());
+    }
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return path.display().to_string();
     };

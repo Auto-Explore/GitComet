@@ -1040,7 +1040,8 @@ impl GitCometView {
             crate::workspaces::mark_window_active(cx, this.window_handle.window_id());
             if !this.has_repo_tabs() {
                 // Another window may have opened or closed repositories.
-                this.home.update(cx, |home, _| home.refresh_repositories());
+                this.home
+                    .update(cx, |home, cx| home.refresh_repositories(cx));
                 cx.notify();
             }
             let self_initiated_grab =

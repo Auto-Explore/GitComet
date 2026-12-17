@@ -1,10 +1,12 @@
 # Repository settings
 
-Open **Settings → Workspaces**, select a workspace, and click the cog on a repository row. The list shows each checkout’s name and path in tab order. You can also right-click a repository tab and choose **Repository Settings…**.
+Open **Settings → Workspaces**, select a workspace, and click the cog on a repository row. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings…**. This works for open, pinned, and recently closed repositories.
 
 Repository Settings opens in a separate window. You can edit names in saved workspaces without opening them. If a checkout is unavailable, restore access to the folder and return to Workspace Settings to refresh the list.
 
 Enter a **Display name** and press Enter or click **Save**. Clear the field and save to return to the folder name.
+
+Home and the repository picker show the new name alongside the checkout path. Search by either the display name or the original folder. The picker’s **Name (A–Z)** order uses display names. **Path (A–Z)** still sorts by checkout path.
 
 The name belongs to the local clone. All workspaces and linked worktrees that use it share the name. For example, if you name the main checkout `Comet`, a linked checkout in `Comet-feature` appears as **Comet · Comet-feature**. Another clone of the same remote keeps its own name.
 

@@ -238,6 +238,19 @@ pub(super) fn open(
     cx.notify();
 }
 
+pub(super) fn relocate(
+    this: &mut PopoverHost,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> Option<usize> {
+    let menu = this.picker_row_menu.as_ref()?;
+    let Some(index) = menu.target.row_position(this, &menu.query) else {
+        close(this, cx);
+        return None;
+    };
+    this.picker_row_menu.as_mut()?.display_index = index;
+    Some(index)
+}
+
 /// Dismisses the row menu without running anything — Escape, a press outside
 /// it, or an edit to the filter. The selection lands back on the row the menu
 /// belonged to, so arrowing on carries from there rather than restarting at the

@@ -329,7 +329,7 @@ fn macos_file_menu_hides_unconfigured_external_editor_action() {
 #[test]
 fn macos_apply_patch_menu_is_disabled_for_bare_repositories() {
     for bare in [false, true] {
-        let menus = macos_app_menus_with_options(true, true, bare, false);
+        let menus = macos_app_menus_with_options(true, true, bare, false, Vec::new());
         let file = menus
             .iter()
             .find(|menu| menu.name.as_ref() == "File")
@@ -2777,7 +2777,12 @@ fn explicit_repository_launch_config_marks_initial_path_as_explicit() {
 
 #[test]
 fn recent_repository_label_formats_repo_name_and_parent() {
-    let label = recent_repository_label(Path::new("/Users/sampo/projects/gitcomet"));
+    let path = Path::new("/Users/sampo/projects/gitcomet");
+    assert_eq!(
+        recent_repository_label(path, Some("Apollo")),
+        format!("Apollo - {}", path.display())
+    );
+    let label = recent_repository_label(path, None);
     assert_eq!(label, "gitcomet - /Users/sampo/projects");
 }
 
@@ -2806,7 +2811,10 @@ fn recent_repositories_menu_lists_only_the_newest_repositories() {
 #[test]
 fn recent_repository_label_falls_back_to_display_when_file_name_is_missing() {
     let path = PathBuf::from(std::path::MAIN_SEPARATOR.to_string());
-    assert_eq!(recent_repository_label(&path), path.display().to_string());
+    assert_eq!(
+        recent_repository_label(&path, None),
+        path.display().to_string()
+    );
 }
 
 #[gpui::test]

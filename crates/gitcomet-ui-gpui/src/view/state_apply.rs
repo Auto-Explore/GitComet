@@ -199,7 +199,7 @@ impl GitCometView {
                 // background, so promote them here rather than race that write.
                 let closed = self.persisted_workspace_repo_paths.clone();
                 self.home.update(cx, |home, cx| {
-                    home.enter(&closed);
+                    home.enter(&closed, cx);
                     home.defer_search_focus(true, cx);
                 });
             } else if !session_repo_paths.is_empty()

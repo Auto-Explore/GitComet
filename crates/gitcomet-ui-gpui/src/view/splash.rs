@@ -898,7 +898,8 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let home_active = self.is_home_screen_active();
-        self.home.update(cx, |home, _| home.set_active(home_active));
+        self.home
+            .update(cx, |home, cx| home.set_active(home_active, cx));
         if let Some(pane) = &self.focused_diff_pane {
             return self.focused_diff_content(pane);
         }

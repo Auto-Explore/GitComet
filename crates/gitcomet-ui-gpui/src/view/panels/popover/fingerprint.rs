@@ -90,6 +90,8 @@ pub(super) fn notify_fingerprint(
             for repo in &state.repos {
                 repo.id.hash(&mut hasher);
                 repo.spec.workdir.hash(&mut hasher);
+                crate::view::repository_names::custom_name(repo).hash(&mut hasher);
+                repo.is_linked_worktree.hash(&mut hasher);
                 view_fingerprint::hash_loadable_kind(&repo.open, &mut hasher);
             }
         }

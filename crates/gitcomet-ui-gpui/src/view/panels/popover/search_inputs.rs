@@ -207,6 +207,16 @@ impl PopoverHost {
         gpui::Subscription::join(query_changes, navigation)
     }
 
+    pub(super) fn reveal_repo_picker_row(&self, index: usize, cx: &mut gpui::Context<Self>) {
+        let rows = repo_picker::cached(self, &self.repo_picker_search_query);
+        self.scroll_picker_prompt_to_row(
+            &rows.geometry(super::popover_ui_scale(cx)),
+            index,
+            repo_picker::REPO_PICKER_LIST_MAX_HEIGHT_PX,
+            cx,
+        );
+    }
+
     pub(super) fn ensure_repo_picker_search_input(
         &mut self,
         window: &mut Window,
@@ -270,22 +280,7 @@ impl PopoverHost {
                     if this.repo_picker_sort_menu_open || this.picker_row_menu.is_some() {
                         return;
                     }
-                    let query = this
-                        .repo_picker_search_input
-                        .as_ref()
-                        .map(|input| input.read(cx).text().trim().to_string())
-                        .unwrap_or_default();
-                    // The list is windowed, so a row past the viewport has no
-                    // element to scroll to by child slot: its geometry says
-                    // where it would be. Headers are part of that geometry, so
-                    // scrolling to a section's first row shows its header too.
-                    let rows = repo_picker::cached(this, &query);
-                    this.scroll_picker_prompt_to_row(
-                        &rows.geometry(super::popover_ui_scale(cx)),
-                        sel,
-                        repo_picker::REPO_PICKER_LIST_MAX_HEIGHT_PX,
-                        cx,
-                    );
+                    this.reveal_repo_picker_row(sel, cx);
                 },
                 |this, payload, _query, window, cx| {
                     if let Some(target) = payload {
