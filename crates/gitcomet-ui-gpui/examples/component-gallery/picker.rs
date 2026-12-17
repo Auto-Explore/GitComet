@@ -66,7 +66,7 @@ fn sample_items() -> Rc<[PickerPromptItem]> {
 }
 
 impl Picker {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let query = input(
             TextInputOptions {
                 placeholder: "Find a repository, branch or label".into(),
@@ -75,7 +75,6 @@ impl Picker {
                 ..Default::default()
             },
             "",
-            window,
             cx,
         );
         cx.subscribe(&query, |this, _, _: &TextInputChanged, cx| this.filter(cx))

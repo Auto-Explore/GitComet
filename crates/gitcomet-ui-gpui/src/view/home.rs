@@ -145,7 +145,6 @@ impl HomeView {
         tooltip_host: WeakEntity<TooltipHost>,
         pinned_repos: Vec<PathBuf>,
         recent_repos: Vec<PathBuf>,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         cx.observe_global::<repository_names::RepositoryNames>(|this, cx| {
@@ -163,7 +162,6 @@ impl HomeView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

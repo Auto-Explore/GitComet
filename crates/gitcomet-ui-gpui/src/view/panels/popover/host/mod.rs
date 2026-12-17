@@ -394,7 +394,6 @@ impl PopoverHost {
                     placeholder: "https://example.com/org/repo.git".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -405,7 +404,6 @@ impl PopoverHost {
                     placeholder: "/path/to/parent/folder".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -416,7 +414,6 @@ impl PopoverHost {
                     placeholder: "v1.0.0".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -431,7 +428,6 @@ impl PopoverHost {
                     min_lines: 3,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(create_tag_message_scroll.clone()));
@@ -448,7 +444,6 @@ impl PopoverHost {
                     min_lines: 3,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(gitignore_patterns_scroll.clone()));
@@ -461,7 +456,6 @@ impl PopoverHost {
                     placeholder: "Commit message".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -476,7 +470,6 @@ impl PopoverHost {
                     min_lines: 4,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(squash_description_scroll.clone()));
@@ -489,7 +482,6 @@ impl PopoverHost {
                     placeholder: "origin".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -500,7 +492,6 @@ impl PopoverHost {
                     placeholder: "https://example.com/org/repo.git".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -511,7 +502,6 @@ impl PopoverHost {
                     placeholder: "https://example.com/org/repo.git".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -522,12 +512,11 @@ impl PopoverHost {
                     placeholder: "branch-name".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
 
-        let stash_message_input = stash_prompt::name_input(window, cx);
+        let stash_message_input = stash_prompt::name_input(cx);
 
         // The subject input re-renders the host on every keystroke so the
         // Squash button's disabled state (driven by whether the message is
@@ -568,7 +557,6 @@ impl PopoverHost {
                     soft_wrap: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_scrollable(
@@ -585,7 +573,6 @@ impl PopoverHost {
                     placeholder: "branch-name".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -596,7 +583,6 @@ impl PopoverHost {
                     placeholder: "/path/to/worktree".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -607,7 +593,6 @@ impl PopoverHost {
                     placeholder: "branch-or-commit".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -618,7 +603,6 @@ impl PopoverHost {
                     placeholder: "Defaults to the folder name".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -629,7 +613,6 @@ impl PopoverHost {
                     placeholder: "https://example.com/org/repo.git".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -640,7 +623,6 @@ impl PopoverHost {
                     placeholder: "path/in/repo".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -651,7 +633,6 @@ impl PopoverHost {
                     placeholder: "branch-or-commit".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -662,7 +643,6 @@ impl PopoverHost {
                     placeholder: "submodule-logical-name".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -673,7 +653,6 @@ impl PopoverHost {
                     placeholder: "feature".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -684,7 +663,6 @@ impl PopoverHost {
                     placeholder: "Commit subject".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -698,7 +676,6 @@ impl PopoverHost {
                     min_lines: 4,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(rebase_reword_description_scroll.clone()));

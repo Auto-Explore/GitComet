@@ -463,7 +463,6 @@ impl DetailsPaneView {
                     min_lines: 4,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_scrollable(
@@ -477,7 +476,6 @@ impl DetailsPaneView {
         let commit_details_message_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions::selectable_multiline(),
-                window,
                 cx,
             );
             // The message scrolls inside a capped container. Without its
@@ -495,7 +493,6 @@ impl DetailsPaneView {
                     soft_wrap: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_vertical_scroll_handle(Some(commit_reword_scroll.clone()));
@@ -541,7 +538,6 @@ impl DetailsPaneView {
                     chromeless: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

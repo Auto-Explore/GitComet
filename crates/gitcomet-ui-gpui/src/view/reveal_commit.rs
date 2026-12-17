@@ -131,7 +131,6 @@ impl RevealCommitView {
                     chromeless: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

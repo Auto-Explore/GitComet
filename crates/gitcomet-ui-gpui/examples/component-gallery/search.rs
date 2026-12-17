@@ -41,7 +41,6 @@ impl Search {
                 ..Default::default()
             },
             "branch",
-            window,
             cx,
         );
         query.update(cx, |input, _| input.set_submit_on_enter(true));

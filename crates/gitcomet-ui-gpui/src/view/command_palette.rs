@@ -1287,7 +1287,6 @@ impl CommandPaletteView {
                     tab: components::TextInputTab::Report,
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

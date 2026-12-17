@@ -35,7 +35,6 @@ impl SmokeView {
                     placeholder: "Enter".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

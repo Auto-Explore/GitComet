@@ -3,15 +3,7 @@ use super::*;
 use palette::IntoColor;
 
 impl TextInput {
-    pub fn new(options: TextInputOptions, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::from_options(options, cx)
-    }
-
-    pub fn new_inert(options: TextInputOptions, cx: &mut Context<Self>) -> Self {
-        Self::from_options(options, cx)
-    }
-
-    pub(super) fn from_options(options: TextInputOptions, cx: &mut Context<Self>) -> Self {
+    pub fn new(options: TextInputOptions, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx
             .focus_handle()
             .tab_index(options.tab_index)

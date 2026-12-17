@@ -288,14 +288,13 @@ struct PickerPromptScrollbarTestView {
 }
 
 impl PickerPromptScrollbarTestView {
-    fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
+    fn new(_window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         let input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Filter commits".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

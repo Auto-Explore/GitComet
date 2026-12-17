@@ -22,13 +22,8 @@ pub struct Identity {
 }
 
 impl Identity {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = input(
-            TextInputOptions::selectable_multiline(),
-            MESSAGE,
-            window,
-            cx,
-        );
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let input = input(TextInputOptions::selectable_multiline(), MESSAGE, cx);
         let (_, targets) = interactive_commit_message(MESSAGE, AppTheme::current(cx), 40);
         let view = cx.weak_entity();
         let links = cx.new(|_| {

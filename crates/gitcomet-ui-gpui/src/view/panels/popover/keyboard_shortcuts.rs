@@ -153,7 +153,6 @@ fn search_input(
                 placeholder: "Search actions or keys…".into(),
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

@@ -513,7 +513,7 @@ fn discuss(view: &WeakEntity<ChangesView>, range: DiffLineRange, cx: &mut App) {
                 id,
                 title: title.into(),
                 reply: cx.new(|cx| {
-                    TextInput::new_inert(
+                    TextInput::new(
                         TextInputOptions {
                             placeholder: "Write a reply".into(),
                             ..TextInputOptions::default()

@@ -91,11 +91,10 @@ pub fn column() -> Div {
 pub fn input(
     options: TextInputOptions,
     text: &'static str,
-    window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> gpui::Entity<TextInput> {
     cx.new(|cx| {
-        let mut input = TextInput::new(options, window, cx);
+        let mut input = TextInput::new(options, cx);
         input.set_text(text, cx);
         input
     })

@@ -8,7 +8,7 @@ use gpui::{
     App, Div, Entity, MouseDownEvent, ScrollHandle, SharedString, Stateful, Window, div, px,
 };
 
-pub(super) fn search_input(window: &mut Window, cx: &mut App) -> Entity<components::TextInput> {
+pub(super) fn search_input(cx: &mut App) -> Entity<components::TextInput> {
     cx.new(|cx| {
         components::TextInput::new(
             components::TextInputOptions {
@@ -16,7 +16,6 @@ pub(super) fn search_input(window: &mut Window, cx: &mut App) -> Entity<componen
                 leading_icon: Some("icons/zoom.svg"),
                 ..Default::default()
             },
-            window,
             cx,
         )
     })

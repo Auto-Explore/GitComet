@@ -123,7 +123,6 @@ impl Gallery {
                     leading_icon: Some("icons/zoom.svg"),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

@@ -8,7 +8,6 @@ impl PopoverHost {
         created: &mut Vec<Entity<components::TextInput>>,
         slot: &mut Option<Entity<components::TextInput>>,
         placeholder: &'static str,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Entity<components::TextInput> {
         slot.get_or_insert_with(|| {
@@ -20,7 +19,6 @@ impl PopoverHost {
                         tab: components::TextInputTab::Report,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             });
@@ -226,7 +224,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.repo_picker_search_input,
             "Filter repositories",
-            window,
             cx,
         );
         if self._repo_picker_search_input_subscription.is_none() {
@@ -421,7 +418,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.branch_picker_search_input,
             "Filter branches",
-            window,
             cx,
         );
         input.update(cx, |input, cx| {
@@ -527,7 +523,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.remote_picker_search_input,
             "Filter remote branches",
-            window,
             cx,
         );
         if self._upstream_picker_search_input_subscription.is_none() {
@@ -574,7 +569,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_picker_search_input,
             "Filter worktrees",
-            window,
             cx,
         );
         if self._worktree_picker_search_input_subscription.is_none() {
@@ -633,7 +627,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.worktree_badge_picker_search_input,
             "Select or type to create a worktree",
-            window,
             cx,
         );
         if self
@@ -736,7 +729,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.submodule_picker_search_input,
             "Filter submodules",
-            window,
             cx,
         );
         if self._submodule_picker_search_input_subscription.is_none() {
@@ -795,7 +787,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.stash_picker_search_input,
             "Filter stashes",
-            window,
             cx,
         );
         if self._stash_picker_search_input_subscription.is_none() {
@@ -847,7 +838,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.file_history_file_picker_search_input,
             "Filter files",
-            window,
             cx,
         );
         if self
@@ -919,7 +909,6 @@ impl PopoverHost {
             &mut self.picker_search_inputs,
             &mut self.history_author_filter_search_input,
             "Filter authors",
-            window,
             cx,
         );
         if self

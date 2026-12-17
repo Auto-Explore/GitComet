@@ -15,7 +15,7 @@ pub struct Icons {
 const SIZES: [f32; 3] = [14., 20., 32.];
 
 impl Icons {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let query = input(
             TextInputOptions {
                 placeholder: "Filter icons by name".into(),
@@ -23,7 +23,6 @@ impl Icons {
                 ..Default::default()
             },
             "",
-            window,
             cx,
         );
         cx.subscribe(&query, |_, _, _: &TextInputChanged, cx| cx.notify())

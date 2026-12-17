@@ -15,12 +15,7 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
                     multiline,
                     ..Default::default()
                 };
-                // Both constructors must acquire blur listeners when rendered.
-                if multiline {
-                    TextInput::new_inert(options, cx)
-                } else {
-                    TextInput::new(options, window, cx)
-                }
+                TextInput::new(options, cx)
             });
             cx.update(|window, app| {
                 input.update(app, |input, cx| {
@@ -106,7 +101,7 @@ fn idle_caret_stops_blinking_until_the_next_edit(cx: &mut gpui::TestAppContext) 
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
         let (input, cx) = cx.add_window_view(|window, cx| {
             window.activate();
-            TextInput::new(TextInputOptions::default(), window, cx)
+            TextInput::new(TextInputOptions::default(), cx)
         });
         cx.update(|window, app| {
             input.update(app, |input, cx| window.focus(&input.focus_handle, cx));
@@ -223,8 +218,7 @@ fn content_events_exclude_focus_selection_and_identical_replacements(
 
 #[gpui::test]
 fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) =
-        cx.add_window_view(|window, cx| TextInput::new(TextInputOptions::default(), window, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -257,8 +251,7 @@ fn escape_key_flags_escape_pressed(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) =
-        cx.add_window_view(|window, cx| TextInput::new(TextInputOptions::default(), window, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(TextInputOptions::default(), cx));
 
     cx.update(|_window, app| {
         input.update(app, |input, cx| {
@@ -283,13 +276,12 @@ fn modified_escape_keystroke_does_not_flag_escape_pressed(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn single_line_enter_flags_enter_pressed(cx: &mut gpui::TestAppContext) {
-    let (input, cx) = cx.add_window_view(|window, cx| {
+    let (input, cx) = cx.add_window_view(|_, cx| {
         TextInput::new(
             TextInputOptions {
                 multiline: false,
                 ..Default::default()
             },
-            window,
             cx,
         )
     });

@@ -61,16 +61,16 @@ pub const PAGES: &[Page] = &[
     Page {
         title: "Text inputs",
         icon: "icons/keyboard.svg",
-        calls: "TextInput::new TextInput::new_inert TextInputOptions selectable_field \
+        calls: "TextInput::new TextInputOptions selectable_field \
                 TextInputOptions::selectable TextInputOptions::selectable_multiline",
         aliases: "TextInputTab placeholder masked password editor multiline",
         source: "panes/details.rs",
         behavior: "The details pane uses selectable text for messages and a separate \
                   wrapped editor for rewording. The host chooses how Tab behaves, when to \
                   submit and what may be edited.",
-        review: "TextInput::new and new_inert use the same initializer. One constructor \
-                can serve both if callers no longer need to pass a window.",
-        build: |window, cx| cx.new(|cx| crate::inputs::Inputs::new(window, cx)).into(),
+        review: "All fields use one window-free constructor. Focus events bind on the \
+                first render. The host can still change masking, editability and Tab behavior.",
+        build: |_, cx| cx.new(crate::inputs::Inputs::new).into(),
     },
     Page {
         title: "Quick search",
@@ -103,7 +103,7 @@ pub const PAGES: &[Page] = &[
                   check mark belongs to the original item.",
         review: "Share the mapping between visible rows and original items. Test removal \
                 and filtering together before combining the different pickers.",
-        build: |window, cx| cx.new(|cx| crate::picker::Picker::new(window, cx)).into(),
+        build: |_, cx| cx.new(crate::picker::Picker::new).into(),
     },
     Page {
         title: "Menus and dialogs",
@@ -200,10 +200,7 @@ pub const PAGES: &[Page] = &[
                   File rows reserve columns for missing counts.",
         review: "Diff counts share aligned columns. Missing values leave a blank column \
                 and zero stays visible. Commit links share styling and retain their own targets.",
-        build: |window, cx| {
-            cx.new(|cx| crate::identity::Identity::new(window, cx))
-                .into()
-        },
+        build: |_, cx| cx.new(crate::identity::Identity::new).into(),
     },
     Page {
         title: "Feedback and states",
@@ -230,7 +227,7 @@ pub const PAGES: &[Page] = &[
                   themes.",
         review: "Prefer svg_icon for plain monochrome icons. Keep the image renderer for \
                 multicolor branding and the animated spinner for pending work.",
-        build: |window, cx| cx.new(|cx| crate::icons::Icons::new(window, cx)).into(),
+        build: |_, cx| cx.new(crate::icons::Icons::new).into(),
     },
     Page {
         title: "Terminal",

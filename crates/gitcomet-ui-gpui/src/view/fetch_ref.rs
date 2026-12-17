@@ -96,7 +96,6 @@ impl GitCometView {
                             placeholder: "origin".into(),
                             ..Default::default()
                         },
-                        window,
                         cx,
                     )
                 });
@@ -109,7 +108,6 @@ impl GitCometView {
                             placeholder: "refs/heads/main".into(),
                             ..Default::default()
                         },
-                        window,
                         cx,
                     )
                 });

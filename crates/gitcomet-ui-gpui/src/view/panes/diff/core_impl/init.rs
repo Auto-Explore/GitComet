@@ -41,7 +41,6 @@ impl DiffRenderer {
         preferences: &crate::view::preferences::UiPreferences,
         services: DiffServices,
         init: DiffRendererInit,
-        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let DiffRendererInit {
@@ -66,7 +65,6 @@ impl DiffRenderer {
                     read_only: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_editor_font(cx);
@@ -81,7 +79,6 @@ impl DiffRenderer {
                             read_only: true,
                             ..Default::default()
                         },
-                        window,
                         cx,
                     );
                     input.set_read_only(true, cx);
@@ -99,7 +96,6 @@ impl DiffRenderer {
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_suppress_right_click(true);
@@ -181,7 +177,6 @@ impl DiffRenderer {
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             // The input lays out at its content width inside an
@@ -213,7 +208,6 @@ impl DiffRenderer {
                     chromeless: true,
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_submit_on_enter(true);

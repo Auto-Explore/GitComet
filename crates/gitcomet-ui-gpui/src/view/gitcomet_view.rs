@@ -892,7 +892,6 @@ impl GitCometView {
                     focused_mergetool_labels,
                     focused_mergetool_exit_code: focused_mergetool_exit_code.clone(),
                 },
-                window,
                 cx,
             )
         });
@@ -1097,7 +1096,6 @@ impl GitCometView {
                     placeholder: "/path/to/repo".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -1108,7 +1106,6 @@ impl GitCometView {
                     placeholder: "Username".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });
@@ -1119,7 +1116,6 @@ impl GitCometView {
                     placeholder: "Password / passphrase / confirmation".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             );
             input.set_masked(true, cx);
@@ -1132,7 +1128,6 @@ impl GitCometView {
                 tooltip_host.downgrade(),
                 ui_session.pinned_repos.clone(),
                 ui_session.recent_repos.clone(),
-                window,
                 cx,
             );
             home.set_workspace_id(workspace_id);

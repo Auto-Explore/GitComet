@@ -453,7 +453,7 @@ impl StandaloneBuffer {
         let theme = AppTheme::current(cx);
         let scroll = gpui::ScrollHandle::new();
         let input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(
+            let mut input = TextInput::new(
                 TextInputOptions {
                     multiline: true,
                     read_only: initial.is_none(),
@@ -468,7 +468,7 @@ impl StandaloneBuffer {
             input
         });
         let path_input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(TextInputOptions::selectable(), cx);
+            let mut input = TextInput::new(TextInputOptions::selectable(), cx);
             // Inherits the header's muted label style.
             input.set_display_text(cx);
             input.set_text(path.display().to_string(), cx);

@@ -738,7 +738,7 @@ impl SidebarPaneView {
             |theme: AppTheme| (theme.colors.sidebar.foreground, theme.colors.sidebar.muted);
         let file_search_scroll = ScrollHandle::new();
         let file_browser_search_input = cx.new(|cx| {
-            let mut input = TextInput::new_inert(
+            let mut input = TextInput::new(
                 TextInputOptions {
                     placeholder: "Search files".into(),
                     chromeless: true,
@@ -781,7 +781,7 @@ impl SidebarPaneView {
         );
 
         let branch_filter_input = cx.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     placeholder: "Search branches".into(),
                     chromeless: true,
@@ -816,7 +816,7 @@ impl SidebarPaneView {
             explorer_focus: cx.focus_handle(),
             explorer_pending_focus: None,
             explorer_name_input: cx.new(|cx| {
-                TextInput::new_inert(
+                TextInput::new(
                     TextInputOptions {
                         placeholder: "Name".into(),
                         chromeless: true,

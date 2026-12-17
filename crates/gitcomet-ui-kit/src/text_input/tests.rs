@@ -23,7 +23,6 @@ fn multiline_input(
                 multiline: true,
                 ..Default::default()
             },
-            window,
             cx,
         );
         window.focus(&input.focus_handle, cx);

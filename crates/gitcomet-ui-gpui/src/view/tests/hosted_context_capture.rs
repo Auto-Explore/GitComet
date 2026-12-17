@@ -241,7 +241,7 @@ fn hosted_views_visual_capture() {
                         let thread = app.new(|cx| ThreadPreview {
                             theme,
                             reply: cx.new(|cx| {
-                                components::TextInput::new_inert(
+                                components::TextInput::new(
                                     components::TextInputOptions {
                                         placeholder: "Write a reply".into(),
                                         ..Default::default()

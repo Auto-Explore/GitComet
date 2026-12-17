@@ -99,7 +99,7 @@ impl DocumentPicker {
     ) -> Self {
         let recents = shared_recents(cx);
         let search = cx.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     placeholder: "Search recent files or type a path…".into(),
                     leading_icon: Some("icons/zoom.svg"),

@@ -34,7 +34,6 @@ impl FontPickers {
                     placeholder: "Search fonts to add".into(),
                     ..Default::default()
                 },
-                window,
                 cx,
             )
         });

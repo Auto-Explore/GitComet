@@ -36,7 +36,6 @@ impl TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Bind on first render so inputs created with `new_inert` participate too.
         if self.interaction.focus_subscriptions.is_none() {
             self.interaction.focus_subscriptions = Some(crate::window_focus::observe_blur(
                 &self.focus_handle,

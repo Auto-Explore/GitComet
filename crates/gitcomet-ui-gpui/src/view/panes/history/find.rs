@@ -278,7 +278,6 @@ impl HistoryView {
                         chromeless: true,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             });

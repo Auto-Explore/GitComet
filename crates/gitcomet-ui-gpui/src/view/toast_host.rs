@@ -563,7 +563,7 @@ impl ToastHost {
             message
         };
         let input = cx.new(|cx| {
-            components::TextInput::new_inert(
+            components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
                     read_only: true,

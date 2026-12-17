@@ -62,17 +62,13 @@ struct Draft {
     preview_cancel: CancellationToken,
 }
 
-pub(super) fn name_input(
-    window: &mut Window,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> Entity<components::TextInput> {
+pub(super) fn name_input(cx: &mut gpui::Context<PopoverHost>) -> Entity<components::TextInput> {
     cx.new(|cx| {
         components::TextInput::new(
             components::TextInputOptions {
                 placeholder: "Stash name".into(),
                 ..Default::default()
             },
-            window,
             cx,
         )
     })

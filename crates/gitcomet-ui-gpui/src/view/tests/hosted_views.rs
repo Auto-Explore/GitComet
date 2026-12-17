@@ -104,7 +104,7 @@ fn mount<'a>(
 fn new_thread(app: &mut App, replies: usize) -> gpui::Entity<Thread> {
     app.new(|cx| Thread {
         input: cx.new(|cx| {
-            components::TextInput::new_inert(
+            components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Write a reply".into(),
                     ..Default::default()
@@ -583,9 +583,8 @@ fn replaced_and_removed_hosted_views_leave_nothing_behind(cx: &mut gpui::TestApp
     // A short note on line 1 takes the thread's place.
     let note = cx.update(|_, app| {
         let note = app.new(|cx| Thread {
-            input: cx.new(|cx| {
-                components::TextInput::new_inert(components::TextInputOptions::default(), cx)
-            }),
+            input: cx
+                .new(|cx| components::TextInput::new(components::TextInputOptions::default(), cx)),
             replies: 0,
             resolved: 0,
             renders: Rc::default(),
@@ -945,9 +944,7 @@ impl Render for Hint {
 
 fn new_hint(app: &mut App, width: f32) -> gpui::Entity<Hint> {
     app.new(|cx| Hint {
-        input: cx.new(|cx| {
-            components::TextInput::new_inert(components::TextInputOptions::default(), cx)
-        }),
+        input: cx.new(|cx| components::TextInput::new(components::TextInputOptions::default(), cx)),
         width: px(width),
         height: px(60.0),
         clicks: 0,

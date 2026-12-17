@@ -1117,7 +1117,7 @@ impl DiffStreamView {
         // A new file splits where the others do; only a drag differs.
         let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
-            let mut pane = DiffRenderer::new(input, preferences, services, init, window, cx);
+            let mut pane = DiffRenderer::new(input, preferences, services, init, cx);
             pane.set_hosted_decor(
                 view.0,
                 options,

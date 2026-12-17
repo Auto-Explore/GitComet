@@ -1,7 +1,7 @@
 use crate::preview::{column, input, row, section};
 use gitcomet_ui_kit::{components::*, icons::svg_icon, theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Context, Entity, ScrollHandle, Window, div};
+use gpui::{ClickEvent, Context, Entity, ScrollHandle, Window, div};
 
 pub struct Inputs {
     branch: Entity<TextInput>,
@@ -13,7 +13,7 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let branch = input(
             TextInputOptions {
                 placeholder: "Create a branch".into(),
@@ -21,15 +21,13 @@ impl Inputs {
                 ..Default::default()
             },
             "",
-            window,
             cx,
         );
-        let secret = input(TextInputOptions::default(), "sample value", window, cx);
+        let secret = input(TextInputOptions::default(), "sample value", cx);
         secret.update(cx, |input, cx| input.set_masked(true, cx));
         let path = input(
             TextInputOptions::selectable(),
             "src/text_input/configuration.rs",
-            window,
             cx,
         );
         path.update(cx, |input, cx| {
@@ -44,7 +42,6 @@ impl Inputs {
                 ..Default::default()
             },
             "Update the sidebar\n\nKeep the current selection visible when a long branch name wraps.",
-            window,
             cx,
         );
         message.update(cx, |input, cx| {
@@ -58,7 +55,6 @@ impl Inputs {
                 ..Default::default()
             },
             "fn main() {\n    println!(\"Hello, world!\");\n}",
-            window,
             cx,
         );
         editor.update(cx, |input, cx| {

@@ -33,7 +33,7 @@ fn text(
         .entry(key.clone())
         .or_insert_with(|| {
             let input = cx.new(|cx| {
-                let mut input = components::TextInput::new_inert(
+                let mut input = components::TextInput::new(
                     components::TextInputOptions {
                         read_only: true,
                         chromeless: true,

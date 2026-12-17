@@ -30,14 +30,13 @@ impl Fixture {
         cx: &mut Context<Self>,
     ) -> Self {
         window.activate();
-        let mut input = |tab_index: isize, cx: &mut Context<Self>| {
+        let input = |tab_index: isize, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 TextInput::new(
                     TextInputOptions {
                         tab_index,
                         ..Default::default()
                     },
-                    window,
                     cx,
                 )
             })
@@ -289,10 +288,8 @@ fn inputs_that_keep_tab_report_or_type_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn selectable_text_is_not_a_tab_stop(cx: &mut TestAppContext) {
-    let label =
-        cx.update(|app| app.new(|cx| TextInput::new_inert(TextInputOptions::selectable(), cx)));
-    let field =
-        cx.update(|app| app.new(|cx| TextInput::new_inert(TextInputOptions::default(), cx)));
+    let label = cx.update(|app| app.new(|cx| TextInput::new(TextInputOptions::selectable(), cx)));
+    let field = cx.update(|app| app.new(|cx| TextInput::new(TextInputOptions::default(), cx)));
     cx.update(|app| {
         assert!(!label.read(app).focus_handle().tab_stop);
         assert!(field.read(app).focus_handle().tab_stop);
@@ -310,7 +307,7 @@ fn selectable_text_is_not_a_tab_stop(cx: &mut TestAppContext) {
 fn a_read_only_code_editor_stays_a_tab_stop(cx: &mut TestAppContext) {
     let editor = cx.update(|app| {
         app.new(|cx| {
-            TextInput::new_inert(
+            TextInput::new(
                 TextInputOptions {
                     tab: TextInputTab::Insert,
                     ..TextInputOptions::selectable_multiline()
@@ -400,8 +397,8 @@ struct Forms {
 impl Forms {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         window.activate();
-        let mut input = |options: TextInputOptions, cx: &mut Context<Self>| {
-            cx.new(|cx| TextInput::new(options, window, cx))
+        let input = |options: TextInputOptions, cx: &mut Context<Self>| {
+            cx.new(|cx| TextInput::new(options, cx))
         };
         let plain = TextInputOptions::default;
         Self {
@@ -748,7 +745,7 @@ fn the_modal_form_painted_last_takes_tab(cx: &mut TestAppContext) {
     });
     let (view, cx) = cx.add_window_view(|window, cx| {
         window.activate();
-        let mut input = || cx.new(|cx| TextInput::new(TextInputOptions::default(), window, cx));
+        let mut input = || cx.new(|cx| TextInput::new(TextInputOptions::default(), cx));
         let (over_field, under_field) = (input(), input());
         Stacked {
             over: TabScope::modal(cx),

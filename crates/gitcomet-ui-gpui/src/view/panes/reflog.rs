@@ -284,7 +284,7 @@ impl ReflogPaneView {
             return;
         }
         let query_input = cx.new(|cx| {
-            components::TextInput::new_inert(
+            components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Filter reflog entries".into(),
                     ..Default::default()
@@ -820,8 +820,7 @@ fn selectable_reflog_text(
         SharedString::from(entry.selector.as_ref()),
     );
     let input = window.use_keyed_state(key, cx, |_window, cx| {
-        let mut input =
-            components::TextInput::new_inert(components::TextInputOptions::selectable(), cx);
+        let mut input = components::TextInput::new(components::TextInputOptions::selectable(), cx);
         input.set_display_text(cx);
         input.set_display_truncation(Some(components::TextTruncationProfile::End), cx);
         input.set_suppress_right_click(true);
