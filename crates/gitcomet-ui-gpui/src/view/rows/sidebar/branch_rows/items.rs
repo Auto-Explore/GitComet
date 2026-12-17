@@ -136,8 +136,10 @@ impl SidebarPaneView {
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
-            .child(ctx.item_icon(
-                ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX),
+            .child(ctx.commit_icon(
+                "icons/tag.svg",
+                selected.then_some(&target),
+                selected,
                 toggle.as_ref(),
                 row_group.clone(),
             ))
@@ -521,15 +523,11 @@ impl SidebarPaneView {
             })
             .when(is_active, |row| row.child(ctx.worktree_marker(ix)))
             .child(
-                ctx.item_icon_with_toggle_color(
+                ctx.item_icon(
                     lead,
                     toggle.as_ref(),
                     row_group_for_hint,
-                    if is_active || selected {
-                        lane_color
-                    } else {
-                        ctx.icon_muted
-                    },
+                    (is_active || selected).then_some(lane_color),
                 )
                 .debug_selector(move || format!("worktree_icon_{ix}")),
             )

@@ -72,6 +72,80 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
 }
 
 #[test]
+fn sidebar_commit_icons_follow_the_graph_even_outside_the_selected_window() {
+    use crate::view::lane_colors::{LaneTone, lane_rgba};
+
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    let theme = AppTheme::gitcomet_dark();
+    assert_eq!(rows[1].node_color_ix, rows[3].node_color_ix);
+    for anchor in [0, 1, 3] {
+        let lane = graph
+            .selected_lane(anchor, None, 4, &cancellation)
+            .unwrap()
+            .unwrap();
+        let icons = graph.commit_lanes.select(Some(&lane));
+        let absolute = lane.relative_to(0);
+        for (row, node) in rows.iter().enumerate() {
+            let id = graph.projection.commit_id(row).unwrap();
+            let selected = absolute.covers(row, usize::from(node.node_col), node.node_color_ix);
+            let tone = if selected {
+                LaneTone::Full
+            } else {
+                LaneTone::Washed
+            };
+            assert_eq!(
+                icons.commit_color(theme, &id),
+                Some(lane_rgba(theme, node.node_color_ix, tone)),
+                "selected row {anchor}, icon for row {row}"
+            );
+            assert_eq!(icons.branch_tone(&id, node.node_color_ix), Some(tone));
+        }
+    }
+}
+
+#[test]
+fn sidebar_lanes_stay_compact_when_first_parent_chains_interleave() {
+    let rows = 100_000;
+    let fixture = IndexedHistoryFixture::new(rows, 64, 20);
+    // Include the existing spans. The lookup must cost less than a byte per row.
+    assert!(
+        fixture.lane_span_bytes() < rows,
+        "{} bytes",
+        fixture.lane_span_bytes()
+    );
+}
+
+#[test]
+fn distant_ref_lookups_need_no_graph_walk_or_window() {
+    use gitcomet_core::history_perf::{self, Work};
+
+    let theme = AppTheme::gitcomet_light();
+    let cancellation = CancellationToken::new();
+    for (width, hash_len) in [(1, 20), (17, 32)] {
+        let fixture = IndexedHistoryFixture::new(5000, width, hash_len);
+        let graph = &fixture.graph;
+        let icons = graph.commit_lanes.select(None);
+        let rows = graph.window(4093..4101, &cancellation).unwrap().rows;
+        fixture.clear_window();
+        let _capture = history_perf::capture();
+        for (ix, row) in rows.iter().enumerate() {
+            let id = graph.projection.commit_id(4093 + ix).unwrap();
+            assert_eq!(
+                icons.commit_color(theme, &id),
+                Some(history_graph::lane_color(theme, row.node_color_ix))
+            );
+        }
+        assert_eq!(history_perf::count(Work::GraphTransition), 0);
+        assert_eq!(history_perf::count(Work::PaintRow), 0);
+        let known = graph.projection.commit_id(4093).unwrap();
+        drop(fixture);
+        assert!(icons.commit_color(theme, &known).is_none());
+    }
+}
+
+#[test]
 fn a_merge_selects_its_parents_across_windows_and_stops_before_the_next_side_lane() {
     let cancellation = CancellationToken::new();
     let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
@@ -629,7 +703,18 @@ fn indexed_and_paged_selection_agree_when_head_and_merge_lanes_change_columns() 
                 .window(0..graph.projection.len(), &cancel)
                 .unwrap()
                 .rows;
+            let hidden = index.commit_id(6).unwrap();
+            assert_eq!(graph.commit_lanes.node(&hidden), None);
             for (ix, row) in rows.iter().enumerate() {
+                let id = graph.projection.commit_id(ix).unwrap();
+                assert_eq!(
+                    graph.commit_lanes.node(&id),
+                    Some(history_graph::LanePoint {
+                        row: ix as u32,
+                        col: row.node_col,
+                        color: row.node_color_ix,
+                    })
+                );
                 let page = paint::selected_lane_at(&rows, &graph.routes, ix, None).unwrap();
                 assert_eq!(
                     graph.lane_for_row(ix, row, None),
@@ -738,7 +823,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         let mut state = graph.checkpoints[1].restore();
         let taken = (1_024..2_048)
             .filter(|&row| {
-                let plain = graph.plain_step(row, &mut state, None).is_some();
+                let plain = graph.plain_step(row, &mut state, None, None).is_some();
                 if !plain {
                     graph.step(row, &mut state, false);
                 }

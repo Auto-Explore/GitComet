@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::lane_colors::{LanePriority, LaneSeed, preferred_color};
+use crate::view::lane_colors::{CommitLanes, LanePriority, LaneSeed, NodeRuns, preferred_color};
 use crate::view::rows::history_graph_paint::LaneStart;
 use gitcomet_core::history_index::{HistoryIndexHandle, HistoryProjection, MISSING_PARENT};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -127,8 +127,35 @@ fn indexed_dotted_rows(
     Ok(dotted.into())
 }
 
+/// Stash helper commits are absent from both the log and its lane coordinates.
+fn history_projection(
+    index: HistoryIndexHandle,
+    stashes: &[StashEntry],
+    cancellation: &CancellationToken,
+) -> Result<HistoryProjection> {
+    let mut hidden = Vec::new();
+    let mut hide_helpers = |raw| -> Result<()> {
+        cancellation.check_cancelled()?;
+        hidden.extend(index.parents(raw).iter().skip(1).copied());
+        Ok(())
+    };
+    if stashes.is_empty() {
+        for &raw in index.probable_stash_rows() {
+            hide_helpers(raw as usize)?;
+        }
+    } else {
+        for stash in stashes {
+            if let Some(raw) = index.position(stash.id.as_ref()) {
+                hide_helpers(raw)?;
+            }
+        }
+    }
+    Ok(HistoryProjection::new(index, hidden))
+}
+
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
+    pub(super) commit_lanes: Arc<CommitLanes>,
     pub(super) routes: Arc<history_graph::MergeRoutes>,
     checkpoints: Vec<Checkpoint>,
     /// Each branch tip's row and the colour its lane takes, in every scope.
@@ -225,11 +252,16 @@ impl IndexedGraph {
                 .sum::<usize>()
     }
 
-    /// Retained bytes of the per-column lane spans that resolve selected-lane
-    /// highlights, including each column's vector header.
+    /// Retained bytes of the selected-lane spans and sidebar icon lookups,
+    /// including each column's vector header.
     #[cfg(any(test, feature = "benchmarks"))]
     pub fn lane_span_bytes(&self) -> usize {
-        self.lane_spans.columns.capacity() * std::mem::size_of::<Vec<LaneSpan>>()
+        let nodes = match self.commit_lanes.as_ref() {
+            CommitLanes::Indexed { nodes, .. } => std::mem::size_of_val(nodes.as_ref()),
+            CommitLanes::Paged { .. } => 0,
+        };
+        nodes
+            + self.lane_spans.columns.capacity() * std::mem::size_of::<Vec<LaneSpan>>()
             + self.lane_spans.tips.capacity() * std::mem::size_of::<TipPosition>()
             + self.lane_spans.joins.capacity()
                 * std::mem::size_of::<(u32, history_graph::GraphEdge)>()
@@ -327,20 +359,7 @@ impl IndexedGraph {
             }
             _ => indexed_dotted_rows(&index, &line_tips, cancellation)?,
         };
-        let mut hidden = Vec::new();
-        if stashes.is_empty() {
-            for &raw in index.probable_stash_rows() {
-                cancellation.check_cancelled()?;
-                hidden.extend(index.parents(raw as usize).iter().skip(1).copied());
-            }
-        } else {
-            for stash in stashes {
-                if let Some(raw) = index.position(stash.id.as_ref()) {
-                    hidden.extend(index.parents(raw).iter().skip(1).copied());
-                }
-            }
-        }
-        let projection = HistoryProjection::new(index, hidden);
+        let projection = history_projection(index, stashes, cancellation)?;
         let branch_heads: FxHashSet<usize> =
             graph_branch_heads(projection.index.mode, branches, remotes)
                 .filter_map(|id| projection.position(id))
@@ -434,6 +453,14 @@ impl IndexedGraph {
                     .all(|(old, new)| old.label == new.label && old.tip == new.tip)
         });
         let mut graph = Self {
+            commit_lanes: reusable
+                .map(|old| old.commit_lanes.clone())
+                .unwrap_or_else(|| {
+                    Arc::new(CommitLanes::Indexed {
+                        projection: projection.clone(),
+                        nodes: Box::default(),
+                    })
+                }),
             projection,
             routes: styled_geometry
                 .map(|old| old.routes.clone())
@@ -494,16 +521,28 @@ impl IndexedGraph {
         self.checkpoints
             .reserve_exact(self.projection.len().div_ceil(CHECKPOINT_STRIDE));
         let mut routes = build_routes.then(history_graph::MergeRouteBuilder::default);
+        let mut nodes = reusable.is_none().then(NodeRuns::default);
         for row in 0..self.projection.len() {
             if row.is_multiple_of(CHECKPOINT_STRIDE) {
                 cancellation.check_cancelled()?;
                 let saved = reusable.map(|old| &old.checkpoints[row / CHECKPOINT_STRIDE]);
                 self.checkpoints.push(state.checkpoint(saved));
             }
-            if self.plain_step(row, &mut state, routes.as_mut()).is_some() {
+            if self
+                .plain_step(row, &mut state, routes.as_mut(), nodes.as_mut())
+                .is_some()
+            {
                 continue;
             }
             let (transition, _) = self.step(row, &mut state, false);
+            if let Some(nodes) = &mut nodes {
+                nodes.record(
+                    &self.projection.index,
+                    self.projection.raw_position(row).expect("graph row"),
+                    transition.paint.node_col,
+                    transition.paint.node_color_ix,
+                );
+            }
             if let Some(routes) = &mut routes {
                 routes.visit(row, &transition, &state.walk);
             }
@@ -542,6 +581,13 @@ impl IndexedGraph {
         }
         if let Some(routes) = routes {
             self.routes = routes.finish();
+        }
+        if let Some(runs) = nodes {
+            let Some(CommitLanes::Indexed { nodes, .. }) = Arc::get_mut(&mut self.commit_lanes)
+            else {
+                unreachable!("new indexed graph");
+            };
+            *nodes = runs.finish();
         }
         Ok(())
     }
@@ -609,6 +655,7 @@ impl IndexedGraph {
         row: usize,
         state: &mut WalkState,
         routes: Option<&mut history_graph::MergeRouteBuilder>,
+        nodes: Option<&mut NodeRuns>,
     ) -> Option<Option<u16>> {
         if self.tip_colors.contains_key(&row) || self.branch_heads.contains(&row) {
             return None;
@@ -622,6 +669,9 @@ impl IndexedGraph {
             .plain_step(row, &parents, self.dotted_rows[raw])?;
         if let Some(routes) = routes {
             routes.arrive(row, col, col as u16, color);
+        }
+        if let Some(nodes) = nodes {
+            nodes.record(&self.projection.index, raw, col as u16, color);
         }
         let width = state.walk.width();
         Some(self.label(row, raw, state, col, &[], &[], width))
@@ -797,7 +847,7 @@ impl IndexedGraph {
                 }
                 let paint = geometry.is_none() && row >= range.start;
                 let plain = (!paint)
-                    .then(|| self.plain_step(row, &mut state, None))
+                    .then(|| self.plain_step(row, &mut state, None, None))
                     .flatten();
                 let label = match plain {
                     Some(label) => label,
@@ -994,6 +1044,7 @@ mod geometry_reuse_regressions {
         )
         .unwrap();
         assert!(Arc::ptr_eq(&first.lane_spans, &next.lane_spans));
+        assert!(Arc::ptr_eq(&first.commit_lanes, &next.commit_lanes));
         assert!(Arc::ptr_eq(&first.routes, &next.routes));
         assert!(Arc::ptr_eq(
             &first.checkpoints[0].walk,
@@ -1018,6 +1069,7 @@ mod geometry_reuse_regressions {
         )
         .unwrap();
         let updated = recoloured.window(0..40, &cancel).unwrap();
+        assert!(!Arc::ptr_eq(&next.commit_lanes, &recoloured.commit_lanes));
         assert_ne!(window.rows[0].node_color_ix, updated.rows[0].node_color_ix);
         assert_eq!(updated.rows[0].node_color_ix, preferred_color(b"renamed"));
         branches.push(Branch {

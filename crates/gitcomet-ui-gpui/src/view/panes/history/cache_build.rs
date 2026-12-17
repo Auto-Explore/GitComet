@@ -239,10 +239,15 @@ pub(super) fn build_history_base_cache_styled(
         }
     }
 
+    let visible_ix_by_commit = Arc::new(visible_ix_by_commit);
     let mut base = HistoryBaseCache {
         request,
         visible_indices,
-        visible_ix_by_commit: Arc::new(visible_ix_by_commit),
+        commit_lanes: Arc::new(crate::view::lane_colors::CommitLanes::Paged {
+            positions: visible_ix_by_commit.clone(),
+            rows: graph_rows.clone(),
+        }),
+        visible_ix_by_commit,
         graph_rows,
         graph_routes,
         row_vms,

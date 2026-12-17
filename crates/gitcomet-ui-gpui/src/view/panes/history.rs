@@ -724,6 +724,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_relative_dates: bool,
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
+    sidebar_commit_colors: Entity<lane_colors::SidebarCommitColors>,
     root_view: WeakEntity<GitCometView>,
     /// Read for whether the diff sits below History in the split.
     diff_renderer: WeakEntity<DiffRenderer>,
@@ -1188,6 +1189,7 @@ impl HistoryView {
             history_relative_dates,
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
+            sidebar_commit_colors: ui_model.read(cx).sidebar_commit_colors.clone(),
             root_view,
             diff_renderer,
             tooltip_host,
@@ -2284,12 +2286,7 @@ impl HistoryView {
         }
     }
 
-    fn worktree_lane_selection(
-        &self,
-        repo: &RepoState,
-        lane: &crate::view::rows::history_graph_paint::SelectedLane,
-    ) -> lane_colors::LaneSelection {
-        use lane_colors::{LaneFocus, LaneSelection, LaneTone};
+    fn displayed_graph(&self, repo_id: RepoId) -> Option<&HistoryBaseCache> {
         let base = if self.indexed.presentation.is_some() {
             self.indexed
                 .window
@@ -2298,6 +2295,16 @@ impl HistoryView {
         } else {
             self.history_cache.as_ref().map(|cache| &cache.base)
         };
+        base.filter(|base| base.request.repo_id == repo_id)
+    }
+
+    fn worktree_lane_selection(
+        &self,
+        repo: &RepoState,
+        lane: &crate::view::rows::history_graph_paint::SelectedLane,
+    ) -> lane_colors::LaneSelection {
+        use lane_colors::{LaneFocus, LaneSelection, LaneTone};
+        let base = self.displayed_graph(repo.id);
         let tone_at = |head: &CommitId, color| {
             if color != lane.color_ix {
                 return Some(LaneTone::Washed);
@@ -2352,10 +2359,9 @@ impl HistoryView {
         }
         LaneSelection {
             focus: LaneFocus::Lane(lane.color_ix),
-            branch: None,
-            branch_tip: None,
             worktree,
             washed_worktrees,
+            ..Default::default()
         }
     }
 
@@ -2413,6 +2419,19 @@ impl HistoryView {
         // The graph resolves shared tips even with chain highlighting off.
         // Use its cached choice without scanning the branch lists again.
         selection.branch_tip = self.displayed_branch_tip(repo);
+        let commits = self
+            .displayed_graph(repo_id)
+            .map(|base| {
+                base.commit_lanes
+                    .select(selected_lane.as_ref().map(|s| &s.lane))
+            })
+            .unwrap_or_default();
+        lane_colors::SidebarCommitColors::publish(
+            &self.sidebar_commit_colors,
+            repo_id,
+            commits,
+            cx,
+        );
         if cx
             .try_global::<SelectedLaneColors>()
             .is_some_and(|current| current.holds(repo_id, &selection))

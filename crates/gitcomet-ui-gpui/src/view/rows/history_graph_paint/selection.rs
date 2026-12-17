@@ -90,6 +90,17 @@ impl SelectedLane {
             .then_some(self.color_ix)
     }
 
+    /// Direct parents of a selected merge light their own branch chips.
+    /// At a shared tip a worktree can instead light a different branch.
+    pub(in crate::view) fn chip_color_at(
+        &self,
+        row_ix: usize,
+        col: u16,
+        highlighted_node: Option<LaneColorIx>,
+    ) -> Option<LaneColorIx> {
+        highlighted_node.or_else(|| self.primary_at(row_ix, col))
+    }
+
     pub(in crate::view) fn on_summary(&self, color: LaneColorIx) -> bool {
         self.color_ix == color && self.column(0) == Some(0)
     }

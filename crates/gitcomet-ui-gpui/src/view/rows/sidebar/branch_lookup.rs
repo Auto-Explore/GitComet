@@ -155,10 +155,21 @@ pub(in crate::view) fn branch_commit_id(
             _ => None,
         },
         BranchMenuTarget::Remote { remote, branch } => match &repo.remote_branches {
-            Loadable::Ready(branches) => branches
-                .iter()
-                .find(|candidate| candidate.remote == *remote && candidate.name == *branch)
-                .map(|candidate| candidate.target.clone()),
+            Loadable::Ready(branches) => {
+                // The Git backend orders tracking refs by remote, then name.
+                // Keep both parts distinct even when a remote contains '/'.
+                let key = (remote.as_str(), branch.as_str());
+                branches
+                    .binary_search_by_key(&key, |b| (b.remote.as_str(), b.name.as_str()))
+                    .ok()
+                    .map(|ix| &branches[ix])
+                    .or_else(|| {
+                        branches
+                            .iter()
+                            .find(|b| (b.remote.as_str(), b.name.as_str()) == key)
+                    })
+                    .map(|candidate| candidate.target.clone())
+            }
             _ => None,
         },
     }

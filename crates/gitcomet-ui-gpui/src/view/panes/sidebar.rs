@@ -458,6 +458,7 @@ pub(in super::super) struct SidebarPaneView {
     pub(in crate::view) sidebar_focus: gpui::FocusHandle,
     keyboard_row: Option<keyboard::Cursor>,
     _ui_model_subscription: gpui::Subscription,
+    pub(in crate::view) commit_colors: Entity<crate::view::lane_colors::SidebarCommitColors>,
     documents: crate::view::documents::buffers::DocumentOwner,
     _documents_subscription: gpui::Subscription,
     // Only one surface is mounted at a time. Park the other handle when
@@ -718,6 +719,17 @@ impl SidebarPaneView {
         }
     }
 
+    fn observe_lane_colors(
+        model: &Entity<AppUiModel>,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<crate::view::lane_colors::SidebarCommitColors> {
+        let colors = model.read(cx).sidebar_commit_colors.clone();
+        cx.observe(&colors, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
+            .detach();
+        colors
+    }
+
     pub(in super::super) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -737,8 +749,6 @@ impl SidebarPaneView {
         );
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
-        cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
-            .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
         let initial_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
             &state,
@@ -854,6 +864,7 @@ impl SidebarPaneView {
             sidebar_focus: cx.focus_handle().tab_stop(true),
             keyboard_row: None,
             _ui_model_subscription: subscription,
+            commit_colors: Self::observe_lane_colors(&ui_model, cx),
             documents,
             _documents_subscription: documents_subscription,
             branches_scroll: UniformListScrollHandle::default(),

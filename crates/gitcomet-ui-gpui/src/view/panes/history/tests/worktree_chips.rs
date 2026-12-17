@@ -483,6 +483,37 @@ fn opening_a_clean_worktree_uses_the_graph_node_for_the_checked_out_branch_icon(
 }
 
 #[gpui::test]
+fn published_sidebar_icons_use_the_commit_lane_for_refs_below_a_branch_tip(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted { cx, history, .. } = mount(cx, &[], &[]);
+    let id = CommitId("base".into());
+    for highlight in [true, false] {
+        cx.update(|_, app| {
+            history.update(app, |view, cx| {
+                view.history_highlight_commit_chain = highlight;
+                view.publish_lane_focus(cx);
+            })
+        });
+        cx.update(|_, app| {
+            let theme = AppTheme::current(app);
+            let base = &history.read(app).history_cache.as_ref().unwrap().base;
+            let node = &base.graph_rows[base.visible_ix_by_commit[&id]];
+            assert_ne!(node.node_color_ix, lane_colors::commit_color(id.as_ref()));
+            let colors = history
+                .read(app)
+                .sidebar_commit_colors
+                .read(app)
+                .for_repo(RepoId(1));
+            assert_eq!(
+                colors.commit_color(theme, &id),
+                Some(history_graph::lane_color(theme, node.node_color_ix))
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -18,6 +18,13 @@ struct SubmoduleAppearance {
 }
 
 impl SubmoduleAppearance {
+    fn icon(&self, ctx: &SidebarRowContext, ix: usize) -> gpui::Div {
+        ctx.icon_slot(
+            ctx.svg_icon(self.glyph, self.icon_color, BRANCH_TREE_ICON_PX)
+                .debug_selector(|| format!("submodule_glyph_{}_{ix}", self.glyph)),
+        )
+    }
+
     fn new(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> Self {
         let warning = theme.colors.sidebar.warning;
         let danger = theme.colors.sidebar.danger;
@@ -262,18 +269,12 @@ impl SidebarPaneView {
                     with_extension_tooltip_line(tooltip, extension.as_ref())
                 }
             })
-            .child(
-                ctx.item_icon(
-                    ctx.icon_slot(
-                        ctx.svg_icon(appearance.glyph, appearance.icon_color, BRANCH_TREE_ICON_PX)
-                            .debug_selector(|| {
-                                format!("submodule_glyph_{}_{ix}", appearance.glyph)
-                            }),
-                    ),
-                    toggle.as_ref(),
-                    row_group.clone(),
-                ),
-            )
+            .child(ctx.item_icon(
+                appearance.icon(ctx, ix),
+                toggle.as_ref(),
+                row_group.clone(),
+                None,
+            ))
             .child(line)
             .child(ctx.end_or_actions(
                 format!("submodule_end_{ix}_actions"),

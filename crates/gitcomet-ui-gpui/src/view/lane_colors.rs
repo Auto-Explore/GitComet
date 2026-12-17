@@ -11,6 +11,9 @@ use rustc_hash::FxHashMap;
 use std::hash::Hasher as _;
 use std::sync::Arc;
 
+mod commits;
+pub(in crate::view) use commits::{CommitLanes, CommitSelection, NodeRuns, SidebarCommitColors};
+
 pub(in crate::view) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
     ["main", "master", "dev", "develop", "trunk"];
 

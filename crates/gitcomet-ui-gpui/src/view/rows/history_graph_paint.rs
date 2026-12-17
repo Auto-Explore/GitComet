@@ -469,7 +469,7 @@ pub(in crate::view) use selection::{
     LaneStart, SelectedLane, selected_lane_at, selected_lane_span,
 };
 
-pub(super) fn node_lane(
+pub(in crate::view) fn node_lane(
     theme: AppTheme,
     col: usize,
     color_ix: history_graph::LaneColorIx,

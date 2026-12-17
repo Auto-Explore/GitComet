@@ -77,6 +77,7 @@ impl Presentation {
                     .collect(),
             ),
             graph_rows: rows.into(),
+            commit_lanes: self.graph.commit_lanes.clone(),
             graph_routes: self.graph.routes.clone(),
             row_vms,
         }

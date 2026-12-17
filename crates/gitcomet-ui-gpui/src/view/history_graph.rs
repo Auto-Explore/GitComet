@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 mod merge_routes;
 pub(in crate::view) use merge_routes::{
-    LaneSegment, MergeParent, MergeRouteBuilder, MergeRoutes, RowLayout,
+    LanePoint, LaneSegment, MergeParent, MergeRouteBuilder, MergeRoutes, RowLayout,
 };
 
 const LANE_COLOR_PALETTE_SIZE: usize = GRAPH_LANE_PALETTE_SIZE;

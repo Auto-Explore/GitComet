@@ -514,13 +514,13 @@ impl HistoryRowVisual {
             lane,
             background,
             related_to_selection,
-            // Direct parents share the merge highlight. A worktree
-            // sharing a commit can instead select a different badge.
-            selected_on_row: if related_to_selection == Some(true) {
-                Some(row.node_color_ix)
-            } else {
-                selected_lane.and_then(|selected| selected.primary_at(row_ix, row.node_col))
-            },
+            selected_on_row: selected_lane.and_then(|selected| {
+                selected.chip_color_at(
+                    row_ix,
+                    row.node_col,
+                    (related_to_selection == Some(true)).then_some(row.node_color_ix),
+                )
+            }),
         }
     }
 

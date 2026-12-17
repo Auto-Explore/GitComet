@@ -49,9 +49,7 @@ impl SidebarPaneView {
         let age = created_at.map(|at| ctx.short_time(at)).unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
         let stash_menu = this.item_menu(ctx, ix);
-        let patch = ctx
-            .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
-            .cloned();
+        let patch = ctx.patch_for(menu_key.clone()).cloned();
         let toggle = ctx.details_toggle(slot);
 
         // An extension's note follows the title. Short of room the branch
@@ -125,8 +123,10 @@ impl SidebarPaneView {
                     )
                 }
             })
-            .child(ctx.item_icon(
-                ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX),
+            .child(ctx.commit_icon(
+                STASH_ICON_PATH,
+                Some(&id),
+                selected,
                 toggle.as_ref(),
                 row_group.clone(),
             ))

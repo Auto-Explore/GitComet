@@ -33,6 +33,7 @@ pub(super) struct AppUiModel {
     pub(super) publication: super::poller::PendingPublication,
     pub(super) preferences: UiPreferences,
     pub(super) documents: documents::buffers::DocumentOwner,
+    pub(super) sidebar_commit_colors: Entity<lane_colors::SidebarCommitColors>,
 }
 
 impl AppUiModel {
@@ -59,6 +60,7 @@ impl AppUiModel {
             publication: Default::default(),
             preferences,
             documents: documents::buffers::DocumentOwner::new(store, cx),
+            sidebar_commit_colors: cx.new(|_| Default::default()),
         }
     }
 

@@ -122,6 +122,7 @@ pub(in crate::view) struct SidebarRowContext {
     lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
     /// The lane the log highlights; other lanes' badges fade beside it.
     lane_selection: LaneSelection,
+    commits: crate::view::lane_colors::CommitSelection,
     icon_primary: gpui::Rgba,
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
@@ -252,6 +253,7 @@ impl SidebarRowContext {
             worktree_badge_palette: worktree_badge_palette(theme),
             lane_colors: this.branch_lane_colors(),
             lane_selection: LaneSelection::current(repo_id, cx),
+            commits: this.commit_colors.read(cx).for_repo(repo_id),
             icon_primary: theme.colors.sidebar.secondary,
             icon_muted: theme.colors.sidebar.icon,
             selected_branch_commit_id: this.sidebar_selected_tip(),
@@ -988,21 +990,45 @@ impl SidebarRowContext {
         )
     }
 
+    fn commit_icon_color(&self, id: &CommitId, selected: bool) -> gpui::Rgba {
+        self.commits
+            .commit_color(self.theme, id)
+            .unwrap_or_else(|| {
+                // While loading or outside the current scope, use the same seed
+                // as a new graph lane starting at this commit.
+                let index = crate::view::lane_colors::commit_color(id.as_ref());
+                let tone = if selected {
+                    LaneTone::Full
+                } else {
+                    LaneTone::beside(index, self.lane_selection.focus)
+                };
+                lane_rgba(self.theme, index, tone)
+            })
+    }
+
+    fn commit_icon(
+        &self,
+        path: &'static str,
+        lane: Option<&CommitId>,
+        selected: bool,
+        toggle: Option<&DetailsToggle>,
+        row_group: SharedString,
+    ) -> gpui::Div {
+        let color = lane.map_or(self.icon_muted, |id| self.commit_icon_color(id, selected));
+        self.item_icon(
+            self.tree_icon_slot(path, color, BRANCH_TREE_ICON_PX),
+            toggle,
+            row_group,
+            selected.then_some(color),
+        )
+    }
+
     fn item_icon(
         &self,
         icon: gpui::Div,
         toggle: Option<&DetailsToggle>,
         row_group: SharedString,
-    ) -> gpui::Div {
-        self.item_icon_with_toggle_color(icon, toggle, row_group, self.icon_muted)
-    }
-
-    fn item_icon_with_toggle_color(
-        &self,
-        icon: gpui::Div,
-        toggle: Option<&DetailsToggle>,
-        row_group: SharedString,
-        toggle_color: gpui::Rgba,
+        active_color: Option<gpui::Rgba>,
     ) -> gpui::Div {
         let Some(toggle) = toggle else {
             return icon;
@@ -1010,6 +1036,7 @@ impl SidebarRowContext {
         let ix = toggle.ix;
         let open = self.details_open(ix);
         let focused = self.keyboard_focus == Some(ix);
+        let toggle_color = active_color.unwrap_or(self.icon_muted);
         div()
             .relative()
             .flex_none()
@@ -1424,8 +1451,7 @@ impl SidebarRowContext {
 
     fn upstream_badge(
         &self,
-        name: &str,
-        highlighted: bool,
+        lane: Option<(gpui::Rgba, LaneTone)>,
         ix: usize,
         menu_open: bool,
     ) -> gpui::Stateful<gpui::Div> {
@@ -1433,15 +1459,6 @@ impl SidebarRowContext {
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let lane = name.split_once('/').and_then(|(_, branch)| {
-            let color = self.lane_colors.remote(branch)?;
-            let tone = if highlighted {
-                LaneTone::Full
-            } else {
-                self.lane_selection.branch_tone(branch, color)
-            };
-            Some((lane_rgba(self.theme, color, tone), tone))
-        });
         let colors = lane_badge_colors(
             self.theme,
             upstream_badge_colors(self.worktree_badge_palette),

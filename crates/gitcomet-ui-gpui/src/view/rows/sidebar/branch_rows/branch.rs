@@ -3,7 +3,48 @@
 
 use super::*;
 
+impl SidebarRowContext {
+    fn branch_icon_color(
+        &self,
+        target: &BranchMenuTarget,
+        is_head: bool,
+        selected: bool,
+    ) -> gpui::Rgba {
+        if is_head {
+            self.theme.colors.sidebar.accent
+        } else if selected {
+            self.lane_selection.branch_icon_color(
+                self.theme,
+                &self.lane_colors,
+                target.branch_name(),
+                self.selected_graph_commit.as_ref(),
+            )
+        } else {
+            self.icon_muted
+        }
+    }
+}
+
 impl SidebarPaneView {
+    fn upstream_badge_lane(
+        &self,
+        ctx: &SidebarRowContext,
+        target: &BranchMenuTarget,
+        selected_color: Option<gpui::Rgba>,
+    ) -> Option<(gpui::Rgba, LaneTone)> {
+        if let Some(color) = selected_color {
+            return Some((color, LaneTone::Full));
+        }
+        let (_, branch) = target.remote_parts()?;
+        let color = ctx.lane_colors.remote(branch)?;
+        let tone = self
+            .active_repo()
+            .and_then(|repo| branch_commit_id(repo, target))
+            .and_then(|tip| ctx.commits.branch_tone(&tip, color))
+            .unwrap_or_else(|| ctx.lane_selection.branch_tone(branch, color));
+        Some((lane_rgba(ctx.theme, color, tone), tone))
+    }
+
     /// One local or remote branch, in the tree or among the pins.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sidebar_branch_row(
@@ -81,14 +122,6 @@ impl SidebarPaneView {
         } else {
             ctx.branch_tree_color(section)
         };
-        let selected_icon = branch_selected.then(|| {
-            ctx.lane_selection.branch_icon_color(
-                theme,
-                &ctx.lane_colors,
-                target.branch_name(),
-                ctx.selected_graph_commit.as_ref(),
-            )
-        });
         let branch_selected_label_color = if in_history_focus {
             history_focus_color
         } else if branch_selected {
@@ -101,11 +134,9 @@ impl SidebarPaneView {
             BranchSection::Local => "icons/git_branch.svg",
             BranchSection::Remote => "icons/cloud.svg",
         };
-        let branch_icon_color = if is_head {
-            theme.colors.sidebar.accent
-        } else {
-            selected_icon.unwrap_or(ctx.icon_muted)
-        };
+        let branch_icon_color = ctx.branch_icon_color(&target, is_head, branch_selected);
+        let toggle_color =
+            (section == BranchSection::Remote && branch_selected).then_some(branch_icon_color);
         let focus_eye = ctx.ref_focus_eye(ix, in_history_focus, || target.history_focus(), cx);
         let gap = ctx.part_gap();
         let toggle = ctx.details_toggle(slot);
@@ -158,7 +189,7 @@ impl SidebarPaneView {
             .text_color(branch_text_color)
             .children(focus_eye)
             .child(
-                ctx.item_icon(lead, toggle.as_ref(), row_group.clone())
+                ctx.item_icon(lead, toggle.as_ref(), row_group.clone(), toggle_color)
                     .debug_selector(move || {
                         if pin_marker {
                             format!("sidebar_pin_marker_{ix}")
@@ -200,10 +231,11 @@ impl SidebarPaneView {
             .children(ctx.sync_marks("branch", ix, divergence_ahead, divergence_behind, upstream));
 
         if is_upstream && section == BranchSection::Remote {
+            let lane = this.upstream_badge_lane(ctx, &target, toggle_color);
             let invoker = format!("upstream_{context_menu_invoker}").into();
             let open = ctx.active_menu() == Some(&invoker);
             line = line.child(
-                ctx.upstream_badge(&name, branch_selected, ix, open)
+                ctx.upstream_badge(lane, ix, open)
                     .flex_none()
                     .on_pointer_click(
                         MouseButton::Right,
