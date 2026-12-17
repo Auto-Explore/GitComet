@@ -1,5 +1,8 @@
-use super::*;
+use super::path_display;
+use gitcomet_state::model::{AppState, RepoId, RepoState};
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
+use gpui::{App, SharedString};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 

@@ -204,7 +204,7 @@ impl HomeView {
 
     /// Reload pinned and recent repositories from the session file. Called on
     /// entering Home and on window activation, never from render.
-    pub(super) fn refresh_repositories(&mut self, cx: &mut App) {
+    pub(super) fn refresh_repositories(&mut self, cx: &mut gpui::Context<Self>) {
         let session = session::load();
         self.pinned_repos = session.pinned_repos;
         self.recent_repos = session.recent_repos;
@@ -213,7 +213,7 @@ impl HomeView {
 
     /// Entering Home after closing `closed`: the store records them as recent
     /// in the background, so promote them here rather than race that write.
-    pub(super) fn enter(&mut self, closed: &[PathBuf], cx: &mut App) {
+    pub(super) fn enter(&mut self, closed: &[PathBuf], cx: &mut gpui::Context<Self>) {
         self.refresh_repositories(cx);
         for path in closed.iter().rev() {
             session::promote_recent_repo(&mut self.recent_repos, path);

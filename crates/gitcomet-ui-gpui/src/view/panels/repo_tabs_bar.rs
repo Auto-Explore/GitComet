@@ -316,7 +316,54 @@ struct RepoTabSpinnerDelayState {
     show_spinner: bool,
 }
 
+struct RepoTabLabel {
+    name: SharedString,
+    checkout: Option<SharedString>,
+    incoming: Option<SharedString>,
+    status_width: Pixels,
+    natural_width: Pixels,
+}
+
 impl RepoTabsBarView {
+    fn measure_tab_label(
+        &self,
+        repo: &RepoState,
+        names: &repository_names::RepositoryNames,
+        padding: Pixels,
+        window: &mut Window,
+    ) -> RepoTabLabel {
+        let (name, checkout) = repository_names::tab_parts(repo, names);
+        let incoming = Self::repo_tab_incoming_text(repo);
+        let status_width = incoming
+            .as_ref()
+            .map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
+                components::repository_behind_box_width(
+                    label,
+                    crate::view::chrome::chrome_scale(),
+                    window,
+                )
+            });
+        let mut width = status_width
+            + px(REPO_TAB_LABEL_GAP_PX)
+            + repo_tab_text_width(name.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+        let checkout = checkout.map(|folder| {
+            let suffix: SharedString = format!("· {folder}").into();
+            width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
+                + repo_tab_text_width(suffix.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+            suffix
+        });
+        if self.open_terminal_repo_ids.contains(&repo.id) {
+            width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
+        }
+        RepoTabLabel {
+            name,
+            checkout,
+            incoming,
+            status_width,
+            natural_width: components::Tab::natural_width(width, padding),
+        }
+    }
+
     fn lookup_restored_tabs(state: &AppState, cx: &mut App) {
         repository_names::request_missing(
             state
@@ -949,59 +996,6 @@ impl Render for RepoTabsBarView {
 
         let tab_horizontal_padding = px(REPO_TAB_SIDE_PADDING_PX);
         let names = repository_names::RepositoryNames::snapshot(cx);
-        let repo_tab_labels = self
-            .state
-            .repos
-            .iter()
-            .map(|repo| repository_names::tab_parts(repo, &names))
-            .collect::<Vec<_>>();
-        let incoming_labels = self
-            .state
-            .repos
-            .iter()
-            .map(Self::repo_tab_incoming_text)
-            .collect::<Vec<_>>();
-        // The count takes the repository mark's place, so it only widens the
-        // tab when it needs more room than the mark's square.
-        let status_slot_widths = incoming_labels
-            .iter()
-            .map(|label| {
-                label.as_ref().map_or(px(REPO_TAB_STATUS_SIZE_PX), |label| {
-                    components::repository_behind_box_width(
-                        label,
-                        crate::view::chrome::chrome_scale(),
-                        window,
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
-        let natural_tab_widths = self
-            .state
-            .repos
-            .iter()
-            .zip(&repo_tab_labels)
-            .zip(&status_slot_widths)
-            .map(|((repo, (label, checkout)), status_width)| {
-                let mut text_width =
-                    repo_tab_text_width(label.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
-                if let Some(checkout) = checkout {
-                    text_width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
-                        + repo_tab_text_width(
-                            format!("· {checkout}").into(),
-                            px(REPO_TAB_FONT_SIZE_PX),
-                            window,
-                        );
-                }
-                let terminal_width = if self.open_terminal_repo_ids.contains(&repo.id) {
-                    px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX)
-                } else {
-                    px(0.0)
-                };
-                let content_width =
-                    *status_width + px(REPO_TAB_LABEL_GAP_PX) + text_width + terminal_width;
-                components::Tab::natural_width(content_width, tab_horizontal_padding)
-            })
-            .collect::<Vec<_>>();
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, repo) in self.state.repos.iter().enumerate() {
             let repo_id = repo.id;
@@ -1026,8 +1020,13 @@ impl Render for RepoTabsBarView {
             let context_menu_invoker_for_right_click = context_menu_invoker.clone();
             let is_hovered = self.hovered_repo_tab == Some(repo_id);
             let is_pressed = self.pressed_repo_tab == Some(repo_id);
-            let (label, checkout) = repo_tab_labels[ix].clone();
-            let incoming_label = incoming_labels[ix].clone();
+            let RepoTabLabel {
+                name: label,
+                checkout,
+                incoming: incoming_label,
+                status_width,
+                natural_width,
+            } = self.measure_tab_label(repo, &names, tab_horizontal_padding, window);
             let initials: SharedString = components::repository_initials(label.as_ref()).into();
             let label_bg = controls::InteractionStyle::new(theme).resolved_background(
                 strip_bg,
@@ -1092,7 +1091,7 @@ impl Render for RepoTabsBarView {
             let mut tab = components::Tab::new(("repo_tab", repo_id.0))
                 .selected(is_active || context_menu_active)
                 .horizontal_padding(tab_horizontal_padding)
-                .responsive_width(natural_tab_widths[ix]);
+                .responsive_width(natural_width);
             if is_hovered && self.show_close_button {
                 tab = tab.end_slot(close_overlay);
             }
@@ -1137,7 +1136,7 @@ impl Render for RepoTabsBarView {
                     div()
                         .flex_none()
                         .h(px(REPO_TAB_STATUS_SIZE_PX))
-                        .w(status_slot_widths[ix])
+                        .w(status_width)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1161,7 +1160,7 @@ impl Render for RepoTabsBarView {
                                     theme,
                                     crate::view::chrome::chrome_scale(),
                                     incoming,
-                                    status_slot_widths[ix],
+                                    status_width,
                                     repo.incoming_is_stale(),
                                 )
                                 .debug_selector(move || format!("repo_tab_incoming_{}", repo_id.0)),
@@ -1205,7 +1204,7 @@ impl Render for RepoTabsBarView {
                             .text_size(px(REPO_TAB_FONT_SIZE_PX))
                             .line_height(px(REPO_TAB_CONTENT_HEIGHT_PX))
                             .text_color(theme.colors.foreground.secondary)
-                            .child(format!("· {checkout}")),
+                            .child(checkout),
                     )
                 })
                 .when(self.open_terminal_repo_ids.contains(&repo_id), |d| {
