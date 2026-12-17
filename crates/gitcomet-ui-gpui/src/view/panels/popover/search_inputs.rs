@@ -189,12 +189,12 @@ impl PopoverHost {
                     return;
                 }
                 PickerNavOutcome::Enter => {
-                    // Clamp exactly the way `PickerPrompt::render` does. Typing
-                    // can shrink the filtered list below a previously chosen
-                    // index; without this the highlighted row (clamped) and the
-                    // Enter target (unclamped) disagree and Enter silently
-                    // does nothing.
-                    let payload = (*selected_index(this))
+                    let selected = *selected_index(this);
+                    if this.picker_row_menu.is_some() && selected.is_none_or(|ix| ix >= list.len())
+                    {
+                        return;
+                    }
+                    let payload = selected
                         .filter(|_| !list.is_empty())
                         .map(|sel| sel.min(list.len() - 1))
                         .and_then(|sel| list.get(sel));

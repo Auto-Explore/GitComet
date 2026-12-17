@@ -806,7 +806,11 @@ impl PopoverHost {
                             this.latch_context_menu_placement();
                         })),
                 )
-                .child(panel),
+                .child(
+                    panel
+                        .min_w(layout.content_min_w)
+                        .max_w(layout.content_max_w),
+                ),
                 up,
                 down,
             )

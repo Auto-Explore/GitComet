@@ -2882,6 +2882,37 @@ mod checkout_picker {
     }
 
     #[gpui::test]
+    fn enter_in_a_filtered_branch_row_menu_never_acts_on_the_picker_under_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        cx.simulate_input("badges");
+        redraw(cx);
+        let host = cx.update(|_, app| view.read(app).popover_host.clone());
+        cx.update(|_, app| {
+            host.update(app, |host, cx| {
+                picker_row_menu::open(
+                    host,
+                    picker_row_menu::PickerRowMenuTarget::Branch {
+                        repo_id,
+                        row: BranchPickerNavTarget::Ref("feat/badges".into()),
+                    },
+                    1,
+                    point(px(120.), px(72.)),
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        simulate_key_press(cx, "enter");
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        assert!(cx.update(|_, app| host.read(app).branch_picker_selected_index.is_none()));
+    }
+
+    #[gpui::test]
     fn enter_reaches_the_create_row_without_arrowing(cx: &mut gpui::TestAppContext) {
         let repo_id = RepoId(1);
         let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);

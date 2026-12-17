@@ -392,10 +392,11 @@ pub(super) fn layer(
     let theme = AppTheme::current(cx);
     let ui_scale = super::popover_ui_scale(cx);
     let selected_index = this.menu_selection(0, &model);
-    let list = this
-        .menu_rows(model, 0, cx)
-        .w(super::REPO_TAB_MENU_WIDTH.preferred_px(ui_scale))
-        .p(ui_scale.px(4.0));
+    let limits = super::menu_layer::menu_limits(window, ui_scale.px(16.));
+    let width = super::REPO_TAB_MENU_WIDTH
+        .preferred_px(ui_scale)
+        .min((limits.size.width - px(2.)).max(px(0.)));
+    let list = this.menu_rows(model, 0, cx).w(width).p(ui_scale.px(4.0));
 
     let dismiss_menu = cx.listener(|this, _e: &MouseDownEvent, _w, cx| {
         cx.stop_propagation();
@@ -424,8 +425,6 @@ pub(super) fn layer(
         prefer_right: true,
         gap: gpui::px(0.0),
     };
-    let limits = super::menu_layer::menu_limits(window, ui_scale.px(16.));
-    // Less the surface's 1px border on both sides.
     let content_max_h =
         (placement.borrow().height_cap(&request, limits) - gpui::px(2.0)).max(gpui::px(0.0));
     let latch_on_wheel = placement.clone();

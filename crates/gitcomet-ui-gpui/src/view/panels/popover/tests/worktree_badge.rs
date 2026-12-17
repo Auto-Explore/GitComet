@@ -329,6 +329,45 @@ fn worktree_badge_picker_filters_worktrees_by_name_branch_and_path(cx: &mut gpui
 }
 
 #[gpui::test]
+fn a_filtered_worktree_row_menu_keeps_enter_and_fits_a_zoomed_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+    cx.simulate_input("badges");
+    redraw(cx);
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    cx.update(|_, app| {
+        host.update(app, |host, cx| {
+            picker_row_menu::open(
+                host,
+                picker_row_menu::PickerRowMenuTarget::Worktree {
+                    repo_id,
+                    row: WorktreeBadgeRow::Worktree("/tmp/ws/feature".into()),
+                },
+                1,
+                point(px(120.), px(72.)),
+                cx,
+            );
+        });
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("picker_row_menu").is_some());
+    simulate_key_press(cx, "enter");
+    redraw(cx);
+    assert!(cx.debug_bounds("picker_row_menu").is_some());
+
+    crate::view::panels::tests::set_ui_scale_percent_for_test(cx, &view, 200);
+    cx.simulate_resize(size(px(600.), px(800.)));
+    redraw(cx);
+    let menu = cx.debug_bounds("picker_row_menu").unwrap();
+    assert!(
+        menu.left() >= px(32.) && menu.right() <= px(568.),
+        "{menu:?}"
+    );
+}
+
+#[gpui::test]
 fn worktree_badge_picker_enter_reaches_the_create_row_without_arrowing(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -1480,25 +1480,20 @@ impl PopoverHost {
         kind: PopoverKind,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
-        let ui_scale = super::popover_ui_scale(cx);
-        let width = super::popover_width_spec(&kind).unwrap_or(super::DEFAULT_CONTEXT_MENU_WIDTH);
         let model = self
             .context_menu_model(&kind, cx)
             .unwrap_or_else(|| ContextMenuModel::new(vec![]));
         let menu_model = Rc::new(model);
         self.submenus.sync(&menu_model);
-        self.menu_rows(menu_model, 0, cx)
-            .min_w(width.min_px(ui_scale))
-            .max_w(width.max_px(ui_scale))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _e: &MouseDownEvent, window, cx| {
-                    // Entries activate on mouse-*up*, so without this the press
-                    // would collapse the very selection a Copy entry reads.
-                    crate::text_selection_owner::preserve(cx);
-                    window.focus(&this.context_menu_focus_handle, cx);
-                }),
-            )
+        self.menu_rows(menu_model, 0, cx).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _e: &MouseDownEvent, window, cx| {
+                // Entries activate on mouse-*up*, so without this the press
+                // would collapse the very selection a Copy entry reads.
+                crate::text_selection_owner::preserve(cx);
+                window.focus(&this.context_menu_focus_handle, cx);
+            }),
+        )
     }
 
     pub(super) fn menu_rows(
