@@ -70,6 +70,9 @@ pub(in crate::view) struct TipColors {
     pub(in crate::view) priority: LanePriority,
     /// Only the uncommitted changes connector above the first edge into HEAD.
     pub(in crate::view) worktree: Option<LaneColorIx>,
+    /// An alias or detached checkout can need a new badge colour even if
+    /// the named tips and geometry are unchanged.
+    checkouts: Arc<BTreeSet<Checkout>>,
 }
 
 impl TipColors {
@@ -154,7 +157,7 @@ const CHIP_BORDER_ALPHA: f32 = 0.65;
 pub(in crate::view) struct BranchLaneColors {
     by_name: FxHashMap<String, LaneColorIx>,
     detached: FxHashMap<Arc<str>, LaneColorIx>,
-    checkouts: BTreeSet<Checkout>,
+    checkouts: Arc<BTreeSet<Checkout>>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -204,7 +207,7 @@ impl BranchLaneColors {
         checkouts: BTreeSet<Checkout>,
     ) -> Self {
         let mut colors = Self {
-            checkouts,
+            checkouts: Arc::new(checkouts),
             ..Self::default()
         };
         colors.by_name.reserve(branches.len() + remotes.len());
@@ -363,7 +366,10 @@ impl BranchLaneColors {
         for remote in remotes {
             offer(&remote.target.0, true, &remote.name);
         }
-        let mut tips = TipColors::default();
+        let mut tips = TipColors {
+            checkouts: self.checkouts.clone(),
+            ..Default::default()
+        };
         tips.by_commit.reserve(owners.len());
         for (target, (_, rank, name)) in owners {
             let color = self.branch(name);
@@ -405,7 +411,7 @@ impl BranchLaneColorsCache {
             && entry.branches_rev == repo.branches_rev
             && entry.remote_branches_rev == repo.remote_branches_rev
             && (entry.worktrees_rev == repo.worktrees_rev
-                || entry.colors.checkouts == checkouts(repo))
+                || *entry.colors.checkouts == checkouts(repo))
         {
             entry.worktrees_rev = repo.worktrees_rev;
             return entry.colors.clone();
@@ -455,6 +461,15 @@ pub(in crate::view) struct LaneSelection {
 }
 
 impl LaneSelection {
+    /// Keep the badges on the palette the log is still painting during a rebuild.
+    pub(in crate::view) fn colors(
+        &self,
+        cache: &BranchLaneColorsCache,
+        repo: &RepoState,
+    ) -> Arc<BranchLaneColors> {
+        self.commits.colors().unwrap_or_else(|| cache.get(repo))
+    }
+
     pub(in crate::view) fn branch_tone(&self, name: &str, index: LaneColorIx) -> LaneTone {
         if self.branch.as_deref().is_some_and(|owner| owner != name) {
             LaneTone::Washed

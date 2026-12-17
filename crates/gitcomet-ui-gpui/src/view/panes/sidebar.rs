@@ -1078,12 +1078,13 @@ impl SidebarPaneView {
     /// The colour each of the active repository's branches owns in the log,
     /// known from the branch lists before any commit has loaded.
     pub(in crate::view) fn branch_lane_colors(
-        &mut self,
+        &self,
+        selection: &crate::view::lane_colors::LaneSelection,
     ) -> Arc<crate::view::lane_colors::BranchLaneColors> {
         let Some(repo) = self.active_repo_index.get(&self.state) else {
             return Arc::default();
         };
-        self.branch_lane_colors.get(repo)
+        selection.colors(&self.branch_lane_colors, repo)
     }
 
     pub(in super::super) fn active_repo_id(&self) -> Option<RepoId> {

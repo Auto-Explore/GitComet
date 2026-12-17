@@ -548,6 +548,52 @@ fn published_sidebar_icons_use_the_commit_lane_for_refs_below_a_branch_tip(
 }
 
 #[gpui::test]
+fn dirty_worktrees_keep_the_displayed_palette_until_the_graph_is_replaced(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("dirty", "fix")], &["dirty"]);
+    let mut next = cx.update(|_, app| history.read(app).state.clone());
+    let repo = &mut Arc::make_mut(&mut next).repos[0];
+    repo.history_state.worktree_selection = Some(worktree_path("dirty"));
+    let original = repo.clone();
+    let old = lane_colors::BranchLaneColors::for_repo(repo).branch("fix");
+    let Loadable::Ready(trees) = &mut repo.worktrees else {
+        unreachable!()
+    };
+    Arc::make_mut(trees).push(worktree(
+        worktree_path("new"),
+        Some("tip"),
+        Some("aardvark"),
+    ));
+    repo.worktrees_rev += 1;
+    let new = lane_colors::BranchLaneColors::for_repo(repo).branch("fix");
+    assert_ne!(old, new);
+    let inspect = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            history.update(app, |view, _| {
+                let selected = view.history_lane_highlight().lane().unwrap().color_ix;
+                let tip = view.history_cache.as_ref().unwrap().base.graph_rows[1].node_color_ix;
+                (selected, tip)
+            })
+        })
+    };
+    cx.update(|_, app| history.update(app, |view, _| view.state = next.clone()));
+    assert_eq!(inspect(cx), (old, old));
+    ensure_history_cache_for_tests(cx, &view, next.clone());
+    assert_eq!(inspect(cx), (new, new));
+    let rev = next.repos[0].worktrees_rev;
+    let repo = &mut Arc::make_mut(&mut next).repos[0];
+    repo.worktrees = original.worktrees;
+    repo.worktrees_rev = rev + 1;
+    cx.update(|_, app| history.update(app, |view, _| view.state = next.clone()));
+    assert_eq!(inspect(cx), (new, new));
+    ensure_history_cache_for_tests(cx, &view, next);
+    assert_eq!(inspect(cx), (old, old));
+}
+
+#[gpui::test]
 fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
     cx: &mut gpui::TestAppContext,
 ) {

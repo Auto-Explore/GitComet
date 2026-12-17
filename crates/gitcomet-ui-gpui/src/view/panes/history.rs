@@ -58,11 +58,19 @@ struct HistoryLaneAnchor {
 fn history_lane_anchor(
     repo: &RepoState,
     colors: &lane_colors::BranchLaneColors,
+    displayed: Option<&HistoryBaseCacheRequest>,
 ) -> Option<HistoryLaneAnchor> {
     if repo.history_state.multi_selection.row_count() > 1 {
         return None;
     }
-    let (head, worktree_color) = match history_primary_selection(repo)? {
+    let head = || match displayed {
+        Some(request) if !repo.is_bare() => request
+            .head_branch_target
+            .clone()
+            .or_else(|| request.detached_head_commit.clone()),
+        _ => history_head(repo),
+    };
+    let (head, worktree_color) = match history_primary_selection_with_head(repo, head)? {
         HistoryPrimarySelection::Worktree(path) => {
             let summary = repo
                 .worktree_dirty
@@ -72,7 +80,11 @@ fn history_lane_anchor(
             (summary.head.clone()?, colors.linked_worktree(summary))
         }
         HistoryPrimarySelection::WorkingTree => {
-            (history_head(repo)?, colors.current_worktree(repo))
+            let color = displayed.map_or_else(
+                || colors.current_worktree(repo),
+                |request| request.graph_style.tip_colors.worktree,
+            );
+            (head()?, color)
         }
         HistoryPrimarySelection::Commit(commit_id) => (commit_id, None),
     };
@@ -382,6 +394,13 @@ fn history_head(repo: &RepoState) -> Option<CommitId> {
 pub(in crate::view) fn history_primary_selection(
     repo: &RepoState,
 ) -> Option<HistoryPrimarySelection> {
+    history_primary_selection_with_head(repo, || history_head(repo))
+}
+
+fn history_primary_selection_with_head(
+    repo: &RepoState,
+    head: impl FnOnce() -> Option<CommitId>,
+) -> Option<HistoryPrimarySelection> {
     if let Some(path) = &repo.history_state.worktree_selection {
         return Some(HistoryPrimarySelection::Worktree(path.clone()));
     }
@@ -390,7 +409,7 @@ pub(in crate::view) fn history_primary_selection(
     }
     match repo.shown_working_tree_selection() {
         Some(SelectedWorkingTree::Own) => Some(HistoryPrimarySelection::WorkingTree),
-        None => history_head(repo).map(HistoryPrimarySelection::Commit),
+        None => head().map(HistoryPrimarySelection::Commit),
     }
 }
 
@@ -1383,6 +1402,7 @@ impl HistoryView {
         page: &LogPage,
     ) -> HistoryDecorationCacheRequest {
         HistoryDecorationCacheRequest {
+            branch_colors: self.graph_refs.get(repo).colors.clone(),
             base_request: self.history_base_cache_request_for_repo(repo, page),
             head_branch_rev: repo.head_branch_rev,
             detached_head_commit: lane_colors::detached_head(repo).cloned(),
@@ -2186,7 +2206,7 @@ impl HistoryView {
             return;
         }
         let refs = self.graph_refs.get(repo);
-        let focus = history_lane_anchor(repo, &refs.colors)
+        let focus = history_lane_anchor(repo, &refs.colors, None)
             .and_then(|anchor| {
                 anchor.worktree_color.or_else(|| {
                     refs.style
@@ -2210,59 +2230,61 @@ impl HistoryView {
         });
     }
 
-    fn displayed_graph(&self, repo_id: RepoId) -> Option<&HistoryBaseCache> {
-        let base = if self.indexed.presentation.is_some() {
-            self.indexed
-                .window
-                .as_ref()
-                .map(|window| &window.cache.base)
+    fn displayed_cache(&self, repo_id: RepoId) -> Option<&HistoryCache> {
+        let cache = if self.indexed.presentation.is_some() {
+            self.indexed.window.as_ref().map(|window| &window.cache)
         } else {
-            self.history_cache.as_ref().map(|cache| &cache.base)
+            self.history_cache.as_ref()
         };
-        base.filter(|base| base.request.repo_id == repo_id)
+        cache.filter(|cache| cache.base.request.repo_id == repo_id)
     }
 
     fn worktree_lane_selection(
-        &self,
+        cache: &HistoryCache,
         repo: &RepoState,
         lane: &crate::view::rows::history_graph_paint::SelectedLane,
     ) -> lane_colors::LaneSelection {
         use lane_colors::{LaneFocus, LaneSelection, LaneTone};
-        let base = self.displayed_graph(repo.id);
+        let base = &cache.base;
         let tone_at = |head: &CommitId, color| {
             if color != lane.color_ix {
                 return Some(LaneTone::Washed);
             }
-            Some(if base?.commit_lanes.on_lane(head, lane)? {
+            Some(if base.commit_lanes.on_lane(head, lane)? {
                 LaneTone::Full
             } else {
                 LaneTone::Washed
             })
         };
-        let refs = self.graph_refs.get(repo);
-        let worktree = refs.colors.current_worktree(repo).and_then(|color| {
-            if repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own) {
-                return Some(LaneTone::Full);
-            }
-            if repo.shows_uncommitted_changes_row() {
-                return Some(if lane.on_summary(color) {
-                    LaneTone::Full
-                } else {
-                    LaneTone::Washed
-                });
-            }
-            let request = &base?.request;
-            let head = request
-                .head_branch_target
-                .as_ref()
-                .or(request.detached_head_commit.as_ref())?;
-            tone_at(head, color)
-        });
+        let colors = &cache.decorations.request.branch_colors;
+        let worktree = base
+            .request
+            .graph_style
+            .tip_colors
+            .worktree
+            .and_then(|color| {
+                if repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own) {
+                    return Some(LaneTone::Full);
+                }
+                if repo.shows_uncommitted_changes_row() {
+                    return Some(if lane.on_summary(color) {
+                        LaneTone::Full
+                    } else {
+                        LaneTone::Washed
+                    });
+                }
+                let request = &base.request;
+                let head = request
+                    .head_branch_target
+                    .as_ref()
+                    .or(request.detached_head_commit.as_ref())?;
+                tone_at(head, color)
+            });
         let mut washed_worktrees = Vec::new();
         if let Some(trees) = repo.worktrees.ready() {
             for tree in trees.iter() {
                 if tree.path != repo.spec.workdir
-                    && refs.colors.listed_worktree(Some(tree), None) == Some(lane.color_ix)
+                    && colors.listed_worktree(Some(tree), None) == Some(lane.color_ix)
                     && let Some(head) = &tree.head
                     && tone_at(head, lane.color_ix) == Some(LaneTone::Washed)
                 {
@@ -2279,16 +2301,9 @@ impl HistoryView {
     }
 
     fn displayed_branch_tip(
-        &self,
+        request: &HistoryBaseCacheRequest,
         repo: &RepoState,
     ) -> Option<(CommitId, history_graph::LaneColorIx)> {
-        let request = self
-            .indexed
-            .presentation
-            .as_ref()
-            .map(|p| &p.key)
-            .or_else(|| self.history_cache.as_ref().map(|cache| &cache.base.request))
-            .filter(|request| request.repo_id == repo.id)?;
         if repo.history_state.worktree_selection.is_some() {
             return None;
         }
@@ -2319,22 +2334,25 @@ impl HistoryView {
             return;
         };
         let repo_id = repo.id;
-        let mut selection = selected_lane
-            .as_ref()
-            .map(|selected| {
-                let mut selection = self.worktree_lane_selection(repo, &selected.lane);
-                selection.branch = selected.branch.clone();
+        let selection = self
+            .displayed_cache(repo_id)
+            .map(|cache| {
+                let mut selection = selected_lane
+                    .as_ref()
+                    .map(|selected| {
+                        let mut selection =
+                            Self::worktree_lane_selection(cache, repo, &selected.lane);
+                        selection.branch = selected.branch.clone();
+                        selection
+                    })
+                    .unwrap_or_default();
+                // The graph resolves shared tips even with highlighting disabled.
+                selection.branch_tip = Self::displayed_branch_tip(&cache.base.request, repo);
+                selection.commits = cache.base.commit_lanes.select(
+                    selected_lane.as_ref().map(|s| &s.lane),
+                    &cache.decorations.request.branch_colors,
+                );
                 selection
-            })
-            .unwrap_or_default();
-        // The graph resolves shared tips even with chain highlighting off.
-        // Use its cached choice without scanning the branch lists again.
-        selection.branch_tip = self.displayed_branch_tip(repo);
-        selection.commits = self
-            .displayed_graph(repo_id)
-            .map(|base| {
-                base.commit_lanes
-                    .select(selected_lane.as_ref().map(|s| &s.lane))
             })
             .unwrap_or_default();
         if self.selected_lanes.read(cx).holds(repo_id, &selection) {
@@ -2386,7 +2404,6 @@ impl HistoryView {
             return HistoryLaneHighlight::Resolved(None);
         }
         let repo_id = repo.id;
-        let anchor = history_lane_anchor(repo, &self.graph_refs.get(repo).colors);
         let log_failed = matches!(repo.history_state.log, Loadable::Error(_));
         let Some(cache) = self
             .history_cache
@@ -2399,10 +2416,14 @@ impl HistoryView {
                 HistoryLaneHighlight::Pending
             };
         };
-        let Some(anchor) = anchor else {
+        let decoration_request = &cache.decorations.request;
+        let Some(anchor) = history_lane_anchor(
+            repo,
+            &decoration_request.branch_colors,
+            Some(&cache.base.request),
+        ) else {
             return HistoryLaneHighlight::Resolved(None);
         };
-        let decoration_request = &cache.decorations.request;
 
         if let Some(memo) = &self.history_selected_lane_color_cache
             && memo.decoration_request == *decoration_request

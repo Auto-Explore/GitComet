@@ -226,6 +226,7 @@ impl SidebarRowContext {
             .branch()
             .cloned()
         });
+        let lane_selection = this.selected_lanes.read(cx).for_repo(repo_id);
         Self {
             rows: std::rc::Rc::clone(&presentation.rows),
             date_time_format: this.date_time_format,
@@ -250,8 +251,8 @@ impl SidebarRowContext {
             },
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
-            lane_colors: this.branch_lane_colors(),
-            lane_selection: this.selected_lanes.read(cx).for_repo(repo_id),
+            lane_colors: this.branch_lane_colors(&lane_selection),
+            lane_selection,
             icon_primary: theme.colors.sidebar.secondary,
             icon_muted: theme.colors.sidebar.icon,
             selected_branch_commit_id: this.sidebar_selected_tip(),

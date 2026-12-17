@@ -365,9 +365,13 @@ impl RepoTabsBarView {
         cx: &App,
     ) -> gpui::Div {
         let theme = AppTheme::current(cx);
-        let color = cache.get(repo).current_worktree(repo).map(|index| {
-            if let Some(selected) = selected {
-                selected.for_repo(repo.id).worktree_color(theme, index)
+        let lane = selected.map(|colors| colors.for_repo(repo.id));
+        let colors = lane
+            .as_ref()
+            .map_or_else(|| cache.get(repo), |lane| lane.colors(cache, repo));
+        let color = colors.current_worktree(repo).map(|index| {
+            if let Some(lane) = lane {
+                lane.worktree_color(theme, index)
             } else {
                 lane_rgba(theme, index, LaneTone::Washed)
             }

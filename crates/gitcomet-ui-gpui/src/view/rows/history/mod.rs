@@ -100,10 +100,16 @@ impl HistoryView {
             this.history_cache.as_ref()
         }
         .filter(|cache| cache.base.request.repo_id == repo.id);
-        let refs = this.graph_refs.get(repo);
+        let colors = cache.map_or_else(
+            || this.graph_refs.get(repo).colors.clone(),
+            |cache| cache.decorations.request.branch_colors.clone(),
+        );
         let worktree_node_color_ix = history_worktree_node_color_ix(
             cache.map(|cache| cache.base.graph_rows.as_ref()),
-            refs.colors.current_worktree(repo),
+            cache.map_or_else(
+                || colors.current_worktree(repo),
+                |cache| cache.base.request.graph_style.tip_colors.worktree,
+            ),
         );
 
         let worktree_dirty = if indexed {
@@ -164,7 +170,7 @@ impl HistoryView {
                             selected,
                             find_query.is_some() && !selected,
                             summary,
-                            &refs.colors,
+                            &colors,
                             this.active_context_menu_invoker.as_ref(),
                             cx,
                         );
@@ -293,7 +299,7 @@ impl HistoryView {
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
                         Arc::clone(&decoration_row_vm.branch_chips),
-                        Arc::clone(&refs.colors),
+                        Arc::clone(&colors),
                         Arc::clone(&decoration_row_vm.ref_items),
                         selected_branch,
                         selected_lane.clone(),

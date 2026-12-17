@@ -395,6 +395,7 @@ fn lane_branch_labels(
     );
     let decorations = build_history_decoration_cache(
         HistoryDecorationCacheRequest {
+            branch_colors: Default::default(),
             base_request,
             head_branch_rev: 0,
             detached_head_commit: None,

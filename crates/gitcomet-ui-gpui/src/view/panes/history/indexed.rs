@@ -16,6 +16,7 @@ type PreparedDecorations = ((bool, u64), DecorationsByRow);
 
 pub(in crate::view) struct Presentation {
     pub key: HistoryBaseCacheRequest,
+    branch_colors: Arc<lane_colors::BranchLaneColors>,
     pub graph: Arc<IndexedGraph>,
     pub head: Option<String>,
     pub branches: Arc<Vec<Branch>>,
@@ -590,6 +591,7 @@ impl HistoryView {
             Loadable::Ready(head) => Some(head.clone()),
             _ => None,
         };
+        let branch_colors = self.graph_refs.get(repo).colors.clone();
         let head = resolve_history_head_target(
             key.detached_head_commit.as_ref(),
             head_branch.as_deref(),
@@ -632,6 +634,7 @@ impl HistoryView {
                         )?),
                     };
                     let presentation = Arc::new(Presentation {
+                        branch_colors,
                         key: task_key,
                         stash_rows: stashes
                             .iter()
@@ -1034,14 +1037,13 @@ impl HistoryView {
         {
             return None;
         }
-        let refs = self.graph_refs.get(repo);
         let (row, color) = match self.history_navigation_selection(repo)? {
             HistoryPrimarySelection::Commit(id) => {
                 (shown.graph.projection.position(id.as_ref())?, None)
             }
             HistoryPrimarySelection::WorkingTree => (
                 shown.graph.projection.position(shown.head.as_deref()?)?,
-                refs.colors.current_worktree(repo),
+                shown.key.graph_style.tip_colors.worktree,
             ),
             HistoryPrimarySelection::Worktree(path) => {
                 let summary = worktrees.iter().find(|summary| summary.path == path)?;
@@ -1050,7 +1052,7 @@ impl HistoryView {
                         .graph
                         .projection
                         .position(summary.head.as_ref()?.as_ref())?,
-                    refs.colors.linked_worktree(summary),
+                    shown.branch_colors.linked_worktree(summary),
                 )
             }
         };
@@ -1356,6 +1358,7 @@ impl HistoryView {
                         shown.decorations((task_key.tags_visible, task_key.tags_rev), &tags);
                     let decorations = HistoryDecorationCache {
                         request: HistoryDecorationCacheRequest {
+                            branch_colors: shown.branch_colors.clone(),
                             base_request: request,
                             head_branch_rev: shown.key.head_branch_rev,
                             detached_head_commit: shown
@@ -1962,6 +1965,7 @@ mod cache_regressions {
             graph_style: Default::default(),
         };
         let presentation = Presentation {
+            branch_colors: Default::default(),
             key,
             graph,
             head: Some(head.as_ref().into()),

@@ -85,7 +85,7 @@ fn sidebar_commit_icons_follow_the_graph_even_outside_the_selected_window() {
             .selected_lane(anchor, None, 4, &cancellation)
             .unwrap()
             .unwrap();
-        let icons = graph.commit_lanes.select(Some(&lane));
+        let icons = graph.commit_lanes.select(Some(&lane), &Default::default());
         let absolute = lane.relative_to(0);
         for (row, node) in rows.iter().enumerate() {
             let id = graph.projection.commit_id(row).unwrap();
@@ -126,7 +126,7 @@ fn distant_ref_lookups_need_no_graph_walk_or_window() {
     for (width, hash_len) in [(1, 20), (17, 32)] {
         let fixture = IndexedHistoryFixture::new(5000, width, hash_len);
         let graph = &fixture.graph;
-        let icons = graph.commit_lanes.select(None);
+        let icons = graph.commit_lanes.select(None, &Default::default());
         let rows = graph.window(4093..4101, &cancellation).unwrap().rows;
         fixture.clear_window();
         let _capture = history_perf::capture();
@@ -636,6 +636,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
         }
         let decorations = build_history_decoration_cache(
             HistoryDecorationCacheRequest {
+                branch_colors: Default::default(),
                 base_request: request,
                 head_branch_rev: 0,
                 detached_head_commit: None,

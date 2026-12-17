@@ -651,13 +651,11 @@ impl ActionBarView {
         self.active_repo_index
             .get(&self.state)
             .and_then(|repo| {
-                let color = self.branch_lane_colors.get(repo).current_worktree(repo)?;
-                Some(
-                    self.selected_lanes
-                        .read(cx)
-                        .for_repo(repo.id)
-                        .worktree_color(theme, color),
-                )
+                let lane = self.selected_lanes.read(cx).for_repo(repo.id);
+                let color = lane
+                    .colors(&self.branch_lane_colors, repo)
+                    .current_worktree(repo)?;
+                Some(lane.worktree_color(theme, color))
             })
             .unwrap_or(theme.colors.accent.foreground)
     }

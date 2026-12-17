@@ -1,7 +1,7 @@
 //! A tag or stash can sit anywhere on a lane, including outside the log window.
 //! Keep node coordinates so two runs of the same colour fade independently.
 
-use super::LaneTone;
+use super::{BranchLaneColors, LaneTone};
 use crate::theme::AppTheme;
 use crate::view::history_graph::{GraphRow, LaneColorIx, LanePoint};
 use crate::view::rows::history_graph_paint::{SelectedLane, node_lane};
@@ -113,9 +113,11 @@ impl CommitLanes {
     pub(in crate::view) fn select(
         self: &Arc<Self>,
         lane: Option<&SelectedLane>,
+        colors: &Arc<BranchLaneColors>,
     ) -> CommitSelection {
         CommitSelection {
             graph: Arc::downgrade(self),
+            colors: Arc::downgrade(colors),
             lane: lane.map(|lane| lane.clone().relative_to(0)),
         }
     }
@@ -125,18 +127,25 @@ impl CommitLanes {
 #[derive(Clone, Debug, Default)]
 pub(in crate::view) struct CommitSelection {
     graph: Weak<CommitLanes>,
+    colors: Weak<BranchLaneColors>,
     lane: Option<SelectedLane>,
 }
 
 impl PartialEq for CommitSelection {
     fn eq(&self, other: &Self) -> bool {
-        self.graph.ptr_eq(&other.graph) && self.lane == other.lane
+        self.graph.ptr_eq(&other.graph)
+            && self.colors.ptr_eq(&other.colors)
+            && self.lane == other.lane
     }
 }
 
 impl Eq for CommitSelection {}
 
 impl CommitSelection {
+    pub(super) fn colors(&self) -> Option<Arc<BranchLaneColors>> {
+        self.colors.upgrade()
+    }
+
     /// A remote branch keeps its own badge colour at a shared commit.
     /// A selected merge also lights the chip at each direct parent.
     pub(in crate::view) fn branch_tone(

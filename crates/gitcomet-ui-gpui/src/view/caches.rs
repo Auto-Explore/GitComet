@@ -147,6 +147,7 @@ impl HistoryRemoteBranchesKey {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HistoryDecorationCacheRequest {
+    pub(super) branch_colors: Arc<lane_colors::BranchLaneColors>,
     pub(super) base_request: HistoryBaseCacheRequest,
     pub(super) head_branch_rev: u64,
     pub(super) detached_head_commit: Option<CommitId>,
