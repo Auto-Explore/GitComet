@@ -3,7 +3,7 @@
 
 use super::{LaneColumns, history_graph};
 use crate::view::history_graph::{
-    GraphEdge, GraphRow, LaneColorIx, LanePoint, LaneSegment, MergeParent, MergeRoutes,
+    GraphEdge, GraphRow, LaneColorIx, LaneSegment, MergeParent, MergeRoutes,
 };
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -94,8 +94,13 @@ impl SelectedLane {
         self.color_ix == color && self.column(0) == Some(0)
     }
 
-    fn contains_point(&self, point: LanePoint) -> bool {
-        self.color_ix == point.color && self.includes(point.row as usize, point.col)
+    // A merge path uses its destination's color and point even when it
+    // approaches from another column. Only the lane itself owns that point.
+    fn follows_primary(&self, segment: LaneSegment) -> bool {
+        let point = segment.point;
+        segment.follows(point.col)
+            && self.color_ix == point.color
+            && self.includes(point.row as usize, point.col)
     }
 
     #[cfg(test)]
@@ -123,12 +128,11 @@ impl SelectedLane {
     }
 
     pub(super) fn contains_segment(&self, segment: LaneSegment, gaps: usize) -> bool {
-        let primary = self.contains_point(segment.point);
-        let Some(parents) = &self.parents else {
-            return primary;
-        };
-        (primary && segment.follows(segment.point.col))
-            || parents.iter().any(|parent| parent.contains(segment, gaps))
+        self.follows_primary(segment)
+            || self
+                .parents
+                .as_deref()
+                .is_some_and(|parents| parents.iter().any(|parent| parent.contains(segment, gaps)))
     }
 
     pub(super) fn column_in(
@@ -145,7 +149,7 @@ impl SelectedLane {
             let lane = lanes.get(col)?;
             (col >= columns.pin_col && lane.is_active()).then(|| segment(col, lane.color_ix))
         };
-        let primary = |col| pinned(col).is_some_and(|s| self.contains_point(s.point));
+        let primary = |col| pinned(col).is_some_and(|s| self.follows_primary(s));
         // A merge path already carries its parent's colour above the row
         // where that parent takes over the column. Include the next run
         // and let the segment's endpoint decide which column is selected.
@@ -161,20 +165,12 @@ impl SelectedLane {
                 return Some(col);
             }
         }
-        if let Some(parents) = &self.parents {
-            parents.iter().find_map(|parent| {
-                let col = usize::from(parent.via);
-                parent
-                    .contains(pinned(col)?, columns.merge_gaps)
-                    .then_some(col)
-            })
-        } else {
-            candidates
-                .into_iter()
-                .flatten()
-                .flat_map(|col| layout.rejoining_columns(col))
-                .find(|&col| primary(col))
-        }
+        self.parents.as_deref()?.iter().find_map(|parent| {
+            let col = usize::from(parent.via);
+            parent
+                .contains(pinned(col)?, columns.merge_gaps)
+                .then_some(col)
+        })
     }
 
     pub(super) fn on_primary(

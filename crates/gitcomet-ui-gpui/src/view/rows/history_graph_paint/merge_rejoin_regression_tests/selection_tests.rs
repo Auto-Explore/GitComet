@@ -162,10 +162,25 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let theme = AppTheme::gitcomet_dark();
     let color = rows[5].node_color_ix;
-    for anchor in [1, 2] {
+    // As with 9b54aebe and a0ba5345, the main lane and both merges
+    // share a parent. Only selecting a merge should light its curve.
+    for anchor in [0, 1, 2, 5] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         for ix in [0, 5, 6] {
-            assert_eq!(selection.covers(ix, 0, color), ix == 5, "row {ix}");
+            assert_eq!(
+                selection.covers(ix, 0, color),
+                ix == 5 || !rows[anchor].is_merge,
+                "row {ix}"
+            );
+        }
+        for merge in [1, 2] {
+            let edge = rows[merge].shared_parent_edges().next().unwrap();
+            let segment = routes.row(merge).shared_parent(edge);
+            assert_eq!(
+                selection.contains_segment(segment, 0),
+                anchor == merge,
+                "selected row {anchor}, merge row {merge}"
+            );
         }
         for (width, gaps) in [(61.0, 0), (62.0, 1), (200.0, 2)] {
             let (quads, xs, _) = paint_row_with(
@@ -176,7 +191,11 @@ fn shared_direct_parents_highlight_only_the_selected_connection_at_each_width(
                 (3, routes.row(3), Some(selection.clone())),
                 |_| px(width),
             );
-            let active = if anchor <= gaps { anchor } else { 0 };
+            let active = if rows[anchor].is_merge && anchor <= gaps {
+                anchor
+            } else {
+                0
+            };
             for lane in 0..=gaps {
                 let x = if lane == 0 {
                     xs[0]
@@ -214,7 +233,7 @@ fn another_merge_into_the_same_direct_parent_keeps_its_own_curve_dim() {
     let separate = layout.merge_lanes(8).next().unwrap().segment;
     let joined = layout.shared_parent(rows[1].shared_parent_edges().next().unwrap());
     let own = layout.incoming(0, rows[1].lanes_now[0].color_ix);
-    for (anchor, active) in [(0, false), (1, true), (4, true)] {
+    for (anchor, active) in [(0, false), (1, true), (4, false)] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         assert_eq!(selection.contains_segment(separate, 8), active);
         assert_eq!(selection.contains_segment(joined, 0), active);
@@ -223,7 +242,7 @@ fn another_merge_into_the_same_direct_parent_keeps_its_own_curve_dim() {
 }
 
 #[test]
-fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_parent() {
+fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge() {
     let (rows, routes) = merges_sharing_base(["base", "other-parent"], &Default::default());
     let via = usize::from(rows[1].node_col);
     let layout = routes.row(2);
@@ -232,7 +251,7 @@ fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_paren
     assert_eq!(segment.point.col, rows[4].node_col);
     assert_ne!(usize::from(segment.point.col), via);
     let columns = pinned_columns(via);
-    for (anchor, active) in [(0, false), (1, true), (4, true)] {
+    for (anchor, active) in [(0, false), (1, true), (4, false)] {
         let selection = selected_lane_at(&rows, &routes, anchor, None).unwrap();
         assert_eq!(
             selection.contains_segment(segment, columns.merge_gaps),
@@ -247,7 +266,7 @@ fn a_rejoining_first_parent_only_wins_the_pinned_edge_for_its_own_merge_or_paren
 }
 
 #[test]
-fn a_new_parent_colour_keeps_the_incoming_merge_curve_pinned() {
+fn a_new_parent_colour_does_not_select_an_incoming_merge_curve() {
     let tips = crate::view::lane_colors::TipColors::for_test(&[("base", 6)]);
     let (rows, routes) = merges_sharing_base(["base", "other-parent"], &tips);
     let via = usize::from(rows[1].node_col);
@@ -258,7 +277,7 @@ fn a_new_parent_colour_keeps_the_incoming_merge_curve_pinned() {
     assert_eq!(
         selected.column_in(&layout, pinned_columns(via), lanes, |col, color| layout
             .incoming(col, color)),
-        Some(via)
+        None
     );
 }
 
@@ -291,7 +310,7 @@ fn the_selected_login_parent_lights_the_connection_from_its_merge(cx: &mut gpui:
 }
 
 #[test]
-fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
+fn only_the_selected_merge_owns_the_shared_route_at_the_pinned_edge() {
     let commits = [
         commit("tip", &["merge"]),
         commit("parallel", &["shared"]),
@@ -317,21 +336,26 @@ fn selecting_a_shared_parent_keeps_its_incoming_route_at_the_pinned_edge() {
             "parent {ix}"
         );
     }
-    let selected = selected_lane_at(&rows, &routes, 6, None).unwrap();
     let carried = usize::from(rows[2].node_col);
     let layout = routes.row(5);
     let lanes = &rows[5].lanes_now;
     assert!(usize::from(rows[6].node_col) < carried);
     let columns = pinned_columns(carried);
-    assert!(selected.contains_segment(
-        layout.incoming(carried, lanes[carried].color_ix),
-        columns.merge_gaps
-    ));
-    assert_eq!(
-        selected.column_in(&layout, columns, lanes, |col, color| layout
-            .incoming(col, color)),
-        Some(carried)
-    );
+    for anchor in [4, 6] {
+        let selected = selected_lane_at(&rows, &routes, anchor, None).unwrap();
+        assert_eq!(
+            selected.contains_segment(
+                layout.incoming(carried, lanes[carried].color_ix),
+                columns.merge_gaps
+            ),
+            anchor == 4
+        );
+        let pinned = selected.column_in(&layout, columns, lanes, |col, color| {
+            layout.incoming(col, color)
+        });
+        // Several of the merge's parents share the pinned column.
+        assert_eq!(pinned.is_some(), anchor == 4);
+    }
 }
 
 #[test]

@@ -181,7 +181,7 @@ These shortcuts apply while the commit history list is showing.
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Previous / next row | `Up`, `Down` | `Up`, `Down` | While the history list has focus. |
+| Previous / next row | `Up`, `Down` | `Up`, `Down` | While the history list has focus. When the next row would be partly or fully out of view, the list scrolls to put it near the center. |
 | Previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | While the history list has focus. Moves selection by one visible page, updates the selected row's details, and stops at the first / last available row. With nothing selected, selects the first row. |
 | First / last row | `Home`, `End` | `Home`, `End` | While the history list has focus. Also with nothing selected. |
 | Add or remove a row | `Cmd-Click` | `Ctrl-Click` | Two selected rows compare directly; consecutive rows show their combined changes. "Uncommitted changes" counts as the newest row, even when it is selected only by default. |
@@ -199,7 +199,7 @@ the outline or expanding an item leaves the Git log selection in place.
 
 | Key | Branches tab |
 | --- | --- |
-| `Up`, `Down` | Move to the previous or next header, folder or item. Skip open details and folded children. |
+| `Up`, `Down` | Move to the previous or next header, folder or item. Skip open details and folded children. When the row would go out of view, the sidebar centers it and its open details between the sticky headers where space allows. |
 | `Home`, `End` | Move to the first or last row. |
 | `Space` | Toggle a section, folder or item's details. |
 | `Right`, `Left` | Expand or collapse the focused row. |

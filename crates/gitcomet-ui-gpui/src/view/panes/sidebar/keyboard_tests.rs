@@ -279,6 +279,44 @@ fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
 }
 
 #[gpui::test]
+fn sidebar_arrows_reveal_neighboring_rows_between_sticky_headers(cx: &mut gpui::TestAppContext) {
+    let (_store, _view, pane, cx) = open_with_state(cx, long_list_tests::branch_fixture(400));
+    cx.simulate_resize(gpui::size(px(1150.0), px(600.0)));
+    focus_sidebar(cx, &pane);
+    let list = rows(&pane, cx);
+    let last = list
+        .rows
+        .iter()
+        .rposition(|r| matches!(r, BranchSidebarRow::Branch { .. }))
+        .unwrap();
+    // Leave room to scroll in both directions before the end of the list.
+    press(cx, "end up up up");
+    press(cx, "up ".repeat(30).trim_end());
+    let mut ix = last - 30;
+    let mut rect = focus_rect(cx, ix);
+    for (key, step) in [("up", -1), ("down", 1)] {
+        let start = ix;
+        loop {
+            press(cx, key);
+            ix = ix.checked_add_signed(step).unwrap();
+            let next = focus_rect(cx, ix);
+            let travel = (next.top() - rect.top()) * step as f32;
+            rect = next;
+            if travel < rect.size.height * 0.5 {
+                assert!(travel <= -rect.size.height, "{key} scrolled only one row");
+                break;
+            }
+            assert!(ix.abs_diff(start) < 30, "expected to cross a sticky edge");
+        }
+        press(cx, key);
+        ix = ix.checked_add_signed(step).unwrap();
+        let next = focus_rect(cx, ix);
+        assert_eq!((next.top() - rect.top()) * step as f32, rect.size.height);
+        rect = next;
+    }
+}
+
+#[gpui::test]
 fn arrow_navigation_scrolls_items_into_view_around_sticky_headers(cx: &mut gpui::TestAppContext) {
     let (_store, _view, pane, cx) = open_with_state(cx, long_list_tests::branch_fixture(400));
     cx.simulate_resize(gpui::size(px(1150.0), px(600.0)));

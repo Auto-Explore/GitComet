@@ -158,7 +158,9 @@ impl SidebarPaneView {
         });
         self.clear_sidebar_click_target();
         self.sidebar_scroll_animation = None;
-        self.pending_sidebar_navigation = Some(sticky::NavigationTarget::Keyboard);
+        self.pending_sidebar_navigation = Some(sticky::NavigationTarget::Keyboard {
+            center_if_hidden: matches!(key, "up" | "down"),
+        });
         cx.notify();
         if matches!(key, "up" | "down" | "home" | "end") {
             return;

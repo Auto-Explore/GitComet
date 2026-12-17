@@ -1564,31 +1564,12 @@ impl HistoryView {
         true
     }
 
-    pub(super) fn scroll_indexed_to(&mut self, row: usize, center: bool) {
-        if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
-            let top = row as f64 * logical.height;
-            let position = if center {
-                top - (logical.viewport - logical.height) / 2.0
-            } else if top < logical.position() {
-                top
-            } else if top + logical.height > logical.position() + logical.viewport {
-                top + logical.height - logical.viewport
-            } else {
-                logical.position()
-            };
-            logical.set_position(position);
-        }
-    }
-
-    /// Select the commit on a visible row of the indexed list the way
-    /// clicking it would, and bring it into view: centred when
-    /// `center_if_hidden` and it is off screen, otherwise scrolled only as far
-    /// as needed.
-    pub(in crate::view) fn select_indexed_commit_row(
+    /// Select a commit in the indexed projection as a click would.
+    pub(super) fn select_indexed_commit_row(
         &mut self,
         repo_id: RepoId,
         visible_ix: usize,
-        center_if_hidden: bool,
+        placement: RowScroll,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let Some(id) = self
@@ -1608,22 +1589,9 @@ impl HistoryView {
             None,
         );
         self.cancel_history_scroll_reveal();
-        let center = center_if_hidden && !self.indexed_row_in_view(list_ix);
-        self.scroll_indexed_to(list_ix, center);
+        self.scroll_to_history_row(list_ix, placement);
         cx.notify();
         true
-    }
-
-    fn indexed_row_in_view(&self, row: usize) -> bool {
-        self.scroll_interaction
-            .borrow()
-            .logical
-            .as_ref()
-            .is_some_and(|logical| {
-                let top = row as f64 * logical.height;
-                top >= logical.position()
-                    && top + logical.height <= logical.position() + logical.viewport
-            })
     }
 
     pub(super) fn indexed_position(&self) -> Option<IndexedPosition> {
@@ -1679,9 +1647,14 @@ impl HistoryView {
         let Some(repo_id) = self.active_repo_id() else {
             return false;
         };
+        let placement = if paging {
+            RowScroll::Nearest
+        } else {
+            RowScroll::CenterIfHidden
+        };
         match self.indexed.plan.row_at(row) {
             Some(HistoryListRow::Commit { visible_ix }) => {
-                return self.select_indexed_commit_row(repo_id, visible_ix, false, cx);
+                return self.select_indexed_commit_row(repo_id, visible_ix, placement, cx);
             }
             Some(HistoryListRow::WorkingTreeSummary) => {
                 self.select_working_tree_summary_row(repo_id, cx)
@@ -1703,7 +1676,7 @@ impl HistoryView {
             _ => return false,
         }
         self.cancel_history_scroll_reveal();
-        self.scroll_indexed_to(row, false);
+        self.scroll_to_history_row(row, placement);
         cx.notify();
         true
     }
@@ -1753,7 +1726,7 @@ impl HistoryView {
                     gitcomet_state::msg::CommitSelectMode::Single,
                 );
             }
-            self.scroll_indexed_to(row, true);
+            self.scroll_to_history_row(row, RowScroll::Center);
             self.cancel_history_scroll_reveal();
             cx.notify();
         } else {

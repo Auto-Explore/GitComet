@@ -345,30 +345,41 @@ fn keyboard_destination(
     tops: &RowTops,
     ix: usize,
     height: f32,
-    mut scroll: f32,
+    current: f32,
+    center_if_hidden: bool,
 ) -> f32 {
     let details = matches!(
         context.rows.get(ix + 1),
         Some(BranchSidebarRow::ItemDetails { .. })
     );
     let bottom = tops.bottom(ix + usize::from(details));
+    let max_scroll = (tops.total() - height).max(0.0);
+    let mut scroll = current.clamp(0.0, max_scroll);
     for _ in 0..3 {
         let layout = context.layout(height, scroll);
         let rows = layout.slots.iter().map(sidebar_sticky::StickySlot::row);
         let before = tops.stack_height(rows.clone().take_while(|row| *row < ix));
         let after = tops.stack_height(rows.filter(|row| *row > ix));
         let latest = tops.top(ix) - before;
-        let earliest = bottom + after - height;
-        scroll = scroll
-            .clamp(earliest.min(latest), latest)
-            .clamp(0.0, (tops.total() - height).max(0.0));
+        let earliest = (bottom + after - height).min(latest);
+        if (earliest..=latest).contains(&scroll) {
+            break;
+        }
+        // Center the row and its open details in the space between the
+        // sticky headers. If they cannot fit, keep the row itself visible.
+        scroll = if center_if_hidden {
+            (earliest + latest) * 0.5
+        } else {
+            scroll.clamp(earliest, latest)
+        }
+        .clamp(0.0, max_scroll);
     }
     scroll
 }
 
 #[derive(Clone)]
 pub(super) enum NavigationTarget {
-    Keyboard,
+    Keyboard { center_if_hidden: bool },
     SearchMatch(usize),
     Header(SharedString),
     Branch(BranchMenuTarget),
@@ -747,7 +758,7 @@ impl SidebarPaneView {
         let navigation = self.pending_sidebar_navigation.take().or(search);
         let target = navigation.as_ref().and_then(|target| match target {
             NavigationTarget::SearchMatch(ix) => Some((*ix, false)),
-            NavigationTarget::Keyboard => self.keyboard_row.as_ref().map(|cursor| (cursor.index, false)),
+            NavigationTarget::Keyboard { center_if_hidden } => self.keyboard_row.as_ref().map(|cursor| (cursor.index, *center_if_hidden)),
             NavigationTarget::Header(key) => presentation
                 .structure
                 .headers
@@ -765,10 +776,10 @@ impl SidebarPaneView {
             context.anchor = None;
             let keyboard = matches!(
                 navigation,
-                Some(NavigationTarget::Keyboard | NavigationTarget::SearchMatch(_))
+                Some(NavigationTarget::Keyboard { .. } | NavigationTarget::SearchMatch(_))
             );
             let offset = if keyboard {
-                keyboard_destination(context, &tops, ix, height, current)
+                keyboard_destination(context, &tops, ix, height, current, center)
             } else {
                 navigation_destination(context, &tops, ix, center, height)
             };

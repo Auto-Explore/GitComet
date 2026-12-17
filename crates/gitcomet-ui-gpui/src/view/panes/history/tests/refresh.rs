@@ -2279,7 +2279,14 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
     });
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
-    assert_eq!(logical_top(cx, &view).0, 4001);
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.read(app);
+        assert_eq!(history.indexed_position().unwrap().current, Some(4001));
+        let scroll = history.scroll_interaction.borrow();
+        let logical = scroll.logical.as_ref().unwrap();
+        let center = logical.position() + logical.viewport / 2.0;
+        assert!((center - 4001.5 * logical.height).abs() < 0.01);
+    });
 }
 
 #[gpui::test]

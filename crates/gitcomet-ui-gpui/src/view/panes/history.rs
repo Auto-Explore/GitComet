@@ -702,6 +702,13 @@ pub(super) enum HistoryStep {
     CommitRow,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum RowScroll {
+    Nearest,
+    CenterIfHidden,
+    Center,
+}
+
 pub(in super::super) struct HistoryView {
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
@@ -1547,12 +1554,7 @@ impl HistoryView {
             close_diff: !shown_beside_diff,
         });
         self.dismiss_history_refs_hover(cx);
-        if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
-            logical.set_position(0.0);
-        } else {
-            self.history_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Center);
-        }
+        self.scroll_to_history_row(0, RowScroll::Center);
         cx.notify();
     }
 

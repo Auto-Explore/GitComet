@@ -4,7 +4,7 @@ use gitcomet_state::model::{DefaultRowState, SelectedWorkingTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::{HistoryStep, HistoryView};
+use super::{HistoryStep, HistoryView, RowScroll};
 use crate::view::caches::{HistoryListPlan, HistoryListRow};
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 
@@ -692,6 +692,11 @@ impl HistoryView {
             ..
         } = position;
 
+        let placement = if paging {
+            RowScroll::Center
+        } else {
+            RowScroll::CenterIfHidden
+        };
         if let Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) =
             plan.row_at(next_list_ix)
         {
@@ -714,8 +719,7 @@ impl HistoryView {
                 path,
             });
             self.dismiss_history_refs_hover(_cx);
-            self.history_scroll
-                .scroll_to_item_strict(next_list_ix, gpui::ScrollStrategy::Center);
+            self.scroll_to_history_row(next_list_ix, placement);
             return true;
         }
         if plan.show_working_tree_summary_row() && next_list_ix == 0 {
@@ -736,7 +740,7 @@ impl HistoryView {
         let Some(HistoryListRow::Commit { visible_ix }) = plan.row_at(next_list_ix) else {
             return false;
         };
-        self.select_paged_commit_row(repo_id, &plan, visible_ix, _cx)
+        self.select_paged_commit_row(repo_id, &plan, visible_ix, placement, _cx)
     }
 
     fn paged_position(&mut self) -> Option<PagedPosition> {
@@ -814,13 +818,13 @@ impl HistoryView {
         })
     }
 
-    /// Select the commit on a visible row of the paged list the way clicking
-    /// it would, and scroll it to the middle of the list.
-    pub(in crate::view) fn select_paged_commit_row(
+    /// Select a commit in the paged list as a click would.
+    pub(super) fn select_paged_commit_row(
         &mut self,
         repo_id: RepoId,
         plan: &HistoryListPlan,
         visible_ix: usize,
+        placement: RowScroll,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let Some(cache) = self
@@ -863,8 +867,7 @@ impl HistoryView {
             list_ix,
         );
         self.dismiss_history_refs_hover(cx);
-        self.history_scroll
-            .scroll_to_item_strict(list_ix, gpui::ScrollStrategy::Center);
+        self.scroll_to_history_row(list_ix, placement);
         true
     }
 

@@ -144,6 +144,42 @@ impl NavigationFixture {
     }
 }
 
+fn arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 100);
+    fixture.resize_to_rows(cx, 10.5);
+    cx.simulate_keystrokes("down down down down down down down down down");
+    fixture.assert_commit(cx, 9);
+    assert_eq!(fixture.metrics(cx).0, 0.0, "row 9 is still fully visible");
+
+    cx.simulate_keystrokes("down");
+    fixture.assert_commit(cx, 10);
+    fixture.assert_visible(cx, 10);
+    fixture.assert_visible(cx, 13);
+    let after_down = fixture.metrics(cx).0;
+    cx.simulate_keystrokes("down");
+    fixture.assert_commit(cx, 11);
+    assert_eq!(fixture.metrics(cx).0, after_down);
+
+    cx.simulate_keystrokes("up up up up up up");
+    fixture.assert_commit(cx, 5);
+    fixture.assert_visible(cx, 5);
+    fixture.assert_visible(cx, 2);
+    let after_up = fixture.metrics(cx).0;
+    cx.simulate_keystrokes("up");
+    fixture.assert_commit(cx, 4);
+    assert_eq!(fixture.metrics(cx).0, after_up);
+}
+
+#[gpui::test]
+fn cached_history_arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext) {
+    arrows_reveal_neighboring_rows(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_arrows_reveal_neighboring_rows(cx: &mut gpui::TestAppContext) {
+    arrows_reveal_neighboring_rows(cx, true);
+}
+
 fn paging_tracks_viewport_and_repeated_keys(cx: &mut gpui::TestAppContext, indexed: bool) {
     let (fixture, cx) = mount_navigation(cx, indexed, 300);
     fixture.resize_to_rows(cx, 10.5);

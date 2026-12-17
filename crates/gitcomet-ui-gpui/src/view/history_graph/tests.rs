@@ -786,6 +786,50 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
 }
 
 #[test]
+fn shared_merges_leave_room_for_ordinary_joins_at_the_parent() {
+    // At a0ba5345 two ordinary joins use both bends. All three merges
+    // can reach the same parent by curving into its lane on their own row.
+    for (joins, separate) in [(0, 2), (1, 1), (2, 0)] {
+        let mut commits = vec![commit("main", vec!["base"])];
+        for branch in ["move", "action-bar"].into_iter().take(joins) {
+            commits.push(commit(branch, vec!["base"]));
+        }
+        let first = commits.len();
+        commits.extend([
+            commit("support", vec!["support-parent", "base"]),
+            commit("aur", vec!["aur-parent", "base"]),
+            commit("linked", vec!["linked-parent", "base"]),
+            commit("aur-parent", vec!["root"]),
+            commit("base", vec!["root"]),
+            commit("support-parent", vec![]),
+            commit("linked-parent", vec![]),
+            commit("root", vec![]),
+        ]);
+        let (rows, routes) = compute_graph_lanes_styled(
+            &commits,
+            [],
+            Some("main"),
+            &[false, true, true, true, true, true],
+            &TipColors::default(),
+        );
+        let base = first + 4;
+        assert_eq!(rows[base].joins_in.len(), joins);
+        for (ix, row) in rows.iter().enumerate().skip(first).take(3) {
+            let edge = row.shared_parent_edges().next().unwrap();
+            let layout = routes.row(ix);
+            assert_eq!(layout.shared_parent(edge).point.row as usize, base);
+            assert_eq!(
+                layout.merge_lanes(14).any(|link| link.starts),
+                ix < first + separate
+            );
+        }
+        let layout = routes.row(base);
+        let incoming = layout.merge_lanes(14).filter(|link| link.ends).count();
+        assert_eq!(incoming, separate);
+    }
+}
+
+#[test]
 fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
     let commits = [
         commit("dev", vec!["base"]),

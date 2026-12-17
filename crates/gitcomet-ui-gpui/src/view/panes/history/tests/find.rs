@@ -2537,7 +2537,7 @@ fn indexed_history_rejected_selections_do_not_move_where_down_starts(
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2593,7 +2593,7 @@ fn indexed_history_find_quick_down_up_keeps_the_last_selection(cx: &mut gpui::Te
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));
@@ -2713,7 +2713,7 @@ fn indexed_history_find_jump_during_render_requests_another_frame(cx: &mut gpui:
     cx.update(|window, app| {
         app.set_reduce_motion(true);
         history_view(&view, app).update(app, |history, cx| {
-            history.scroll_indexed_to(0, false);
+            history.scroll_to_history_row(0, RowScroll::Nearest);
             cx.notify();
         });
         let _ = window.draw(app);
@@ -3148,7 +3148,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
     let (view, store, cx, _backend) = mount_indexed_find_fixture(cx, ScanMode::Hold);
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, cx| {
-            history.select_indexed_commit_row(FIND_REPO_ID, 0, false, cx);
+            history.select_indexed_commit_row(FIND_REPO_ID, 0, RowScroll::Nearest, cx);
         });
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(0));

@@ -1,6 +1,11 @@
 use super::{GraphEdge, GraphRow, GraphTransition, GraphWalk, LaneColorIx};
 use crate::view::HISTORY_GRAPH_FULL_WIDTH_LANES;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
+
+// Two bends fit in the half-row above a node. Additional shared parents
+// can join their existing lane at the merge instead of adding another bend.
+const MAX_PARENT_BENDS: usize = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct LanePoint {
@@ -74,7 +79,6 @@ impl MergeSpan {
 pub(in crate::view) struct MergeRoutes {
     spans: Vec<Vec<MergeSpan>>,
     gaps: Vec<Vec<SharedEdge>>,
-    rejoins: Vec<(u16, u16)>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -155,15 +159,6 @@ impl MergeRoutes {
 impl RowLayout {
     pub fn row_index(&self) -> usize {
         self.row as usize
-    }
-
-    pub fn rejoining_columns(&self, parent_col: u16) -> impl Iterator<Item = usize> + '_ {
-        let pairs = &self.routes.rejoins;
-        let first = pairs.partition_point(|&(parent, _)| parent < parent_col);
-        pairs[first..]
-            .iter()
-            .take_while(move |&&(parent, _)| parent == parent_col)
-            .map(|&(_, col)| usize::from(col))
     }
 
     pub fn merge_lanes(&self, available_gaps: usize) -> impl Iterator<Item = MergeLane> + '_ {
@@ -250,6 +245,7 @@ pub(in crate::view) struct MergeRouteBuilder {
     pending: Vec<Option<(u32, bool)>>,
     routes: MergeRoutes,
     shared: Vec<SharedRoute>,
+    parent_bends: FxHashMap<u32, usize>,
 }
 
 struct SharedRoute {
@@ -263,6 +259,13 @@ struct SharedRoute {
 impl MergeRouteBuilder {
     pub fn visit(&mut self, row: usize, transition: &GraphTransition, walk: &GraphWalk) {
         let paint = &transition.paint;
+        // Only track rows with a pending shared route. Ordinary joins
+        // have to reach the node, so they get the available space first.
+        if !paint.joins_in.is_empty()
+            && let Some(bends) = self.parent_bends.get_mut(&(row as u32))
+        {
+            *bends = paint.joins_in.len();
+        }
         if !self.pending.is_empty() {
             self.arrive(
                 row,
@@ -302,6 +305,7 @@ impl MergeRouteBuilder {
             if col.max(usize::from(edge.from_col)) < HISTORY_GRAPH_FULL_WIDTH_LANES
                 && let Some((end, dotted)) = walk.shared_parent(col, first)
             {
+                self.parent_bends.entry(end).or_default();
                 self.shared.push(SharedRoute {
                     start: row as u32,
                     end,
@@ -323,6 +327,10 @@ impl MergeRouteBuilder {
         } = route;
         let from = usize::from(edge.from_col);
         let to = usize::from(edge.to_col);
+        let bends = self.parent_bends.entry(end).or_default();
+        if *bends >= MAX_PARENT_BENDS {
+            return;
+        }
         if matches_style
             && self
                 .routes
@@ -350,6 +358,7 @@ impl MergeRouteBuilder {
                 target: edge.to_col,
                 dotted,
             });
+            *bends += 1;
             break;
         }
     }
@@ -369,9 +378,6 @@ impl MergeRouteBuilder {
         let Some((start, shared_only)) = self.pending.get_mut(col).and_then(Option::take) else {
             return;
         };
-        if !shared_only && col != usize::from(parent_col) {
-            self.routes.rejoins.push((parent_col, col as u16));
-        }
         let spans = &mut self.routes.spans;
         if spans.len() <= col {
             spans.resize_with(col + 1, Vec::new);
@@ -389,25 +395,6 @@ impl MergeRouteBuilder {
         for route in std::mem::take(&mut self.shared) {
             self.route_shared(route);
         }
-        let pairs = &mut self.routes.rejoins;
-        pairs.sort_unstable();
-        pairs.dedup();
-        pairs.shrink_to_fit();
         Arc::new(self.routes)
     }
-}
-
-#[test]
-fn rejoining_columns_depend_on_distinct_routes_instead_of_history_length() {
-    let mut routes = MergeRouteBuilder::default();
-    routes.begin(0, 3, false);
-    for row in 1..=1000 {
-        routes.begin(row, 2, false);
-        routes.arrive(row + 1, 2, 0, 4);
-    }
-    routes.arrive(1002, 3, 1, 5);
-    let layout = routes.finish().row(2);
-    assert!(layout.rejoining_columns(0).eq([2]));
-    assert!(layout.rejoining_columns(1).eq([3]));
-    assert!(layout.rejoining_columns(2).next().is_none());
 }
