@@ -2113,7 +2113,11 @@ impl UnifiedLineClassifier {
     fn classify_outside_hunk(raw: &[u8]) -> DiffLineKind {
         match raw.first().copied() {
             Some(b'@') if raw.starts_with(b"@@") => DiffLineKind::Hunk,
-            Some(b'd') if raw.starts_with(b"diff ") || raw.starts_with(b"deleted file mode ") => {
+            Some(b'd')
+                if raw.starts_with(b"diff ")
+                    || raw.starts_with(b"deleted file mode ")
+                    || raw.starts_with(b"dissimilarity index ") =>
+            {
                 DiffLineKind::Header
             }
             Some(b'i') if raw.starts_with(b"index ") => DiffLineKind::Header,
@@ -2121,7 +2125,13 @@ impl UnifiedLineClassifier {
             Some(b'-') => DiffLineKind::Remove,
             Some(b'+') if raw.starts_with(b"+++ ") => DiffLineKind::Header,
             Some(b'+') => DiffLineKind::Add,
-            Some(b'n') if raw.starts_with(b"new file mode ") => DiffLineKind::Header,
+            Some(b'n') if raw.starts_with(b"new file mode ") || raw.starts_with(b"new mode ") => {
+                DiffLineKind::Header
+            }
+            Some(b'o') if raw.starts_with(b"old mode ") => DiffLineKind::Header,
+            Some(b'c') if raw.starts_with(b"copy from ") || raw.starts_with(b"copy to ") => {
+                DiffLineKind::Header
+            }
             Some(b's') if raw.starts_with(b"similarity index ") => DiffLineKind::Header,
             Some(b'r') if raw.starts_with(b"rename from ") || raw.starts_with(b"rename to ") => {
                 DiffLineKind::Header

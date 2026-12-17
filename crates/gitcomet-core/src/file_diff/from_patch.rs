@@ -51,12 +51,19 @@ pub fn build_file_diff_plan_from_patch(
     let (mut old_ix, mut new_ix) = (0, 0);
     let (mut old_missing, mut new_missing) = (old_line_count == 0, new_line_count == 0);
     let mut lines = diff.lines.iter().peekable();
+    let mut saw_file = false;
 
     while let Some(line) = lines.next() {
         if line.kind != Hunk {
             // Allow Git's file header, but never join separate file sections.
             if !plan.runs.is_empty() || line.kind != Header {
                 return None;
+            }
+            if line.text.raw_bytes().starts_with(b"diff ") {
+                if saw_file {
+                    return None;
+                }
+                saw_file = true;
             }
             continue;
         }

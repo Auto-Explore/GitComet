@@ -15,6 +15,34 @@ fn plan(patch: &str, old: usize, new: usize) -> Option<FileDiffPlan> {
 }
 
 #[test]
+fn git_extended_headers_do_not_hide_the_text_hunks() {
+    for headers in [
+        "old mode 100644\nnew mode 100755",
+        "similarity index 50%\ncopy from a\ncopy to b",
+        "dissimilarity index 99%",
+    ] {
+        let patch = format!(
+            "diff --git a/a b/b\n{headers}\nindex 12345..67890\n--- a/a\n+++ b/b\n@@ -1 +1 @@\n-old\n+new\n"
+        );
+        assert!(plan(&patch, 1, 1).is_some(), "{headers}");
+    }
+}
+
+#[test]
+fn a_second_file_is_rejected_even_if_the_first_has_no_hunks() {
+    for first in [
+        "Binary files a/a and b/a differ",
+        "similarity index 100%\nrename from a\nrename to b",
+        "new file mode 100644\nindex 0000000..e69de29",
+    ] {
+        let patch = format!(
+            "diff --git a/a b/a\n{first}\ndiff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-before\n+after\n"
+        );
+        assert!(plan(&patch, 1, 1).is_none(), "{first}");
+    }
+}
+
+#[test]
 fn mixed_hunks_pair_replacements_and_join_context_across_the_gap() {
     use FileDiffPlanRun::{Add, Context, Modify, Remove};
     let patch = "@@ -1,3 +1,4 @@\n A\n-B\n+b\n+c\n C\n@@ -6,2 +7 @@\n-F\n G\n";
