@@ -74,14 +74,28 @@ fn run(
         }),
         GitFlowEffect::LoadFacts {
             repo_id,
+            revision,
             config,
             request,
             preliminary,
         } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
             repo_id,
+            revision,
             result: gather(repo, &config, &request, cancellation).map(Arc::new),
             request,
             preliminary,
+        }),
+        GitFlowEffect::CheckPlan {
+            repo_id,
+            revision,
+            checks,
+            cancellation: check,
+        } => InternalMsg::GitFlow(GitFlowInternalMsg::PlanChecked {
+            repo_id,
+            revision,
+            result: repo
+                .git_flow_preflight(&checks, &check.with_parent(cancellation.clone()))
+                .map(Arc::from),
         }),
     }
 }

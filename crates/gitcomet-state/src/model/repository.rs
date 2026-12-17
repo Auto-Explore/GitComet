@@ -208,6 +208,7 @@ pub struct RepoState {
     pub git_flow_rev: u64,
     /// What the open Git Flow dialog asked for; `None` until one opens.
     pub git_flow_facts: Option<super::GitFlowFacts>,
+    pub git_flow_preflight: super::FlowPreflight,
     pub git_flow_facts_rev: u64,
     /// Per-row large-file state, produced with line stats under the same
     /// generation and kept across rescans like them.
@@ -484,6 +485,7 @@ impl RepoState {
             git_flow: Loadable::NotLoaded,
             git_flow_rev: 0,
             git_flow_facts: None,
+            git_flow_preflight: super::FlowPreflight::default(),
             git_flow_facts_rev: 0,
             uncommitted_large_files: Arc::default(),
             large_files_rev: 0,
@@ -843,6 +845,14 @@ impl RepoState {
             return;
         }
         self.git_flow_facts = facts;
+        self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn set_git_flow_preflight(&mut self, preflight: super::FlowPreflight) {
+        if let super::FlowPreflight::Checking { cancellation, .. } = &self.git_flow_preflight {
+            cancellation.cancel();
+        }
+        self.git_flow_preflight = preflight;
         self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
     }
 

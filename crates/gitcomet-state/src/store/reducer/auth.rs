@@ -6,8 +6,8 @@ use super::{
     maintenance, refresh_selected_head_gitlink, repo_management, util, worktree_removal,
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
-use crate::model::{AuthPromptKind, AuthPromptStatus, LoadKind, Loadable};
-use crate::msg::{Effect, FetchMsg, Msg, ReferenceEffect, RepoCommandKind};
+use crate::model::{AuthPromptKind, AuthPromptStatus};
+use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 #[cfg(test)]
@@ -17,7 +17,6 @@ use gitcomet_core::auth::{
     StagedGitAuth, clear_staged_git_auth,
 };
 use gitcomet_core::error::{Error, ErrorKind, GitFailure};
-use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
     CommandOutput, CommitOperationOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
 };
@@ -727,13 +726,17 @@ fn replay_auth_prompt(
 
 pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
     cancel_auth_validation(state);
-    if let Some(prompt) = state.auth_prompt.as_ref() {
-        super::reword::cancel_auth(state, &prompt.operation.clone());
+    clear_staged_git_auth_env();
+    let Some(prompt) = state.auth_prompt.take() else {
+        return Vec::new();
+    };
+    super::reword::cancel_auth(state, &prompt.operation);
+    if let AuthRetryOperation::RepoCommand { repo_id, command } = &prompt.operation
+        && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == *repo_id)
+    {
+        return super::git_flow::cancel_fetch_auth(repo, command);
     }
-    if let Some(AuthPromptState {
-        operation: AuthRetryOperation::Clone { dest, .. },
-        ..
-    }) = state.auth_prompt.take()
+    if let AuthRetryOperation::Clone { dest, .. } = prompt.operation
         && state.clone.as_ref().is_some_and(|operation| {
             operation.dest.as_ref() == &dest
                 && matches!(
@@ -746,7 +749,6 @@ pub(super) fn cancel_auth_prompt(state: &mut AppState) -> Vec<Effect> {
         // that request is quiet and requires no process-abort effect.
         state.clone = None;
     }
-    clear_staged_git_auth_env();
     Vec::new()
 }
 
@@ -984,35 +986,8 @@ pub(super) fn repo_command_finished(
         inputs, repos, state, repo_id,
     ));
 
-    if let Some(WorktreeCleanup::Removed(path)) = cleanup {
-        let repo_ids_to_close = state
-            .repos
-            .iter()
-            .filter(|repo| repo.spec.workdir == path)
-            .map(|repo| repo.id)
-            .collect::<Vec<_>>();
-        for repo_id in repo_ids_to_close {
-            effects.extend(repo_management::move_repo_out(
-                inputs, repos, state, repo_id,
-            ));
-        }
-    } else if let Some(WorktreeCleanup::Detached(path)) = cleanup {
-        // The sidebar uses the open tab's HEAD in preference to the worktree list.
-        for tab in state
-            .repos
-            .iter_mut()
-            .filter(|repo| repo.spec.workdir == path)
-        {
-            tab.set_head_branch(Loadable::NotLoaded);
-            if !tab.backend_parked
-                && matches!(tab.open, Loadable::Ready(()))
-                && tab.loads_in_flight.request(LoadKind::HeadBranch)
-            {
-                effects.push(Effect::References(ReferenceEffect::LoadHeadBranch {
-                    repo_id: tab.id,
-                }));
-            }
-        }
+    if let Some(cleanup) = cleanup {
+        repo_management::apply_worktree_cleanup(inputs, repos, state, cleanup, &mut effects);
     }
 
     if let Some(prompt) = auth_prompt {

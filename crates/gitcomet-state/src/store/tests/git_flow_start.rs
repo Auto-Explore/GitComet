@@ -1,7 +1,8 @@
 //! Starting a Git Flow branch: the dialog's fetch and facts, and the command.
 
 use crate::model::{
-    AppState, CommandSource, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState,
+    AppState, CommandSource, FlowFetchState, FlowPreflight, GitFlowFacts, Loadable, RepoId,
+    RepoState,
 };
 use crate::msg::{
     Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
@@ -14,6 +15,9 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
 use gitcomet_core::git_flow::plan::{FlowCommand, FlowFetch, FlowPlan, FlowStep, StartOptions};
+use gitcomet_core::git_flow::preflight::{
+    CheckAction, CheckMethod, FlowCheck, FlowPrediction, MergeInput,
+};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::CommandOutput;
 use std::path::PathBuf;
@@ -32,6 +36,11 @@ fn configured_state() -> AppState {
     ));
     let repo = &mut state.repos[0];
     repo.set_open(Loadable::Ready(()));
+    repo.set_remotes(Loadable::Ready(vec![gitcomet_core::domain::Remote {
+        name: "origin".into(),
+        url: None,
+        default_branch: None,
+    }]));
     repo.set_head_branch(Loadable::Ready("develop".into()));
     repo.set_git_flow(Loadable::Ready(GitFlowSnapshot::from_inputs(
         &GitFlowInputs {
@@ -81,15 +90,12 @@ fn facts() -> FlowFacts {
     }
 }
 
-fn facts_loaded(start_point: &str, result: Result<FlowFacts, Error>) -> Msg {
-    facts_read(start_point, result, false)
-}
-
-fn facts_read(start_point: &str, result: Result<FlowFacts, Error>, preliminary: bool) -> Msg {
+fn facts_read(revision: u64, start_point: &str, facts: FlowFacts, preliminary: bool) -> Msg {
     Msg::Internal(InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
         repo_id: REPO,
+        revision,
         request: request(start_point),
-        result: result.map(Arc::new),
+        result: Ok(Arc::new(facts)),
         preliminary,
     }))
 }
@@ -114,6 +120,149 @@ fn dialog_facts(state: &AppState) -> &GitFlowFacts {
 }
 
 #[test]
+fn a_new_dialog_rejects_a_late_read_even_for_the_same_branch() {
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    reduce(&mut repos, &ids, &mut state, load_facts("develop", None));
+    let old = state.repos[0].git_flow_facts_rev;
+    reduce(&mut repos, &ids, &mut state, load_facts("develop", None));
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_read(old, "develop", facts(), false),
+    );
+    assert_eq!(dialog_facts(&state).facts, Loadable::Loading);
+}
+
+#[test]
+fn editing_the_start_point_preserves_the_fetch_and_its_failure() {
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        load_facts("develop", Some(fetch())),
+    );
+    let edit = |point| {
+        Msg::GitFlow(GitFlowMsg::ChangeStartPoint {
+            repo_id: REPO,
+            request: request(point),
+        })
+    };
+    let effects = reduce(&mut repos, &ids, &mut state, edit("main"));
+    assert_eq!(facts_loads(&effects), [(&request("main"), true)]);
+    assert_eq!(effects.len(), 1);
+    let finished = RepoCommandKind::FetchRefspecs {
+        remote: fetch().remote,
+        refspecs: fetch().refspecs,
+    }
+    .finished(REPO, Err(Error::new(ErrorKind::Backend("offline".into()))));
+    let effects = reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
+    assert_eq!(facts_loads(&effects), [(&request("main"), false)]);
+    reduce(&mut repos, &ids, &mut state, edit("develop"));
+    assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Failed);
+}
+
+#[test]
+fn only_the_latest_merge_preview_can_complete_and_a_refresh_invalidates_it() {
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    reduce(&mut repos, &ids, &mut state, load_facts("develop", None));
+    let rev = state.repos[0].git_flow_facts_rev;
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_read(rev, "develop", facts(), false),
+    );
+    let check = |revision, method| {
+        Msg::GitFlow(GitFlowMsg::CheckPlan {
+            repo_id: REPO,
+            revision,
+            checks: Arc::from([FlowCheck {
+                step: 0,
+                action: CheckAction::Merge {
+                    method,
+                    source: MergeInput::Missing,
+                    target: MergeInput::Missing,
+                },
+            }]),
+        })
+    };
+    let rev = state.repos[0].git_flow_facts_rev;
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        check(rev, CheckMethod::Rebase),
+    );
+    let [
+        Effect::GitFlow(GitFlowEffect::CheckPlan {
+            revision,
+            cancellation,
+            ..
+        }),
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert!(!cancellation.is_cancelled());
+    assert!(
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            check(rev, CheckMethod::Rebase)
+        )
+        .is_empty()
+    );
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        check(*revision, CheckMethod::Squash),
+    );
+    assert!(cancellation.is_cancelled());
+    let done = |revision| {
+        Msg::Internal(InternalMsg::GitFlow(GitFlowInternalMsg::PlanChecked {
+            repo_id: REPO,
+            revision,
+            result: Ok(Arc::from([FlowPrediction::Clean])),
+        }))
+    };
+    reduce(&mut repos, &ids, &mut state, done(*revision));
+    assert!(matches!(
+        state.repos[0].git_flow_preflight,
+        FlowPreflight::Checking { .. }
+    ));
+    let rev = state.repos[0].git_flow_facts_rev;
+    reduce(&mut repos, &ids, &mut state, done(rev));
+    assert!(matches!(&state.repos[0].git_flow_preflight,
+        FlowPreflight::Ready { checks, result: Ok(_) } if matches!(checks[0].action, CheckAction::Merge { method: CheckMethod::Squash, .. })
+    ));
+    reduce(&mut repos, &ids, &mut state, load_facts("develop", None));
+    let rev = state.repos[0].git_flow_facts_rev;
+    assert!(
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            check(rev, CheckMethod::Squash)
+        )
+        .is_empty()
+    );
+    assert!(matches!(
+        state.repos[0].git_flow_preflight,
+        FlowPreflight::Refreshing
+    ));
+}
+
+#[test]
 fn facts_without_a_fetch_load_at_once() {
     let mut state = configured_state();
     let mut repos = RepositoryRuntimes::default();
@@ -130,6 +279,53 @@ fn facts_without_a_fetch_load_at_once() {
     assert_eq!(effects.len(), 1, "{effects:?}");
     assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Skipped);
     assert_eq!(dialog_facts(&state).facts, Loadable::Loading);
+}
+
+#[test]
+fn when_remotes_are_still_loading_the_dialog_fetches_only_after_finding_its_remote() {
+    for configured in [true, false] {
+        let mut state = configured_state();
+        state.repos[0].set_remotes(Loadable::Loading);
+        let mut repos = RepositoryRuntimes::default();
+        let ids = AtomicU64::new(2);
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            load_facts("develop", Some(fetch())),
+        );
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::GitFlow(GitFlowEffect::LoadFacts { .. })]
+        ));
+        let revision = state.repos[0].git_flow_facts_rev;
+        let mut read = facts();
+        read.remote_branches = configured.then(Vec::new);
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            facts_read(revision, "develop", read, false),
+        );
+        if configured {
+            assert!(matches!(
+                effects.as_slice(),
+                [Effect::RepoCommand(RepoCommandEffect::FetchRefspecs { .. })]
+            ));
+            assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Running(fetch()));
+            assert!(matches!(
+                state.repos[0].git_flow_preflight,
+                FlowPreflight::Refreshing
+            ));
+        } else {
+            assert!(effects.is_empty());
+            assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Skipped);
+            assert!(matches!(
+                state.repos[0].git_flow_preflight,
+                FlowPreflight::Idle
+            ));
+        }
+    }
 }
 
 #[test]
@@ -194,11 +390,12 @@ fn local_facts_show_during_the_fetch_but_never_replace_the_read_after_it() {
         head: Some("local".to_owned()),
         ..facts()
     };
+    let preliminary = state.repos[0].git_flow_facts_rev;
     reduce(
         &mut repos,
         &ids,
         &mut state,
-        facts_read("develop", Ok(local.clone()), true),
+        facts_read(preliminary, "develop", local.clone(), true),
     );
     assert_eq!(
         dialog_facts(&state).facts,
@@ -211,18 +408,27 @@ fn local_facts_show_during_the_fetch_but_never_replace_the_read_after_it() {
     }
     .finished(REPO, Ok(CommandOutput::empty_success("git fetch")));
     reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
+    assert!(matches!(
+        state.repos[0].git_flow_preflight,
+        FlowPreflight::Refreshing
+    ));
+    let revision = state.repos[0].git_flow_facts_rev;
     reduce(
         &mut repos,
         &ids,
         &mut state,
-        facts_loaded("develop", Ok(facts())),
+        facts_read(revision, "develop", facts(), false),
     );
     reduce(
         &mut repos,
         &ids,
         &mut state,
-        facts_read("develop", Ok(local), true),
+        facts_read(preliminary, "develop", local, true),
     );
+    assert!(matches!(
+        state.repos[0].git_flow_preflight,
+        FlowPreflight::Idle
+    ));
 
     assert_eq!(
         dialog_facts(&state).facts,
@@ -297,6 +503,30 @@ fn needs_sign_in(command: &str) -> Error {
             key_fingerprint: None,
         })),
     ))
+}
+
+#[test]
+fn cancelling_sign_in_finishes_the_dialog_fetch_with_a_warning() {
+    let _lock = crate::store::tests::staged_auth_test_lock();
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        load_facts("develop", Some(fetch())),
+    );
+    let finished = RepoCommandKind::FetchRefspecs {
+        remote: fetch().remote,
+        refspecs: fetch().refspecs,
+    }
+    .finished(REPO, Err(needs_sign_in("git fetch origin")));
+    reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
+    assert!(state.auth_prompt.is_some());
+    let effects = reduce(&mut repos, &ids, &mut state, Msg::CancelAuthPrompt);
+    assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Failed);
+    assert_eq!(facts_loads(&effects), [(&request("develop"), false)]);
 }
 
 #[test]
@@ -380,7 +610,7 @@ fn only_the_facts_of_the_current_request_are_kept() {
         &mut repos,
         &ids,
         &mut state,
-        facts_loaded("develop", Ok(facts())),
+        facts_read(rev, "develop", facts(), false),
     );
     assert_eq!(dialog_facts(&state).facts, Loadable::Loading);
     assert_eq!(state.repos[0].git_flow_facts_rev, rev);
@@ -389,7 +619,7 @@ fn only_the_facts_of_the_current_request_are_kept() {
         &mut repos,
         &ids,
         &mut state,
-        facts_loaded("v1.0", Ok(facts())),
+        facts_read(rev, "v1.0", facts(), false),
     );
     assert_eq!(
         dialog_facts(&state).facts,

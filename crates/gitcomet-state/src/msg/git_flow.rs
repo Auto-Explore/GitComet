@@ -7,10 +7,11 @@ use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
 use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, FlowStep, StartOptions, WorktreeCleanup};
+use gitcomet_core::git_flow::preflight::{FlowCheck, FlowPrediction};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::undo::FinishUndo;
 use gitcomet_core::git_flow::update::UpdateOptions;
-use gitcomet_core::services::CommandOutput;
+use gitcomet_core::services::{CancellationToken, CommandOutput};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,17 +19,37 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub enum GitFlowMsg {
     /// Create missing base branches, then write these settings.
-    SaveSettings { repo_id: RepoId, config: FlowConfig },
+    SaveSettings {
+        repo_id: RepoId,
+        config: FlowConfig,
+    },
     /// Copy the shared keys of `.gitflow` into the clone's config, and its
     /// paths only when `trust`.
-    UseSharedSettings { repo_id: RepoId, trust: bool },
+    UseSharedSettings {
+        repo_id: RepoId,
+        trust: bool,
+    },
     /// Write the clone's shared keys to `.gitflow`.
-    SaveSharedFile { repo_id: RepoId },
+    SaveSharedFile {
+        repo_id: RepoId,
+    },
     /// Fetch when asked, then read what an open dialog plans from.
     LoadFacts {
         repo_id: RepoId,
         request: FactsRequest,
         fetch: Option<FlowFetch>,
+    },
+    ChangeStartPoint {
+        repo_id: RepoId,
+        request: FactsRequest,
+    },
+    CheckPlan {
+        repo_id: RepoId,
+        revision: u64,
+        checks: Arc<[FlowCheck]>,
+    },
+    CancelCheck {
+        repo_id: RepoId,
     },
     /// Run the plan the Start dialog showed, if the repository still agrees.
     Start {
@@ -56,15 +77,25 @@ pub enum GitFlowMsg {
         plan: FlowPlan,
     },
     /// Continue the command paused in this worktree.
-    Continue { repo_id: RepoId },
+    Continue {
+        repo_id: RepoId,
+    },
     /// Put back what the paused command changed.
-    Abort { repo_id: RepoId },
+    Abort {
+        repo_id: RepoId,
+    },
     /// Push again after a finish or integrate whose push alone failed.
-    RetryPush { repo_id: RepoId },
+    RetryPush {
+        repo_id: RepoId,
+    },
     /// Delete paused-command state that can't be read, putting nothing back.
-    DiscardRecord { repo_id: RepoId },
+    DiscardRecord {
+        repo_id: RepoId,
+    },
     /// Put back what the last finish in this worktree changed.
-    Undo { repo_id: RepoId },
+    Undo {
+        repo_id: RepoId,
+    },
 }
 
 impl GitFlowMsg {
@@ -76,6 +107,9 @@ impl GitFlowMsg {
             | Self::UseSharedSettings { repo_id, .. }
             | Self::SaveSharedFile { repo_id }
             | Self::LoadFacts { repo_id, .. }
+            | Self::ChangeStartPoint { repo_id, .. }
+            | Self::CheckPlan { repo_id, .. }
+            | Self::CancelCheck { repo_id }
             | Self::Start { repo_id, .. }
             | Self::Finish { repo_id, .. }
             | Self::Update { repo_id, .. }
@@ -376,18 +410,27 @@ pub enum GitFlowEffect {
     /// Local reads only.
     LoadFacts {
         repo_id: RepoId,
+        revision: u64,
         config: Box<FlowConfig>,
         request: FactsRequest,
         /// Read while the dialog's fetch runs, so the dialog shows its form
         /// meanwhile; the read after the fetch replaces it.
         preliminary: bool,
     },
+    CheckPlan {
+        repo_id: RepoId,
+        revision: u64,
+        checks: Arc<[FlowCheck]>,
+        cancellation: CancellationToken,
+    },
 }
 
 impl GitFlowEffect {
     pub(crate) fn repo_id(&self) -> RepoId {
         match self {
-            Self::Load { repo_id } | Self::LoadFacts { repo_id, .. } => *repo_id,
+            Self::Load { repo_id }
+            | Self::LoadFacts { repo_id, .. }
+            | Self::CheckPlan { repo_id, .. } => *repo_id,
         }
     }
 
@@ -399,14 +442,23 @@ impl GitFlowEffect {
             }),
             Self::LoadFacts {
                 repo_id,
+                revision,
                 request,
                 preliminary,
                 ..
             } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
                 repo_id,
+                revision,
                 request,
                 result: Err(error),
                 preliminary,
+            }),
+            Self::CheckPlan {
+                repo_id, revision, ..
+            } => InternalMsg::GitFlow(GitFlowInternalMsg::PlanChecked {
+                repo_id,
+                revision,
+                result: Err(error),
             }),
         }
     }
@@ -420,8 +472,14 @@ pub enum GitFlowInternalMsg {
     },
     FactsLoaded {
         repo_id: RepoId,
+        revision: u64,
         request: FactsRequest,
         result: Result<Arc<FlowFacts>, Error>,
         preliminary: bool,
+    },
+    PlanChecked {
+        repo_id: RepoId,
+        revision: u64,
+        result: Result<Arc<[FlowPrediction]>, Error>,
     },
 }

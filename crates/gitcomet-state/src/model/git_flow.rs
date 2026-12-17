@@ -3,6 +3,8 @@
 use gitcomet_base::Loadable;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::plan::FlowFetch;
+use gitcomet_core::git_flow::preflight::{FlowCheck, FlowPrediction};
+use gitcomet_core::services::CancellationToken;
 use std::sync::Arc;
 
 /// Where the dialog's fetch stands.
@@ -10,6 +12,7 @@ use std::sync::Arc;
 pub enum FlowFetchState {
     /// Off for this command, or there is no remote.
     Skipped,
+    CheckingRemote(FlowFetch),
     Running(FlowFetch),
     Succeeded,
     /// The facts come from the remote-tracking refs as they were.
@@ -21,4 +24,19 @@ pub struct GitFlowFacts {
     pub request: FactsRequest,
     pub fetch: FlowFetchState,
     pub facts: Loadable<Arc<FlowFacts>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub enum FlowPreflight {
+    Refreshing,
+    #[default]
+    Idle,
+    Checking {
+        checks: Arc<[FlowCheck]>,
+        cancellation: CancellationToken,
+    },
+    Ready {
+        checks: Arc<[FlowCheck]>,
+        result: Result<Arc<[FlowPrediction]>, String>,
+    },
 }

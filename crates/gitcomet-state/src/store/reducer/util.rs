@@ -140,7 +140,7 @@ pub(super) fn set_commit_signature_targets(
 const DIFF_RELOAD_MAX_EFFECTS: usize = 3;
 const PRIMARY_REFRESH_MAX_EFFECTS: usize = 5;
 const FULL_REFRESH_MAX_EFFECTS: usize = 8;
-const BACKGROUND_METADATA_MAX_EFFECTS: usize = 3;
+const BACKGROUND_METADATA_MAX_EFFECTS: usize = 4;
 
 pub(super) trait EffectAccumulator {
     fn push_effect(&mut self, effect: Effect);
@@ -1066,6 +1066,11 @@ pub(super) fn append_auto_background_metadata_effects(
     }
 
     let repo_id = repo_state.id;
+    if repo_state.pending.git_flow_reload
+        && let Some(effect) = super::git_flow::request_load(repo_state)
+    {
+        effects.push_effect(effect);
+    }
     append_tag_load_effects(repo_state, git_log_settings, effects);
 
     if matches!(

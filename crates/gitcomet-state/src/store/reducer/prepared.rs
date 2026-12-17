@@ -723,24 +723,19 @@ fn capture_queries(
                 capture_opened_worktree(state, repos, inputs, path);
             }
         }
-        Msg::OpenRepo(path)
-        | Msg::OpenRepoFromExternalDrop(path)
-        | Msg::OpenDocumentRepository { path, .. } => {
+        Msg::OpenDocumentRepository {
+            path,
+            activate: false,
+            ..
+        } => {
             if !state.repos.iter().any(|repo| repo.spec.workdir == *path) {
                 inputs.load_preferences();
             }
-            if matches!(
-                message,
-                Msg::OpenDocumentRepository {
-                    activate: false,
-                    ..
-                }
-            ) {
-                return;
-            }
-            if let Some(repo) = state.repos.iter().find(|repo| repo.spec.workdir == *path) {
-                inputs.activation(state, repos, repo.id);
-            }
+        }
+        Msg::OpenRepo(path)
+        | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenDocumentRepository { path, .. } => {
+            capture_opened_worktree(state, repos, inputs, path);
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
         Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),

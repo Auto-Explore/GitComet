@@ -22,6 +22,7 @@ use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::RepoSpec;
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CommandOutput, GitRepository};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
@@ -834,6 +835,45 @@ pub(super) fn restore_session(
     effects
 }
 
+pub(super) fn apply_worktree_cleanup(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    cleanup: WorktreeCleanup,
+    effects: &mut Vec<Effect>,
+) {
+    match cleanup {
+        WorktreeCleanup::Removed(path) => {
+            let tabs: Vec<_> = state
+                .repos
+                .iter()
+                .filter(|repo| repo.spec.workdir == path)
+                .map(|repo| repo.id)
+                .collect();
+            for repo_id in tabs {
+                effects.extend(move_repo_out(inputs, repos, state, repo_id));
+            }
+        }
+        WorktreeCleanup::Detached(path) => {
+            for tab in state
+                .repos
+                .iter_mut()
+                .filter(|repo| repo.spec.workdir == path)
+            {
+                tab.set_head_branch(Loadable::NotLoaded);
+                if !tab.backend_parked
+                    && matches!(tab.open, Loadable::Ready(()))
+                    && tab.loads_in_flight.request(LoadKind::HeadBranch)
+                {
+                    effects.push(Effect::References(ReferenceEffect::LoadHeadBranch {
+                        repo_id: tab.id,
+                    }));
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn close_repo(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -1372,7 +1412,6 @@ fn fill_set_active_repo_inline_impl(
     // keeps the UI correct and responsive.
     let file_browser_load = file_browser_load_for_active_files_mode(sidebar_mode, repo_state);
     let extra_effect_capacity = background_metadata_effect_capacity()
-        + usize::from(changed && repo_state.pending.git_flow_reload)
         + usize::from(selected_diff_reload.is_some())
         + selected_history_reloads.len()
         + usize::from(persist_effect.is_some())
@@ -1418,9 +1457,6 @@ fn fill_set_active_repo_inline_impl(
         effects.push(effect);
     }
     if changed {
-        if repo_state.pending.git_flow_reload {
-            effects.extend(super::git_flow::request_load(repo_state));
-        }
         append_auto_background_metadata_effects(repo_state, git_log_settings, effects);
         effects.extend(super::maintenance::request_check_for(
             inputs,
@@ -1664,21 +1700,13 @@ pub(super) fn repo_opened_ok(
     repository_mode: gitcomet_core::domain::RepositoryMode,
     head_commit: Option<gitcomet_core::domain::CommitId>,
 ) -> Vec<Effect> {
-    let Some(lifetime) = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| repo.lifetime_id())
-    else {
+    let Some(opening) = state.repos.iter().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
 
     let common_dir = repo.common_dir().map(Arc::<std::path::Path>::from);
-    repos.opened(repo_id, lifetime, repo);
-    let resuming = state
-        .repos
-        .iter()
-        .any(|repo| repo.id == repo_id && repo.resumes_parked_backend());
+    repos.opened(repo_id, opening.lifetime_id(), repo);
+    let resuming = opening.resumes_parked_backend();
     if resuming {
         repo_load_trace::trace!("repo_opened_ok resuming_parked repo_id={:?}", repo_id);
         super::refresh_selected_head_gitlink(inputs, state, repo_id);

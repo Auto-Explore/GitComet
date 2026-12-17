@@ -218,6 +218,9 @@ fn git_flow(message: &GitFlowMsg) -> MsgClass<'_> {
         | GitFlowMsg::UseSharedSettings { .. }
         | GitFlowMsg::SaveSharedFile { .. }
         | GitFlowMsg::LoadFacts { .. }
+        | GitFlowMsg::ChangeStartPoint { .. }
+        | GitFlowMsg::CheckPlan { .. }
+        | GitFlowMsg::CancelCheck { .. }
         | GitFlowMsg::Start { .. }
         | GitFlowMsg::Update { .. }
         | GitFlowMsg::Integrate { .. }

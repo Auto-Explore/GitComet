@@ -1,7 +1,7 @@
 use super::prepared::ReducerInputs;
 use crate::model::{
-    AppState, CommandSource, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
-    RepositoryPreferenceUpdate,
+    AppState, CommandSource, FlowFetchState, FlowPreflight, GitFlowFacts, LoadKind, Loadable,
+    RepoId, RepoState, RepositoryPreferenceUpdate,
 };
 use crate::msg::{
     Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
@@ -14,7 +14,9 @@ use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::inputs::SHARED_FILE_NAME;
 use gitcomet_core::git_flow::plan::FlowFetch;
+use gitcomet_core::git_flow::preflight::{FlowCheck, FlowPrediction};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::services::CancellationToken;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -62,7 +64,53 @@ pub(super) fn reduce_msg(
             repo_id,
             request,
             fetch,
-        } => return load_facts(repos, state, repo_id, request, fetch),
+        } => {
+            let fetch = fetch.map_or(FlowFetchState::Skipped, |fetch| {
+                let known = state
+                    .repos
+                    .iter()
+                    .find(|repo| repo.id == repo_id)
+                    .and_then(|repo| repo.remotes.ready())
+                    .is_some_and(|remotes| {
+                        remotes.iter().any(|remote| remote.name == fetch.remote)
+                    });
+                if known {
+                    FlowFetchState::Running(fetch)
+                } else {
+                    FlowFetchState::CheckingRemote(fetch)
+                }
+            });
+            return load_facts(repos, state, repo_id, request, fetch);
+        }
+        GitFlowMsg::ChangeStartPoint { repo_id, request } => {
+            let Some(current) = state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .and_then(|repo| repo.git_flow_facts.as_ref())
+            else {
+                return Vec::new();
+            };
+            if request == current.request {
+                return Vec::new();
+            }
+            return load_facts(repos, state, repo_id, request, current.fetch.clone());
+        }
+        GitFlowMsg::CheckPlan {
+            repo_id,
+            revision,
+            checks,
+        } => {
+            return check_plan(state, repo_id, revision, checks);
+        }
+        GitFlowMsg::CancelCheck { repo_id } => {
+            if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
+                && matches!(repo.git_flow_preflight, FlowPreflight::Checking { .. })
+            {
+                repo.set_git_flow_preflight(FlowPreflight::Idle);
+            }
+            return Vec::new();
+        }
         GitFlowMsg::Start {
             repo_id,
             options,
@@ -225,6 +273,7 @@ fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
     let asked = repo_state.git_flow_facts.as_ref()?;
     Some(Effect::GitFlow(GitFlowEffect::LoadFacts {
         repo_id: repo_state.id,
+        revision: repo_state.git_flow_facts_rev,
         config,
         request: asked.request.clone(),
         preliminary: matches!(asked.fetch, FlowFetchState::Running(_)),
@@ -238,7 +287,7 @@ fn load_facts(
     state: &mut AppState,
     repo_id: RepoId,
     request: FactsRequest,
-    fetch: Option<FlowFetch>,
+    fetch: FlowFetchState,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return Vec::new();
@@ -246,6 +295,10 @@ fn load_facts(
     if flow_config(repo_state).is_none() {
         return Vec::new();
     }
+    let already_fetching = repo_state
+        .git_flow_facts
+        .as_ref()
+        .is_some_and(|asked| asked.fetch == fetch);
     let facts = match repo_state.git_flow_facts.take() {
         Some(GitFlowFacts {
             request: previous,
@@ -254,18 +307,22 @@ fn load_facts(
         }) if previous == request || (!request.finish && !previous.finish) => shown,
         _ => Loadable::Loading,
     };
-    let fetch_state = fetch
-        .clone()
-        .map_or(FlowFetchState::Skipped, FlowFetchState::Running);
+    repo_state.set_git_flow_preflight(FlowPreflight::Refreshing);
     repo_state.set_git_flow_facts(Some(GitFlowFacts {
         request,
-        fetch: fetch_state,
+        fetch: fetch.clone(),
         facts,
     }));
     let mut effects: Vec<Effect> = facts_effect(repo_state).into_iter().collect();
-    if let Some(FlowFetch { remote, refspecs }) = fetch {
+    if let FlowFetchState::Running(fetch) = fetch
+        && !already_fetching
+    {
         effects.extend(super::actions_emit_effects::fetch_refspecs(
-            repos, state, repo_id, remote, refspecs,
+            repos,
+            state,
+            repo_id,
+            fetch.remote,
+            fetch.refspecs,
         ));
     }
     effects
@@ -294,17 +351,9 @@ pub(super) fn after_command(
         }
         return effects;
     }
-    let RepoCommandKind::FetchRefspecs { remote, refspecs } = command else {
+    let Some(pending) = dialog_fetch(repo_state, command) else {
         return Vec::new();
     };
-    let Some(pending) = repo_state.git_flow_facts.clone() else {
-        return Vec::new();
-    };
-    match &pending.fetch {
-        FlowFetchState::Running(fetch)
-            if fetch.remote == *remote && fetch.refspecs == *refspecs => {}
-        _ => return Vec::new(),
-    }
     if let Some(entry) = repo_state.feedback_mut().command_log.last_mut() {
         entry.source = CommandSource::Background;
         entry.announce_success = false;
@@ -318,16 +367,64 @@ pub(super) fn after_command(
     facts_effect(repo_state).into_iter().collect()
 }
 
-pub(super) fn reduce(state: &mut AppState, message: GitFlowInternalMsg) -> Vec<Effect> {
+fn dialog_fetch(repo: &RepoState, command: &RepoCommandKind) -> Option<GitFlowFacts> {
+    let RepoCommandKind::FetchRefspecs { remote, refspecs } = command else {
+        return None;
+    };
+    let current = repo.git_flow_facts.as_ref()?;
+    match &current.fetch {
+        FlowFetchState::Running(fetch)
+            if fetch.remote == *remote && fetch.refspecs == *refspecs =>
+        {
+            Some(current.clone())
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn cancel_fetch_auth(repo: &mut RepoState, command: &RepoCommandKind) -> Vec<Effect> {
+    let Some(pending) = dialog_fetch(repo, command) else {
+        return Vec::new();
+    };
+    repo.set_git_flow_facts(Some(GitFlowFacts {
+        fetch: FlowFetchState::Failed,
+        ..pending
+    }));
+    facts_effect(repo).into_iter().collect()
+}
+
+pub(super) fn reduce(
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    message: GitFlowInternalMsg,
+) -> Vec<Effect> {
     match message {
         GitFlowInternalMsg::Loaded { repo_id, result } => loaded(state, repo_id, result),
         GitFlowInternalMsg::FactsLoaded {
             repo_id,
+            revision,
             request,
             result,
             preliminary,
         } => {
-            facts_loaded(state, repo_id, request, result, preliminary);
+            let Some(fetch) = facts_loaded(state, repo_id, revision, request, result, preliminary)
+            else {
+                return Vec::new();
+            };
+            super::actions_emit_effects::fetch_refspecs(
+                repos,
+                state,
+                repo_id,
+                fetch.remote,
+                fetch.refspecs,
+            )
+        }
+        GitFlowInternalMsg::PlanChecked {
+            repo_id,
+            revision,
+            result,
+        } => {
+            plan_checked(state, repo_id, revision, result);
             Vec::new()
         }
     }
@@ -379,25 +476,96 @@ fn loaded(
 fn facts_loaded(
     state: &mut AppState,
     repo_id: RepoId,
+    revision: u64,
     request: FactsRequest,
     result: Result<Arc<FlowFacts>, Error>,
     preliminary: bool,
-) {
-    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return;
-    };
-    let Some(current) = repo_state.git_flow_facts.clone() else {
-        return;
-    };
-    if current.request != request
-        || (preliminary && !matches!(current.fetch, FlowFetchState::Running(_)))
+) -> Option<FlowFetch> {
+    let repo_state = state.repos.iter_mut().find(|repo| repo.id == repo_id)?;
+    let mut current = repo_state.git_flow_facts.clone()?;
+    if revision != repo_state.git_flow_facts_rev
+        || current.request != request
+        || preliminary != matches!(current.fetch, FlowFetchState::Running(_))
     {
-        return;
+        return None;
     }
     let facts = match result {
         Ok(facts) => Loadable::Ready(facts),
-        Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => return,
         Err(error) => Loadable::Error(error.to_string()),
     };
+    let mut deferred = None;
+    if let FlowFetchState::CheckingRemote(fetch) = current.fetch {
+        current.fetch = if facts
+            .ready()
+            .is_some_and(|facts| facts.remote_branches.is_some())
+        {
+            deferred = Some(fetch.clone());
+            FlowFetchState::Running(fetch)
+        } else {
+            FlowFetchState::Skipped
+        };
+    }
     repo_state.set_git_flow_facts(Some(GitFlowFacts { facts, ..current }));
+    if !preliminary && deferred.is_none() {
+        repo_state.set_git_flow_preflight(FlowPreflight::Idle);
+    }
+    deferred
+}
+
+fn check_plan(
+    state: &mut AppState,
+    repo_id: RepoId,
+    revision: u64,
+    checks: Arc<[FlowCheck]>,
+) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    if repo.git_flow_facts_rev != revision
+        || checks.is_empty()
+        || matches!(repo.git_flow_preflight, FlowPreflight::Refreshing)
+        || !repo.git_flow_facts.as_ref().is_some_and(|asked| {
+            asked.facts.ready().is_some() && !matches!(asked.fetch, FlowFetchState::Running(_))
+        })
+    {
+        return Vec::new();
+    }
+    let cancellation = CancellationToken::new();
+    repo.set_git_flow_preflight(FlowPreflight::Checking {
+        checks: checks.clone(),
+        cancellation: cancellation.clone(),
+    });
+    vec![Effect::GitFlow(GitFlowEffect::CheckPlan {
+        repo_id,
+        revision: repo.git_flow_facts_rev,
+        checks,
+        cancellation,
+    })]
+}
+
+fn plan_checked(
+    state: &mut AppState,
+    repo_id: RepoId,
+    revision: u64,
+    result: Result<Arc<[FlowPrediction]>, Error>,
+) {
+    let Some(repo) = state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == repo_id && repo.git_flow_facts_rev == revision)
+    else {
+        return;
+    };
+    let FlowPreflight::Checking { checks, .. } = &repo.git_flow_preflight else {
+        return;
+    };
+    let result = match result {
+        Ok(predictions) if predictions.len() == checks.len() => Ok(predictions),
+        Ok(_) => Err("Git returned an incomplete conflict check.".to_owned()),
+        Err(error) => Err(error.to_string()),
+    };
+    repo.set_git_flow_preflight(FlowPreflight::Ready {
+        checks: checks.clone(),
+        result,
+    });
 }

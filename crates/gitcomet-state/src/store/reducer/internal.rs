@@ -191,7 +191,7 @@ pub(super) fn reduce(
         InternalMsg::LargeFileSupportLoaded { repo_id, result } => {
             effects::large_file_support_loaded(inputs, state, repo_id, result)
         }
-        InternalMsg::GitFlow(message) => super::git_flow::reduce(state, message),
+        InternalMsg::GitFlow(message) => super::git_flow::reduce(repos, state, message),
         InternalMsg::StatusLoaded { repo_id, result } => {
             effects::status_loaded(inputs, state, repo_id, result)
         }
