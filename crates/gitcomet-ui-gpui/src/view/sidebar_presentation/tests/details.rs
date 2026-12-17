@@ -63,12 +63,7 @@ fn open_row(open: &mut OpenDetails, state: &AppState, p: &SidebarPresentation, i
         BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
         row => panic!("{row:?} opens no details"),
     };
-    open.set(
-        &state.repos[0].spec.workdir,
-        p.row_keys[ix].clone(),
-        owner,
-        true,
-    );
+    open.set(&state.repos[0], p.row_keys[ix].clone(), owner, true);
 }
 
 #[test]
@@ -316,7 +311,7 @@ fn check_large_list_expansion() {
 
     // Folding the last one hands back the plain list as it was.
     open.set(
-        &state.repos[0].spec.workdir,
+        &state.repos[0],
         base.row_keys[middle].clone(),
         DetailsOwner::Branch(BranchMenuTarget::local("x")),
         false,

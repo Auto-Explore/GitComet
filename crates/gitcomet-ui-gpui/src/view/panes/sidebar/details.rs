@@ -81,13 +81,13 @@ impl SidebarPaneView {
         toggle: &DetailsToggle,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some(workdir) = self.active_repo().map(|repo| repo.spec.workdir.clone()) else {
+        let Some(repo) = self.active_repo_index.get(&self.state) else {
             return false;
         };
-        let open = self.open_details.is_open(&workdir, &toggle.key);
-        self.keep_sidebar_row_in_place(toggle.ix);
+        let open = self.open_details.is_open(repo, &toggle.key);
         self.open_details
-            .set(&workdir, toggle.key.clone(), toggle.owner.clone(), !open);
+            .set(repo, toggle.key.clone(), toggle.owner.clone(), !open);
+        self.keep_sidebar_row_in_place(toggle.ix);
         cx.notify();
         open
     }

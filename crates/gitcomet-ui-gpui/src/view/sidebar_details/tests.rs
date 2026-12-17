@@ -324,14 +324,41 @@ fn dropping_an_identical_stash_does_not_transfer_open_actions_to_its_survivor() 
     let key = SharedString::from("tree:stash");
     let toggle = DetailsToggle::for_row(0, &key, &row).unwrap();
     let mut open = OpenDetails::default();
-    open.set(&repo.spec.workdir, key.clone(), toggle.owner, true);
-    open.prune(&repo);
-    assert!(open.is_open(&repo.spec.workdir, &key));
+    open.set(&repo, key.clone(), toggle.owner, true);
+    open.prune(&repo, &[]);
+    assert!(open.is_open(&repo, &key));
     repo.stashes = entries(1);
     repo.stashes_rev += 1;
     repo.branch_sidebar_rev += 1;
-    open.prune(&repo);
-    assert!(!open.is_open(&repo.spec.workdir, &key));
+    open.prune(&repo, &[]);
+    assert!(!open.is_open(&repo, &key));
+}
+
+#[test]
+fn a_checkout_without_the_submodule_keeps_its_details_open_in_the_other_tab() {
+    let mut main = repo();
+    main.common_dir = Some(main.spec.workdir.join(".git").into());
+    let mut linked = main.clone();
+    linked.id = RepoId(2);
+    linked.spec.workdir = "/tmp/details-linked".into();
+    linked.submodules = Loadable::Ready(Arc::default());
+    let path = PathBuf::from("vendor/lib");
+    main.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
+        path: path.clone(),
+        recorded_head: CommitId("abc".into()),
+        checked_out_head: None,
+        status: SubmoduleStatus::NotInitialized,
+        branch: None,
+        url: None,
+    }]));
+    let mut open = OpenDetails::default();
+    let key = "tree:submodule:vendor/lib";
+    open.set(&main, key.into(), DetailsOwner::Submodule(path), true);
+    open.prune(&linked, std::slice::from_ref(&main));
+    assert!(open.is_open(&main, key));
+    main.submodules = Loadable::Ready(Arc::default());
+    open.prune(&main, &[linked]);
+    assert!(!open.is_open(&main, key));
 }
 
 #[test]
@@ -354,7 +381,6 @@ fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
         target: CommitId("b".into()),
     }]));
     repo.submodules = Loadable::Loading;
-    let workdir = PathBuf::from(WORKDIR);
     let mut open = OpenDetails::default();
     for (key, owner) in [
         (
@@ -371,19 +397,19 @@ fn entries_of_gone_items_are_dropped_and_unloaded_lists_keep_theirs() {
             DetailsOwner::Submodule(PathBuf::from("vendor/lib")),
         ),
     ] {
-        open.set(&workdir, key.into(), owner, true);
+        open.set(&repo, key.into(), owner, true);
     }
-    open.prune(&repo);
-    assert_eq!(open.open_keys(&workdir).len(), 4, "every item is there");
+    open.prune(&repo, &[]);
+    assert_eq!(open.open_keys(&repo).len(), 4, "every item is there");
 
     let revision = open.revision;
     repo.stashes = Loadable::Ready(Arc::new(Vec::new()));
     repo.remote_branches = Loadable::Ready(Arc::new(Vec::new()));
     repo.stashes_rev += 1;
     repo.remote_branches_rev += 1;
-    open.prune(&repo);
+    open.prune(&repo, &[]);
     assert_eq!(
-        open.open_keys(&workdir),
+        open.open_keys(&repo),
         ["tree:submodule", "tree:tag"],
         "the popped stash and the deleted remote branch go; the submodules \
          not loaded yet keep theirs"

@@ -549,7 +549,7 @@ fn a_branch_in_the_rail_selects_its_tip_without_opening_details(cx: &mut gpui::T
         let pane = pane.read(app);
         assert_eq!(pane.selected_branch().unwrap().target, target);
         let repo = &store.snapshot().repos[0];
-        assert!(pane.open_details.open_keys(&repo.spec.workdir).is_empty());
+        assert!(pane.open_details.open_keys(repo).is_empty());
     });
     cx.update(|_, app| view.update(app, |view, cx| view.set_sidebar_collapsed(false, cx)));
     test_support::redraw(cx);
@@ -630,9 +630,11 @@ fn the_details_of_an_item_that_goes_away_are_dropped(cx: &mut gpui::TestAppConte
     let (_store, view, pane, cx) = open_sidebar(cx);
     let at = stash_row(cx, 2).center();
     click(cx, at, 1);
-    let workdir = PathBuf::from("/tmp/gitcomet-long-sidebar");
     let open = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| pane.read(app).open_details.open_keys(&workdir))
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            pane.open_details.open_keys(pane.active_repo().unwrap())
+        })
     };
     assert_eq!(open(cx).len(), 1);
 
@@ -902,6 +904,71 @@ fn worktree_indices(list: &SidebarPresentation) -> (usize, usize) {
         }).unwrap()
     };
     (index(true), index(false))
+}
+
+#[gpui::test]
+fn linked_tabs_share_open_rows_and_rebuild_actions_for_the_current_worktree(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::sidebar_details::{DetailAction, DetailLine};
+
+    let (mut state, path) = two_worktree_state();
+    let main = &mut Arc::make_mut(&mut state).repos[0];
+    main.common_dir = Some(main.spec.workdir.join(".git").into());
+    let main_path = main.spec.workdir.clone();
+    let mut linked = main.clone();
+    linked.id = RepoId(82);
+    linked.spec.workdir = path;
+    let mut separate = linked.clone();
+    separate.id = RepoId(83);
+    separate.spec.workdir = "/tmp/separate".into();
+    separate.common_dir = Some(separate.spec.workdir.join(".git").into());
+    Arc::make_mut(&mut state).repos.extend([linked, separate]);
+    let (store, view, pane, cx) = open_with_state(cx, state.clone());
+    let mut switch = |cx: &mut gpui::VisualTestContext, id| {
+        Arc::make_mut(&mut state).active_repo = Some(RepoId(id));
+        store.replace_snapshot_for_test(state.clone());
+        test_support::redraw_from_store(&view, cx);
+    };
+
+    let (current, _) = worktree_indices(&rows(&pane, cx));
+    let main_row = bounds(cx, format!("worktree_row_81_{current}")).unwrap();
+    click(cx, main_row.center(), 1);
+    assert!(has_details(&pane, cx, current));
+    let stash = stash_row(cx, 0);
+    click(cx, stash.center(), 1);
+
+    switch(cx, 82);
+    let list = rows(&pane, cx);
+    let (current, other) = worktree_indices(&list);
+    assert!(!has_details(&pane, cx, current));
+    let BranchSidebarRow::ItemDetails { lines } = &list.rows[other + 1] else {
+        panic!("the main worktree should still be expanded in the linked tab");
+    };
+    assert!(
+        lines.contains(&DetailLine::Actions(vec![DetailAction::OpenInNewTab(
+            main_path
+        )]))
+    );
+    let stash = stash_ix(&pane, cx, 0);
+    assert!(has_details(&pane, cx, stash));
+    let main_row = bounds(cx, format!("worktree_row_82_{other}")).unwrap();
+    click(cx, main_row.center(), 1);
+
+    switch(cx, 83);
+    let stash = stash_ix(&pane, cx, 0);
+    assert!(
+        !has_details(&pane, cx, stash),
+        "a separate clone stays closed"
+    );
+    switch(cx, 81);
+    let (current, _) = worktree_indices(&rows(&pane, cx));
+    assert!(
+        !has_details(&pane, cx, current),
+        "the linked tab folded this row"
+    );
+    let stash = stash_ix(&pane, cx, 0);
+    assert!(has_details(&pane, cx, stash));
 }
 
 #[gpui::test]

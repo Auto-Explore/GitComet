@@ -2,7 +2,7 @@
 //! of fixed height, and every line comes from repository state already in
 //! memory, so a details row's height is known when the rows are built.
 
-use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow};
+use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow, layout_path};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::ContextMenuAction;
 use super::worktree_checkouts::WorktreeCheckouts;
@@ -29,7 +29,7 @@ pub(in crate::view) enum DetailsOwner {
 
 impl DetailsOwner {
     /// Whether the item is still in `repo`; true while its list is not loaded.
-    fn retain(&mut self, repo: &RepoState) -> bool {
+    fn retain(&mut self, repo: &RepoState, tabs: &[RepoState]) -> bool {
         fn listed<T>(list: &Loadable<Arc<Vec<T>>>, found: impl Fn(&T) -> bool) -> bool {
             list.ready().is_none_or(|items| items.iter().any(found))
         }
@@ -59,7 +59,15 @@ impl DetailsOwner {
                 *target = current;
                 true
             }
-            Self::Submodule(path) => listed(&repo.submodules, |module| module.path == *path),
+            // Submodule lists can legitimately differ between checkouts.
+            Self::Submodule(path) => {
+                let present =
+                    |tab: &RepoState| listed(&tab.submodules, |module| module.path == *path);
+                present(repo)
+                    || tabs.iter().any(|tab| {
+                        tab.id != repo.id && layout_path(tab) == layout_path(repo) && present(tab)
+                    })
+            }
             Self::Tag(name) => listed(&repo.tags, |tag| tag.name == name.as_ref()),
         }
     }
@@ -103,34 +111,37 @@ pub(in crate::view) struct OpenDetails {
     by_repo: FxHashMap<PathBuf, FxHashMap<SharedString, DetailsOwner>>,
     /// Bumped by every change, so a cached list knows to rebuild.
     revision: u64,
-    /// The repository data the entries were last checked against.
-    pruned_at: Option<(PathBuf, BranchSidebarFingerprint)>,
+    /// Linked tabs share the open rows but have independent data revisions.
+    pruned_at: Option<(RepoId, BranchSidebarFingerprint)>,
 }
 
 impl OpenDetails {
     pub(in crate::view) fn input(&self, repo: &RepoState) -> Option<DetailsInput<'_>> {
-        let rows = self.by_repo.get(&repo.spec.workdir)?;
+        let rows = self.by_repo.get(layout_path(repo))?;
         (!rows.is_empty()).then_some(DetailsInput {
             revision: self.revision,
             rows,
         })
     }
 
-    pub(in crate::view) fn is_open(&self, workdir: &Path, key: &str) -> bool {
+    pub(in crate::view) fn is_open(&self, repo: &RepoState, key: &str) -> bool {
         self.by_repo
-            .get(workdir)
+            .get(layout_path(repo))
             .is_some_and(|rows| rows.contains_key(key))
     }
 
     /// Opens or folds the details of the row with `key`.
     pub(in crate::view) fn set(
         &mut self,
-        workdir: &Path,
+        repo: &RepoState,
         key: SharedString,
         owner: DetailsOwner,
         open: bool,
     ) {
-        let rows = self.by_repo.entry(workdir.to_path_buf()).or_default();
+        let rows = self
+            .by_repo
+            .entry(layout_path(repo).to_owned())
+            .or_default();
         let changed = if open {
             rows.insert(key, owner).is_none()
         } else {
@@ -150,30 +161,27 @@ impl OpenDetails {
 
     /// Drops the entries of items gone from `repo`. Checks once per change
     /// of the sidebar's data, against the few entries open.
-    pub(in crate::view) fn prune(&mut self, repo: &RepoState) {
-        let checked = (
-            repo.spec.workdir.clone(),
-            BranchSidebarFingerprint::from_repo(repo),
-        );
+    pub(in crate::view) fn prune(&mut self, repo: &RepoState, tabs: &[RepoState]) {
+        let checked = (repo.id, BranchSidebarFingerprint::from_repo(repo));
         if self.pruned_at.as_ref() == Some(&checked) {
             return;
         }
         self.pruned_at = Some(checked);
-        let Some(rows) = self.by_repo.get_mut(&repo.spec.workdir) else {
+        let Some(rows) = self.by_repo.get_mut(layout_path(repo)) else {
             return;
         };
         let before = rows.len();
-        rows.retain(|_, owner| owner.retain(repo));
+        rows.retain(|_, owner| owner.retain(repo, tabs));
         if rows.len() != before {
             self.revision += 1;
         }
     }
 
     #[cfg(test)]
-    pub(in crate::view) fn open_keys(&self, workdir: &Path) -> Vec<SharedString> {
+    pub(in crate::view) fn open_keys(&self, repo: &RepoState) -> Vec<SharedString> {
         let mut keys: Vec<_> = self
             .by_repo
-            .get(workdir)
+            .get(layout_path(repo))
             .map(|rows| rows.keys().cloned().collect())
             .unwrap_or_default();
         keys.sort();

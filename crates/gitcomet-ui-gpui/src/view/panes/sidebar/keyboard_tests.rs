@@ -443,7 +443,6 @@ fn space_and_focus_stay_on_one_stash_when_two_reference_the_same_commit(
             assert!(has_details(&pane, cx, at));
         }
     }
-    let workdir = state.repos[0].spec.workdir.clone();
     for (labels, at) in [
         (&["second", "second"][..], Some(second_ix - 1)),
         (&["second", "second", "second"][..], Some(second_ix)),
@@ -462,7 +461,7 @@ fn space_and_focus_stay_on_one_stash_when_two_reference_the_same_commit(
         test_support::redraw(cx);
         cx.update(|_, app| {
             assert_eq!(
-                pane.read(app).open_details.is_open(&workdir, key),
+                pane.read(app).open_details.is_open(&state.repos[0], key),
                 at.is_some()
             )
         });
@@ -728,7 +727,7 @@ fn the_search_field_keeps_its_arrow_and_space_keys(cx: &mut gpui::TestAppContext
         assert_eq!(input.text(), "mai n");
         assert!(
             pane.open_details
-                .open_keys(&pane.active_repo().unwrap().spec.workdir)
+                .open_keys(pane.active_repo().unwrap())
                 .is_empty()
         );
     });

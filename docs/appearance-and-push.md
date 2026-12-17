@@ -382,8 +382,9 @@ explanation.
   those for the selected row.
 - A search shows the details of open rows it matches. A folded section hides
   them until it opens.
-- Details stay open per window and repository while the app runs. A pinned
-  branch opens apart from its copy in the tree.
+- Linked worktrees in the same window share open details. Each tab shows the
+  status and actions for its own checkout. A pinned branch opens separately
+  from its copy in the tree. Closing the window clears open details.
 - The minimized sidebar's section popovers open no details, and neither does
   a row held at the top or bottom edge of the list.
 

@@ -1655,7 +1655,7 @@ impl SidebarPaneView {
     ) -> Option<SidebarPresentation> {
         let repo = self.active_repo_index.get(&self.state);
         if let Some(repo) = repo {
-            self.open_details.prune(repo);
+            self.open_details.prune(repo, &self.state.repos);
         }
         let presentation = sidebar_presentation::build_sidebar_presentation_with_details(
             &mut self.sidebar_presentation_cache,
