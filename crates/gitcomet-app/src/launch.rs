@@ -126,6 +126,24 @@ fn should_launch_focused_diff_gui(
     config.gui && result.exit_code == exit_code::SUCCESS
 }
 
+#[cfg(feature = "ui-gpui-runtime")]
+fn focused_diff_config(
+    config: cli::DifftoolConfig,
+    result: difftool_mode::DifftoolRunResult,
+) -> gitcomet_ui_gpui::FocusedDiffConfig {
+    let input = difftool_mode::focused_input(&config, result.stdout);
+    gitcomet_ui_gpui::FocusedDiffConfig {
+        label_left: config
+            .label_left
+            .unwrap_or_else(|| path_label(&config.local)),
+        label_right: config
+            .label_right
+            .unwrap_or_else(|| path_label(&config.remote)),
+        display_path: config.display_path,
+        input,
+    }
+}
+
 pub(crate) struct LaunchOptions {
     pub on_ready: Option<crate::ReadyCallback>,
     pub bundle: BundleRelaunch,
@@ -198,37 +216,18 @@ pub(crate) fn run_mode(
                 return exit_code::ERROR;
             }
 
-            let result = difftool_mode::run_difftool(&config);
-
-            // When UI is available and --gui was requested, open a focused
-            // GPUI diff window instead of printing raw text to stdout.
-            #[cfg(feature = "ui-gpui-runtime")]
-            if let Ok(result) = &result
-                && should_launch_focused_diff_gui(&config, result)
-            {
-                let label_left = config
-                    .label_left
-                    .clone()
-                    .unwrap_or_else(|| path_label(&config.local));
-                let label_right = config
-                    .label_right
-                    .clone()
-                    .unwrap_or_else(|| path_label(&config.remote));
-
-                let gui_config = gitcomet_ui_gpui::FocusedDiffConfig {
-                    label_left,
-                    label_right,
-                    display_path: config.display_path.clone(),
-                    input: difftool_mode::focused_input(&config, result.stdout.clone()),
-                };
-                let ui = ui(extensions);
-                begin_ui_session();
-                let code = ui.run_focused_diff(gui_config);
-                finish_ui_session();
-                return code;
+            match difftool_mode::run_difftool(&config) {
+                #[cfg(feature = "ui-gpui-runtime")]
+                Ok(result) if should_launch_focused_diff_gui(&config, &result) => {
+                    let gui_config = focused_diff_config(config, result);
+                    let ui = ui(extensions);
+                    begin_ui_session();
+                    let code = ui.run_focused_diff(gui_config);
+                    finish_ui_session();
+                    code
+                }
+                result => emit(result),
             }
-
-            emit(result)
         }
         AppMode::Browser { path } => {
             #[cfg(feature = "ui-gpui-runtime")]
@@ -912,6 +911,43 @@ mod tests {
         let git_dir = repo_root.join(".git");
         fs::create_dir_all(&git_dir).expect("create git dir marker");
         fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("write git HEAD marker");
+    }
+
+    #[cfg(feature = "ui-gpui-runtime")]
+    #[test]
+    fn focused_diff_passes_the_original_patch_allocation_to_the_window() {
+        let config = cli::DifftoolConfig {
+            local: "left".into(),
+            remote: "right".into(),
+            display_path: Some("example".into()),
+            label_left: Some("before".into()),
+            label_right: Some("after".into()),
+            gui: true,
+        };
+        let patch = format!(
+            "old mode 100644\nnew mode 100755\n{}",
+            "+next line\n".repeat(100_000)
+        );
+        let original = patch.as_ptr();
+        let size = patch.len();
+        let gui = focused_diff_config(
+            config,
+            difftool_mode::DifftoolRunResult {
+                stdout: patch,
+                stderr: String::new(),
+                exit_code: exit_code::SUCCESS,
+            },
+        );
+        assert_eq!(gui.display_path.as_deref(), Some("example"));
+        assert_eq!(
+            (gui.label_left.as_str(), gui.label_right.as_str()),
+            ("before", "after")
+        );
+        let gitcomet_ui_gpui::FocusedDiffInput::Patch(patch) = gui.input else {
+            panic!("mode changes need a patch")
+        };
+        assert_eq!(patch.len(), size);
+        assert_eq!(patch.as_ptr(), original);
     }
 
     #[test]
