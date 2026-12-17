@@ -166,7 +166,6 @@ impl DetailsPaneView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == previous_messages_invoker.as_ref());
-        let menu_selected_bg = components::control_open_background(theme);
         let previous_messages_icon_color = if previous_messages_active {
             theme.colors.accent.foreground
         } else {
@@ -313,7 +312,6 @@ impl DetailsPaneView {
             )
             .style(components::ButtonStyle::Subtle)
             .open(previous_messages_active)
-            .selected_bg(menu_selected_bg)
             .disabled(self.active_repo_id().is_none())
             .on_click(theme, cx, move |this, e, window, cx| {
                 let Some(repo_id) = this.active_repo_id() else {

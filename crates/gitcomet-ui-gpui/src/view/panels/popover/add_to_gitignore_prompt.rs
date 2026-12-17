@@ -51,7 +51,6 @@ fn scope_picker(
                 .borderless()
                 .style(components::ButtonStyle::Subtle)
                 .selected(scope == selected)
-                .selected_bg(theme.colors.interaction.pressed_background)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     this.set_add_to_gitignore_scope(scope, cx);
                 }),

@@ -292,9 +292,7 @@ impl BarItemOwner for BottomStatusBarView {
             }))
             .style(components::ButtonStyle::Subtle)
             .borderless()
-            .no_hover_border()
             .open(zoom_picker_active)
-            .selected_bg(components::control_open_background(theme))
             .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                 this.open_popover_for_bounds(
                     PopoverKind::UiScalePicker.invoked_by(zoom_picker_invoker.clone()),

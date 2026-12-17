@@ -932,7 +932,6 @@ impl DiffRenderer {
                             };
                             let preview_toggle = show_preview_toggle.then(|| {
                                 let view_toggle_border = theme.colors.stroke.default;
-                                let view_toggle_selected_bg = theme.colors.interaction.pressed_background;
                                 let view_toggle_divider = theme.colors.stroke.default;
                                 div()
                                     .id("conflict_preview_toggle")
@@ -950,7 +949,6 @@ impl DiffRenderer {
                                             .borderless()
                                             .style(components::ButtonStyle::Subtle)
                                             .selected(preview_mode == ConflictResolverPreviewMode::Text)
-                                            .selected_bg(view_toggle_selected_bg)
                                             .on_click(theme, cx, |this, _e, _w, cx| {
                                                 this.conflict_resolver.resolver_preview_mode =
                                                     ConflictResolverPreviewMode::Text;
@@ -975,7 +973,6 @@ impl DiffRenderer {
                                         .selected(
                                             preview_mode == ConflictResolverPreviewMode::Preview,
                                         )
-                                        .selected_bg(view_toggle_selected_bg)
                                         .on_click(theme, cx, |this, _e, _w, cx| {
                                             this.conflict_resolver.resolver_preview_mode =
                                                 ConflictResolverPreviewMode::Preview;

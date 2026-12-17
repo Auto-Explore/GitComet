@@ -774,7 +774,6 @@ impl BarItemOwner for ActionBarView {
 
         // Workspace, branch and historical badges all light up while their own
         // picker is open, so they need the active invoker before any of them.
-        let menu_selected_bg = components::control_open_background(theme);
         let active_invoker = self.active_context_menu_invoker.clone();
 
         // Keep the exit control visible throughout file browsing, including
@@ -939,7 +938,6 @@ impl BarItemOwner for ActionBarView {
                 .start_slot(icon("icons/git_worktree.svg", head_icon_color))
                 .style(components::ButtonStyle::Subtle)
                 .open(is_active)
-                .selected_bg(menu_selected_bg)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
                         (PopoverKind::worktree(repo_id, WorktreePopoverKind::BadgePicker))
@@ -966,7 +964,6 @@ impl BarItemOwner for ActionBarView {
                     .start_slot(icon("icons/git_branch.svg", head_icon_color))
                     .style(components::ButtonStyle::Subtle)
                     .open(is_active)
-                    .selected_bg(menu_selected_bg)
                     .disabled(repo.is_bare())
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
@@ -1020,7 +1017,6 @@ impl BarItemOwner for ActionBarView {
                         theme.colors.foreground.secondary
                     })
                     .open(is_active)
-                    .selected_bg(menu_selected_bg)
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
                             (PopoverKind::UpstreamPicker {
@@ -1085,8 +1081,7 @@ impl BarItemOwner for ActionBarView {
         let pull_menu = components::Button::new("pull_menu", "")
             .start_slot(icon("icons/chevron_down.svg", pull_menu_icon_color))
             .style(components::ButtonStyle::Subtle)
-            .open(pull_picker_active)
-            .selected_bg(menu_selected_bg);
+            .open(pull_picker_active);
 
         let pull = div()
             .id("pull")
@@ -1165,8 +1160,7 @@ impl BarItemOwner for ActionBarView {
         let push_menu = components::Button::new("push_menu", "")
             .start_slot(icon("icons/chevron_down.svg", push_menu_icon_color))
             .style(components::ButtonStyle::Subtle)
-            .open(push_picker_active)
-            .selected_bg(menu_selected_bg);
+            .open(push_picker_active);
 
         let push = div()
             .id("push")
@@ -1228,7 +1222,6 @@ impl BarItemOwner for ActionBarView {
                 .start_slot(icon(crate::view::icons::STASH_ICON_PATH, icon_primary))
                 .style(components::ButtonStyle::Subtle)
                 .open(stash_prompt_active)
-                .selected_bg(menu_selected_bg)
                 .disabled(!can_stash)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
@@ -1260,7 +1253,6 @@ impl BarItemOwner for ActionBarView {
                 .start_slot(icon("icons/git_branch.svg", icon_primary))
                 .style(components::ButtonStyle::Subtle)
                 .open(create_branch_active)
-                .selected_bg(menu_selected_bg)
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     if let Some(repo_id) = this.state.active_repo {
                         let target = this
@@ -1323,7 +1315,6 @@ impl BarItemOwner for ActionBarView {
                 components::Button::new("repository_mode_badge", "Git Bare")
                     .style(components::ButtonStyle::Subtle)
                     .open(is_active)
-                    .selected_bg(menu_selected_bg)
                     .busy(busy)
                     .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
                         let kind = if this
@@ -1521,7 +1512,7 @@ impl BarItemOwner for ActionBarView {
                 .start_slot(icon("icons/terminal.svg", icon_primary))
                 .style(components::ButtonStyle::Subtle)
                 .selected(terminal_is_open)
-                .selected_bg(menu_selected_bg)
+                .selected_bg(components::control_open_background(theme))
                 .disabled(self.active_repo_id().is_none())
                 .on_click(theme, cx, |this, _, window, cx| {
                     let _ = this.root_view.update(cx, |root, cx| {
