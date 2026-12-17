@@ -88,10 +88,20 @@ impl AppUiModel {
         if state.navigation_publication_cancelled() {
             return false;
         }
-        if state.repos.len() < self.state.repos.len() {
-            self.branch_lane_colors.retain_open(&state.repos);
+        // Snapshots may combine closing a tab and opening others. Appending
+        // tabs alone keeps the existing prefix and needs no pruning.
+        if self.state.repos.len() > state.repos.len()
+            || self
+                .state
+                .repos
+                .iter()
+                .zip(&state.repos)
+                .any(|(old, new)| old.id != new.id)
+        {
+            let open = state.repos.iter().map(|repo| repo.id).collect();
+            self.branch_lane_colors.retain_open(&open);
             self.selected_lanes
-                .update(cx, |colors, _| colors.retain_open(&state.repos));
+                .update(cx, |colors, _| colors.retain_open(&open));
         }
         self.active_repo_index.update(&state);
         if !state.filesystem.completed.is_empty() {

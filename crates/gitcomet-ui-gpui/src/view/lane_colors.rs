@@ -7,7 +7,7 @@ use gitcomet_core::domain::{Branch, CommitId, RemoteBranch, Worktree, WorktreeDi
 use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE;
 use gpui::Rgba;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 use std::hash::Hasher as _;
 use std::sync::Arc;
@@ -398,10 +398,8 @@ pub(in crate::view) struct BranchLaneColorsCache(
 );
 
 impl BranchLaneColorsCache {
-    pub(in crate::view) fn retain_open(&self, open: &[RepoState]) {
-        self.0
-            .borrow_mut()
-            .retain(|id, _| open.iter().any(|repo| repo.id == *id));
+    pub(in crate::view) fn retain_open(&self, open: &FxHashSet<RepoId>) {
+        self.0.borrow_mut().retain(|id, _| open.contains(id));
     }
 
     pub(in crate::view) fn get(&self, repo: &RepoState) -> Arc<BranchLaneColors> {
@@ -611,9 +609,8 @@ pub(in crate::view) struct SelectedLaneColors {
 }
 
 impl SelectedLaneColors {
-    pub(in crate::view) fn retain_open(&mut self, open: &[RepoState]) {
-        self.by_repo
-            .retain(|id, _| open.iter().any(|repo| repo.id == *id));
+    pub(in crate::view) fn retain_open(&mut self, open: &FxHashSet<RepoId>) {
+        self.by_repo.retain(|id, _| open.contains(id));
     }
 
     pub(in crate::view) fn for_repo(&self, repo_id: RepoId) -> LaneSelection {
