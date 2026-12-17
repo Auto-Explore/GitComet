@@ -86,4 +86,22 @@ pub const PAGES: &[Page] = &[
         review: "Keep visual defaults in the kit. Put settings-specific validation and saving behind the existing row callbacks.",
         build: |_, cx| cx.new(|_| crate::settings::Settings::default()).into(),
     },
+    Page {
+        title: "Tabs and navigation",
+        icon: "icons/panel_top.svg",
+        components: "TabBar TabBarScroll BarTab panel_tab_close Tab PanelHeader SegmentedControl Segment list_layout_button ListLayout",
+        source: "panels/repo_tabs_bar.rs",
+        behavior: "Repository tabs use fixed window-chrome sizes and scroll to reveal the active tab. Panel tabs scale with density. Their nested close controls consume clicks before the parent can select.",
+        review: "Both file lists attach cycling and a right-click menu to the layout button. A shared handler could take the two actions as callbacks.",
+        build: |_, cx| cx.new(|_| crate::navigation::Navigation::default()).into(),
+    },
+    Page {
+        title: "Lists and scrolling",
+        icon: "icons/list_tree.svg",
+        components: "InteractiveRowStyle InteractiveRowState row_accent ScrollContainer ScrollbarAxis ScrollbarMarker MinimapColumn flow_uniform_list variable_height_list",
+        source: "panels/main/diff_text.rs",
+        behavior: "A flow list leaves vertical scrolling to its outer diff stream. The sidebar supplies measured heights for its variable list. The conflict resolver connects a minimap to a shared scroll driver.",
+        review: "Share the scrollbar and gutter setup where the axes match. Preserve separate scrolling models and marker coordinates.",
+        build: |_, cx| cx.new(|_| crate::lists::Lists::default()).into(),
+    },
 ];
