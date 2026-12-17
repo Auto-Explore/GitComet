@@ -436,8 +436,8 @@ fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpu
     assert_eq!(
         host_read(&view, cx, |host, app| host
             .worktree_path_input_text_for_tests(app)),
-        MAIN,
-        "the folder starts as the current worktree's path"
+        format!("{MAIN}-main"),
+        "the suggested folder names the starting branch"
     );
     assert_eq!(source, "main", "the remote's default branch is preselected");
     assert!(cx.debug_bounds("worktree_add_new_branch").is_some());
@@ -568,7 +568,7 @@ fn renaming_a_new_worktree_branch_preserves_the_selected_remote_start(
 }
 
 #[gpui::test]
-fn branch_menu_opens_the_add_dialog_ready_to_check_the_branch_out(cx: &mut gpui::TestAppContext) {
+fn branch_menu_opens_the_add_dialog_ready_to_name_a_new_branch(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
     open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
@@ -591,13 +591,115 @@ fn branch_menu_opens_the_add_dialog_ready_to_check_the_branch_out(cx: &mut gpui:
     });
     assert_eq!(
         PathBuf::from(path),
-        PathBuf::from(MAIN),
-        "the folder starts as the current worktree's path"
+        PathBuf::from(format!("{MAIN}-feat-free")),
+        "the suggested folder flattens the selected branch"
     );
     assert_eq!(source, "feat/free");
-    assert!(!create, "an existing local branch is checked out as-is");
+    assert!(create);
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(
+            host.worktree_new_branch_input
+                .read(app)
+                .focus_handle()
+                .is_focused(window)
+        );
+    });
+    let name = cx.debug_bounds("worktree_add_new_branch").unwrap();
+    let folder = cx.debug_bounds("worktree_browse").unwrap();
+    assert!(name.bottom() <= folder.top());
     assert!(open_after, "the new worktree opens once git creates it");
     assert!(cx.debug_bounds("worktree_add_refused").is_none());
+}
+
+#[gpui::test]
+fn worktree_folder_tracks_the_effective_branch_until_edited(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
+    let (name, folder) = host_read(&view, cx, |host, _| {
+        (
+            host.worktree_new_branch_input.clone(),
+            host.worktree_path_input.clone(),
+        )
+    });
+    let path =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, app| folder.read(app).text().to_owned());
+    let set = |cx: &mut gpui::VisualTestContext,
+               input: &gpui::Entity<components::TextInput>,
+               value: &'static str| {
+        cx.update(|_, app| input.update(app, |input, cx| input.set_text(value, cx)));
+        redraw(cx);
+    };
+    let select = |cx: &mut gpui::VisualTestContext, reference: &str| {
+        cx.update(|window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| {
+                host.handle_inline_branch_picker_select(reference.into(), repo_id, window, cx)
+            });
+        });
+        redraw(cx);
+    };
+
+    set(cx, &name, "fix/session");
+    assert_eq!(path(cx), format!("{MAIN}-fix-session"));
+    click(cx, "worktree_add_create_branch");
+    assert_eq!(path(cx), format!("{MAIN}-feat-free"));
+    select(cx, "refs/heads/main");
+    assert_eq!(path(cx), format!("{MAIN}-main"));
+    click(cx, "worktree_add_create_branch");
+    assert_eq!(path(cx), format!("{MAIN}-fix-session"));
+    set(cx, &name, "");
+    select(cx, "refs/heads/main");
+    assert!(cx.update(|window, app| name.read(app).focus_handle().is_focused(window)));
+    assert_eq!(path(cx), format!("{MAIN}-main"));
+
+    set(cx, &folder, "/custom/path");
+    set(cx, &name, "fix/custom");
+    assert_eq!(path(cx), "/custom/path");
+    click(cx, "worktree_add_create_branch");
+    select(cx, "refs/heads/feat/free");
+    assert_eq!(path(cx), "/custom/path");
+    set(cx, &folder, "");
+    click(cx, "worktree_add_create_branch");
+    set(cx, &name, "third");
+    select(cx, "refs/heads/main");
+    assert!(cx.update(|window, app| folder.read(app).focus_handle().is_focused(window)));
+    assert_eq!(path(cx), "");
+
+    click(cx, "worktree_add_cancel");
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
+    assert_eq!(path(cx), format!("{MAIN}-feat-free"));
+    set(cx, &name, "again");
+    assert_eq!(path(cx), format!("{MAIN}-again"));
+}
+
+#[gpui::test]
+fn browse_overrides_the_worktree_suggestion_only_after_choosing_a_path(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
+    let name = host_read(&view, cx, |host, _| host.worktree_new_branch_input.clone());
+    browse_start(cx, "worktree_browse");
+    cx.update(|_, app| name.update(app, |input, cx| input.set_text("next", cx)));
+    let chosen = format!("{MAIN}-next");
+    assert_eq!(
+        host_read(&view, cx, |host, app| host
+            .worktree_path_input_text_for_tests(app)),
+        chosen
+    );
+    click(cx, "worktree_browse");
+    cx.simulate_path_prompt_response(|_| Some(vec![PathBuf::from(&chosen)]));
+    cx.run_until_parked();
+    redraw(cx);
+    cx.update(|_, app| name.update(app, |input, cx| input.set_text("last", cx)));
+    assert_eq!(
+        host_read(&view, cx, |host, app| host
+            .worktree_path_input_text_for_tests(app)),
+        chosen
+    );
 }
 
 #[gpui::test]

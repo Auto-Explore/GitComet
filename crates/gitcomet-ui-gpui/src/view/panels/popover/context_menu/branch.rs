@@ -385,9 +385,7 @@ fn worktree_entries(
             action: Box::new(ContextMenuAction::OpenRepo { path }),
         });
     }
-    // Git checks a branch out in one worktree only.
     let prefill = WorktreeAddPrefill {
-        create_branch: local.is_none_or(|name| checkouts.checked_out_at(repo, name).is_some()),
         source,
         new_branch,
         open_after: true,
@@ -496,11 +494,9 @@ mod tests {
             .unwrap_or_else(|_| panic!("two worktree entries"))
     }
 
-    /// A new branch off `source`, named after the new folder.
     fn new_branch_from(source: &str) -> WorktreeAddPrefill {
         WorktreeAddPrefill {
             source: WorktreeSource::local(source),
-            create_branch: true,
             new_branch: String::new(),
             open_after: true,
         }
@@ -517,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn a_free_local_branch_is_checked_out_in_a_new_worktree() {
+    fn a_free_local_branch_starts_a_new_branch_in_a_new_worktree() {
         let (label, disabled, action) = entry(local("feat/free"));
         assert_eq!(label, "Open in new worktree");
         assert_eq!(
@@ -532,15 +528,7 @@ mod tests {
             "creating a worktree is green, whatever the label says"
         );
         assert!(!disabled);
-        assert_eq!(
-            prefill(action),
-            WorktreeAddPrefill {
-                source: WorktreeSource::local("feat/free"),
-                create_branch: false,
-                new_branch: String::new(),
-                open_after: true,
-            }
-        );
+        assert_eq!(prefill(action), new_branch_from("feat/free"));
     }
 
     #[test]
@@ -583,9 +571,7 @@ mod tests {
     fn a_remote_branch_reuses_the_local_branch_tracking_it() {
         let (_, disabled, action) = entry(remote("origin", "x"));
         assert!(!disabled);
-        let prefill = prefill(action);
-        assert_eq!(prefill.source, WorktreeSource::local("local-x"));
-        assert!(!prefill.create_branch);
+        assert_eq!(prefill(action), new_branch_from("local-x"));
     }
 
     #[test]
@@ -608,7 +594,6 @@ mod tests {
             prefill(action),
             WorktreeAddPrefill {
                 source: WorktreeSource::remote("origin", "feat/new"),
-                create_branch: true,
                 new_branch: "feat/new".to_string(),
                 open_after: true,
             }

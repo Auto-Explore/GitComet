@@ -398,8 +398,8 @@ fn worktree_badge_picker_create_row_opens_the_add_dialog_prefilled(cx: &mut gpui
     });
     assert_eq!(
         PathBuf::from(path),
-        PathBuf::from("/tmp/ws/main"),
-        "the folder starts as the current worktree's path"
+        PathBuf::from("/tmp/ws/main-shiny"),
+        "a prefilled branch determines the folder"
     );
     // A new branch off the head the row's "based on <head>" label names; git
     // would refuse to check `main` itself out a second time.

@@ -393,23 +393,6 @@ impl PopoverHost {
         )
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_worktree_add(
-        &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let Some(PopoverKind::Repo {
-            repo_id,
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-        }) = self.popover
-        else {
-            return false;
-        };
-        matches!(
-            self.worktree_add_request(repo_id, cx),
-            Ok(_) | Err(worktree_add_prompt::WorktreeAddBlocked::CheckedOut(_))
-        )
-    }
-
     pub(in crate::view::panels::popover) fn submit_worktree_add(
         &mut self,
         cx: &mut gpui::Context<Self>,

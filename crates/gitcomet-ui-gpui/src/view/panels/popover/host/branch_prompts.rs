@@ -121,24 +121,23 @@ impl PopoverHost {
             }) => {
                 self.show_source_label(branch_picker::source_label(&name).to_owned(), cx);
                 self.worktree_ref_source_target = WorktreeSource::Revision(name);
+                self.update_worktree_folder(repo_id, cx);
                 self.branch_picker_selected_index = None;
-                // Hand focus to Add once the keystroke that picked the ref has
-                // finished dispatching, so it cannot land on the button it just
-                // moved to; `suppress_worktree_submit_after_ref_enter` covers
-                // the same Enter until the next frame is on screen.
-                cx.defer_in(window, |this, window, cx| {
-                    if matches!(
-                        this.popover,
-                        Some(PopoverKind::Repo {
-                            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-                            ..
-                        })
-                    ) {
-                        let focus = if this.can_submit_worktree_add(cx) {
-                            this.worktree_focus.submit.clone()
-                        } else {
-                            this.worktree_path_input
-                                .read_with(cx, |input, _| input.focus_handle())
+                let generation = self.menu_generation;
+                cx.defer_in(window, move |this, window, cx| {
+                    if this.menu_generation == generation {
+                        use worktree_add_prompt::WorktreeAddBlocked;
+                        let focus = match this.worktree_add_request(repo_id, cx) {
+                            Ok(_) | Err(WorktreeAddBlocked::CheckedOut(_)) => {
+                                this.worktree_focus.submit.clone()
+                            }
+                            Err(WorktreeAddBlocked::FolderRequired) => {
+                                this.worktree_path_input.read(cx).focus_handle()
+                            }
+                            Err(_) if this.worktree_add_create_branch => {
+                                this.worktree_new_branch_input.read(cx).focus_handle()
+                            }
+                            Err(_) => this.worktree_path_input.read(cx).focus_handle(),
                         };
                         window.focus(&focus, cx);
                         cx.notify();

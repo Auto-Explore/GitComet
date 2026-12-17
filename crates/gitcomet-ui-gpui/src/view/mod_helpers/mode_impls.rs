@@ -687,12 +687,9 @@ pub(crate) enum WorktreeSource {
     Remote(gitcomet_core::domain::Upstream),
 }
 
-/// What the Add-worktree dialog opens with when another surface starts it. The
-/// folder always starts as the current worktree's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorktreeAddPrefill {
     pub(crate) source: WorktreeSource,
-    pub(crate) create_branch: bool,
     pub(crate) new_branch: String,
     /// Open the worktree in a tab once git has created it.
     pub(crate) open_after: bool,

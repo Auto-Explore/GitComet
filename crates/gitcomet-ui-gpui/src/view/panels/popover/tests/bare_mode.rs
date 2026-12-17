@@ -96,7 +96,6 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                     repo_id: RepoId(1),
                     prefill: WorktreeAddPrefill {
                         source: WorktreeSource::Revision("HEAD".into()),
-                        create_branch: false,
                         new_branch: String::new(),
                         open_after: false,
                     },

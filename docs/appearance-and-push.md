@@ -138,6 +138,23 @@ the branch focus or author filter or widen the history view. If the
 commit is already visible, the filters stay in place. Scrolling by hand
 or selecting another row cancels a jump while Git is still loading.
 
+### Adding a worktree
+
+Right-click a branch and choose **Open in new worktree**. **Create new branch**
+starts checked. Enter a new branch name in the first field and choose its
+starting point under **Start from**. **Add** requires a valid new branch name
+even if you have already chosen a folder.
+
+GitComet suggests a folder beside the current checkout. For a checkout at
+`/code/Comet` and a starting branch of `feature/login`, the suggestion is
+`/code/Comet-feature-login`. Typing `fix/session` changes the suggestion to
+`/code/Comet-fix-session`. The branch name keeps its slashes.
+
+To check out an existing branch, uncheck **Create new branch**. The folder
+then follows **Checkout branch**. If that branch is already checked out,
+**Open worktree** takes you there. Editing the folder, clearing it or choosing
+one with **Browse** stops automatic updates until you reopen the dialog.
+
 ### Rows in a narrow sidebar
 
 Items in the Branches tab stay on one line. As you narrow the sidebar,

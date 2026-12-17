@@ -615,7 +615,7 @@ impl PopoverHost {
         let worktree_new_branch_input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
-                    placeholder: "Defaults to the folder name".into(),
+                    placeholder: "feature/login".into(),
                     ..Default::default()
                 },
                 window,
@@ -841,6 +841,19 @@ impl PopoverHost {
                 )
             },
             |this, _window, cx| this.submit_push_set_upstream(cx),
+        ));
+        prompt_input_subscriptions.push(cx.subscribe(
+            &worktree_new_branch_input,
+            |this, _, _: &crate::kit::TextInputChanged, cx| {
+                if let Some(PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
+                }) = this.popover
+                {
+                    this.update_worktree_folder(repo_id, cx);
+                    cx.notify();
+                }
+            },
         ));
         for input in [&worktree_path_input, &worktree_new_branch_input] {
             prompt_input_subscriptions.push(Self::prompt_enter_subscription(
@@ -1111,6 +1124,7 @@ impl PopoverHost {
             submodule_focus,
             push_upstream_branch_input,
             worktree_path_input,
+            worktree_suggested_path: None,
             worktree_ref_input,
             worktree_new_branch_input,
             worktree_add_create_branch: true,
@@ -2383,30 +2397,25 @@ impl PopoverHost {
                     kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 } => {
                     let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id);
-                    let folder = repo
-                        .map(|repo| repo.spec.workdir.display().to_string())
-                        .unwrap_or_default();
                     let prefill = self.pending_worktree_add_prefill.take().unwrap_or_else(|| {
                         WorktreeAddPrefill {
                             source: repo
                                 .map(worktree_add_prompt::default_worktree_source)
                                 .unwrap_or_else(|| WorktreeSource::Revision(String::new())),
-                            create_branch: true,
                             new_branch: String::new(),
                             open_after: false,
                         }
-                    });
-                    self.worktree_path_input.update(cx, |input, cx| {
-                        input.set_text(folder, cx);
-                        cx.notify();
                     });
                     self.worktree_new_branch_input.update(cx, |input, cx| {
                         input.set_text(prefill.new_branch, cx);
                         cx.notify();
                     });
-                    self.worktree_add_create_branch = prefill.create_branch;
+                    self.worktree_add_create_branch = true;
                     self.worktree_add_open_after = prefill.open_after;
                     self.worktree_ref_source_target = prefill.source;
+                    self.worktree_suggested_path =
+                        Some(self.worktree_path_input.read(cx).text_snapshot());
+                    self.update_worktree_folder(*repo_id, cx);
                     self.suppress_worktree_submit_after_ref_enter = false;
                     let ref_input = self.ensure_branch_picker_search_input(window, cx);
                     // `ensure_*` blanks the input, so the prefilled ref has to be
@@ -2417,7 +2426,7 @@ impl PopoverHost {
                         cx.notify();
                     });
                     let focus = self
-                        .worktree_path_input
+                        .worktree_new_branch_input
                         .read_with(cx, |i, _| i.focus_handle());
                     window.focus(&focus, cx);
                 }

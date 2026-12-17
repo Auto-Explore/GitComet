@@ -1250,6 +1250,8 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host
@@ -1315,6 +1317,8 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host

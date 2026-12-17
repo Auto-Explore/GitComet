@@ -230,7 +230,6 @@ pub(super) fn activate(
             // A new branch off the base the row's "based on <head>" label names.
             this.pending_worktree_add_prefill = Some(WorktreeAddPrefill {
                 source: WorktreeSource::head_branch(repo),
-                create_branch: true,
                 new_branch: query.trim().to_string(),
                 open_after: false,
             });

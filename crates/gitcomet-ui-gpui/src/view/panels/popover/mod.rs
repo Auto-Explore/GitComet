@@ -452,6 +452,7 @@ pub(in super::super) struct PopoverHost {
     submodule_focus: DialogFocus,
     push_upstream_branch_input: Entity<components::TextInput>,
     worktree_path_input: Entity<components::TextInput>,
+    worktree_suggested_path: Option<crate::kit::text_model::TextModelSnapshot>,
     worktree_ref_input: Entity<components::TextInput>,
     worktree_new_branch_input: Entity<components::TextInput>,
     worktree_add_create_branch: bool,
