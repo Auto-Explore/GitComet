@@ -80,7 +80,7 @@ pub(super) fn items(
         ),
     ];
     if let Some(repo) = repo {
-        items.extend(worktree_entries(repo, repo_id, target));
+        items.extend(worktree_entries(repo, &this.state.repos, target));
     }
     if let BranchMenuTarget::Local { name } = target {
         items.push(branch_entry(
@@ -350,9 +350,11 @@ enum WorktreeStart<'a> {
 /// that has it checked out, if any.
 fn worktree_entries(
     repo: &RepoState,
-    repo_id: RepoId,
+    open_repos: &[RepoState],
     target: &BranchMenuTarget,
 ) -> Vec<ContextMenuItem> {
+    let repo_id = repo.id;
+    let checkouts = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos);
     let start = match target {
         BranchMenuTarget::Local { name } => WorktreeStart::Local(name.clone()),
         BranchMenuTarget::Remote { remote, branch } => repo
@@ -374,9 +376,7 @@ fn worktree_entries(
         WorktreeStart::Track { .. } => None,
     };
     let mut items = Vec::new();
-    if let Some(path) =
-        local.and_then(|local| crate::view::rows::branch_held_elsewhere(repo, local))
-    {
+    if let Some(path) = local.and_then(|local| checkouts.elsewhere.get(local).cloned()) {
         items.push(ContextMenuItem::Entry {
             label: "Open worktree".into(),
             icon: Some("icons/git_worktree.svg".into()),
@@ -386,8 +386,7 @@ fn worktree_entries(
         });
     }
     // Git checks a branch out in one worktree only.
-    let checked_out =
-        local.is_some_and(|local| crate::view::rows::branch_checked_out_at(repo, local).is_some());
+    let checked_out = local.is_some_and(|local| checkouts.checked_out_at(repo, local).is_some());
     let prefill = match start {
         WorktreeStart::Local(local) => WorktreeAddPrefill {
             source: local,
@@ -485,7 +484,7 @@ mod tests {
         repo: &RepoState,
         target: BranchMenuTarget,
     ) -> Vec<(String, bool, ContextMenuAction)> {
-        worktree_entries(repo, RepoId(1), &target)
+        worktree_entries(repo, std::slice::from_ref(repo), &target)
             .into_iter()
             .map(|item| match item {
                 ContextMenuItem::Entry {

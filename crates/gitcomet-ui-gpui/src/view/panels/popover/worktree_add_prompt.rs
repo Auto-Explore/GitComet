@@ -97,6 +97,7 @@ fn preferred_remote_default<'a>(
 /// known, even before the folder is filled in.
 pub(super) fn worktree_add_request(
     repo: &RepoState,
+    open_repos: &[RepoState],
     fields: &WorktreeAddFields<'_>,
 ) -> Result<(PathBuf, WorktreeCheckout), WorktreeAddBlocked> {
     let folder = fields.folder.trim();
@@ -107,7 +108,7 @@ pub(super) fn worktree_add_request(
     let checkout = if fields.create_branch {
         new_branch_checkout(repo, new_folder, source, fields.new_branch.trim())?
     } else {
-        existing_checkout(repo, source)?
+        existing_checkout(repo, open_repos, source)?
     };
     match new_folder {
         Some(path) => Ok((path.clone(), checkout)),
@@ -153,12 +154,15 @@ fn checks_out_detached(repo: &RepoState, create_branch: bool, source: &str) -> b
 
 fn existing_checkout(
     repo: &RepoState,
+    open_repos: &[RepoState],
     source: &str,
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
     if source.is_empty() {
         return Err(WorktreeAddBlocked::Incomplete);
     }
-    if let Some(at) = crate::view::rows::branch_checked_out_at(repo, source) {
+    if let Some(at) = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos)
+        .checked_out_at(repo, source)
+    {
         return Err(WorktreeAddBlocked::CheckedOut(at));
     }
     Ok(WorktreeCheckout::Existing {
@@ -606,6 +610,7 @@ mod tests {
     ) -> Result<(PathBuf, WorktreeCheckout), WorktreeAddBlocked> {
         worktree_add_request(
             &request_repo(),
+            &[],
             &WorktreeAddFields {
                 folder,
                 source,
@@ -729,6 +734,7 @@ mod tests {
         assert_eq!(
             worktree_add_request(
                 &repo,
+                &[],
                 &WorktreeAddFields {
                     folder: "/tmp/ws/again",
                     source: "free",
@@ -775,6 +781,7 @@ mod tests {
         assert_eq!(
             worktree_add_request(
                 &repo,
+                &[],
                 &WorktreeAddFields {
                     folder: "/tmp/ws/detached",
                     source: "HEAD",

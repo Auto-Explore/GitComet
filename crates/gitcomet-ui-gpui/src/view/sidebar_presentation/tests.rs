@@ -816,12 +816,8 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         build_sidebar_presentation(&mut cache, &state, &empty, &empty, "feature").unwrap();
     assert!(Rc::ptr_eq(&initial.rows, &unchanged.rows));
     assert!(Arc::ptr_eq(
-        &initial.worktree_badges.active_paths_by_branch,
-        &unchanged.worktree_badges.active_paths_by_branch,
-    ));
-    assert!(Arc::ptr_eq(
-        &initial.worktree_badges.listed_paths_by_branch,
-        &unchanged.worktree_badges.listed_paths_by_branch,
+        &initial.worktree_badges.checkouts,
+        &unchanged.worktree_badges.checkouts,
     ));
 
     assert!(Arc::ptr_eq(

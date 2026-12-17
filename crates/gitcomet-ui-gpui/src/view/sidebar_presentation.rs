@@ -6,6 +6,7 @@ use super::caches::{
 };
 use super::sidebar_details::{DetailLine, DetailsInput, WorktreeFacts, item_details};
 use super::sidebar_search::SidebarSearch;
+use super::worktree_checkouts::WorktreeCheckouts;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
 use gitcomet_extension_api::{
@@ -22,15 +23,15 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct WorktreeBadgeIndex {
-    listed_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
-    active_paths_by_branch: Arc<FxHashMap<String, PathBuf>>,
+    checkouts: Arc<WorktreeCheckouts>,
     sync_by_branch: Arc<FxHashMap<String, branch_sidebar::SidebarSyncMarks>>,
     active_fingerprint: (usize, u64),
 }
 
 impl WorktreeBadgeIndex {
     fn for_state(repo: &RepoState, open_repos: &[RepoState]) -> Self {
-        let active_paths = crate::view::rows::active_worktree_paths_by_branch(repo, open_repos);
+        let checkouts = WorktreeCheckouts::new(repo, open_repos);
+        let active_paths = &checkouts.active;
         let mut badges = active_paths.iter().collect::<Vec<_>>();
         badges.sort_unstable();
         let mut hasher = FxHasher::default();
@@ -40,7 +41,7 @@ impl WorktreeBadgeIndex {
             path.hash(&mut hasher);
         }
         let active_fingerprint = (badges.len(), hasher.finish());
-        let listed_paths = crate::view::rows::listed_worktree_paths_by_branch(repo);
+        let listed_paths = &checkouts.elsewhere;
         let mut sync_by_branch = FxHashMap::default();
         if (!listed_paths.is_empty() || !active_paths.is_empty())
             && let Some(branches) = repo.branches.ready()
@@ -57,8 +58,7 @@ impl WorktreeBadgeIndex {
             }
         }
         Self {
-            listed_paths_by_branch: Arc::new(listed_paths),
-            active_paths_by_branch: Arc::new(active_paths),
+            checkouts: Arc::new(checkouts),
             sync_by_branch: Arc::new(sync_by_branch),
             active_fingerprint,
         }
@@ -72,11 +72,11 @@ impl WorktreeBadgeIndex {
     }
 
     pub(in crate::view) fn listed_path(&self, branch: &str) -> Option<&PathBuf> {
-        self.listed_paths_by_branch.get(branch)
+        self.checkouts.elsewhere.get(branch)
     }
 
     pub(in crate::view) fn active_path(&self, branch: &str) -> Option<&PathBuf> {
-        self.active_paths_by_branch.get(branch)
+        self.checkouts.active.get(branch)
     }
 }
 
@@ -121,6 +121,27 @@ struct DetailedRows {
     status_revs: (u64, u64),
     worktrees: Vec<(usize, WorktreeFacts)>,
     presentation: SidebarPresentation,
+}
+
+impl DetailedRows {
+    fn worktrees_match(
+        &self,
+        checkouts: &WorktreeCheckouts,
+        status_revs: (u64, u64),
+        facts: impl Fn(usize) -> Option<WorktreeFacts>,
+    ) -> bool {
+        let previous = self.presentation.worktree_badges.checkouts.as_ref();
+        if std::ptr::eq(previous, checkouts) && self.status_revs == status_revs {
+            return true;
+        }
+        // Branch actions depend on checkouts elsewhere. Worktree details
+        // also depend on activity and dirty state, but only for open rows.
+        previous.elsewhere == checkouts.elsewhere
+            && self
+                .worktrees
+                .iter()
+                .all(|(ix, previous)| facts(*ix).as_ref() == Some(previous))
+    }
 }
 
 /// Extension sections and changes for the active repository. `revision`
@@ -544,13 +565,23 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
         None => (tree, raw_pins),
     };
     let badges = worktree_badges_cached(&mut cache.worktree_badges, repo, state.repos.as_slice());
-    let base = match &cache.projection {
+    let base = match &mut cache.projection {
         Some(cached)
             if Rc::ptr_eq(&tree, &cached.tree)
                 && Rc::ptr_eq(&raw_pins, &cached.pins)
                 && Rc::ptr_eq(&search, &cached.presentation.search)
-                && cached.scope.as_deref() == scope =>
+                && cached.scope.as_deref() == scope
+                && search.same_worktree_matches(
+                    &cached.presentation.worktree_badges.checkouts,
+                    &badges.checkouts,
+                ) =>
         {
+            if !Arc::ptr_eq(
+                &cached.presentation.worktree_badges.checkouts,
+                &badges.checkouts,
+            ) {
+                cached.presentation.worktree_badges = badges;
+            }
             cached.presentation.clone()
         }
         _ => {
@@ -561,7 +592,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
                 &cache.search_folds,
                 scope,
                 hidden_sections,
-                badges.clone(),
+                badges,
             );
             cache.projection = Some(SidebarProjection {
                 tree,
@@ -572,10 +603,6 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
             presentation
         }
     };
-    let base = SidebarPresentation {
-        worktree_badges: badges,
-        ..base
-    };
     let Some(open) = details.filter(|_| scope.is_none()) else {
         return Some(base);
     };
@@ -583,7 +610,6 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
         &mut cache.detailed,
         base,
         repo,
-        &state.repos,
         open,
         contributed.map(|sections| sections.overrides),
     ))
@@ -593,24 +619,16 @@ fn with_open_details(
     cache: &mut Option<DetailedRows>,
     base: SidebarPresentation,
     repo: &RepoState,
-    open_repos: &[RepoState],
     open: DetailsInput<'_>,
     overrides: Option<&SidebarOverrides>,
 ) -> SidebarPresentation {
     let status_revs = (repo.status_cache_rev(), repo.worktree_dirty_rev);
-    let facts = |ix| WorktreeFacts::for_row(repo, open_repos, &base.rows[ix]);
+    let checkouts = &base.worktree_badges.checkouts;
+    let facts = |ix| WorktreeFacts::for_row(repo, checkouts, &base.rows[ix]);
     if let Some(cached) = cache
         && cached.revision == open.revision
         && Rc::ptr_eq(&cached.base_rows, &base.rows)
-        && ((cached.status_revs == status_revs
-            && Arc::ptr_eq(
-                &cached.presentation.worktree_badges.active_paths_by_branch,
-                &base.worktree_badges.active_paths_by_branch,
-            ))
-            || cached
-                .worktrees
-                .iter()
-                .all(|(ix, previous)| facts(*ix).as_ref() == Some(previous)))
+        && cached.worktrees_match(checkouts, status_revs, facts)
     {
         cached.status_revs = status_revs;
         cached.presentation.worktree_badges = base.worktree_badges;
@@ -629,7 +647,7 @@ fn with_open_details(
                 return None;
             }
             let worktree = facts(ix);
-            let lines = item_details(repo, item, worktree.as_ref())?;
+            let lines = item_details(repo, item, worktree.as_ref(), checkouts)?;
             if let Some(worktree) = worktree {
                 worktrees.push((ix, worktree));
             }
@@ -729,7 +747,7 @@ fn project_rows(
     badges: WorktreeBadgeIndex,
 ) -> SidebarPresentation {
     let mut pins = search.project(raw_pins);
-    let mut rows = search.project(tree);
+    let mut rows = search.project_tree(tree, &badges.checkouts);
     if let Some(scope) = scope {
         pins.retain(|row| match row {
             BranchSidebarRow::Branch { section, .. }

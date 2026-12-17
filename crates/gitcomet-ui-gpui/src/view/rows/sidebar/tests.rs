@@ -1,3 +1,4 @@
+use crate::view::worktree_checkouts::WorktreeCheckouts;
 #[test]
 fn badge_feedback_remains_visible_on_transparent_controls() {
     use crate::kit::interaction::{InteractionFeedback, InteractionState};
@@ -331,7 +332,7 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
         },
     ]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert_eq!(
         paths.get("feature"),
@@ -371,13 +372,20 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
             missing: false,
         },
     ]));
-    assert_eq!(branch_checked_out_at(&repo, "main"), None);
-    assert!(active_worktree_paths_by_branch(&repo, &[repo.clone()]).is_empty());
     assert_eq!(
-        branch_checked_out_at(&repo, "topic"),
+        WorktreeCheckouts::new(&repo, &[]).checked_out_at(&repo, "main"),
+        None
+    );
+    assert!(
+        WorktreeCheckouts::new(&repo, &[repo.clone()])
+            .active
+            .is_empty()
+    );
+    assert_eq!(
+        WorktreeCheckouts::new(&repo, &[]).checked_out_at(&repo, "topic"),
         Some("/tmp/linked-branch-lookup".into())
     );
-    assert_eq!(listed_worktree_paths_by_branch(&repo).len(), 1);
+    assert_eq!(WorktreeCheckouts::new(&repo, &[]).elsewhere.len(), 1);
     let mut linked = RepoState::new_opening(
         RepoId(2),
         RepoSpec {
@@ -385,8 +393,11 @@ fn bare_head_is_not_a_checked_out_branch_and_linked_checkouts_remain_listed() {
         },
     );
     linked.worktrees = repo.worktrees.clone();
-    assert_eq!(branch_held_elsewhere(&linked, "main"), None);
-    assert!(listed_worktree_paths_by_branch(&linked).is_empty());
+    assert_eq!(
+        WorktreeCheckouts::new(&linked, &[]).elsewhere.get("main"),
+        None
+    );
+    assert!(WorktreeCheckouts::new(&linked, &[]).elsewhere.is_empty());
 }
 
 #[test]
@@ -418,7 +429,7 @@ fn listed_worktree_paths_by_branch_prefers_first_branch_match() {
         },
     ]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert_eq!(
         paths.get("feature/shared"),
@@ -436,7 +447,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_loading() {
     );
     repo.worktrees = Loadable::Loading;
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -451,7 +462,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_not_loaded() {
     );
     repo.worktrees = Loadable::NotLoaded;
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -466,7 +477,7 @@ fn listed_worktree_paths_returns_empty_when_worktrees_error() {
     );
     repo.worktrees = Loadable::Error("failed to load".into());
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -481,7 +492,7 @@ fn listed_worktree_paths_returns_empty_when_no_worktrees() {
     );
     repo.worktrees = Loadable::Ready(Arc::new(vec![]));
 
-    let paths = listed_worktree_paths_by_branch(&repo);
+    let paths = WorktreeCheckouts::new(&repo, &[]).elsewhere;
 
     assert!(paths.is_empty());
 }
@@ -539,7 +550,7 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
     );
     open_feature.head_branch = Loadable::Ready("feature".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_main, open_feature]);
+    let active = WorktreeCheckouts::new(&repo, &[open_main, open_feature]).active;
 
     assert_eq!(
         active.get("main"),
@@ -570,7 +581,7 @@ fn active_worktree_paths_by_branch_skips_closed_worktrees() {
         missing: false,
     }]));
 
-    let active = active_worktree_paths_by_branch(&repo, &[]);
+    let active = WorktreeCheckouts::new(&repo, &[]).active;
 
     assert!(active.is_empty());
 }
@@ -602,7 +613,7 @@ fn active_worktree_paths_by_branch_uses_open_repo_head_branch_for_live_updates()
     open_worktree.head_branch = Loadable::Ready("feature/new".to_string());
     open_worktree.head_branch_rev = 1;
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert!(!active.contains_key("feature/old"));
     assert_eq!(
@@ -636,7 +647,7 @@ fn active_worktree_paths_by_branch_falls_back_to_listed_branch_while_head_is_loa
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert_eq!(
         active.get("feature/listed"),
@@ -672,7 +683,7 @@ fn active_worktree_paths_by_branch_hides_detached_open_worktrees() {
     open_worktree.head_branch_rev = 1;
     open_worktree.detached_head_commit = Some(CommitId("deadbeef".into()));
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_worktree]);
+    let active = WorktreeCheckouts::new(&repo, &[open_worktree]).active;
 
     assert!(active.is_empty());
 }
@@ -722,7 +733,7 @@ fn active_worktree_paths_by_branch_keeps_first_listed_worktree_for_branch() {
     );
     open_second.head_branch = Loadable::Ready("feature/shared".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_first, open_second]);
+    let active = WorktreeCheckouts::new(&repo, &[open_first, open_second]).active;
 
     assert_eq!(
         active.get("feature/shared"),
@@ -747,7 +758,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_loading() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -769,7 +780,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_not_loaded() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -791,7 +802,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_error() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -813,7 +824,7 @@ fn active_worktree_paths_returns_empty_when_worktrees_empty() {
         },
     );
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert!(active.is_empty());
 }
@@ -844,7 +855,7 @@ fn active_worktree_paths_matches_open_repo_by_workdir_path() {
     );
     open_repo.head_branch = Loadable::Ready("different-branch".to_string());
 
-    let active = active_worktree_paths_by_branch(&repo, &[open_repo]);
+    let active = WorktreeCheckouts::new(&repo, &[open_repo]).active;
 
     assert_eq!(
         active.get("different-branch"),

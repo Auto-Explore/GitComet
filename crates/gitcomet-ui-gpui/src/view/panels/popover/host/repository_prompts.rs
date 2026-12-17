@@ -416,6 +416,7 @@ impl PopoverHost {
         let new_branch = self.worktree_new_branch_input.read(cx).text().to_string();
         worktree_add_prompt::worktree_add_request(
             repo,
+            &self.state.repos,
             &worktree_add_prompt::WorktreeAddFields {
                 folder: &folder,
                 source: &self.worktree_ref_source_target,

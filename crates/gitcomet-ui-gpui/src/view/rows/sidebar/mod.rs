@@ -5,6 +5,7 @@ use crate::ui_scale;
 use crate::view::components::InteractiveRowExt as _;
 use crate::view::sidebar_presentation::SidebarPresentation;
 use crate::view::sidebar_sticky::SidebarRowSurface;
+use crate::view::worktree_checkouts::WorktreeHead;
 use gitcomet_core::domain::LogScope;
 use gitcomet_core::domain::SubmoduleStatus;
 use palette::IntoColor;

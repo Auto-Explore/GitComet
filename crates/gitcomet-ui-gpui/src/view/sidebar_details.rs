@@ -5,6 +5,7 @@
 use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::ContextMenuAction;
+use super::worktree_checkouts::WorktreeCheckouts;
 use super::{PopoverKind, WorktreePopoverKind, branch_sidebar, repo_open};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::domain::SubmoduleStatus;
@@ -369,20 +370,12 @@ pub(super) struct WorktreeFacts {
 impl WorktreeFacts {
     pub(super) fn for_row(
         repo: &RepoState,
-        open_repos: &[RepoState],
+        checkouts: &WorktreeCheckouts,
         row: &BranchSidebarRow,
     ) -> Option<Self> {
-        let BranchSidebarRow::WorktreeItem {
-            path,
-            branch,
-            detached,
-            ..
-        } = row
-        else {
+        let BranchSidebarRow::WorktreeItem { path, branch, .. } = row else {
             return None;
         };
-        let tab = open_repos.iter().find(|tab| tab.spec.workdir == *path);
-        let head = crate::view::rows::sidebar::WorktreeHead::of(branch.as_ref(), *detached, tab);
         let listed = repo
             .worktrees
             .ready()
@@ -393,7 +386,7 @@ impl WorktreeFacts {
             linked_worktree_summary(repo, path).is_some_and(|summary| summary.is_dirty())
         };
         Some(Self {
-            branch: head.branch().cloned(),
+            branch: checkouts.branch_at(path, branch.as_ref()).cloned(),
             dirty,
             missing: listed.is_some_and(|tree| tree.missing),
             has_activity: listed.is_some_and(|tree| tree.last_activity.is_some()),
@@ -430,14 +423,12 @@ pub(in crate::view) fn item_details(
     repo: &RepoState,
     row: &BranchSidebarRow,
     worktree: Option<&WorktreeFacts>,
+    checkouts: &WorktreeCheckouts,
 ) -> Option<Rc<[DetailLine]>> {
     let mut lines = Vec::new();
     match row {
         BranchSidebarRow::WorktreeItem {
-            path,
-            branch,
-            is_active,
-            ..
+            path, is_active, ..
         } => {
             let worktree = worktree?;
             if worktree.missing {
@@ -460,7 +451,7 @@ pub(in crate::view) fn item_details(
             if worktree.missing {
                 lines.push(DetailLine::Actions(vec![DetailAction::RemoveWorktree {
                     path: path.clone(),
-                    branch: branch.as_ref().map(ToString::to_string),
+                    branch: worktree.branch.as_ref().map(ToString::to_string),
                 }]));
             } else if !is_active {
                 lines.push(DetailLine::Actions(vec![DetailAction::OpenInNewTab(
@@ -476,14 +467,14 @@ pub(in crate::view) fn item_details(
             if let Some(local) = local_branch(repo, name) {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
-            let elsewhere = crate::view::rows::branch_held_elsewhere(repo, name);
-            if let Some(path) = &elsewhere {
+            let elsewhere = checkouts.elsewhere.get(name);
+            if let Some(path) = elsewhere {
                 lines.push(DetailLine::CheckedOutIn(path.clone()));
             }
             match elsewhere {
-                Some(path) => {
-                    lines.push(DetailLine::Actions(vec![DetailAction::OpenWorktree(path)]))
-                }
+                Some(path) => lines.push(DetailLine::Actions(vec![DetailAction::OpenWorktree(
+                    path.clone(),
+                )])),
                 None if !is_head => lines.push(DetailLine::Actions(vec![DetailAction::Checkout(
                     name.clone(),
                 )])),

@@ -463,6 +463,66 @@ fn replacing_an_open_item_hides_its_native_details_until_it_returns() {
 }
 
 #[test]
+fn filtering_worktrees_tracks_a_checkout_in_another_tab() {
+    let mut state = with_worktree("/tmp/linked");
+    let mut linked = repo_state(RepoId(2), "/tmp/linked");
+    linked.head_branch = Loadable::Ready("feat/A".into());
+    state.repos.push(linked);
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let open = OpenDetails::default();
+    let mut matches = |state: &AppState, query: &str| {
+        build(&mut cache, state, &empty, &empty, query, &open)
+            .rows
+            .iter()
+            .any(is_worktree)
+    };
+    assert!(!matches(&state, "feature"));
+    assert!(matches(&state, "feat/A"));
+    state.repos[1].head_branch = Loadable::Ready("feat/B".into());
+    assert!(!matches(&state, "feat/A"));
+    assert!(matches(&state, "feat/B"));
+    state.repos[1].head_branch = Loadable::Ready("HEAD".into());
+    assert!(!matches(&state, "feat/B"));
+    assert!(!matches(&state, "feature"));
+    assert!(matches(&state, "linked"));
+}
+
+#[test]
+fn branch_actions_follow_the_live_checkout_in_another_tab() {
+    let mut state = with_worktree("/tmp/linked");
+    let mut linked = repo_state(RepoId(2), "/tmp/linked");
+    linked.head_branch = Loadable::Ready("feat/A".into());
+    state.repos.push(linked);
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    let ix = position(
+        &base,
+        |row| matches!(row, BranchSidebarRow::Branch { name, .. } if name == "feat/A"),
+    );
+    open_row(&mut open, &state, &base, ix);
+    for (head, expected) in [
+        ("feat/A", DetailAction::OpenWorktree("/tmp/linked".into())),
+        ("HEAD", DetailAction::Checkout("feat/A".into())),
+        ("feat/A", DetailAction::OpenWorktree("/tmp/linked".into())),
+    ] {
+        state.repos[1].head_branch = Loadable::Ready(head.into());
+        let shown = build(&mut cache, &state, &empty, &empty, "", &open);
+        assert!(shown.worktree_badges.listed_path("feature").is_none());
+        assert_eq!(
+            shown.worktree_badges.listed_path("feat/A").is_some(),
+            head == "feat/A"
+        );
+        let BranchSidebarRow::ItemDetails { lines } = &shown.rows[ix + 1] else {
+            panic!("branch details should stay open");
+        };
+        assert_eq!(lines.last(), Some(&DetailLine::Actions(vec![expected])));
+    }
+}
+
+#[test]
 fn open_worktree_details_follow_a_linked_tab_detaching_and_switching_back() {
     let mut state = with_worktree("/tmp/feature");
     let mut linked = RepoState::new_opening(

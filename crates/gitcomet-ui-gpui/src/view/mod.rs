@@ -363,6 +363,7 @@ mod toast_host;
 mod ui_persistence;
 pub(crate) mod window_bootstrap;
 mod window_gates;
+mod worktree_checkouts;
 #[cfg(target_os = "linux")]
 pub(crate) mod wslg;
 use gitcomet_ui_kit::zoom_wheel;

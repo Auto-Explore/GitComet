@@ -1,6 +1,7 @@
 //! Shared sidebar matching. The owner caches this object across paints; all
 //! projections, highlights and bulk actions use the same compiled expression.
 use super::branch_sidebar::BranchSidebarRow;
+use super::worktree_checkouts::WorktreeCheckouts;
 use gitcomet_core::text_search::{TextSearchMatcher, TextSearchOptions};
 use std::collections::BTreeSet;
 
@@ -77,6 +78,41 @@ impl SidebarSearch {
     /// Input rows have expanded ancestors. Retain only matches and their
     /// context, preserving loading/error rows rather than reporting no results.
     pub fn project(&self, rows: &[BranchSidebarRow]) -> Vec<BranchSidebarRow> {
+        self.project_tree(rows, &WorktreeCheckouts::default())
+    }
+
+    pub(super) fn same_worktree_matches(
+        &self,
+        old: &WorktreeCheckouts,
+        new: &WorktreeCheckouts,
+    ) -> bool {
+        if std::ptr::eq(old, new) || self.matcher.is_empty() {
+            return true;
+        }
+        old.heads.len() == new.heads.len()
+            && old.heads.iter().all(|(path, head)| {
+                new.heads.get(path).is_some_and(|next| {
+                    head == next
+                        || self.matches_worktree(path, head.branch())
+                            == self.matches_worktree(path, next.branch())
+                })
+            })
+    }
+
+    fn matches_worktree(
+        &self,
+        path: &std::path::Path,
+        branch: Option<&gpui::SharedString>,
+    ) -> bool {
+        self.matcher.is_match(&path.to_string_lossy())
+            || branch.is_some_and(|branch| self.matcher.is_match(branch))
+    }
+
+    pub(super) fn project_tree(
+        &self,
+        rows: &[BranchSidebarRow],
+        checkouts: &WorktreeCheckouts,
+    ) -> Vec<BranchSidebarRow> {
         if self.matcher.is_empty() {
             return rows
                 .iter()
@@ -104,10 +140,7 @@ impl SidebarSearch {
             let matched = match row {
                 BranchSidebarRow::Branch { name, .. } => self.matches_ref(name),
                 BranchSidebarRow::WorktreeItem { path, branch, .. } => {
-                    self.matcher.is_match(&path.to_string_lossy())
-                        || branch
-                            .as_ref()
-                            .is_some_and(|branch| self.matcher.is_match(branch))
+                    self.matches_worktree(path, checkouts.branch_at(path, branch.as_ref()))
                 }
                 BranchSidebarRow::SubmoduleItem { path, .. } => {
                     self.matcher.is_match(&path.to_string_lossy())
