@@ -3,7 +3,7 @@
 use super::super::PopoverHost;
 use super::super::git_flow::availability::{
     GitFlowPause, NO_COMMITS, checked_out_branch, continue_unavailable, finishable_topic,
-    flow_config, git_flow_pause, git_flow_paused, has_commits,
+    flow_config, git_flow_pause, git_flow_paused, has_commits, topic_target,
 };
 use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, GitFlowResume};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
@@ -105,8 +105,7 @@ fn finish_entry(
 }
 
 /// "Update from <parent>" for a branch Git Flow finishes; `None` for any
-/// other branch, and while a command is paused here. The label names the
-/// type's parent; the dialog shows a recorded base once its facts load.
+/// other branch, and while a command is paused here.
 fn update_entry(
     repo_id: RepoId,
     repo: Option<&RepoState>,
@@ -115,7 +114,7 @@ fn update_entry(
     let repo = repo.filter(|repo| !git_flow_paused(repo))?;
     let (topic, _) = finishable_topic(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
-        label: format!("Update from {}", topic.parent).into(),
+        label: format!("Update from {}", topic_target(repo, topic, branch)).into(),
         icon: Some("icons/arrow_down.svg".into()),
         shortcut: None,
         disabled: false,

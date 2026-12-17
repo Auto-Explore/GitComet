@@ -11,7 +11,7 @@ use crate::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
 use crate::git_flow::messages::{default_merge_message, default_update_message};
 use crate::git_flow::plan::{
     FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, UpdateSource,
-    fetch_allowed, published_refspecs, read_tips,
+    branch_refspecs, fetch_allowed, read_tips,
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 
@@ -88,7 +88,7 @@ pub fn integrate_fetch(
     let branches = [branch, parent.name.as_str()]
         .into_iter()
         .chain(integrate_updates(config, &parent.name));
-    FlowFetch::of(config, published_refspecs(config, branches, published))
+    FlowFetch::of(config, branch_refspecs(config, branches, published))
 }
 
 /// What the plan reads about the branches it touches.

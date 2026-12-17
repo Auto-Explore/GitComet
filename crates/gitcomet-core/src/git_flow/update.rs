@@ -10,8 +10,8 @@ use crate::git_flow::facts::{FactsRequest, FlowFacts};
 use crate::git_flow::finish::finish_target;
 use crate::git_flow::messages::default_merge_message;
 use crate::git_flow::plan::{
-    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, fetch_allowed,
-    published_refspecs, read_tips,
+    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, branch_refspecs,
+    fetch_allowed, read_tips,
 };
 use crate::services::{GitHooks, MergeFastForward};
 
@@ -78,10 +78,7 @@ pub fn update_fetch(
     if !fetch_allowed(config, &topic.id, UPDATE) {
         return None;
     }
-    FlowFetch::of(
-        config,
-        published_refspecs(config, [branch, parent], published),
-    )
+    FlowFetch::of(config, branch_refspecs(config, [branch, parent], published))
 }
 
 /// A rebase rewrites a branch the remote has, so the next push must force.

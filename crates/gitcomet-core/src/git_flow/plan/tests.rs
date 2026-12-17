@@ -358,7 +358,7 @@ fn test_normalize_name_turns_spaces_into_hyphens() {
 }
 
 #[test]
-fn test_start_fetch_fetches_each_published_start_branch_once_unless_turned_off() {
+fn test_start_fetch_refreshes_bases_and_checks_topic_names_unless_turned_off() {
     let mut config = config();
     let fetch = |refspecs: &[&str]| {
         Some(FlowFetch {
@@ -372,16 +372,32 @@ fn test_start_fetch_fetches_each_published_start_branch_once_unless_turned_off()
     let develop = "+refs/heads/develop:refs/remotes/origin/develop";
     let main = "+refs/heads/main:refs/remotes/origin/main";
     let both: &[&str] = &["main", "develop", "feature/x"];
-    assert_eq!(start_fetch(&config, Some(both)), fetch(&[develop, main]));
-    assert_eq!(start_fetch(&config, Some(&["main"])), fetch(&[main]));
-    assert_eq!(start_fetch(&config, Some(&[])), None);
+    let feature = "+refs/heads/feature/*:refs/remotes/origin/feature/*";
+    let bugfix = "+refs/heads/bugfix/*:refs/remotes/origin/bugfix/*";
+    let release = "+refs/heads/release/*:refs/remotes/origin/release/*";
+    let hotfix = "+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*";
+    let support = "+refs/heads/support/*:refs/remotes/origin/support/*";
+    assert_eq!(
+        start_fetch(&config, Some(both)),
+        fetch(&[develop, main, feature, bugfix, release, hotfix, support])
+    );
+    let first = start_fetch(&config, Some(&[])).unwrap();
+    assert!(
+        first
+            .refspecs
+            .contains(&"+refs/heads/main*:refs/remotes/origin/main*".to_owned())
+    );
+    assert!(first.refspecs.contains(&feature.to_owned()));
     assert_eq!(start_fetch(&config, None), None);
     for type_id in ["hotfix", "support"] {
         config
             .options
             .insert(format!("{type_id}.start.fetch"), Some("false".to_owned()));
     }
-    assert_eq!(start_fetch(&config, Some(both)), fetch(&[develop]));
+    assert_eq!(
+        start_fetch(&config, Some(both)),
+        fetch(&[develop, feature, bugfix, release])
+    );
     for type_id in ["feature", "bugfix", "release"] {
         config
             .options

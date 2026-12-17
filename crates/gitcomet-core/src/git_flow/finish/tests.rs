@@ -833,18 +833,23 @@ fn test_finish_fetch_brings_the_branch_bases_and_open_releases() {
 }
 
 #[test]
-fn test_finish_fetch_asks_only_for_branches_the_remote_has() {
+fn test_finish_fetch_includes_optional_patterns_for_unseen_heads() {
     let config = config();
     let feature = config.topics.iter().find(|t| t.id == "feature").unwrap();
     assert_eq!(
         finish_fetch(&config, feature, "feature/x", Some(&["main"])),
         Some(FlowFetch {
             remote: "origin".to_owned(),
-            refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".to_owned()],
+            refspecs: vec![
+                "+refs/heads/feature/x*:refs/remotes/origin/feature/x*".to_owned(),
+                "+refs/heads/main:refs/remotes/origin/main".to_owned(),
+                "+refs/heads/develop*:refs/remotes/origin/develop*".to_owned(),
+            ],
         }),
         "an unpublished branch would fail the whole fetch"
     );
-    assert_eq!(finish_fetch(&config, feature, "feature/x", Some(&[])), None);
+    let first = finish_fetch(&config, feature, "feature/x", Some(&[])).unwrap();
+    assert!(first.refspecs.iter().all(|spec| spec.ends_with('*')));
 }
 
 #[test]

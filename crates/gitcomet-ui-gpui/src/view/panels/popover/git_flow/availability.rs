@@ -231,6 +231,26 @@ pub(in crate::view) fn finishable_topic<'a>(
         .then_some((topic, short_name))
 }
 
+pub(in crate::view::panels::popover) fn topic_target<'a>(
+    repo: &'a RepoState,
+    topic: &'a TopicType,
+    branch: &str,
+) -> &'a str {
+    if topic.parent == topic.start_point
+        && let Some(base) = repo
+            .git_flow
+            .ready()
+            .and_then(|snapshot| snapshot.branch_bases.get(branch))
+        && repo
+            .branches
+            .ready()
+            .is_some_and(|locals| locals.iter().any(|local| local.name == *base))
+    {
+        return base;
+    }
+    &topic.parent
+}
+
 /// The checked-out branch, when Git Flow finishes it.
 pub(in crate::view) fn finishable_branch(repo: &RepoState) -> Option<&str> {
     let head = checked_out_branch(repo)?;

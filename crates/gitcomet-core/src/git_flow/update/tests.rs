@@ -301,7 +301,7 @@ fn test_rewrites_published_only_for_a_rebase_of_a_published_branch() {
 }
 
 #[test]
-fn test_update_fetch_asks_only_for_published_branches_unless_turned_off() {
+fn test_update_fetch_discovers_newly_published_branches_unless_turned_off() {
     let mut config = FlowPreset::Classic.config("main");
     let topic = config.topics[0].clone();
     let refspec = |name: &str| format!("+refs/heads/{name}:refs/remotes/origin/{name}");
@@ -309,7 +309,7 @@ fn test_update_fetch_asks_only_for_published_branches_unless_turned_off() {
         update_fetch(&config, &topic, "feature/x", "develop", Some(&["develop"])),
         Some(FlowFetch {
             remote: "origin".to_owned(),
-            refspecs: vec![refspec("develop")],
+            refspecs: vec![refspec("feature/x*"), refspec("develop")],
         })
     );
     assert_eq!(
@@ -325,7 +325,10 @@ fn test_update_fetch_asks_only_for_published_branches_unless_turned_off() {
     );
     assert_eq!(
         update_fetch(&config, &topic, "feature/x", "develop", Some(&[])),
-        None
+        Some(FlowFetch {
+            remote: "origin".to_owned(),
+            refspecs: vec![refspec("feature/x*"), refspec("develop*")],
+        })
     );
     assert_eq!(
         update_fetch(&config, &topic, "feature/x", "develop", None),

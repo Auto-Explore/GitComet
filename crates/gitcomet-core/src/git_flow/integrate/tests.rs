@@ -384,14 +384,14 @@ fn test_integrate_plan_refuses_a_branch_without_a_parent_or_a_missing_one() {
 }
 
 #[test]
-fn test_integrate_fetch_asks_for_published_branches_unless_turned_off() {
+fn test_integrate_fetch_includes_new_update_branches_unless_turned_off() {
     let mut config = config();
     let refspec = |name: &str| format!("+refs/heads/{name}:refs/remotes/origin/{name}");
     assert_eq!(
         integrate_fetch(&config, "main", Some(&["main", "staging", "production"])),
         Some(FlowFetch {
             remote: "origin".to_owned(),
-            refspecs: vec![refspec("main"), refspec("staging")],
+            refspecs: vec![refspec("main"), refspec("staging"), refspec("review*")],
         })
     );
     assert_eq!(integrate_fetch(&config, "main", None), None);

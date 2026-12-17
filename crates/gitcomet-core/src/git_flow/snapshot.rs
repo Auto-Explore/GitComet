@@ -1,15 +1,17 @@
 //! What the store keeps about a repository's Git Flow setup.
 
-use crate::git_flow::config::{FlowConfig, FlowProblem};
-use crate::git_flow::inputs::{GitFlowInputs, SharedFlowFile};
+use crate::git_flow::config::{BRANCH_KEY_PREFIX, FlowConfig, FlowProblem};
+use crate::git_flow::inputs::{BASE, GitFlowInputs, SharedFlowFile};
 use crate::git_flow::record::{FlowOperationRecord, PausedOperation};
 use crate::git_flow::shared::{SharedDifference, auto_init, shared_diff};
 use crate::git_flow::undo::FinishUndo;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitFlowSnapshot {
     /// `None` when the repository does not use Git Flow.
     pub config: Option<FlowConfig>,
+    pub branch_bases: BTreeMap<String, String>,
     pub problems: Vec<FlowProblem>,
     /// The finish paused in this worktree, which Continue and Abort act on.
     pub paused: Option<PausedOperation>,
@@ -62,8 +64,23 @@ impl GitFlowSnapshot {
             }),
             SharedFlowFile::Absent | SharedFlowFile::Unreadable(_) => None,
         };
+        let mut branch_bases = BTreeMap::new();
+        for entry in &inputs.config {
+            if let Some((branch, BASE)) = entry
+                .key
+                .strip_prefix(BRANCH_KEY_PREFIX)
+                .and_then(|key| key.rsplit_once('.'))
+            {
+                if let Some(base) = &entry.value {
+                    branch_bases.insert(branch.to_owned(), base.clone());
+                } else {
+                    branch_bases.remove(branch);
+                }
+            }
+        }
         Self {
             config: parsed.config,
+            branch_bases,
             problems,
             paused,
             shared,
@@ -86,6 +103,20 @@ mod tests {
     use crate::git_flow::plan::{FlowCommand, FlowPlan};
     use crate::git_flow::record::{FlowOperationRecord, PausedOperation};
     use crate::git_flow::snapshot::GitFlowSnapshot;
+
+    #[test]
+    fn the_dialog_can_fetch_the_recorded_base_before_gathering_local_facts() {
+        let snapshot = GitFlowSnapshot::from_inputs(&GitFlowInputs {
+            config: vec![
+                ConfigEntry::new("gitflow.branch.feature/v1.0.base", Some("develop")),
+                ConfigEntry::new("gitflow.branch.feature/v1.0.base", Some("team/base")),
+                ConfigEntry::new("gitflow.branch.master", Some("main")),
+            ],
+            ..GitFlowInputs::default()
+        });
+        assert_eq!(snapshot.branch_bases["feature/v1.0"], "team/base");
+        assert_eq!(snapshot.branch_bases.len(), 1);
+    }
 
     #[test]
     fn test_from_inputs_parses_config_and_the_paused_operation() {

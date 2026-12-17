@@ -13,7 +13,7 @@ use crate::git_flow::facts::{BranchWorktree, FactsRequest, FlowFacts, LocalBranc
 use crate::git_flow::messages::{default_merge_message, default_update_message, expand_template};
 use crate::git_flow::plan::{
     FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, RemoteDelete,
-    UpdateSource, fetch_allowed, published_refspecs, read_tips,
+    UpdateSource, branch_refspecs, fetch_allowed, read_tips, topic_refspec,
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
@@ -322,17 +322,12 @@ pub fn finish_fetch(
     if !fetch_allowed(config, &topic.id, FINISH) {
         return None;
     }
-    let mut refspecs = published_refspecs(
+    let mut refspecs = branch_refspecs(
         config,
         std::iter::once(branch).chain(config.bases.iter().map(|base| base.name.as_str())),
         published,
     );
-    for other in step_six_types(config, topic).filter(|other| !other.prefix.is_empty()) {
-        refspecs.push(format!(
-            "+refs/heads/{0}*:refs/remotes/{1}/{0}*",
-            other.prefix, config.remote
-        ));
-    }
+    refspecs.extend(step_six_types(config, topic).filter_map(|other| topic_refspec(config, other)));
     FlowFetch::of(config, refspecs)
 }
 

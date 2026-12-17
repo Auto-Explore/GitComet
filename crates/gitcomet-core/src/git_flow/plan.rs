@@ -445,6 +445,29 @@ pub struct FlowFetch {
 }
 
 impl FlowFetch {
+    pub fn covers(&self, branch: &str) -> bool {
+        self.refspecs.iter().any(|spec| {
+            let Some((source, _)) = spec
+                .strip_prefix("+refs/heads/")
+                .and_then(|spec| spec.split_once(':'))
+            else {
+                return false;
+            };
+            match source.strip_suffix('*') {
+                Some(prefix) => branch.starts_with(prefix),
+                None => source == branch,
+            }
+        })
+    }
+
+    pub fn include_branch(&mut self, branch: &str, published: &[&str]) {
+        if !self.covers(branch)
+            && let Some(spec) = branch_refspec(&self.remote, branch, published)
+        {
+            self.refspecs.push(spec);
+        }
+    }
+
     /// A fetch from the Git Flow remote, each refspec once; `None` when
     /// there is nothing to fetch.
     pub(crate) fn of(config: &FlowConfig, mut refspecs: Vec<String>) -> Option<Self> {
@@ -466,23 +489,35 @@ pub(crate) fn fetch_allowed(config: &FlowConfig, type_id: &str, command: &str) -
     config.bool_option(type_id, command, "fetch") != Some(false)
 }
 
-/// A refspec for each of `branches` that the Git Flow remote lists in
-/// `published`; asking for a branch the remote lacks fails the whole fetch.
-pub(crate) fn published_refspecs<'a>(
+fn branch_refspec(remote: &str, branch: &str, published: &[&str]) -> Option<String> {
+    if !is_valid_branch_name(branch) {
+        return None;
+    }
+    let wildcard = if published.contains(&branch) { "" } else { "*" };
+    Some(format!(
+        "+refs/heads/{branch}{wildcard}:refs/remotes/{remote}/{branch}{wildcard}"
+    ))
+}
+
+pub(crate) fn branch_refspecs<'a>(
     config: &FlowConfig,
     branches: impl IntoIterator<Item = &'a str>,
     published: &[&str],
 ) -> Vec<String> {
     branches
         .into_iter()
-        .filter(|branch| published.contains(branch))
-        .map(|branch| {
-            format!(
-                "+refs/heads/{branch}:refs/remotes/{}/{branch}",
-                config.remote
-            )
-        })
+        .filter_map(|branch| branch_refspec(&config.remote, branch, published))
         .collect()
+}
+
+pub(crate) fn topic_refspec(config: &FlowConfig, topic: &TopicType) -> Option<String> {
+    let prefix = &topic.prefix;
+    (!prefix.is_empty() && is_valid_branch_name(&format!("{prefix}x"))).then(|| {
+        format!(
+            "+refs/heads/{prefix}*:refs/remotes/{}/{prefix}*",
+            config.remote
+        )
+    })
 }
 
 /// Start's one fetch brings every type's start branch the Git Flow remote
@@ -492,12 +527,14 @@ pub(crate) fn published_refspecs<'a>(
 /// nothing is left to fetch.
 pub fn start_fetch(config: &FlowConfig, remote_branches: Option<&[&str]>) -> Option<FlowFetch> {
     let published = remote_branches?;
-    let start_points = config
+    let topics = config
         .topics
         .iter()
-        .filter(|topic| fetch_allowed(config, &topic.id, "start"))
-        .map(|topic| topic.start_point.as_str());
-    FlowFetch::of(config, published_refspecs(config, start_points, published))
+        .filter(|topic| fetch_allowed(config, &topic.id, "start"));
+    let start_points = topics.clone().map(|topic| topic.start_point.as_str());
+    let mut refspecs = branch_refspecs(config, start_points, published);
+    refspecs.extend(topics.filter_map(|topic| topic_refspec(config, topic)));
+    FlowFetch::of(config, refspecs)
 }
 
 /// Why a command cannot run as asked.
