@@ -225,7 +225,13 @@ impl PopoverHost {
             && scroll_is_near_bottom(&self.hook_activity_hooks_scroll, px(24.0));
 
         let next_state = Arc::clone(&model.read(cx).state);
-        if self.diff_menu_invalidated_by(&next_state) {
+        // The create-stash dialog acts on the active working tree.
+        let switched_stash_repo = self.state.active_repo != next_state.active_repo
+            && matches!(
+                self.popover,
+                Some(PopoverKind::StashPrompt | PopoverKind::StashSectionMenu { .. })
+            );
+        if switched_stash_repo || self.diff_menu_invalidated_by(&next_state) {
             self.close_popover(cx);
         }
         let shown_menu = self.open_menu_model(cx);

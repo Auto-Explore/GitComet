@@ -379,7 +379,9 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(repo_id) = self.active_repo_id() else {
+        let (Some(PopoverKind::StashPrompt), Some(repo_id)) =
+            (&self.popover, self.active_repo_id())
+        else {
             return;
         };
         let message = self

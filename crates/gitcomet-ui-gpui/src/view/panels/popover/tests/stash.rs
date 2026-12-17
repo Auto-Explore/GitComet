@@ -223,6 +223,31 @@ fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+fn switching_repositories_dismisses_the_create_stash_prompt(cx: &mut gpui::TestAppContext) {
+    let (store, events, repo, _workdir) = create_tracking_store("stash-tab-switch");
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_popover_centered(PopoverKind::StashPrompt, window, cx);
+            view.popover_host.update(cx, |host, cx| {
+                host.stash_message_input
+                    .update(cx, |input, cx| input.set_text("wip", cx));
+            });
+            let mut state = (*view.state).clone();
+            let mut other = state.repos[0].clone();
+            other.id = RepoId(other.id.0 + 1);
+            other.spec.workdir.push("other");
+            state.active_repo = Some(other.id);
+            state.repos.push(other);
+            crate::view::test_support::push_test_state(view, Arc::new(state), cx);
+        })
+    });
+    cx.update(|_, app| assert!(!view.read(app).popover_host.read(app).is_open()));
+    assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
 fn stash_prompt_enter_stashes_and_closes(cx: &mut gpui::TestAppContext) {
     let (store, events, repo, _workdir) = create_tracking_store("stash-enter");
     let store_for_view = store.clone();
