@@ -338,13 +338,11 @@ gray, GitComet uses the generated color at that position, keeping the other
 palette entries in place. The gap between the largest and smallest RGB
 channels, multiplied by alpha, must be at least 0.125 on a scale of 0 to 1.
 
-Syntax colors, graph lanes, and the documented radius extensions have fallbacks of
-their own — omitting `graph_lane_palette` and `graph_lane_hues` generates lane
-colors for your `appearance` rather than copying the bundled theme's. Every other
-semantic UI color falls back to the bundled theme for your `appearance`. Spell
-them all out anyway: a component never infers a status, editor, selection, or
-control color from an unrelated token, so an omitted one is a bundled color
-sitting in your theme, not a shade of it.
+Sidebar colors, syntax colors, graph lanes and the documented radius extensions
+have their own defaults. If you omit both `graph_lane_palette` and
+`graph_lane_hues`, GitComet generates lane colors for your `appearance`.
+For other semantic UI colors, GitComet uses the matching bundled theme’s
+values. Set those colors explicitly to keep the palette consistent.
 
 ## Syntax Schema
 
