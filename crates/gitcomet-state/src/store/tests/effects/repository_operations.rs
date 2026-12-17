@@ -2157,6 +2157,26 @@ fn stash_branch_drops_only_the_applied_stash() {
     assert_eq!(remaining, entries[..1]);
 }
 
+#[test]
+fn stash_branch_follows_an_external_insertion_before_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    repo_with_two_stashes(&main);
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let repo = backend.open(&main).unwrap();
+    let entries = repo.stash_list(&CancellationToken::new()).unwrap();
+    let stash = crate::model::StashTarget::at(&entries, 0).unwrap();
+    fs::write(main.join("tracked"), "new").unwrap();
+    run_git(&main, &["stash", "push", "-qm", "external"]);
+
+    create_branch_from_stash(&backend, repo.clone(), stash).unwrap();
+    assert_eq!(fs::read_to_string(main.join("tracked")).unwrap(), "second");
+    let remaining = repo.stash_list(&CancellationToken::new()).unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining[0].message.ends_with("external"));
+    assert_eq!(remaining[1].id, entries[1].id);
+}
+
 #[cfg(unix)]
 #[test]
 fn stash_branch_preserves_a_stash_inserted_by_the_checkout_hook() {

@@ -1051,18 +1051,21 @@ pub(super) enum StashAction {
     Branch(String),
 }
 
-fn check_stash(repo: &dyn GitRepository, stash: &StashTarget) -> Result<(), Error> {
+fn resolve_stash_index(
+    repo: &dyn GitRepository,
+    stash: &StashTarget,
+    expected: Option<usize>,
+) -> Result<usize, Error> {
     let entries = repo.stash_list(&gitcomet_core::services::CancellationToken::new())?;
-    if stash
+    stash
         .resolve(&entries)
-        .is_some_and(|entry| entry.index == stash.index)
-    {
-        Ok(())
-    } else {
-        Err(Error::new(ErrorKind::Backend(
-            "The stash list changed. Select the stash again.".to_owned(),
-        )))
-    }
+        .map(|entry| entry.index)
+        .filter(|&index| expected.is_none_or(|slot| index == slot))
+        .ok_or_else(|| {
+            Error::new(ErrorKind::Backend(
+                "The stash list changed. Select the stash again.".to_owned(),
+            ))
+        })
 }
 
 impl StashAction {
@@ -1095,14 +1098,15 @@ impl StashAction {
             context,
             move |repo| {
                 let reload = || send_or_log(&refresh, Msg::LoadStashes { repo_id });
-                if let Err(error) = check_stash(repo.as_ref(), &stash) {
-                    reload();
-                    return Err(error);
-                }
+                // The branch prompt follows its entry while the user names
+                // the branch. Immediate actions require the original slot.
+                let expected = (!matches!(self, Self::Branch(_))).then_some(index);
+                let index = resolve_stash_index(repo.as_ref(), &stash, expected)
+                    .inspect_err(|_| reload())?;
                 let drop_applied = || {
                     // A checkout hook or another Git client can move the
                     // entry during apply. Only drop the slot we verified.
-                    check_stash(repo.as_ref(), &stash).map_err(|error| {
+                    resolve_stash_index(repo.as_ref(), &stash, Some(index)).map_err(|error| {
                         Error::new(ErrorKind::Backend(format!(
                             "Stash applied but not dropped. {error}"
                         )))
