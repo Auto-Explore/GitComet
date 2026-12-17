@@ -360,7 +360,8 @@ fn row(
                 .into_any_element()
         });
         separator.into_iter().chain(std::iter::once(
-            components::shortcut_keys(key, theme, scale).into_any_element(),
+            components::shortcut_keys_compact(key, theme.colors.foreground.secondary, scale)
+                .into_any_element(),
         ))
     });
     let row = div()

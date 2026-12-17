@@ -5,7 +5,9 @@ use gpui::prelude::*;
 use gpui::{CursorStyle, Div, ElementId, Rgba, SharedString, Stateful, WeakEntity, div, px};
 
 use super::control_height_md;
-use super::{TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_keys};
+use super::{
+    TextTruncationProfile, TruncatedText, TruncatedTextTooltipMode, shortcut_keys_compact,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextMenuText {
@@ -314,7 +316,6 @@ pub struct ContextMenuEntry {
     icon: ContextMenuIconSlot,
     tone: ContextMenuTone,
     shortcut: Option<SharedString>,
-    shortcut_keycaps: bool,
     selected: bool,
     disabled: bool,
     tooltip_host: Option<WeakEntity<TooltipHost>>,
@@ -329,7 +330,6 @@ impl ContextMenuEntry {
             icon: ContextMenuIconSlot::None,
             tone: ContextMenuTone::Accent,
             shortcut: None,
-            shortcut_keycaps: false,
             selected: false,
             disabled: false,
             tooltip_host: None,
@@ -353,11 +353,6 @@ impl ContextMenuEntry {
 
     pub fn shortcut(mut self, shortcut: Option<SharedString>) -> Self {
         self.shortcut = shortcut;
-        self
-    }
-
-    pub fn shortcut_keycaps(mut self, shortcut_keycaps: bool) -> Self {
-        self.shortcut_keycaps = shortcut_keycaps;
         self
     }
 
@@ -414,7 +409,6 @@ fn context_menu_entry<V: 'static>(
         icon,
         tone,
         shortcut,
-        shortcut_keycaps,
         selected,
         disabled,
         tooltip_host,
@@ -497,23 +491,23 @@ fn context_menu_entry<V: 'static>(
                 .child(text.flex_1().min_w(px(0.0))),
         );
 
-    let mut end = div()
-        .flex()
-        .items_center()
-        .gap(scaled_px(8.0))
-        .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-        .text_size(theme.ui_text(12.0))
-        .line_height(ui_scale.ui_text(14.0))
-        .text_color(theme.colors.foreground.secondary);
-
     if let Some(shortcut) = shortcut {
-        end = if shortcut_keycaps {
-            end.child(shortcut_keys(shortcut.as_ref(), theme, ui_scale))
-        } else {
-            end.child(shortcut)
-        };
+        let fg = theme.colors.foreground.secondary;
+        let mut keys = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(scaled_px(6.0))
+            .text_size(theme.ui_text(12.0))
+            .text_color(fg);
+        for (index, label) in shortcut.split(" / ").enumerate() {
+            if index > 0 {
+                keys = keys.child("/");
+            }
+            keys = keys.child(shortcut_keys_compact(label, fg, ui_scale));
+        }
+        row = row.child(keys);
     }
-    row = row.child(end);
 
     if disabled {
         row = row

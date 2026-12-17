@@ -48,7 +48,6 @@ impl Menus {
                         1 => Some(secondary_shortcut("C").into()),
                         _ => None,
                     })
-                    .shortcut_keycaps(i == 0)
                     .selected(self.selection == Some(name))
                     .on_select(theme, scale, cx, move |this, _, _, cx| {
                         this.choose(name, cx)
@@ -189,7 +188,7 @@ impl Render for Menus {
             )
             .child(variants);
         column()
-            .child(section(theme, "ContextMenuEntry", "Click with either mouse button to test the five tones, text shortcuts, keycaps and grouped rows. Remote is disabled.", preview))
+            .child(section(theme, "ContextMenuEntry", "Click with either mouse button to test the five tones, shortcut keys and grouped rows. Remote is disabled.", preview))
             .child(section(theme, "Modal surface", "The dialog uses the same raised surface as the menu, with a scrim behind it. Press Escape to dismiss it.", self.dialog(theme, scale, cx)))
     }
 }

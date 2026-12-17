@@ -114,6 +114,26 @@ fn selecting_a_layout_collapses_the_options_and_reset_restores_them(cx: &mut Tes
 }
 
 #[gpui::test]
+fn picker_shortcuts_scale_with_zoom_and_keep_the_same_height_across_densities(
+    cx: &mut TestAppContext,
+) {
+    let cx = setup(cx);
+    click(cx, "Pickers");
+    for density in ["compact", "comfortable", "spacious"] {
+        click(cx, density);
+        let hint = cx.debug_bounds("picker_prompt_selected_hint_0").unwrap();
+        assert_eq!(hint.size.height, px(16.), "{density}");
+    }
+    cx.update(|window, cx| {
+        ui_scale::set_window_percent(cx, window.window_handle().window_id(), Some(150));
+        ui_scale::apply_to_window(window, 150);
+    });
+    refresh_and_draw(cx);
+    let hint = cx.debug_bounds("picker_prompt_selected_hint_0").unwrap();
+    assert_eq!(hint.size.height, px(24.));
+}
+
+#[gpui::test]
 fn removing_an_earlier_picker_row_preserves_the_marked_repository(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Pickers");

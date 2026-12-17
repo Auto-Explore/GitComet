@@ -1690,9 +1690,9 @@ impl CommandPaletteView {
                             Some(_) => {}
                             None => {
                                 if let Some(shortcut_text) = command.shortcut.label() {
-                                    content = content.child(components::shortcut_keys(
+                                    content = content.child(components::shortcut_keys_compact(
                                         &shortcut_text,
-                                        theme,
+                                        theme.colors.foreground.secondary,
                                         ui_scale,
                                     ));
                                 }

@@ -85,17 +85,16 @@ impl gpui::Render for RowKinds {
                     .debug_selector(|| "row_plain".to_string()),
             )
             .child(
-                ContextMenuEntry::new("text", SharedString::from("Text shortcut"))
+                ContextMenuEntry::new("single", SharedString::from("Single key"))
                     .icon(ContextMenuIconSlot::Reserved)
                     .shortcut(Some("A".into()))
                     .render(theme, scale, cx)
-                    .debug_selector(|| "row_text_shortcut".to_string()),
+                    .debug_selector(|| "row_single_key".to_string()),
             )
             .child(
                 ContextMenuEntry::new("keycap", SharedString::from("Keycap shortcut"))
                     .icon(ContextMenuIconSlot::Reserved)
                     .shortcut(Some("Ctrl+W".into()))
-                    .shortcut_keycaps(true)
                     .render(theme, scale, cx)
                     .debug_selector(|| "row_keycap".to_string()),
             )
@@ -215,8 +214,10 @@ fn every_menu_row_kind_shares_one_height(cx: &mut gpui::TestAppContext) {
             .expect("expected a plain entry to render")
             .size
             .height;
+        let keys = cx.debug_bounds("shortcut_keycaps").expect("menu shortcut");
+        assert_eq!(keys.size.height, px(16.), "keycaps at {density:?} density");
         for selector in [
-            "row_text_shortcut",
+            "row_single_key",
             "row_keycap",
             "row_header",
             "row_closed_group",

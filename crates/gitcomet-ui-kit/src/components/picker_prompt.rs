@@ -16,14 +16,9 @@ use palette::IntoColor;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
-
-/// The "Enter" hint pill on a picker's selected row: follows the row's density
-/// ramp without filling it.
-const PICKER_HINT_PILL_HEIGHT_PX: f32 = 22.0;
-const PICKER_HINT_PILL_COMFORTABLE_HEIGHT_PX: f32 = 26.0;
 use std::sync::Arc;
 
-use super::{TextTruncationProfile, TruncatedText, TruncatedTextFlex};
+use super::{TextTruncationProfile, TruncatedText, TruncatedTextFlex, shortcut_keys_compact};
 
 pub struct PickerPrompt {
     query_input: Entity<TextInput>,
@@ -1788,34 +1783,9 @@ fn picker_item_line<V: 'static>(
     line
 }
 
-/// The trailing `x` on a removable row — drops the entry from the list the
-/// picker draws from, rather than activating it. Mirrors the repository tab's
-/// close affordance: hidden until the row is hovered (or carries the keyboard
-/// selection) and tinted with the danger colour.
-#[allow(clippy::too_many_arguments)]
 /// The keycap-style hint ("Enter") a list shows on its selected row.
 pub fn selected_hint_pill(theme: AppTheme, ui_scale: UiScale, hint: SharedString) -> gpui::Div {
-    let scaled_px = crate::ui_scale::scaler(ui_scale);
-    div()
-        .flex_shrink_0()
-        .min_w(scaled_px(34.0))
-        .h(ui_scale.row_height(
-            PICKER_HINT_PILL_HEIGHT_PX,
-            PICKER_HINT_PILL_COMFORTABLE_HEIGHT_PX,
-        ))
-        .px(scaled_px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(scaled_px(4.0))
-        .bg(with_alpha(
-            theme.colors.foreground.primary,
-            if theme.is_dark { 0.06 } else { 0.035 },
-        ))
-        .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-        .text_size(theme.ui_text(12.0))
-        .text_color(theme.colors.foreground.secondary)
-        .child(hint)
+    shortcut_keys_compact(&hint, theme.colors.foreground.secondary, ui_scale)
 }
 
 /// A row's hover-revealed remove cross. `id_prefix` names its element id and

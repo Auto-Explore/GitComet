@@ -1668,6 +1668,13 @@ impl PopoverHost {
                                     reserve_icon_column,
                                 );
                             let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
+                            let (keys, annotation) = match action.as_ref() {
+                                ContextMenuAction::BrowseRepositoryAtCommit { .. }
+                                | ContextMenuAction::ConflictResolverSplitSelection => {
+                                    (None, shortcut.clone())
+                                }
+                                _ => (shortcut.clone(), None),
+                            };
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label.clone(),
@@ -1675,12 +1682,23 @@ impl PopoverHost {
                             .detail(menu_model.entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
-                            .shortcut(shortcut.clone())
-                            .shortcut_keycaps(menu_model.shortcut_keycaps)
+                            .shortcut(keys)
                             .selected(selected)
                             .disabled(*disabled)
                             .tooltip_host(tooltip_host.clone())
                             .render(theme, ui_scale, cx)
+                            .when_some(annotation, |row, text| {
+                                row.child(
+                                    div()
+                                        .font_family(
+                                            crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY,
+                                        )
+                                        .text_size(theme.ui_text(12.0))
+                                        .line_height(ui_scale.ui_text(14.0))
+                                        .text_color(theme.colors.foreground.secondary)
+                                        .child(text),
+                                )
+                            })
                             .debug_selector(move || debug_selector.clone());
 
                             row.on_mouse_move(cx.listener(

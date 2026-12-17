@@ -208,9 +208,7 @@ fn model_for_state_with_editor(
         },
     ]);
 
-    ContextMenuModel::new(items)
-        .with_shortcut_keycaps()
-        .with_entry_tone(close_ix, components::ContextMenuTone::Accent)
+    ContextMenuModel::new(items).with_entry_tone(close_ix, components::ContextMenuTone::Accent)
 }
 
 #[cfg(test)]
@@ -357,15 +355,27 @@ mod tests {
     }
 
     #[test]
-    fn repo_tab_menu_uses_shared_shortcut_keycaps() {
+    fn repo_tab_menu_shows_the_platform_shortcut_for_the_editor() {
         let state = state_with_repo_tabs(RepoId(1), 3);
-        let model = test_model(
+        let model = model_for_state_with_editor(
             &state,
             RepoId(2),
             Some(PathBuf::from("/tmp/repo-tab-menu-2")),
+            &[],
+            None,
+            true,
         );
-
-        assert!(model.shortcut_keycaps);
+        let ContextMenuItem::Entry { shortcut, .. } =
+            entry_with_label(&model, "Open in code editor")
+        else {
+            panic!("expected editor entry");
+        };
+        let expected = if cfg!(target_os = "macos") {
+            "Cmd+Shift+E"
+        } else {
+            "Ctrl+Shift+E"
+        };
+        assert_eq!(shortcut.as_deref(), Some(expected));
     }
 
     #[test]

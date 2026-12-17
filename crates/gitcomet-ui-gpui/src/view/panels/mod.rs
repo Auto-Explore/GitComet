@@ -764,10 +764,6 @@ struct ContextMenuSegment {
 #[derive(Clone, PartialEq)]
 struct ContextMenuModel {
     items: Vec<ContextMenuItem>,
-    /// Render shortcut labels as individual keycaps, matching the Command
-    /// Palette. Most context menus use shortcuts as single-key mnemonics, so
-    /// this remains opt-in.
-    shortcut_keycaps: bool,
     /// Optional hover tooltip per entry index (e.g. the full commit message in the
     /// browse-history menu). Sparse — most menus leave this empty.
     entry_tooltips: FxHashMap<usize, SharedString>,
@@ -818,7 +814,6 @@ impl ContextMenuModel {
     fn new(items: Vec<ContextMenuItem>) -> Self {
         Self {
             items,
-            shortcut_keycaps: false,
             entry_tooltips: FxHashMap::default(),
             entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
@@ -894,11 +889,6 @@ impl ContextMenuModel {
             std::iter::once(ContextMenuItem::Separator).chain(entries),
         );
         self.entry_tooltips.extend(tooltips);
-        self
-    }
-
-    fn with_shortcut_keycaps(mut self) -> Self {
-        self.shortcut_keycaps = true;
         self
     }
 

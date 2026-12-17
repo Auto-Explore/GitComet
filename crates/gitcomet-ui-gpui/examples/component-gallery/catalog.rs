@@ -47,7 +47,7 @@ pub const PAGES: &[Page] = &[
         title: "Actions and bars",
         icon: "icons/lightning.svg",
         calls: "ActionButton::new BarButton::new SplitButton::action_menu \
-                SplitButton::from_buttons bottom_bar nav_arrow_button shortcut_keys \
+                SplitButton::from_buttons bottom_bar nav_arrow_button \
                 shortcut_keys_compact filled_action_frame SplitButton::new",
         aliases: "ActionButtonStyle SplitButtonStyle Shortcut keycaps",
         source: "panels/main/diff_bar.rs",
