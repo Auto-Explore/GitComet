@@ -123,7 +123,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::histo
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::operation_detail 408 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/hook_activity.rs::panel 262 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::new 776 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 700 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/host/mod.rs::open_popover 698 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/keyboard_shortcuts.rs::panel 156 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/picker_row_menu.rs::layer 233 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popover_view 885 -

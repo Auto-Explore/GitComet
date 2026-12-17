@@ -353,7 +353,7 @@ fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpu
     let (create, source) = host_read(&view, cx, |host, _| {
         (
             host.worktree_add_create_branch,
-            host.worktree_ref_source_target.clone(),
+            host.worktree_ref_source_target.label(),
         )
     });
     assert!(create, "Create new branch starts ticked");
@@ -390,17 +390,14 @@ fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpu
     );
 }
 
-/// Opens the local branch's menu and picks "Open in new worktree".
+/// Opens the branch's menu and picks "Open in new worktree".
 fn open_branch_in_new_worktree(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     repo_id: RepoId,
-    branch: &str,
+    target: BranchMenuTarget,
 ) {
-    let menu = PopoverKind::BranchMenu {
-        repo_id,
-        target: BranchMenuTarget::local(branch),
-    };
+    let menu = PopoverKind::BranchMenu { repo_id, target };
     open_popover(view, cx, menu.clone());
 
     cx.update(|window, app| {
@@ -428,10 +425,77 @@ fn open_branch_in_new_worktree(
 }
 
 #[gpui::test]
+fn renaming_a_new_worktree_branch_preserves_the_selected_remote_start(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::services::WorktreeCheckout;
+
+    let repo_id = RepoId(1);
+    let mut repo = repo_with_default_branch(repo_id);
+    // The local feat/free is at another commit.
+    let tip = "2222222222222222222222222222222222222222";
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+        remote: "feat".into(),
+        name: "free".into(),
+        target: CommitId(tip.into()),
+    }]));
+    let (view, cx) = open_view(cx, repo, repo_id);
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::remote("feat", "free"));
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                host.worktree_path_input.update(cx, |input, cx| {
+                    input.set_text("/tmp/ws/next".to_owned(), cx);
+                });
+                assert_eq!(
+                    host.worktree_add_request(repo_id, cx).unwrap().1,
+                    WorktreeCheckout::TrackRemote {
+                        name: "free".into(),
+                        upstream: gitcomet_core::domain::Upstream {
+                            remote: "feat".into(),
+                            branch: "free".into()
+                        },
+                    }
+                );
+                host.worktree_new_branch_input.update(cx, |input, cx| {
+                    input.set_text("renamed".to_owned(), cx);
+                });
+                assert_eq!(
+                    host.worktree_add_request(repo_id, cx).unwrap().1,
+                    WorktreeCheckout::NewBranch {
+                        name: "renamed".into(),
+                        start: Some(tip.into())
+                    }
+                );
+                host.worktree_add_create_branch = false;
+                assert_eq!(
+                    host.worktree_add_request(repo_id, cx).unwrap().1,
+                    WorktreeCheckout::Existing {
+                        reference: tip.into()
+                    }
+                );
+                host.handle_inline_branch_picker_select(
+                    "refs/heads/feat/free".into(),
+                    repo_id,
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    host.worktree_add_request(repo_id, cx).unwrap().1,
+                    WorktreeCheckout::Existing {
+                        reference: "feat/free".into()
+                    }
+                );
+            });
+        });
+    });
+}
+
+#[gpui::test]
 fn branch_menu_opens_the_add_dialog_ready_to_check_the_branch_out(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
-    open_branch_in_new_worktree(&view, cx, repo_id, "feat/free");
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
 
     assert_eq!(
         popover_kind(&view, cx),
@@ -444,7 +508,7 @@ fn branch_menu_opens_the_add_dialog_ready_to_check_the_branch_out(cx: &mut gpui:
     let (path, source, create, open_after) = host_read(&view, cx, |host, app| {
         (
             host.worktree_path_input_text_for_tests(app),
-            host.worktree_ref_source_target.clone(),
+            host.worktree_ref_source_target.label(),
             host.worktree_add_create_branch,
             host.worktree_add_open_after,
         )
@@ -466,7 +530,7 @@ fn a_branch_checked_out_elsewhere_gets_a_new_branch_or_opens_its_worktree(
 ) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
-    open_branch_in_new_worktree(&view, cx, repo_id, "feat/x");
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/x"));
 
     assert_eq!(
         popover_kind(&view, cx),
@@ -477,7 +541,7 @@ fn a_branch_checked_out_elsewhere_gets_a_new_branch_or_opens_its_worktree(
     );
     let (source, create) = host_read(&view, cx, |host, _| {
         (
-            host.worktree_ref_source_target.clone(),
+            host.worktree_ref_source_target.label(),
             host.worktree_add_create_branch,
         )
     });
@@ -515,7 +579,7 @@ fn checking_out_a_remote_ref_says_the_worktree_starts_detached(cx: &mut gpui::Te
         PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt),
     );
     assert_eq!(
-        host_read(&view, cx, |host, _| host.worktree_ref_source_target.clone()),
+        host_read(&view, cx, |host, _| host.worktree_ref_source_target.label()),
         "origin/main"
     );
     assert!(

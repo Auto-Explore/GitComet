@@ -1042,7 +1042,7 @@ impl PopoverHost {
             create_branch_input,
             create_branch_checkout_enabled: true,
             create_branch_source_target: String::new(),
-            worktree_ref_source_target: String::new(),
+            worktree_ref_source_target: WorktreeSource::Revision(String::new()),
             suppress_worktree_submit_after_ref_enter: false,
             suppress_popover_close_after_action: false,
             create_branch_from_ref_checkout_focus_handle,
@@ -1347,11 +1347,6 @@ impl PopoverHost {
     #[cfg(test)]
     pub(in crate::view) fn worktree_path_input_text_for_tests(&self, app: &gpui::App) -> String {
         self.worktree_path_input.read(app).text().to_string()
-    }
-
-    #[cfg(test)]
-    pub(in crate::view) fn worktree_ref_source_target_for_tests(&self) -> &str {
-        &self.worktree_ref_source_target
     }
 
     /// Whether the unsaved-edits confirmation is the popover on screen.
@@ -2375,7 +2370,7 @@ impl PopoverHost {
                         WorktreeAddPrefill {
                             source: repo
                                 .map(worktree_add_prompt::default_worktree_source)
-                                .unwrap_or_default(),
+                                .unwrap_or_else(|| WorktreeSource::Revision(String::new())),
                             create_branch: true,
                             new_branch: String::new(),
                             open_after: false,
@@ -2391,18 +2386,16 @@ impl PopoverHost {
                     });
                     self.worktree_add_create_branch = prefill.create_branch;
                     self.worktree_add_open_after = prefill.open_after;
-                    self.worktree_ref_source_target = prefill.source.clone();
+                    self.worktree_ref_source_target = prefill.source;
                     self.suppress_worktree_submit_after_ref_enter = false;
                     let ref_input = self.ensure_branch_picker_search_input(window, cx);
                     // `ensure_*` blanks the input, so the prefilled ref has to be
                     // written back afterwards or the box would read empty while
                     // submit still used the reference.
-                    if !prefill.source.is_empty() {
-                        ref_input.update(cx, |input, cx| {
-                            input.set_text(prefill.source, cx);
-                            cx.notify();
-                        });
-                    }
+                    ref_input.update(cx, |input, cx| {
+                        input.set_text(self.worktree_ref_source_target.label(), cx);
+                        cx.notify();
+                    });
                     let focus = self
                         .worktree_path_input
                         .read_with(cx, |i, _| i.focus_handle());

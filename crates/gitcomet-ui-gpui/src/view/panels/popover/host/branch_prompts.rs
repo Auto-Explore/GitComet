@@ -66,12 +66,12 @@ impl PopoverHost {
     ) {
         let source = match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
-                &self.create_branch_source_target
+                branch_picker::source_label(&self.create_branch_source_target).to_owned()
             }
             Some(PopoverKind::Repo {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
-            }) => &self.worktree_ref_source_target,
+            }) => self.worktree_ref_source_target.label(),
             _ => return self.close_popover(cx),
         };
         self.show_source_label(source, cx);
@@ -79,11 +79,11 @@ impl PopoverHost {
         cx.notify();
     }
 
-    fn show_source_label(&self, source: &str, cx: &mut gpui::Context<Self>) {
+    fn show_source_label(&self, label: String, cx: &mut gpui::Context<Self>) {
         if let Some(input) = &self.branch_picker_search_input {
             input.update(cx, |input, cx| {
                 input.clear_transient_key_presses();
-                input.set_text(branch_picker::source_label(source).to_owned(), cx);
+                input.set_text(label, cx);
                 cx.notify();
             });
         }
@@ -98,7 +98,7 @@ impl PopoverHost {
     ) {
         match &self.popover {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. }) => {
-                self.show_source_label(&name, cx);
+                self.show_source_label(branch_picker::source_label(&name).to_owned(), cx);
                 self.create_branch_source_target = name;
                 self.branch_picker_selected_index = None;
                 cx.defer_in(window, |this, window, cx| {
@@ -119,8 +119,8 @@ impl PopoverHost {
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
                 ..
             }) => {
-                self.show_source_label(&name, cx);
-                self.worktree_ref_source_target = name;
+                self.show_source_label(branch_picker::source_label(&name).to_owned(), cx);
+                self.worktree_ref_source_target = WorktreeSource::Revision(name);
                 self.branch_picker_selected_index = None;
                 // Hand focus to Add once the keystroke that picked the ref has
                 // finished dispatching, so it cannot land on the button it just

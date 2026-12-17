@@ -398,7 +398,7 @@ pub(in super::super) struct PopoverHost {
     create_branch_input: Entity<components::TextInput>,
     create_branch_checkout_enabled: bool,
     create_branch_source_target: String,
-    worktree_ref_source_target: String,
+    worktree_ref_source_target: WorktreeSource,
     suppress_worktree_submit_after_ref_enter: bool,
     /// Set while a row menu floating over a picker runs one of its entries. The
     /// menu has already closed itself by then, and the popover underneath is the

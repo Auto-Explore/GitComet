@@ -339,15 +339,6 @@ fn push_remote_entries(
     ));
 }
 
-/// What a new worktree for the branch starts from.
-enum WorktreeStart<'a> {
-    /// A local branch: checked out as-is, or the start of a new branch when
-    /// it is checked out somewhere already.
-    Local(String),
-    /// A remote branch no local branch tracks yet.
-    Track { remote: &'a str, branch: &'a str },
-}
-
 /// Starts a new worktree for the branch, after opening the other worktree
 /// that has it checked out, if any.
 fn worktree_entries(
@@ -357,8 +348,8 @@ fn worktree_entries(
 ) -> Vec<ContextMenuItem> {
     let repo_id = repo.id;
     let checkouts = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos);
-    let start = match target {
-        BranchMenuTarget::Local { name } => WorktreeStart::Local(name.to_string()),
+    let source = match target {
+        BranchMenuTarget::Local { name } => WorktreeSource::local(name),
         BranchMenuTarget::Remote { remote, branch } => repo
             .branches
             .ready()
@@ -369,13 +360,16 @@ fn worktree_entries(
                     })
                 })
             })
-            .map_or(WorktreeStart::Track { remote, branch }, |local| {
-                WorktreeStart::Local(local.name.clone())
-            }),
+            .map_or_else(
+                || WorktreeSource::remote(remote, branch),
+                |local| WorktreeSource::local(&local.name),
+            ),
     };
-    let local = match &start {
-        WorktreeStart::Local(local) => Some(local.as_str()),
-        WorktreeStart::Track { .. } => None,
+    let (local, new_branch) = match &source {
+        WorktreeSource::Revision(reference) => {
+            (reference.strip_prefix("refs/heads/"), String::new())
+        }
+        WorktreeSource::Remote(upstream) => (None, upstream.branch.clone()),
     };
     let mut items = Vec::new();
     if let Some(path) = local.and_then(|local| checkouts.elsewhere.get(local).cloned()) {
@@ -388,20 +382,11 @@ fn worktree_entries(
         });
     }
     // Git checks a branch out in one worktree only.
-    let checked_out = local.is_some_and(|local| checkouts.checked_out_at(repo, local).is_some());
-    let prefill = match start {
-        WorktreeStart::Local(local) => WorktreeAddPrefill {
-            source: local,
-            create_branch: checked_out,
-            new_branch: String::new(),
-            open_after: true,
-        },
-        WorktreeStart::Track { remote, branch } => WorktreeAddPrefill {
-            source: format!("{remote}/{branch}"),
-            create_branch: true,
-            new_branch: branch.to_string(),
-            open_after: true,
-        },
+    let prefill = WorktreeAddPrefill {
+        create_branch: local.is_none_or(|name| checkouts.checked_out_at(repo, name).is_some()),
+        source,
+        new_branch,
+        open_after: true,
     };
     items.push(ContextMenuItem::Entry {
         label: "Open in new worktree".into(),
@@ -510,7 +495,7 @@ mod tests {
     /// A new branch off `source`, named after the new folder.
     fn new_branch_from(source: &str) -> WorktreeAddPrefill {
         WorktreeAddPrefill {
-            source: source.to_string(),
+            source: WorktreeSource::local(source),
             create_branch: true,
             new_branch: String::new(),
             open_after: true,
@@ -546,7 +531,7 @@ mod tests {
         assert_eq!(
             prefill(action),
             WorktreeAddPrefill {
-                source: "feat/free".to_string(),
+                source: WorktreeSource::local("feat/free"),
                 create_branch: false,
                 new_branch: String::new(),
                 open_after: true,
@@ -595,7 +580,7 @@ mod tests {
         let (_, disabled, action) = entry(remote("origin", "x"));
         assert!(!disabled);
         let prefill = prefill(action);
-        assert_eq!(prefill.source, "local-x");
+        assert_eq!(prefill.source, WorktreeSource::local("local-x"));
         assert!(!prefill.create_branch);
     }
 
@@ -618,7 +603,7 @@ mod tests {
         assert_eq!(
             prefill(action),
             WorktreeAddPrefill {
-                source: "origin/feat/new".to_string(),
+                source: WorktreeSource::remote("origin", "feat/new"),
                 create_branch: true,
                 new_branch: "feat/new".to_string(),
                 open_after: true,

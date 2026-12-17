@@ -1272,7 +1272,10 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
 
     cx.update(|window, app| {
         let host = view.read(app).popover_host.read(app);
-        assert_eq!(host.worktree_ref_source_target, "refs/heads/main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_eq!(
             host.branch_picker_search_input
                 .as_ref()
@@ -1343,7 +1346,10 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
             ),
             "expected selecting a worktree ref with Enter to keep the dialog open"
         );
-        assert_eq!(host.worktree_ref_source_target, "refs/heads/main");
+        assert_eq!(
+            host.worktree_ref_source_target,
+            WorktreeSource::local("main")
+        );
         assert_window_focus(
             window,
             app,
