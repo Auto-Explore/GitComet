@@ -102,10 +102,11 @@ icon and the badge beside its local branch match the lane colour in the
 log. Both fade when you highlight another lane. The top bar’s worktree
 and branch icons follow the current worktree’s lane.
 
-Remote branch and tag icons stay grey until you select the row. The selected
-icon and its arrow take the colour of the corresponding commit in the log,
-including when you use the keyboard. Stash icons and the Upstream badge
-keep their lane colours and fade with the log.
+Inactive branch and tag icons stay grey. When you select a row, its icon
+and the arrow that replaces it on hover or keyboard focus match the commit
+colour in the log. The current local branch keeps its accent colour on both
+the check mark and the arrow. Stash icons and the Upstream badge keep their
+lane colours and fade with the log.
 
 The same stripe that marks HEAD in the log runs down the left edge of
 the current worktree and its expanded details. It stays visible when

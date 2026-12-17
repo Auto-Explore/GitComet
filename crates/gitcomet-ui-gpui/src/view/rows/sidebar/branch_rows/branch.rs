@@ -4,24 +4,23 @@
 use super::*;
 
 impl SidebarRowContext {
-    fn branch_icon_color(
+    fn active_branch_color(
         &self,
         target: &BranchMenuTarget,
         is_head: bool,
         selected: bool,
-    ) -> gpui::Rgba {
+    ) -> Option<gpui::Rgba> {
         if is_head {
-            self.theme.colors.sidebar.accent
-        } else if selected {
+            return Some(self.theme.colors.sidebar.accent);
+        }
+        selected.then(|| {
             self.lane_selection.branch_icon_color(
                 self.theme,
                 &self.lane_colors,
                 target.branch_name(),
                 self.selected_graph_commit.as_ref(),
             )
-        } else {
-            self.icon_muted
-        }
+        })
     }
 }
 
@@ -134,9 +133,8 @@ impl SidebarPaneView {
             BranchSection::Local => "icons/git_branch.svg",
             BranchSection::Remote => "icons/cloud.svg",
         };
-        let branch_icon_color = ctx.branch_icon_color(&target, is_head, branch_selected);
-        let toggle_color =
-            (section == BranchSection::Remote && branch_selected).then_some(branch_icon_color);
+        let active_color = ctx.active_branch_color(&target, is_head, branch_selected);
+        let branch_icon_color = active_color.unwrap_or(ctx.icon_muted);
         let focus_eye = ctx.ref_focus_eye(ix, in_history_focus, || target.history_focus(), cx);
         let gap = ctx.part_gap();
         let toggle = ctx.details_toggle(slot);
@@ -189,7 +187,7 @@ impl SidebarPaneView {
             .text_color(branch_text_color)
             .children(focus_eye)
             .child(
-                ctx.item_icon(lead, toggle.as_ref(), row_group.clone(), toggle_color)
+                ctx.item_icon(lead, toggle.as_ref(), row_group.clone(), active_color)
                     .debug_selector(move || {
                         if pin_marker {
                             format!("sidebar_pin_marker_{ix}")
@@ -231,7 +229,7 @@ impl SidebarPaneView {
             .children(ctx.sync_marks("branch", ix, divergence_ahead, divergence_behind, upstream));
 
         if is_upstream && section == BranchSection::Remote {
-            let lane = this.upstream_badge_lane(ctx, &target, toggle_color);
+            let lane = this.upstream_badge_lane(ctx, &target, active_color);
             let invoker = format!("upstream_{context_menu_invoker}").into();
             let open = ctx.active_menu() == Some(&invoker);
             line = line.child(
