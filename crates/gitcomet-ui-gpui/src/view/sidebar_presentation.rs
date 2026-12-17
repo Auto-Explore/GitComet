@@ -274,6 +274,7 @@ impl SidebarPresentationCache {
 
 struct OpenWorktreeSource {
     path: PathBuf,
+    parked: bool,
     repository_mode: Option<gitcomet_core::domain::RepositoryMode>,
     head: Loadable<String>,
     detached: Option<CommitId>,
@@ -304,6 +305,7 @@ impl WorktreeBadgeCache {
                 .zip(open_repos)
                 .all(|(cached, current)| {
                     cached.path == current.spec.workdir
+                        && cached.parked == current.is_backend_parked()
                         && cached.repository_mode == current.repository_mode
                         && cached.head == current.head_branch
                         && cached.detached == current.detached_head_commit
@@ -333,6 +335,7 @@ fn worktree_badges_cached(
         open_repos: open_repos
             .iter()
             .map(|repo| OpenWorktreeSource {
+                parked: repo.is_backend_parked(),
                 path: repo.spec.workdir.clone(),
                 repository_mode: repo.repository_mode,
                 head: repo.head_branch.clone(),

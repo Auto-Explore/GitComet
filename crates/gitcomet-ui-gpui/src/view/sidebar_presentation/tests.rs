@@ -1101,6 +1101,43 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
 }
 
 #[test]
+fn a_parked_tab_stays_open_but_its_cached_head_yields_to_the_worktree_listing() {
+    let mut repo = repo_state(RepoId(1), "/tmp/repo");
+    let path = PathBuf::from("/tmp/repo-feature");
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: path.clone(),
+        head: None,
+        branch: Some("fresh".into()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    let mut linked = repo_state(RepoId(2), "/tmp/repo-feature");
+    linked.head_branch = Loadable::Ready("cached".into());
+    let mut cache = None;
+    let live = worktree_badges_cached(&mut cache, &repo, std::slice::from_ref(&linked));
+    assert_eq!(live.active_path("cached"), Some(&path));
+
+    linked.set_backend_parked_for_test(true);
+    let parked = worktree_badges_cached(&mut cache, &repo, std::slice::from_ref(&linked));
+    assert_eq!(parked.active_path("fresh"), Some(&path));
+    assert!(parked.active_path("cached").is_none());
+    assert_eq!(
+        parked.checkouts.checked_out_at(&repo, "fresh"),
+        Some(path.clone())
+    );
+    assert!(parked.checkouts.checked_out_at(&repo, "cached").is_none());
+    assert_ne!(parked.active_fingerprint, live.active_fingerprint);
+    linked.head_branch = Loadable::Ready("HEAD".into());
+    linked.detached_head_commit = Some(CommitId("stale".into()));
+    assert_eq!(
+        WorktreeBadgeIndex::for_state(&repo, &[linked]).listed_path("fresh"),
+        Some(&path)
+    );
+}
+
+#[test]
 fn worktree_badge_index_returns_none_for_unknown_branch() {
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
     repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {

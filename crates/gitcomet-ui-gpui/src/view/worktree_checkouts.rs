@@ -21,7 +21,8 @@ impl WorktreeHead {
         detached: bool,
         open_repo: Option<&RepoState>,
     ) -> Self {
-        if let Some(open_repo) = open_repo {
+        // A parked tab stays open, but no longer watches its checkout.
+        if let Some(open_repo) = open_repo.filter(|repo| !repo.is_backend_parked()) {
             if open_repo.detached_head_commit.is_some() {
                 return Self::Detached;
             }

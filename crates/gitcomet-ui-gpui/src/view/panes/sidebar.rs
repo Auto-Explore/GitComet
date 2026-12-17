@@ -407,7 +407,7 @@ impl ClickedWorktree {
             let tab = state
                 .repos
                 .iter()
-                .find(|repo| repo.spec.workdir == self.path)
+                .find(|repo| repo.spec.workdir == self.path && !repo.is_backend_parked())
                 .map(|repo| {
                     (
                         repo.id,
@@ -1154,7 +1154,10 @@ impl SidebarPaneView {
         &self,
         workdir: &std::path::Path,
     ) -> Option<&RepoState> {
-        self.state.repos.iter().find(|r| r.spec.workdir == workdir)
+        self.state
+            .repos
+            .iter()
+            .find(|r| r.spec.workdir == workdir && !r.is_backend_parked())
     }
 
     pub(in super::super) fn cached_path_display(&self, path: &std::path::Path) -> SharedString {
