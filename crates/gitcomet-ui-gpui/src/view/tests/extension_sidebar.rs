@@ -412,11 +412,14 @@ impl Extension for Layer {
                     )
                     .with_section(
                         BuiltinSection::Tags,
-                        SectionOverride::Replace(Box::new(SidebarSectionRows::new(
-                            label,
-                            label,
-                            vec![SidebarRow::new("row", "row", noop())],
-                        ))),
+                        SectionOverride::Replace(Box::new(
+                            SidebarSectionRows::new(
+                                label,
+                                label,
+                                vec![SidebarRow::new("row", "row", noop())],
+                            )
+                            .with_empty_caption("No entries"),
+                        )),
                     )
                     .with_row(
                         BuiltinRowKey::Worktree(LINKED_WORKTREE.into()),
@@ -463,6 +466,9 @@ fn the_later_decorator_wins_a_row_and_a_section(cx: &mut gpui::TestAppContext) {
         ["com.example.second"],
         "the first replacement is never drawn"
     );
+    let settings = cx.update(|_, app| pane.read(app).contributed_hideable_sections());
+    assert_eq!(settings.len(), 1, "only the final section is hideable");
+    assert_eq!(settings[0].title.as_ref(), "com.example.second");
 
     let feature = rows
         .iter()

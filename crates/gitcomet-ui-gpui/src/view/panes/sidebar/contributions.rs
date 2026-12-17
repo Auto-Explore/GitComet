@@ -112,26 +112,24 @@ impl SidebarPaneView {
             }
         }
         let mut overrides = SidebarOverrides::default();
+        let mut owners = FxHashMap::default();
         for (id, decorator) in &providers.decorators {
             crate::view::perf::extension_dispatch();
             let changes = (decorator.overrides)(&context, cx);
-            for (builtin, change) in &changes.sections {
-                // A later decorator's change to the same section wins; an
-                // empty section is never drawn.
-                if let Some(at) = providers
-                    .replacing
-                    .iter()
-                    .position(|(replaced, _)| replaced == builtin)
-                {
-                    let (_, superseded) = providers.replacing.remove(at);
-                    providers.sections[superseded].rows.clear();
-                }
-                if let SectionOverride::Replace(section) = change {
-                    let ix = push_section(&mut providers.sections, id, (**section).clone());
-                    providers.replacing.push((*builtin, ix));
-                }
-            }
+            owners.extend(changes.sections.keys().map(|builtin| (*builtin, id)));
             overrides.extend(changes);
+        }
+        // Materialize only the winning replacements. Even an empty section
+        // can contribute groups, a caption and a visibility setting.
+        for (builtin, change) in &overrides.sections {
+            if let SectionOverride::Replace(section) = change {
+                let ix = push_section(
+                    &mut providers.sections,
+                    owners[builtin],
+                    (**section).clone(),
+                );
+                providers.replacing.push((*builtin, ix));
+            }
         }
         providers.overrides = Rc::new(overrides);
         true
