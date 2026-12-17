@@ -85,20 +85,31 @@ pub(super) fn candidate_edge_visible_lengths(candidate: &CandidateLayout) -> (us
 /// the end both stay readable and the ellipsis holds its place as the width
 /// changes; between equals, the wider one.
 pub(super) fn compare_middle_measured_candidates(
+    boundaries: &[usize],
     candidate: &MeasuredCandidate,
     current: &MeasuredCandidate,
 ) -> Ordering {
-    let (candidate_prefix, candidate_suffix) = candidate_edge_visible_lengths(&candidate.candidate);
-    let (current_prefix, current_suffix) = candidate_edge_visible_lengths(&current.candidate);
+    // Projection offsets are bytes. Rank cuts in the same graphemes as
+    // MiddleOrEnd's minimum, reusing the boundaries from the search.
+    let lengths = |cut: &CandidateLayout| {
+        let (prefix, suffix) = candidate_edge_visible_lengths(cut);
+        let last = boundaries.len() - 1;
+        let len = boundaries[last];
+        if len == last {
+            return (prefix, suffix);
+        }
+        let start = boundaries.partition_point(|&offset| offset < prefix);
+        let end = boundaries.partition_point(|&offset| offset < len - suffix);
+        (start, last - end)
+    };
+    let (candidate_prefix, candidate_suffix) = lengths(&candidate.candidate);
+    let (current_prefix, current_suffix) = lengths(&current.candidate);
 
     candidate_prefix
         .min(candidate_suffix)
         .cmp(&current_prefix.min(current_suffix))
         .then_with(|| compare_pixels(candidate.width, current.width))
-        .then_with(|| {
-            candidate_visible_source_len(&candidate.candidate)
-                .cmp(&candidate_visible_source_len(&current.candidate))
-        })
+        .then_with(|| (candidate_prefix + candidate_suffix).cmp(&(current_prefix + current_suffix)))
 }
 
 /// Whether a middle cut leaves at least `min_ends` characters at each end.
@@ -520,24 +531,18 @@ pub(super) fn truncate_from_middle(
         return ellipsis_only_candidate(text.len());
     }
 
-    let left_options: Vec<usize> = boundaries[1..boundaries.len().saturating_sub(1)].to_vec();
-    let right_options: Vec<usize> = boundaries[1..boundaries.len().saturating_sub(1)]
-        .iter()
-        .rev()
-        .copied()
-        .collect();
-
+    let cuts = &boundaries[1..boundaries.len() - 1];
     maximize_frontier_candidate(
         window,
         cx,
         base_style,
         font_size,
         max_width,
-        left_options.len(),
-        right_options.len(),
+        cuts.len(),
+        cuts.len(),
         |left_ix, right_ix| {
-            let prefix_end = left_options[left_ix];
-            let suffix_start = right_options[right_ix];
+            let prefix_end = cuts[left_ix];
+            let suffix_start = cuts[cuts.len() - 1 - right_ix];
             (prefix_end < suffix_start).then(|| {
                 candidate_from_segments(
                     text,
@@ -550,7 +555,7 @@ pub(super) fn truncate_from_middle(
                 )
             })
         },
-        compare_middle_measured_candidates,
+        |candidate, best| compare_middle_measured_candidates(&boundaries, candidate, best),
     )
     .map(|best| best.candidate)
     .unwrap_or_else(|| {

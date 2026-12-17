@@ -154,7 +154,8 @@ fn best_middle_candidate_exhaustive(
             };
 
             if best.as_ref().is_none_or(|current| {
-                compare_middle_measured_candidates(&candidate, current) == Ordering::Greater
+                compare_middle_measured_candidates(&boundaries, &candidate, current)
+                    == Ordering::Greater
             }) {
                 best = Some(candidate);
             }
@@ -600,13 +601,13 @@ fn middle_or_end_truncation_cuts_the_end_once_three_letters_do_not_fit_each_side
     cx.update(|window, app| {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
-        let mut cut = |room: &str| {
+        let mut cut = |text: &SharedString, room: &str| {
             let room = display_width(window, room, &style, font_size);
             shape_truncated_line_cached(
                 window,
                 app,
                 &style,
-                &text,
+                text,
                 Some(room),
                 TextTruncationProfile::MiddleOrEnd { min_ends: 3 },
                 &[],
@@ -615,10 +616,11 @@ fn middle_or_end_truncation_cuts_the_end_once_three_letters_do_not_fit_each_side
             .display_text
             .to_string()
         };
-        assert_eq!(cut("fea…ion"), "fea…ion");
+        assert_eq!(cut(&text, "fea…ion"), "fea…ion");
+        assert_eq!(cut(&"ééééééabcdef".into(), "ééé…def"), "ééé…def");
         // Room for two letters each side: the start instead.
-        assert_eq!(cut("fe…on"), "feat…");
-        assert_eq!(cut("f…"), "f…");
+        assert_eq!(cut(&text, "fe…on"), "feat…");
+        assert_eq!(cut(&text, "f…"), "f…");
     });
     clear_truncated_layout_cache_for_test();
 }
@@ -844,16 +846,17 @@ fn middle_truncation_prefers_the_cut_that_keeps_both_ends() {
         width: px(width),
         ellipsis_x: None,
     };
+    let boundaries = grapheme_boundaries(&text);
     let lopsided = cut(1, 26, 200.0);
     let balanced = cut(13, 13, 199.0);
     assert_eq!(
-        compare_middle_measured_candidates(&balanced, &lopsided),
+        compare_middle_measured_candidates(&boundaries, &balanced, &lopsided),
         Ordering::Greater
     );
     // Between two cuts that keep as much of the shorter side, the wider.
     let wider = cut(14, 13, 200.0);
     assert_eq!(
-        compare_middle_measured_candidates(&wider, &balanced),
+        compare_middle_measured_candidates(&boundaries, &wider, &balanced),
         Ordering::Greater
     );
 }
