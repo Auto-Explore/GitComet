@@ -157,6 +157,34 @@ impl From<TreeSitterAllocMetrics> for PerfAllocMetrics {
     }
 }
 
+/// Run an allocation assertion alone because the metrics count allocations
+/// from every thread in the process.
+#[cfg(test)]
+pub(crate) fn in_allocation_test_process(full_name: &str, guard: impl FnOnce()) {
+    const CHILD: &str = "GITCOMET_ALLOCATION_TEST_CHILD";
+    let (_, test_name) = full_name.split_once("::").expect("qualified test name");
+    let completed = format!("allocation guard completed: {test_name}");
+    if let Some(child_name) = std::env::var_os(CHILD) {
+        assert_eq!(child_name, std::ffi::OsStr::new(test_name));
+        guard();
+        eprintln!("{completed}");
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, test_name)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stderr.lines().filter(|line| *line == completed).count() == 1,
+        "allocation guard {test_name} did not complete: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -82,7 +82,9 @@ impl WorktreeBadgeIndex {
 
 #[derive(Clone)]
 pub(in crate::view) struct SidebarPresentation {
-    pub(in crate::view) rows: Rc<[BranchSidebarRow]>,
+    /// The flattened list already has a vector buffer. Share it directly
+    /// so opening an item never copies the entire buffer into a boxed slice.
+    pub(in crate::view) rows: Rc<Vec<BranchSidebarRow>>,
     pub(in crate::view) worktree_badges: WorktreeBadgeIndex,
     pub(in crate::view) sync_column: SyncColumn,
     pub(in crate::view) pins: Rc<[BranchSidebarRow]>,
@@ -115,7 +117,7 @@ pub(in crate::view) struct SidebarPresentationCache {
 
 /// A presentation with item details inserted, and what it was built from.
 struct DetailedRows {
-    base_rows: Rc<[BranchSidebarRow]>,
+    base_rows: Rc<Vec<BranchSidebarRow>>,
     /// The open set's revision.
     revision: u64,
     status_revs: (u64, u64),
@@ -203,10 +205,10 @@ pub(in crate::view) fn builtin_row_key(row: &BranchSidebarRow) -> Option<Builtin
 
 pub(in crate::view) fn branch_row_key(target: &branch_sidebar::BranchMenuTarget) -> BranchRowKey {
     match target {
-        branch_sidebar::BranchMenuTarget::Local { name } => BranchRowKey::Local(name.clone()),
+        branch_sidebar::BranchMenuTarget::Local { name } => BranchRowKey::Local(name.to_string()),
         branch_sidebar::BranchMenuTarget::Remote { remote, branch } => BranchRowKey::Remote {
-            remote: remote.clone(),
-            branch: branch.clone(),
+            remote: remote.to_string(),
+            branch: branch.to_string(),
         },
     }
 }
@@ -603,7 +605,11 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
             presentation
         }
     };
-    let Some(open) = details.filter(|_| scope.is_none()) else {
+    if scope.is_some() {
+        return Some(base);
+    }
+    let Some(open) = details else {
+        cache.detailed = None;
         return Some(base);
     };
     Some(with_open_details(
@@ -694,7 +700,7 @@ fn insert_details(
     rows.extend_from_slice(&base.rows[start..]);
     row_keys.extend_from_slice(&base.row_keys[start..]);
     heights.extend_from_slice(&base.heights[start..]);
-    let rows: Rc<[BranchSidebarRow]> = rows.into();
+    let rows = Rc::new(rows);
     SidebarPresentation {
         pins: if pin_count == base.pins.len() {
             Rc::clone(&base.pins)
@@ -790,7 +796,9 @@ fn project_rows(
         super::sidebar_sticky::header_key(row)
             .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
     };
-    let mut combined = pins.to_vec();
+    let spacers = rows.iter().filter(|row| is_section(row)).count();
+    let mut combined = Vec::with_capacity(pins.len() + rows.len() + spacers);
+    combined.extend_from_slice(&pins);
     for row in rows {
         if scope.is_none()
             && is_section(&row)
@@ -806,7 +814,7 @@ fn project_rows(
             section: branch_sidebar::EmptySection::AllHidden,
         });
     }
-    let rows: Rc<[BranchSidebarRow]> = combined.into();
+    let rows = Rc::new(combined);
     let structure = Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(
         &rows,
         pins.len(),

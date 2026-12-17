@@ -16,7 +16,7 @@ pub struct SidebarStickyFrameFixture {
 struct SidebarBenchView {
     _root: Entity<GitCometView>,
     pane: Entity<SidebarPaneView>,
-    rows: Rc<[BranchSidebarRow]>,
+    rows: Rc<Vec<BranchSidebarRow>>,
     pins: Rc<[BranchSidebarRow]>,
 }
 

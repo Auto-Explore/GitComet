@@ -233,6 +233,16 @@ fn a_pinned_branch_and_its_copy_in_the_tree_open_on_their_own() {
 
 #[test]
 fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
+    crate::perf_alloc::in_allocation_test_process(
+        concat!(
+            module_path!(),
+            "::opening_details_in_a_50k_row_list_reuses_its_searched_rows"
+        ),
+        check_large_list_expansion,
+    );
+}
+
+fn check_large_list_expansion() {
     let count = 25_000;
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
     repo.head_branch = Loadable::Ready("topic-000000".into());
@@ -285,7 +295,14 @@ fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
         .unwrap()
         .0;
     open_row(&mut open, &state, &base, middle);
-    let shown = build(&mut cache, &state, &empty, &empty, "", &open);
+    let (shown, stats) = crate::perf_alloc::measure_allocations(|| {
+        build(&mut cache, &state, &empty, &empty, "", &open)
+    });
+    // A few buffers and detail strings, independent of the number of refs.
+    assert!(
+        stats.alloc_ops < 100,
+        "expansion cloned branch names: {stats:?}"
+    );
     assert_eq!(details_rows(&shown), [middle + 1]);
     let projection = cache.projection.as_ref().unwrap();
     assert!(
@@ -306,6 +323,10 @@ fn opening_details_in_a_50k_row_list_reuses_its_searched_rows() {
     );
     let folded = build(&mut cache, &state, &empty, &empty, "", &open);
     assert!(Rc::ptr_eq(&folded.rows, &base.rows));
+    assert!(
+        cache.detailed.is_none(),
+        "closing all details releases the extra row list"
+    );
 }
 
 /// Folding every row moves the open set on to a new revision, so opening

@@ -143,7 +143,7 @@ pub(in crate::view) struct SidebarRowContext {
     /// The row whose context menu is open, which draws as open.
     active_menu: Option<SharedString>,
     /// The list's rows, to tell which items have their details open.
-    rows: std::rc::Rc<[BranchSidebarRow]>,
+    rows: std::rc::Rc<Vec<BranchSidebarRow>>,
     /// How details write a full date.
     date_time_format: date_time::DateTimeFormat,
     show_timezone: bool,

@@ -46,7 +46,7 @@ pub(super) fn items(
             "Local branch",
             ContextMenuAction::CheckoutBranch {
                 repo_id,
-                name: name.clone(),
+                name: name.to_string(),
             },
         ),
         BranchMenuTarget::Remote { remote, branch } => (
@@ -54,8 +54,8 @@ pub(super) fn items(
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::CheckoutRemoteBranchPrompt {
                     repo_id,
-                    remote: remote.clone(),
-                    branch: branch.clone(),
+                    remote: remote.to_string(),
+                    branch: branch.to_string(),
                 },
             },
         ),
@@ -90,7 +90,7 @@ pub(super) fn items(
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::RenameBranchPrompt {
                     repo_id,
-                    name: name.clone(),
+                    name: name.to_string(),
                     is_current_branch: false,
                 },
             },
@@ -98,7 +98,7 @@ pub(super) fn items(
     }
     push_view_entries(&mut items, this, repo_id, repo, target, &name, tip.as_ref());
     items.push(ContextMenuItem::Separator);
-    let head = repo.and_then(|r| r.head_branch.ready());
+    let head = repo.and_then(|r| r.head_branch.ready()).map(String::as_str);
     let is_current = matches!(target, BranchMenuTarget::Local { name } if head == Some(name));
     if !is_current {
         push_integration_entries(&mut items, this, repo_id, repo, target, &name, reference);
@@ -110,7 +110,7 @@ pub(super) fn items(
             is_current,
             ContextMenuAction::DeleteBranch {
                 repo_id,
-                name: name.clone(),
+                name: name.to_string(),
             },
         )),
         BranchMenuTarget::Remote { remote, branch } => {
@@ -159,10 +159,12 @@ fn push_view_entries(
         ));
     }
     let extension_target = match target {
-        BranchMenuTarget::Local { name } => RefMenuTarget::LocalBranch { name: name.clone() },
+        BranchMenuTarget::Local { name } => RefMenuTarget::LocalBranch {
+            name: name.to_string(),
+        },
         BranchMenuTarget::Remote { remote, branch } => RefMenuTarget::RemoteBranch {
-            remote: remote.clone(),
-            branch: branch.clone(),
+            remote: remote.to_string(),
+            branch: branch.to_string(),
         },
     };
     items.extend(super::ref_menu::entries(this, repo_id, extension_target));
@@ -356,7 +358,7 @@ fn worktree_entries(
     let repo_id = repo.id;
     let checkouts = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos);
     let start = match target {
-        BranchMenuTarget::Local { name } => WorktreeStart::Local(name.clone()),
+        BranchMenuTarget::Local { name } => WorktreeStart::Local(name.to_string()),
         BranchMenuTarget::Remote { remote, branch } => repo
             .branches
             .ready()
@@ -467,16 +469,11 @@ mod tests {
     }
 
     fn local(name: &str) -> BranchMenuTarget {
-        BranchMenuTarget::Local {
-            name: name.to_string(),
-        }
+        BranchMenuTarget::local(name)
     }
 
     fn remote(remote: &str, branch: &str) -> BranchMenuTarget {
-        BranchMenuTarget::Remote {
-            remote: remote.to_string(),
-            branch: branch.to_string(),
-        }
+        BranchMenuTarget::remote(remote, branch)
     }
 
     /// Each entry's label, whether it is disabled, and its action.

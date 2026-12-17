@@ -287,9 +287,7 @@ fn open_branch_in_new_worktree(
 ) {
     let menu = PopoverKind::BranchMenu {
         repo_id,
-        target: BranchMenuTarget::Local {
-            name: branch.to_string(),
-        },
+        target: BranchMenuTarget::local(branch),
     };
     open_popover(view, cx, menu.clone());
 

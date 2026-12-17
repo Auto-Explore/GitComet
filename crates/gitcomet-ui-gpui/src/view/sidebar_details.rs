@@ -467,7 +467,7 @@ pub(in crate::view) fn item_details(
             if let Some(local) = local_branch(repo, name) {
                 lines.push(DetailLine::Upstream(upstream_fact(local)));
             }
-            let elsewhere = checkouts.elsewhere.get(name);
+            let elsewhere = checkouts.elsewhere.get(name.as_str());
             if let Some(path) = elsewhere {
                 lines.push(DetailLine::CheckedOutIn(path.clone()));
             }
@@ -476,7 +476,7 @@ pub(in crate::view) fn item_details(
                     path.clone(),
                 )])),
                 None if !is_head => lines.push(DetailLine::Actions(vec![DetailAction::Checkout(
-                    name.clone(),
+                    name.to_string(),
                 )])),
                 None => {}
             }
@@ -486,13 +486,13 @@ pub(in crate::view) fn item_details(
             is_upstream,
             ..
         } => {
-            lines.push(DetailLine::Remote(remote.clone().into()));
+            lines.push(DetailLine::Remote(remote.clone()));
             if *is_upstream && let Loadable::Ready(head) = &repo.head_branch {
                 lines.push(DetailLine::TrackedBy(head.clone().into()));
             }
             lines.push(DetailLine::Actions(vec![DetailAction::CheckoutRemote {
-                remote: remote.clone(),
-                branch: branch.clone(),
+                remote: remote.to_string(),
+                branch: branch.to_string(),
             }]));
         }
         BranchSidebarRow::StashItem { stash, branch, .. } => {

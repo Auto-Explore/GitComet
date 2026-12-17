@@ -76,16 +76,21 @@ pub(super) enum BranchSection {
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum BranchMenuTarget {
-    Local { name: String },
-    Remote { remote: String, branch: String },
+    Local {
+        name: SharedString,
+    },
+    Remote {
+        remote: SharedString,
+        branch: SharedString,
+    },
 }
 
 impl BranchMenuTarget {
-    pub(super) fn local(name: impl Into<String>) -> Self {
+    pub(super) fn local(name: impl Into<SharedString>) -> Self {
         Self::Local { name: name.into() }
     }
 
-    pub(super) fn remote(remote: impl Into<String>, branch: impl Into<String>) -> Self {
+    pub(super) fn remote(remote: impl Into<SharedString>, branch: impl Into<SharedString>) -> Self {
         Self::Remote {
             remote: remote.into(),
             branch: branch.into(),
@@ -108,7 +113,7 @@ impl BranchMenuTarget {
 
     pub(super) fn display_name(&self) -> String {
         match self {
-            Self::Local { name } => name.clone(),
+            Self::Local { name } => name.to_string(),
             Self::Remote { remote, branch } => format!("{remote}/{branch}"),
         }
     }
@@ -3066,6 +3071,7 @@ fn push_branch_sidebar_branch_row(
         .copied()
         .unwrap_or_default();
     let full_name = name_prefix.as_str();
+    let name = SharedString::new(full_name);
     let target = match remote {
         Some(remote) => BranchMenuTarget::remote(
             remote,
@@ -3074,9 +3080,8 @@ fn push_branch_sidebar_branch_row(
                 .and_then(|name| name.strip_prefix('/'))
                 .unwrap_or(full_name),
         ),
-        None => BranchMenuTarget::local(full_name),
+        None => BranchMenuTarget::local(&name),
     };
-    let name = SharedString::new(full_name);
     name_prefix.truncate(name_prefix.len() - label.len());
     let (divergence_ahead, divergence_behind, upstream) = leaf_meta.marks;
     out.push(BranchSidebarRow::Branch {

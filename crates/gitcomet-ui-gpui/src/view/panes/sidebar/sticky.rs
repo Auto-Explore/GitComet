@@ -12,7 +12,7 @@ pub(super) struct SelectionCache {
 }
 
 pub(super) struct StickyContext {
-    rows: Rc<[BranchSidebarRow]>,
+    rows: Rc<Vec<BranchSidebarRow>>,
     heights: Rc<[branch_sidebar::RowHeight]>,
     head: Option<String>,
     selected: Option<BranchMenuTarget>,
