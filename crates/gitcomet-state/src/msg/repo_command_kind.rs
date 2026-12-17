@@ -202,7 +202,7 @@ pub enum RepoCommandKind {
         rule: String,
     },
     ExportPatch {
-        commit_id: CommitId,
+        commit_ids: std::sync::Arc<[CommitId]>,
         dest: PathBuf,
     },
     ApplyPatch {

@@ -339,6 +339,7 @@ pub(in crate::view) enum ContextMenuAction {
     ExportPatch {
         repo_id: RepoId,
         commit_id: CommitId,
+        multiple: bool,
     },
     MarkForComparison {
         repo_id: RepoId,

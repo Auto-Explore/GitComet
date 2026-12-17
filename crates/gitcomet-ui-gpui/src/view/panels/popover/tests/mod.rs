@@ -59,6 +59,7 @@ mod clone;
 mod commit;
 mod context_shortcuts;
 mod dialog;
+mod export;
 mod external_diff;
 mod file_actions;
 mod file_history_file_picker;

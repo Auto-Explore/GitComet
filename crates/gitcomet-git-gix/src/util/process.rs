@@ -987,6 +987,26 @@ pub(crate) fn run_git_with_stdin_capture(
     Ok(stdout)
 }
 
+pub(crate) fn run_git_with_stdin_to_file(
+    cmd: Command,
+    input: std::fs::File,
+    mut output: std::fs::File,
+    label: &str,
+) -> Result<()> {
+    run_git_parsed_stdout_maybe_cancellable(
+        cmd,
+        label,
+        false,
+        Some(input),
+        None,
+        git_command_timeout(),
+        move |mut stdout| {
+            io::copy(&mut stdout, &mut output)?;
+            Ok(())
+        },
+    )
+}
+
 pub(crate) fn run_git_parsed_stdout<T, F>(
     cmd: Command,
     label: &str,
@@ -1001,6 +1021,7 @@ where
         cmd,
         label,
         allow_exit_code_one,
+        None,
         None,
         git_command_timeout(),
         parse_stdout,
@@ -1018,7 +1039,15 @@ where
     T: Send + 'static,
     F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
 {
-    run_git_parsed_stdout_maybe_cancellable(cmd, label, false, None, Duration::MAX, parse_stdout)
+    run_git_parsed_stdout_maybe_cancellable(
+        cmd,
+        label,
+        false,
+        None,
+        None,
+        Duration::MAX,
+        parse_stdout,
+    )
 }
 
 pub(crate) fn run_git_parsed_stdout_cancellable<T, F>(
@@ -1036,6 +1065,7 @@ where
         cmd,
         label,
         allow_exit_code_one,
+        None,
         Some(cancellation),
         git_command_timeout(),
         parse_stdout,
@@ -1046,6 +1076,7 @@ pub(super) fn run_git_parsed_stdout_maybe_cancellable<T, F>(
     mut cmd: Command,
     label: &str,
     allow_exit_code_one: bool,
+    input: Option<std::fs::File>,
     cancellation: Option<&CancellationToken>,
     timeout: Duration,
     parse_stdout: F,
@@ -1058,6 +1089,9 @@ where
     configure_background_command(&mut cmd);
     configure_git_process_tree(&mut cmd);
     configure_non_interactive_git(&mut cmd);
+    if let Some(input) = input {
+        cmd.stdin(input);
+    }
     let operation = git_operation::current();
     reject_cancelled_command(
         cancellation,

@@ -401,16 +401,7 @@ fn model_with_header(
             id: commit_id.clone(),
         },
     ));
-    items.push(ContextMenuItem::Entry {
-        label: "Export patch…".into(),
-        icon: Some("icons/arrow_down.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::ExportPatch {
-            repo_id,
-            commit_id: commit_id.clone(),
-        }),
-    });
+    items.push(super::export::submenu(repo_id, repo, commit_id));
     let add_tag_disabled = !this.state.git_log_settings.show_history_tags;
     let add_tag_ix = items.len();
     items.push(ContextMenuItem::Entry {

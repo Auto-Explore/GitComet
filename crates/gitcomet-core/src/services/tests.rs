@@ -277,6 +277,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     let command = crate::external_tool::MergetoolCommand::parse("kdiff3 $1 $2 $3 -o $4").unwrap();
     assert_unsupported(repo.launch_mergetool_with_command(path, &command));
     assert_unsupported(repo.export_patch_with_output(&commit, path));
+    assert_unsupported(repo.export_patch_series_with_output(std::slice::from_ref(&commit), path));
     assert_unsupported(repo.apply_patch_with_output(path));
     assert_unsupported(repo.apply_unified_patch_to_index_with_output(b"@@ -1 +1 @@", false));
     assert_unsupported(repo.apply_unified_patch_to_worktree_with_output(b"@@ -1 +1 @@", true));

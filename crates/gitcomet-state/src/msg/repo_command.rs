@@ -61,7 +61,7 @@ pub enum RepoCommandEffect {
     },
     ExportPatch {
         repo_id: RepoId,
-        commit_id: CommitId,
+        commit_ids: std::sync::Arc<[CommitId]>,
         dest: PathBuf,
     },
     ApplyPatch {
@@ -525,11 +525,11 @@ impl RepoCommandEffect {
             ),
             RepoCommandEffect::ExportPatch {
                 repo_id,
-                commit_id,
+                commit_ids,
                 dest,
-            } => {
-                Some(RepoCommandKind::ExportPatch { commit_id, dest }.finished(repo_id, Err(error)))
-            }
+            } => Some(
+                RepoCommandKind::ExportPatch { commit_ids, dest }.finished(repo_id, Err(error)),
+            ),
             RepoCommandEffect::ApplyPatch { repo_id, patch } => {
                 Some(RepoCommandKind::ApplyPatch { patch }.finished(repo_id, Err(error)))
             }

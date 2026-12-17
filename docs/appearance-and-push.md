@@ -249,6 +249,16 @@ modes. On another branch, **Merge** also includes **Squash into current**.
 The history action **Squash N commits** stays on the main menu because it
 rewrites the selected commits.
 
+In history or file history, open **Export** to save changes as a patch.
+**Patch…** asks for a folder and writes the clicked commit to
+`commit-<short SHA>.patch`. To save a series, select two or more commits
+in history, right-click one of them and choose **Patch multiple commits…**.
+Choose a name for the single `.patch` file. The series includes only those
+commits, with ancestors first and each author and message preserved.
+Skipped commits can contain changes the selected commits depend on, so
+check the result when applying the series. Merge commits and empty commits
+cannot be exported. A failed export leaves the destination unchanged.
+
 In the history, file history and reflog menus, choose **Reset** and then
 **Reset soft**, **Reset mixed** or **Reset hard**. Each opens the reset
 dialog for the commit you clicked. Check the target and mode before confirming.

@@ -928,7 +928,7 @@ pub enum Msg {
     },
     ExportPatch {
         repo_id: RepoId,
-        commit_id: CommitId,
+        commit_ids: Arc<[CommitId]>,
         dest: PathBuf,
     },
     ApplyPatch {

@@ -26,6 +26,7 @@ mod diff_hunk;
 mod diff_placement;
 mod explorer_operations;
 mod explorer_settings;
+mod export;
 mod file_browser_file;
 mod file_browser_folder;
 pub(super) mod file_history_commit;

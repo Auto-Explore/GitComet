@@ -1527,13 +1527,13 @@ fn reduce_inner(
         Msg::AbortCloneRepo { dest } => repo_management::abort_clone_repo(state, dest),
         Msg::ExportPatch {
             repo_id,
-            commit_id,
+            commit_ids,
             dest,
         } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::ExportPatch {
                 repo_id,
-                commit_id,
+                commit_ids,
                 dest,
             })]
         }

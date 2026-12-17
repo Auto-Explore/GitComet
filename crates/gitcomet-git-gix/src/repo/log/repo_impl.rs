@@ -1173,6 +1173,7 @@ impl GixRepo {
         ids: &[CommitId],
     ) -> Result<Vec<CommitId>> {
         let repo = self.repo();
+        let shallow = shallow_snapshot(&repo)?;
         let mut object_ids = Vec::with_capacity(ids.len());
         let mut selected = FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
         for (ix, id) in ids.iter().enumerate() {
@@ -1192,6 +1193,9 @@ impl GixRepo {
         let mut children = vec![Vec::<usize>::new(); ids.len()];
         let mut pending_parents = vec![0usize; ids.len()];
         for (descendant_ix, &descendant) in object_ids.iter().enumerate() {
+            if shallow.0.binary_search(&descendant).is_ok() {
+                continue;
+            }
             let commit = repo.find_commit(descendant).map_err(|e| {
                 Error::new(ErrorKind::Backend(format!(
                     "gix find commit {}: {e}",
@@ -1214,6 +1218,9 @@ impl GixRepo {
                         children[ancestor_ix].push(descendant_ix);
                         pending_parents[descendant_ix] += 1;
                     }
+                    continue;
+                }
+                if shallow.0.binary_search(&candidate).is_ok() {
                     continue;
                 }
                 let ancestor = repo.find_commit(candidate).map_err(|e| {
@@ -1323,7 +1330,7 @@ fn name_status_path(field: &str) -> Result<PathBuf> {
 /// Resolves a `CommitId` to its commit. A full id in the repository's format is
 /// looked up directly; anything else (a 40-digit id is an abbreviation in a
 /// SHA-256 repository) goes through the kind-aware `refs::resolve`.
-fn find_commit_by_id<'repo>(
+pub(in crate::repo) fn find_commit_by_id<'repo>(
     repo: &'repo gix::Repository,
     id: &CommitId,
 ) -> Result<gix::Commit<'repo>> {

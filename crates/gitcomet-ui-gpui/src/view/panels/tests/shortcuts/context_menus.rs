@@ -134,7 +134,7 @@ fn extension_ref_menu_entries_run_with_the_menus_target(cx: &mut gpui::TestAppCo
             RefMenuTarget::Commit {
                 id: commit_id.clone(),
             },
-            "Export patch…",
+            "Export",
         ),
     ];
     for (kind, expected, next) in cases {

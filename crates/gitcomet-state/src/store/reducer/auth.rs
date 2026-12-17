@@ -498,9 +498,9 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
             Msg::CheckoutConflictBase { repo_id, path }
         }
         RepoCommandKind::LaunchMergetool { merge } => Msg::LaunchMergetool { repo_id, merge },
-        RepoCommandKind::ExportPatch { commit_id, dest } => Msg::ExportPatch {
+        RepoCommandKind::ExportPatch { commit_ids, dest } => Msg::ExportPatch {
             repo_id,
-            commit_id,
+            commit_ids,
             dest,
         },
         RepoCommandKind::ApplyPatch { patch } => Msg::ApplyPatch { repo_id, patch },

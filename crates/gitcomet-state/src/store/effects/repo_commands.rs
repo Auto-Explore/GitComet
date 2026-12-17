@@ -248,13 +248,10 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
                 crate::name_summary::elide_names(many, ", ")
             ),
         },
-        RepoCommandKind::ExportPatch { commit_id, dest } => {
-            format!(
-                "{} → {}",
-                short_commit_id(commit_id.as_ref()),
-                dest.display()
-            )
-        }
+        RepoCommandKind::ExportPatch { commit_ids, dest } => match commit_ids.as_ref() {
+            [id] => format!("{} → {}", short_commit_id(id.as_ref()), dest.display()),
+            ids => format!("{} commits → {}", ids.len(), dest.display()),
+        },
         RepoCommandKind::ApplyPatch { patch } => patch.display().to_string(),
         RepoCommandKind::AddWorktree { path, checkout, .. } => format!(
             "{} → {}",
@@ -765,21 +762,22 @@ fn schedule_export_patch(
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    commit_id: gitcomet_core::domain::CommitId,
+    commit_ids: Arc<[gitcomet_core::domain::CommitId]>,
     dest: PathBuf,
 ) {
-    let command_commit_id = commit_id.clone();
-    let command_dest = dest.clone();
     schedule_repo_command(
         executor,
         repos,
         msg_tx,
         repo_id,
         RepoCommandKind::ExportPatch {
-            commit_id: command_commit_id,
-            dest: command_dest,
+            commit_ids: commit_ids.clone(),
+            dest: dest.clone(),
         },
-        move |repo| repo.export_patch_with_output(&commit_id, &dest),
+        move |repo| match commit_ids.as_ref() {
+            [id] => repo.export_patch_with_output(id, &dest),
+            _ => repo.export_patch_series_with_output(&commit_ids, &dest),
+        },
     );
 }
 
@@ -2456,9 +2454,9 @@ pub(super) fn schedule(
         }
         RepoCommandEffect::ExportPatch {
             repo_id,
-            commit_id,
+            commit_ids,
             dest,
-        } => schedule_export_patch(executor, repos, msg_tx, repo_id, commit_id, dest),
+        } => schedule_export_patch(executor, repos, msg_tx, repo_id, commit_ids, dest),
         RepoCommandEffect::ApplyPatch { repo_id, patch } => {
             schedule_apply_patch(executor, repos, msg_tx, repo_id, patch);
         }
