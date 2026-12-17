@@ -861,6 +861,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gutter_follows_overflow_on_each_axis() {
+        let list = UniformListScrollHandle::default();
+        let viewport = size(px(120.0), px(60.0));
+        let gutter = px(SCROLLBAR_GUTTER_PX);
+        for (contents, horizontal, vertical) in [
+            (viewport, px(0.0), px(0.0)),
+            (size(px(121.0), px(60.0)), gutter, px(0.0)),
+            (size(px(120.0), px(61.0)), px(0.0), gutter),
+            (size(px(121.0), px(61.0)), gutter, gutter),
+        ] {
+            list.0.borrow_mut().last_item_size = Some(gpui::ItemSize {
+                item: viewport,
+                contents,
+            });
+            let visible = |axis| Scrollbar::visible_gutter(list.clone(), axis);
+            assert_eq!(visible(ScrollbarAxis::Horizontal), horizontal);
+            assert_eq!(visible(ScrollbarAxis::Vertical), vertical);
+        }
+    }
+
+    #[test]
     fn capped_history_thumb_preserves_drag_mapping_and_endpoints() {
         let viewport = px(600.0);
         let max_offset = px(200.0);
