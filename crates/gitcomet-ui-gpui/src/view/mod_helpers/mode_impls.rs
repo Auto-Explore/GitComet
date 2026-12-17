@@ -886,28 +886,6 @@ pub(crate) enum DeferredRepoBootstrap {
     OpenRepos(Vec<std::path::PathBuf>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SubmoduleDiffBootstrap {
-    pub(crate) repo_path: std::path::PathBuf,
-    pub(crate) target: DiffTarget,
-}
-
-impl SubmoduleDiffBootstrap {
-    pub(crate) fn new(repo_path: std::path::PathBuf, target: DiffTarget) -> Self {
-        let repo_path = normalize_bootstrap_repo_path(repo_path);
-        let target = normalize_bootstrap_diff_target(&repo_path, target);
-        Self { repo_path, target }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum SubmoduleDiffBootstrapAction {
-    OpenRepo(std::path::PathBuf),
-    SetActiveRepo(RepoId),
-    SelectDiff { repo_id: RepoId, target: DiffTarget },
-    Complete,
-}
-
 pub(crate) fn normalize_bootstrap_repo_path(path: std::path::PathBuf) -> std::path::PathBuf {
     let path = if path.is_relative() {
         std::env::current_dir()
@@ -1219,38 +1197,6 @@ pub(crate) fn focused_mergetool_bootstrap_action(
     }
 
     Some(FocusedMergetoolBootstrapAction::Complete)
-}
-
-pub(crate) fn submodule_diff_bootstrap_action(
-    state: &AppState,
-    bootstrap: &SubmoduleDiffBootstrap,
-) -> Option<SubmoduleDiffBootstrapAction> {
-    let Some(repo) = state
-        .repos
-        .iter()
-        .find(|r| r.spec.workdir == bootstrap.repo_path)
-    else {
-        return Some(SubmoduleDiffBootstrapAction::OpenRepo(
-            bootstrap.repo_path.clone(),
-        ));
-    };
-
-    if state.active_repo != Some(repo.id) {
-        return Some(SubmoduleDiffBootstrapAction::SetActiveRepo(repo.id));
-    }
-
-    if !matches!(repo.open, Loadable::Ready(())) {
-        return None;
-    }
-
-    if repo.diff_state.diff_target.as_ref() != Some(&bootstrap.target) {
-        return Some(SubmoduleDiffBootstrapAction::SelectDiff {
-            repo_id: repo.id,
-            target: bootstrap.target.clone(),
-        });
-    }
-
-    Some(SubmoduleDiffBootstrapAction::Complete)
 }
 
 pub(crate) fn renders_full_chrome(view_mode: GitCometViewMode) -> bool {

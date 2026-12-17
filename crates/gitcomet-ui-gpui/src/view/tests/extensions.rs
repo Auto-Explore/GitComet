@@ -1137,7 +1137,7 @@ fn opening_a_submodule_tab_passes_the_entry_gates(cx: &mut gpui::TestAppContext)
     cx.run_until_parked();
     cx.update(|_window, app| {
         let view = view.read(app);
-        assert!(view.pending_submodule.diff.is_none());
+        assert!(view.pending_submodule.is_none());
         let toasts = view.toast_host.read(app).toasts_for_tests(app);
         assert!(
             toasts

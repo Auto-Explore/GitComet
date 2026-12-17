@@ -1287,7 +1287,7 @@ impl GitCometView {
             pre_palette_focus: None,
             focused_diff_pane,
             focused_mergetool_bootstrap,
-            pending_submodule: Default::default(),
+            pending_submodule: None,
             deferred_repo_bootstrap,
             startup_repo_runtime_adoption,
             pending_repo_open_reservations,
@@ -1426,7 +1426,6 @@ impl GitCometView {
         view.maybe_auto_install_linux_desktop_integration(cx);
 
         view.drive_focused_mergetool_bootstrap();
-        view.drive_submodule_diff_bootstrap();
         runtime_probe::request(cx, false);
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
@@ -2033,34 +2032,6 @@ impl GitCometView {
             }
             FocusedMergetoolBootstrapAction::Complete => {
                 self.focused_mergetool_bootstrap = None;
-            }
-        }
-    }
-
-    pub(super) fn drive_submodule_diff_bootstrap(&mut self) {
-        if !self.state.git_runtime.is_available() {
-            return;
-        }
-
-        let Some(bootstrap) = self.pending_submodule.diff.as_ref() else {
-            return;
-        };
-        let Some(action) = submodule_diff_bootstrap_action(&self.state, bootstrap) else {
-            return;
-        };
-
-        match action {
-            SubmoduleDiffBootstrapAction::OpenRepo(path) => {
-                self.store.dispatch(Msg::OpenRepo(path))
-            }
-            SubmoduleDiffBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
-            }
-            SubmoduleDiffBootstrapAction::SelectDiff { repo_id, target } => {
-                self.store.dispatch(Msg::SelectDiff { repo_id, target });
-            }
-            SubmoduleDiffBootstrapAction::Complete => {
-                self.pending_submodule.diff = None;
             }
         }
     }

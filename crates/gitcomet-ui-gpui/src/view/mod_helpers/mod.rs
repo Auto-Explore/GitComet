@@ -1057,7 +1057,7 @@ pub struct GitCometView {
     pub(super) pre_palette_focus: Option<FocusHandle>,
     pub(super) focused_diff_pane: Option<FocusedDiffPane>,
     pub(super) focused_mergetool_bootstrap: Option<FocusedMergetoolBootstrap>,
-    pub(super) pending_submodule: super::repo_open::PendingSubmoduleNavigation,
+    pub(super) pending_submodule: Option<super::repo_open::PendingSubmoduleNavigation>,
     pub(super) deferred_repo_bootstrap: Option<DeferredRepoBootstrap>,
     pub(super) startup_repo_runtime_adoption: Option<gitcomet_core::process::GitRuntimeState>,
     pub(super) pending_repo_open_reservations: FxHashMap<std::path::PathBuf, PendingRepoOpen>,

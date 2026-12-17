@@ -1057,6 +1057,67 @@ fn with_submodule_tab(open: Loadable<()>) -> AppState {
 }
 
 #[gpui::test]
+fn a_pending_submodule_diff_cannot_switch_back_after_the_user_leaves(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    let state = with_submodule_tab(Loadable::Loading);
+    let path = state.repos[1].spec.workdir.clone();
+    let (store, view, _, cx) = open_with_state(cx, Arc::new(state));
+    let renderer = test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.open_submodule_inner_diff(
+                path,
+                DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    sync_submodule_open(&store, &view, cx);
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(82)));
+    store.dispatch(Msg::SetActiveRepo {
+        repo_id: RepoId(81),
+    });
+    sync_submodule_open(&store, &view, cx);
+    sync_submodule_open(&store, &view, cx);
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(81)));
+    cx.update(|_, app| assert!(view.read(app).pending_submodule.is_none()));
+}
+
+#[gpui::test]
+fn a_submodule_diff_opens_once_in_the_child_and_keeps_its_relative_path(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    let state = with_submodule_tab(Loadable::Ready(()));
+    let path = state.repos[1].spec.workdir.clone();
+    let (store, view, _, cx) = open_with_state(cx, Arc::new(state));
+    let target = DiffTarget::working_tree(path.join("src/a.rs"), DiffArea::Unstaged);
+    let renderer = test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.open_submodule_inner_diff(path, target, cx)
+        });
+    });
+    cx.run_until_parked();
+    sync_submodule_open(&store, &view, cx);
+    sync_submodule_open(&store, &view, cx);
+    let after = store.snapshot();
+    assert_eq!(after.active_repo, Some(RepoId(82)));
+    assert!(after.repos[0].diff_state.diff_target.is_none());
+    assert_eq!(
+        after.repos[1].diff_state.diff_target,
+        Some(DiffTarget::working_tree(
+            "src/a.rs".into(),
+            DiffArea::Unstaged
+        ))
+    );
+    cx.update(|_, app| assert!(view.read(app).pending_submodule.is_none()));
+}
+
+#[gpui::test]
 fn enter_on_a_loaded_submodule_selects_its_own_checked_out_commit(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::domain::{Commit, LogPage};
     let mut state = with_submodule_tab(Loadable::Ready(()));
@@ -1147,7 +1208,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         press(cx, "enter");
         barrier(cx);
         assert_eq!(store.snapshot().active_repo, Some(RepoId(82)));
-        cx.update(|_, app| assert!(view.read(app).pending_submodule.log.is_some()));
+        cx.update(|_, app| assert!(view.read(app).pending_submodule.is_some()));
         let mut next = (*store.snapshot()).clone();
         if cancel {
             next.active_repo = Some(RepoId(81));
@@ -1173,7 +1234,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         barrier(cx);
         barrier(cx);
         cx.update(|window, app| {
-            assert!(view.read(app).pending_submodule.log.is_none());
+            assert!(view.read(app).pending_submodule.is_none());
             assert_eq!(view.read(app).main_slot(), MainSlot::History);
             match action {
                 Search => assert!(other_focus.is_focused(window)),
@@ -1266,7 +1327,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
                 .pending_repo_open_reservations
                 .contains_key(&path)
         );
-        assert!(view.read(app).pending_submodule.log.is_some());
+        assert!(view.read(app).pending_submodule.is_some());
     });
     store
         .barrier_for_test()
@@ -1281,7 +1342,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
     store.replace_snapshot_for_test(Arc::new(state));
     sync_submodule_open(&store, &view, cx);
     cx.update(|_, app| {
-        assert!(view.read(app).pending_submodule.log.is_none());
+        assert!(view.read(app).pending_submodule.is_none());
         assert!(
             !view
                 .read(app)
@@ -1306,7 +1367,7 @@ fn submodule_enter_observes_the_repository_entry_gate(cx: &mut gpui::TestAppCont
     press(cx, "enter");
     cx.update(|_, app| {
         let view = view.read(app);
-        assert!(view.pending_submodule.log.is_none());
+        assert!(view.pending_submodule.is_none());
         assert!(view.pending_repo_open_reservations.is_empty());
         assert!(
             view.toast_host
