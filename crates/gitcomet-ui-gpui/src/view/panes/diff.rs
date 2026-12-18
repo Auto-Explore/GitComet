@@ -20,6 +20,7 @@ mod hosted_people;
 mod hosted_views;
 pub(in crate::view) mod input;
 mod markdown_state;
+mod marker_map;
 mod media;
 pub(in crate::view) use media::image_menu_request;
 mod preview;

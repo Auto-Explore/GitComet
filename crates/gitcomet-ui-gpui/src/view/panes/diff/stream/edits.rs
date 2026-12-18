@@ -1,17 +1,9 @@
 use super::super::helpers::state::{
     DiffChangeSides, DiffVisibleLayoutKey, DiffWrapVisibleCacheKey,
 };
+use super::super::marker_map::EditSpan;
 use super::{DiffRenderer, DiffViewMode, Loadable, MeasuredBody, NON_ROW_BODY_ROWS, StreamSection};
 use gpui::{App, Pixels, px};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct EditSpan {
-    pub top: Pixels,
-    pub bottom: Pixels,
-    pub first: usize,
-    pub end: usize,
-    pub sides: DiffChangeSides,
-}
 
 #[derive(PartialEq)]
 enum Layout {

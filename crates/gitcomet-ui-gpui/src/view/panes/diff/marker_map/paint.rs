@@ -1,18 +1,16 @@
-use super::super::super::helpers::state::DiffChangeSides;
-use super::Guide;
+use super::{DiffChangeSide, DiffChangeSides, Guide, MapView, Section};
 use gpui::{Bounds, PaintQuad, Pixels, Rgba, point, px, size};
 
 fn rect(x: Pixels, y: Pixels, width: f32, height: f32, color: Rgba) -> PaintQuad {
     PaintQuad::new(Bounds::new(point(x, y), size(px(width), px(height)))).background(color)
 }
 
-impl Guide<'_> {
+impl<V: MapView> Guide<'_, V> {
     pub(super) fn ticks(&self, mut emit: impl FnMut(Pixels, DiffChangeSides)) {
         let map = self.projection;
         let mut pending: Option<(Pixels, DiffChangeSides)> = None;
-        for ix in self.stream.visible_at(map.start, map.end()) {
-            let body = self.body(ix);
-            let edits = self.stream.sections[ix].edits();
+        for ix in self.view.map_sections(map.start, map.end()) {
+            let Section { body, edits, .. } = self.view.map_section(ix);
             let first = edits.partition_point(|edit| edit.bottom <= map.start - body);
             for edit in &edits[first..] {
                 if edit.top >= map.end() - body {
@@ -36,16 +34,31 @@ impl Guide<'_> {
 
     pub(super) fn paint(&self, mut draw: impl FnMut(PaintQuad)) {
         let map = self.projection;
-        let theme = self.stream.theme;
+        let theme = self.view.map_theme();
         let colors = theme.colors;
         let x = map.bounds.center().x;
         draw(PaintQuad::new(map.bounds).background(colors.surface.panel));
         let mut divider = colors.foreground.primary;
         divider.alpha = 0.22;
-        let boundaries = self.stream.visible_at(map.start, map.end());
+        let boundaries = self.view.map_sections(map.start, map.end());
         let mut previous = map.track.top() - px(4.);
         for ix in boundaries {
-            let boundary = self.stream.tops[ix + 1];
+            let section = self.view.map_section(ix);
+            let Some(boundary) = section.boundary else {
+                continue;
+            };
+            if let Some(side) = section.block {
+                let top = map.y(section.body.max(map.start));
+                let bottom = map.y(boundary.min(map.end()));
+                if bottom > top {
+                    let mut color = match side {
+                        DiffChangeSide::Added => colors.diff.added.foreground,
+                        DiffChangeSide::Removed => colors.diff.removed.foreground,
+                    };
+                    color.alpha = 0.3;
+                    draw(rect(x - px(6.), top, 12., (bottom - top).into(), color));
+                }
+            }
             if boundary > map.end() {
                 break;
             }
@@ -78,7 +91,7 @@ impl Guide<'_> {
             draw(rect(x, y - px(1.), 6., 2., right));
         });
 
-        let total = self.stream.tops[self.stream.sections.len()];
+        let total = self.total;
         for (below, continues) in [(false, map.start > px(0.)), (true, map.end() < total)] {
             if !continues {
                 continue;

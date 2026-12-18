@@ -177,7 +177,7 @@ pub(crate) struct DiffStreamView {
     /// Each section's top as last drawn, and the end of the last one.
     tops: Rc<[Pixels]>,
     scrollbar: components::Scrollbar,
-    minimap: Rc<minimap::StreamMinimap>,
+    minimap: Rc<super::marker_map::MarkerMap<Self>>,
     has_full: bool,
     /// The repository's selection request the stream last scrolled for.
     seen_request: Option<u64>,
@@ -249,7 +249,7 @@ impl DiffStreamView {
             dimensions: None,
             tops: Rc::from([px(0.0)]),
             scrollbar,
-            minimap: Rc::new(minimap::StreamMinimap::new(owner)),
+            minimap: Rc::new(super::marker_map::MarkerMap::new(owner, ())),
             has_full: false,
             seen_request: None,
             reveal: None,
@@ -415,7 +415,11 @@ impl DiffStreamView {
                     && let Some(diff) = pane.input.diff()
                     && !diff.diff_reload_in_flight
                 {
-                    section.display.picture = diff.selected_content_is_image();
+                    let picture = diff.selected_content_is_image();
+                    if section.display.picture != picture {
+                        section.display.picture = picture;
+                        self.dimensions = None;
+                    }
                 }
                 Self::apply_display(pane, &preferences, section.display, cx);
                 if section.approved_images.is_some()
@@ -1568,8 +1572,7 @@ impl DiffStreamView {
         tops.push(top);
         let mut has_full = false;
         for section in &self.sections {
-            has_full |= section.display.content.unwrap_or(preferences.content_mode)
-                == DiffContentMode::Full;
+            has_full |= self.shows_edits(section, preferences.content_mode);
             top += height(section);
             tops.push(top);
         }
@@ -2081,12 +2084,7 @@ impl Render for DiffStreamView {
             self.theme.editor_row_height(scale.percent()),
             window.scale_factor(),
         );
-        let map = crate::session_ui::show_marker_map(cx);
-        if map {
-            self.minimap.autoscroll(self, window, cx);
-        } else {
-            self.minimap.reset();
-        }
+        self.minimap.autoscroll(self, window, cx);
         self.note_outside_scroll(cx);
         self.sync_section_width(window, cx);
         let preferences = self.preferences(cx);
@@ -2173,7 +2171,7 @@ impl Render for DiffStreamView {
             components::ScrollbarAxis::Vertical,
         );
         let mut scrollbar = self.scrollbar.clone();
-        if map && self.has_full && gutter > px(0.) {
+        if self.has_full && gutter > px(0.) && crate::session_ui::show_marker_map(cx) {
             let width = px(crate::kit::MINIMAP_COLUMN_WIDTH_PX);
             gutter += width;
             scrollbar = scrollbar.minimap(width, self.minimap.clone());

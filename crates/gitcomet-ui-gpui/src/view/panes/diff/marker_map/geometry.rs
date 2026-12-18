@@ -8,7 +8,7 @@ const EDGE_SCROLL_ZONE: f32 = 24.;
 const MAX_VIEWPORTS_PER_SECOND: f32 = 6.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Projection {
+pub(in crate::view::panes::diff) struct Projection {
     pub bounds: Bounds<Pixels>,
     pub start: Pixels,
     pub span: Pixels,

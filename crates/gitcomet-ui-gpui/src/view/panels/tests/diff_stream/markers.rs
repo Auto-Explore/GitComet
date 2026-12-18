@@ -30,6 +30,49 @@ pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
     })
 }
 
+#[gpui::test]
+fn one_sided_sections_get_a_background_only_in_mixed_lists(cx: &mut TestAppContext) {
+    let (view, cx) = viewport::files(cx, 12);
+    let paths = (0..12)
+        .map(|ix| format!("dir/{ix:04}.txt"))
+        .collect::<Vec<_>>();
+    for kind in [FileStatusKind::Added, FileStatusKind::Deleted] {
+        let mut state = previews::counted_stream(&paths, kind, 120);
+        apply_state(cx, &view, state.clone());
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width,
+            px(16.)
+        );
+        let Loadable::Ready(status) = &mut Arc::make_mut(&mut state).repos[0].status else {
+            unreachable!()
+        };
+        Arc::make_mut(&mut Arc::make_mut(status).unstaged)[11].kind = FileStatusKind::Modified;
+        apply_state(cx, &view, state);
+        draw_and_drain_test_window(cx);
+        let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+        assert_eq!(bar.size.width, px(36.));
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+            let scale = window.scale_factor();
+            let colors = view.read(app).theme.colors.diff;
+            let mut color = if kind == FileStatusKind::Added {
+                colors.added.foreground
+            } else {
+                colors.removed.foreground
+            };
+            color.alpha = 0.3;
+            assert!(window.painted_quads().iter().any(|quad| {
+                quad.background == color.into()
+                    && quad.bounds.size.width.0 == 12. * scale
+                    && quad.bounds.left().0 >= f32::from(bar.left()) * scale
+                    && quad.bounds.size.height.0 > 2. * scale
+            }));
+        });
+        assert!(painted_markers(cx).is_empty());
+    }
+}
+
 fn load_edit(
     cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
@@ -787,6 +830,58 @@ fn adjacent_wrapped_files_keep_their_tab_width_when_scrolled_into_view(cx: &mut 
         assert_eq!(stream_scroll(cx, &view).1, tops);
         scroll_stream_to(cx, &view, px(0.));
     }
+}
+
+#[gpui::test]
+fn detecting_an_image_removes_the_map_even_when_the_section_height_is_unchanged(
+    cx: &mut TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let path = "first";
+    apply_state(
+        cx,
+        &view,
+        stream_state(&[path.into(), "second.png".into()], path),
+    );
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx)
+        })
+    });
+    load_edit(cx, &view, path, 40, 4);
+    wait_until(cx, "one text comparison", |cx| {
+        painted_markers(cx).len() == 1
+    });
+    let measured = stream_scroll(cx, &view).1[1];
+    let mut size = cx.update(|window, _| window.viewport_size());
+    size.height += measured - cx.debug_bounds("diff_stream").unwrap().size.height;
+    cx.simulate_resize(size);
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.debug_bounds("diff_stream").unwrap().size.height,
+        measured
+    );
+    assert_eq!(
+        cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width,
+        px(36.)
+    );
+    previews::load_section(cx, &view, path, |diff| {
+        diff.content_image_target = diff.diff_target.clone();
+        diff.diff_file_image =
+            Loadable::Ready(Some(Arc::new(gitcomet_core::domain::FileDiffImage {
+                path: path.into(),
+                old: Some(previews::png()),
+                new: Some(previews::png()),
+                ..Default::default()
+            })));
+    });
+    assert_eq!(stream_scroll(cx, &view).1[1], measured);
+    assert_eq!(
+        cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width,
+        px(16.)
+    );
 }
 
 #[gpui::test]
