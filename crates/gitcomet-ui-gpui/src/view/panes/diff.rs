@@ -4,6 +4,7 @@ use super::super::*;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 mod actions_impl;
+mod change_index;
 mod conflict_actions;
 mod conflict_edits;
 mod core_impl;

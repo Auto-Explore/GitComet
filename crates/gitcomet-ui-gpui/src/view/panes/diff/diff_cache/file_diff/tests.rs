@@ -170,9 +170,12 @@ fn check_zero_context(old: &str, new: &str, inserting: bool, index: usize, unifi
     let inline = &result.inline_rows;
     assert_eq!(split.len(), 5, "{unified}");
     assert_eq!(inline.len(), 5, "{unified}");
-    assert_eq!(result.row_provider.change_blocks(), vec![index..index + 1]);
     assert_eq!(
-        result.inline_row_provider.change_blocks(),
+        result.row_provider.change_blocks().as_ref(),
+        vec![index..index + 1]
+    );
+    assert_eq!(
+        result.inline_row_provider.change_blocks().as_ref(),
         vec![index..index + 1]
     );
     for (ix, (row, line)) in split.iter().zip(inline).enumerate() {
@@ -250,7 +253,11 @@ fn an_invalid_hunk_falls_back_to_comparing_sources() {
             DiffComparison::default(),
         )
         .unwrap();
-        assert_eq!(result.row_provider.change_blocks(), vec![1..2], "{header}");
+        assert_eq!(
+            result.row_provider.change_blocks().as_ref(),
+            vec![1..2],
+            "{header}"
+        );
     }
 }
 
@@ -601,8 +608,11 @@ fn patch_aligned_file_ignore_case_keeps_the_line_losing_its_newline() {
     let result =
         build_file_diff_cache_rebuild_with_patch(&file, Path::new("."), Some(&patch), IGNORE_CASE)
             .unwrap();
-    assert_eq!(result.row_provider.change_blocks(), vec![1..2]);
-    assert_eq!(result.inline_row_provider.change_blocks(), vec![2..4]);
+    assert_eq!(result.row_provider.change_blocks().as_ref(), vec![1..2]);
+    assert_eq!(
+        result.inline_row_provider.change_blocks().as_ref(),
+        vec![2..4]
+    );
 }
 
 #[test]
@@ -639,6 +649,50 @@ fn file_diff_visual_kinds_ignore_line_break_only_changes() {
 }
 
 #[test]
+fn file_diff_providers_share_source_ranges_over_a_hundred_thousand_rows() {
+    use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};
+    use std::fmt::Write as _;
+    // Supply Git's hunk boundaries. The large-file linear fallback can pair
+    // everything between the first and last edits as a single replacement.
+    let (mut old, mut new, mut patch) = (String::new(), String::new(), String::new());
+    for line in 0..100_000 {
+        if line % 1000 == 0 {
+            let at = line + 1;
+            writeln!(patch, "@@ -{at} +{at} @@\n-line {line}\n+changed {line}").unwrap();
+        }
+        writeln!(old, "line {line}").unwrap();
+        let kind = if line % 1000 == 0 { "changed" } else { "line" };
+        writeln!(new, "{kind} {line}").unwrap();
+    }
+    let file = FileDiffText::new("new".into(), Some(old.into()), Some(new.into()));
+    let patch = Diff::from_unified_owned(
+        DiffTarget::working_tree("new".into(), DiffArea::Unstaged),
+        patch,
+    );
+    let result = build_file_diff_cache_rebuild_with_patch(
+        &file,
+        Path::new("."),
+        Some(&patch),
+        DiffComparison::default(),
+    )
+    .unwrap();
+    let split = result.row_provider;
+    let inline = result.inline_row_provider;
+    let source = &split.source;
+    assert_eq!(source.split_len(), 100_000);
+    assert!(source.split_blocks.get().is_none());
+    let blocks = split.change_blocks();
+    assert_eq!(blocks.len(), 100);
+    assert!(source.inline_blocks.get().is_none());
+    let inline_blocks = inline.change_blocks();
+    assert_eq!(inline_blocks.len(), 100);
+    for _ in 0..60 {
+        assert!(Arc::ptr_eq(&blocks, &split.change_blocks()));
+        assert!(Arc::ptr_eq(&inline_blocks, &inline.change_blocks()));
+    }
+}
+
+#[test]
 fn file_diff_change_blocks_span_each_contiguous_run() {
     let source = streamed_file_diff_source_for_test(
         "alpha\nold one\nold two\nmiddle\nold three\nomega\n",
@@ -647,9 +701,9 @@ fn file_diff_change_blocks_span_each_contiguous_run() {
     let split = PagedFileDiffRows::new(Arc::clone(&source), 1);
     let inline = PagedFileDiffInlineRows::new(Arc::clone(&source), 1);
 
-    assert_eq!(split.change_blocks(), vec![1..3, 4..5]);
+    assert_eq!(split.change_blocks().as_ref(), vec![1..3, 4..5]);
     // Inline interleaves each modified pair as `-`/`+`.
-    assert_eq!(inline.change_blocks(), vec![1..5, 6..8]);
+    assert_eq!(inline.change_blocks().as_ref(), vec![1..5, 6..8]);
 }
 
 #[test]
@@ -660,7 +714,7 @@ fn file_diff_change_blocks_drop_whitespace_only_blocks_when_ignored() {
     let shown = streamed_file_diff_source_for_test(old_text, new_text);
     let shown_starts = PagedFileDiffRows::new(Arc::clone(&shown), 1)
         .change_blocks()
-        .into_iter()
+        .iter()
         .map(|block| block.start)
         .collect::<Vec<_>>();
     assert_eq!(shown_starts, vec![1, 3]);
@@ -671,11 +725,15 @@ fn file_diff_change_blocks_drop_whitespace_only_blocks_when_ignored() {
         DiffWhitespaceMode::Ignore.into(),
     );
     assert_eq!(
-        PagedFileDiffRows::new(Arc::clone(&ignored), 1).change_blocks(),
+        PagedFileDiffRows::new(Arc::clone(&ignored), 1)
+            .change_blocks()
+            .as_ref(),
         vec![1..2]
     );
     assert_eq!(
-        PagedFileDiffInlineRows::new(Arc::clone(&ignored), 1).change_blocks(),
+        PagedFileDiffInlineRows::new(Arc::clone(&ignored), 1)
+            .change_blocks()
+            .as_ref(),
         vec![1..3]
     );
 }
@@ -949,7 +1007,7 @@ fn resolved_lfs_diff_uses_content_changes_instead_of_pointer_hunks() {
     )
     .unwrap();
     assert_eq!(
-        rebuilt.row_provider.change_blocks(),
+        rebuilt.row_provider.change_blocks().as_ref(),
         vec![7..8],
         "only payload line 8 changed"
     );

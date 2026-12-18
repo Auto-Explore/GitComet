@@ -196,7 +196,7 @@ pub(in crate::view::panes::diff) struct PatchLineKinds {
     pub(in crate::view::panes::diff) case_only: Vec<bool>,
     pub(in crate::view::panes::diff) word_edit: super::super::diff_cache::PatchEdit,
     /// Change navigation in source-visible rows, shared across scroll frames.
-    pub(in crate::view::panes::diff) changes: std::cell::OnceCell<Vec<Range<usize>>>,
+    pub(in crate::view::panes::diff) changes: super::super::change_index::ChangeIndex,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

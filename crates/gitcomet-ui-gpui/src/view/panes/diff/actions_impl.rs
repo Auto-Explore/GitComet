@@ -2,65 +2,14 @@ use super::helpers::*;
 use super::*;
 
 impl DiffRenderer {
-    /// Full mode change blocks, as source-visible rows.
-    fn file_change_blocks(&self) -> Vec<std::ops::Range<usize>> {
-        let provider_blocks = match self.diff_view {
-            DiffViewMode::Inline => self
-                .file_diff_inline_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
-            DiffViewMode::Split => self
-                .file_diff_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
-        };
-        let blocks = provider_blocks.unwrap_or_else(|| {
-            diff_navigation::change_block_ranges(self.file_diff_row_len(), |row_ix| {
-                self.file_diff_row_is_change(row_ix)
-            })
-        });
-        blocks
-            .into_iter()
-            .filter_map(|rows| {
-                let start = self.diff_source_visible_ix_for_mapped_ix(rows.start)?;
-                let last = self.diff_source_visible_ix_for_mapped_ix(rows.end - 1)?;
-                Some(start..last + 1)
-            })
-            .collect()
-    }
-
-    /// Change blocks of the text diff, as source-visible rows.
-    fn diff_change_blocks(&self) -> std::borrow::Cow<'_, [std::ops::Range<usize>]> {
-        if self.is_file_diff_view_active() {
-            self.file_change_blocks().into()
-        } else if self.is_collapsed_diff_projection_active() {
-            self.collapsed_change_blocks().into()
-        } else {
-            // The toolbar asks on every frame. Walking a split patch pulls
-            // every row through the paged provider, even for a one-row scroll.
-            self.patch_line_kinds
-                .changes
-                .get_or_init(|| self.patch_change_blocks())
-                .as_slice()
-                .into()
-        }
-    }
-
-    fn is_rendered_markdown_diff_active(&self) -> bool {
+    pub(super) fn is_rendered_markdown_diff_active(&self) -> bool {
         self.is_markdown_preview_active() && !self.is_file_preview_active()
     }
 
     /// Remembers the block navigation landed on at visual row `target`, for
     /// the accent bar that marks it.
     pub(in crate::view::panes::diff) fn focus_change_block_at(&mut self, target: usize) {
-        let rows = if self.is_rendered_markdown_diff_active() {
-            None
-        } else {
-            self.diff_change_blocks()
-                .iter()
-                .find(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start) == target)
-                .cloned()
-        };
+        let rows = self.change_at(target);
         self.diff_focused_change_block = rows.map(|rows| DiffFocusedChangeBlock {
             anchor: target,
             sides: self.diff_block_change_sides(rows.clone()),
@@ -107,48 +56,6 @@ impl DiffRenderer {
                 .is_some_and(|row| row < row_ix)
         });
         (ix..rows.len()).find(|&ix| rows[ix].row_ix().is_some())
-    }
-
-    fn markdown_preview_change_visible_indices(&self) -> Vec<usize> {
-        let Loadable::Ready(preview) = &self.diff_markdown.preview else {
-            return Vec::new();
-        };
-
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                diff_navigation::change_block_entries(preview.inline.rows.len(), |visible_ix| {
-                    preview.inline.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    })
-                })
-                .into_iter()
-                .collect()
-            }
-            DiffViewMode::Split => {
-                let visible_len = preview.old.rows.len().max(preview.new.rows.len());
-                diff_navigation::change_block_entries(visible_len, |visible_ix| {
-                    preview.old.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    }) || preview.new.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    })
-                })
-                .into_iter()
-                .collect()
-            }
-        }
-    }
-
-    /// Change-navigation stops as visual indices: the first row of each
-    /// change block, whatever the content mode.
-    pub(in crate::view) fn diff_nav_entries(&self) -> Vec<usize> {
-        if self.is_rendered_markdown_diff_active() {
-            return self.markdown_preview_change_visible_indices();
-        }
-        self.diff_change_blocks()
-            .iter()
-            .map(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start))
-            .collect()
     }
 
     fn diff_row_focus_visible_range(&self) -> Option<(usize, usize)> {
@@ -289,7 +196,7 @@ impl DiffRenderer {
         self.diff_jump(entries, false);
     }
 
-    fn diff_jump(&mut self, entries: Vec<usize>, previous: bool) {
+    fn diff_jump(&mut self, entries: std::rc::Rc<[usize]>, previous: bool) {
         self.diff_stage_advance = None;
         if entries.is_empty() {
             return;
@@ -319,7 +226,7 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
-    fn diff_content_revs(&self) -> (u64, u64) {
+    pub(super) fn diff_content_revs(&self) -> (u64, u64) {
         (
             self.rendered_patch_diff_rev(),
             self.rendered_file_diff_rev(),
@@ -329,11 +236,7 @@ impl DiffRenderer {
     /// S staged lines from `first_row` (a visual row) on: once the diff
     /// reloads, outline the block that then sits where they were.
     pub(in crate::view) fn arm_stage_advance(&mut self, first_row: usize) {
-        let blocks_above = self
-            .diff_change_blocks()
-            .iter()
-            .filter(|rows| self.diff_visual_ix_for_source_visible_ix(rows.end - 1) < first_row)
-            .count();
+        let blocks_above = self.changes_before(first_row);
         self.diff_stage_advance = Some(DiffStageAdvance {
             blocks_above,
             revs: self.diff_content_revs(),

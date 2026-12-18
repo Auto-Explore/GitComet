@@ -193,7 +193,7 @@ impl DiffRenderer {
             }
             .unwrap_or_default();
             let (_, _, total_rows) = self.current_file_diff_line_to_row_maps();
-            for block in blocks {
+            for block in blocks.iter() {
                 let start = block.start.saturating_sub(3);
                 let end = block.end.saturating_add(3).min(total_rows);
                 if let Some(previous) = self.collapsed_diff_hunks.last_mut()

@@ -1139,8 +1139,8 @@ impl DiffRenderer {
 
         let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
-        self.diff_wrap_visible_cache_key = None;
-        self.diff_wrap_visible_rows = Arc::from([]);
+        self.invalidate_diff_wrap_visible_cache();
+        self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();

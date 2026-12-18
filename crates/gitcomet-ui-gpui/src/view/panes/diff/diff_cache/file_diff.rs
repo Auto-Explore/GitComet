@@ -652,6 +652,8 @@ struct StreamedFileDiffSource {
     split_visual_kinds: Box<[gitcomet_core::file_diff::FileDiffRowKind]>,
     inline_visual_kinds: Box<[gitcomet_core::domain::DiffLineKind]>,
     case_only: CaseOnlyRows,
+    split_blocks: std::sync::OnceLock<Arc<[Range<usize>]>>,
+    inline_blocks: std::sync::OnceLock<Arc<[Range<usize>]>>,
     run_starts: std::sync::OnceLock<StreamedFileDiffRunStarts>,
     structural: Option<structural::Presentation>,
 }
@@ -672,6 +674,8 @@ impl StreamedFileDiffSource {
             split_visual_kinds,
             inline_visual_kinds,
             case_only,
+            split_blocks: Default::default(),
+            inline_blocks: Default::default(),
             run_starts: std::sync::OnceLock::new(),
             structural: None,
         }
@@ -1121,31 +1125,45 @@ impl StreamedFileDiffSource {
 
     // Grouped by visual kind, not by plan run: ignore-whitespace turns whole
     // runs back into context.
-    fn split_change_blocks(&self) -> Vec<Range<usize>> {
+    fn split_change_blocks(&self) -> Arc<[Range<usize>]> {
         if let Some(structural) = &self.structural {
             return structural.split_blocks.clone();
         }
-        let kinds = &self.split_visual_kinds;
-        crate::view::diff_navigation::change_block_ranges(kinds.len(), |row_ix| {
-            !matches!(
-                kinds[row_ix],
-                gitcomet_core::file_diff::FileDiffRowKind::Context
-            )
-        })
+        self.split_blocks
+            .get_or_init(|| {
+                #[cfg(test)]
+                super::super::change_index::record_source_build();
+                let kinds = &self.split_visual_kinds;
+                crate::view::diff_navigation::change_block_ranges(kinds.len(), |row_ix| {
+                    !matches!(
+                        kinds[row_ix],
+                        gitcomet_core::file_diff::FileDiffRowKind::Context
+                    )
+                })
+                .into()
+            })
+            .clone()
     }
 
-    fn inline_change_blocks(&self) -> Vec<Range<usize>> {
+    fn inline_change_blocks(&self) -> Arc<[Range<usize>]> {
         if let Some(structural) = &self.structural {
             return structural.inline_blocks.clone();
         }
-        let kinds = &self.inline_visual_kinds;
-        crate::view::diff_navigation::change_block_ranges(kinds.len(), |inline_ix| {
-            matches!(
-                kinds[inline_ix],
-                gitcomet_core::domain::DiffLineKind::Add
-                    | gitcomet_core::domain::DiffLineKind::Remove
-            )
-        })
+        self.inline_blocks
+            .get_or_init(|| {
+                #[cfg(test)]
+                super::super::change_index::record_source_build();
+                let kinds = &self.inline_visual_kinds;
+                crate::view::diff_navigation::change_block_ranges(kinds.len(), |inline_ix| {
+                    matches!(
+                        kinds[inline_ix],
+                        gitcomet_core::domain::DiffLineKind::Add
+                            | gitcomet_core::domain::DiffLineKind::Remove
+                    )
+                })
+                .into()
+            })
+            .clone()
     }
 
     fn split_scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
@@ -1229,7 +1247,7 @@ impl PagedFileDiffRows {
         Some(Arc::from(rows))
     }
 
-    pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
+    pub(in crate::view) fn change_blocks(&self) -> Arc<[Range<usize>]> {
         self.source.split_change_blocks()
     }
 
@@ -1350,7 +1368,7 @@ impl PagedFileDiffInlineRows {
         Some(Arc::from(rows))
     }
 
-    pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
+    pub(in crate::view) fn change_blocks(&self) -> Arc<[Range<usize>]> {
         self.source.inline_change_blocks()
     }
 

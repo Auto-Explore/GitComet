@@ -126,10 +126,19 @@ impl DiffRenderer {
     }
 
     pub(super) fn refresh_file_diff_projection(&mut self) {
-        if self.diff_case_mode == DiffCaseMode::Ignore {
+        // A toolbar render while the worker was running could have cached
+        // the previous provider's stops and wraps under the incoming revision.
+        // Even when the row count is identical, the changed rows can move.
+        if self.lists_file_diff_rows() {
+            self.patch_line_kinds.changes.clear();
+            self.invalidate_diff_wrap_visible_cache();
+            self.diff_focused_change_block = None;
+        }
+        if self.diff_case_mode == DiffCaseMode::Ignore || self.is_collapsed_diff_projection_active()
+        {
             self.reset_collapsed_diff_projection(false);
             self.ensure_diff_visible_indices_for_search();
-        } else if self.diff_visible_is_file_view && !self.is_collapsed_diff_projection_active() {
+        } else if self.diff_visible_is_file_view {
             self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
         }
     }
@@ -184,7 +193,7 @@ impl DiffRenderer {
             && self.diff_visible_view == self.diff_view
             && self.diff_visible_is_file_view == is_file_view;
 
-        self.patch_line_kinds.changes.take();
+        self.patch_line_kinds.changes.clear();
         self.diff_visible_cache_len = current_len;
         self.diff_visible_view = self.diff_view;
         self.diff_visible_is_file_view = is_file_view;
@@ -246,7 +255,7 @@ impl DiffRenderer {
                 if self.diff_split_row_provider.is_some() {
                     let meta = self.patch_split_visible_meta_from_source();
                     debug_assert_eq!(meta.total_rows, current_len);
-                    self.patch_line_kinds.changes = meta.change_blocks().into();
+                    self.patch_line_kinds.changes.patch = Some(meta.change_blocks().into());
                     self.diff_visible_indices = meta.visible_indices.into();
                     split_visible_flags = Some(meta.visible_flags);
                 } else {

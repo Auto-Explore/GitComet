@@ -2168,12 +2168,8 @@ impl DiffRenderer {
             }
 
             if !is_image_diff_view && !is_diagram_preview_view {
-                let nav_entries = self.diff_nav_entries();
                 // The stream steps on into the next file.
-                let can_nav_prev =
-                    stream.is_some() || self.diff_nav_prev_target_ix(&nav_entries).is_some();
-                let can_nav_next =
-                    stream.is_some() || self.diff_nav_next_target_ix(&nav_entries).is_some();
+                let (can_nav_prev, can_nav_next) = self.change_arrow_states(stream.is_some());
 
                 // The same arrows as the bottom bar's, stepping changes.
                 let prev_hunk_btn = components::nav_arrow_button(

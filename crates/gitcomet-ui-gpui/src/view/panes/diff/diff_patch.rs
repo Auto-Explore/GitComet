@@ -170,9 +170,9 @@ impl DiffRenderer {
         }
         .unwrap_or_default();
         blocks
-            .into_iter()
+            .iter()
             .find(|block| block.contains(&row))
-            .map(|block| self.structural_source_lines(block, None))
+            .map(|block| self.structural_source_lines(block.clone(), None))
     }
 
     fn open_structural_menu(

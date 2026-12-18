@@ -330,6 +330,21 @@ impl DiffRenderer {
         })
     }
 
+    /// A navigation jump selects a source block. Its opening visual row can
+    /// change when earlier text is reflowed. Leave ordinary selections alone.
+    pub(super) fn remap_focused_change_after_wrap(&mut self) {
+        let Some(block) = self.live_focused_change_block() else {
+            return;
+        };
+        let anchor = self.diff_visual_ix_for_source_visible_ix(block.rows.start);
+        if anchor != block.anchor
+            && let Some(focus) = &mut self.diff_focused_change_block
+        {
+            focus.anchor = anchor;
+            self.diff_selection_anchor = Some(anchor);
+        }
+    }
+
     pub(in crate::view) fn ensure_diff_wrap_visible_rows(
         &mut self,
         window: &mut gpui::Window,
@@ -400,6 +415,7 @@ impl DiffRenderer {
         }
         self.diff_wrap_visible_rows = wrapped_rows.into();
         self.diff_wrap_visible_cache_key = Some(key);
+        self.remap_focused_change_after_wrap();
         self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
         if self.diff_search_result_pending() {
             self.diff_search_start_background(cx);
