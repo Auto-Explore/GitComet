@@ -37,15 +37,7 @@ impl SmokeView {
                 view.clipboard_notices.push((kind, message));
             },
         );
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),

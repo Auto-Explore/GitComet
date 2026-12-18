@@ -2,7 +2,6 @@
 //! tag, the push, the fast-forward of stale branches, what stops it, and
 //! the steps it will take.
 
-use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail,
@@ -86,7 +85,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let tag_name = single_line_input("No tag", cx);
+        let tag_name = components::TextInput::single_line("No tag", cx);
         let subscription = cx.observe_in(&tag_name, window, |this, input, window, cx| {
             if input.update(cx, |input, _| input.take_enter_pressed()) {
                 this.submit_git_flow_integrate(window, cx);

@@ -90,27 +90,11 @@ impl GitCometView {
             dialog_id,
             "Fetch ref…".into(),
             Box::new(move |window, cx| {
-                let remote = cx.new(|cx| {
-                    components::TextInput::new(
-                        components::TextInputOptions {
-                            placeholder: "origin".into(),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                });
+                let remote = components::TextInput::single_line("origin", cx);
                 remote.update(cx, |input, cx| {
                     input.set_text(default_remote, cx);
                 });
-                let refspec = cx.new(|cx| {
-                    components::TextInput::new(
-                        components::TextInputOptions {
-                            placeholder: "refs/heads/main".into(),
-                            ..Default::default()
-                        },
-                        cx,
-                    )
-                });
+                let refspec = components::TextInput::single_line("refs/heads/main", cx);
                 window.focus(&refspec.read(cx).focus_handle(), cx);
                 cx.new(|_| FetchRefPrompt {
                     root,

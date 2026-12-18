@@ -4,15 +4,7 @@ use super::*;
 fn text_input_constructs_without_panicking(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         cx.open_window(Default::default(), |_, cx| {
-            cx.new(|cx| {
-                components::TextInput::new(
-                    components::TextInputOptions {
-                        placeholder: "Commit message".into(),
-                        ..Default::default()
-                    },
-                    cx,
-                )
-            })
+            components::TextInput::single_line("Commit message", cx)
         })
         .unwrap();
     });
@@ -1242,15 +1234,7 @@ impl gpui::Render for TextInputCursorScrollView {
 impl TextInputHostView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         window.activate();
-        let input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Enter".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let input = components::TextInput::single_line("Enter", cx);
 
         Self {
             theme: AppTheme::gitcomet_dark(),

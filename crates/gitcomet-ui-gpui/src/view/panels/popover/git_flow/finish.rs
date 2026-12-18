@@ -2,7 +2,6 @@
 //! updates, what it deletes and pushes, what stops it, and the steps it will
 //! take, rendered from the plan that runs.
 
-use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
@@ -217,7 +216,7 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let inputs = ["tag name", "tag message", "", GIT_SQUASH_MESSAGE, ""].map(|placeholder| {
-            let input = single_line_input(placeholder, cx);
+            let input = components::TextInput::single_line(placeholder, cx);
             let subscription = cx.observe_in(&input, window, |this, input, window, cx| {
                 if input.update(cx, |input, _| input.take_enter_pressed()) {
                     this.submit_git_flow_finish(window, cx);

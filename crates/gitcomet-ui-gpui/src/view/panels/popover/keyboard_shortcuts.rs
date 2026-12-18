@@ -147,15 +147,7 @@ fn search_input(
     if let Some(input) = &this.keyboard_shortcuts.search_input {
         return input.clone();
     }
-    let input = cx.new(|cx| {
-        components::TextInput::new(
-            components::TextInputOptions {
-                placeholder: "Search actions or keys…".into(),
-                ..Default::default()
-            },
-            cx,
-        )
-    });
+    let input = components::TextInput::single_line("Search actions or keys…", cx);
     let subscription = cx.observe_in(&input, window, |this, input, window, cx| {
         if this.popover != Some(PopoverKind::KeyboardShortcuts) {
             return;

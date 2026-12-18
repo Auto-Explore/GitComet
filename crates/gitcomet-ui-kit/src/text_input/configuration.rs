@@ -3,6 +3,15 @@ use super::*;
 use palette::IntoColor as _;
 
 impl TextInput {
+    /// A one-line field with default options and this placeholder.
+    pub fn single_line(placeholder: impl Into<SharedString>, cx: &mut App) -> Entity<Self> {
+        let options = TextInputOptions {
+            placeholder: placeholder.into(),
+            ..Default::default()
+        };
+        cx.new(|cx| Self::new(options, cx))
+    }
+
     pub fn new(options: TextInputOptions, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx
             .focus_handle()

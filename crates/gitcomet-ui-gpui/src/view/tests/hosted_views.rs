@@ -103,15 +103,7 @@ fn mount<'a>(
 
 fn new_thread(app: &mut App, replies: usize) -> gpui::Entity<Thread> {
     app.new(|cx| Thread {
-        input: cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Write a reply".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        }),
+        input: components::TextInput::single_line("Write a reply", cx),
         replies,
         resolved: 0,
         renders: Rc::default(),

@@ -1320,15 +1320,7 @@ impl SettingsWindowView {
             input
         });
 
-        let git_executable_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/git".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let git_executable_input = components::TextInput::single_line("/path/to/git", cx);
         git_executable_input.update(cx, |input, cx| {
             input.set_text(git_custom_path_draft.clone(), cx);
         });
@@ -1345,15 +1337,7 @@ impl SettingsWindowView {
                 }
             });
 
-        let workspace_name_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Automatic name".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let workspace_name_input = components::TextInput::single_line("Automatic name", cx);
         let workspace_name_input_subscription =
             cx.observe(&workspace_name_input, |this, input, cx| {
                 let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());

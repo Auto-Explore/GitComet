@@ -43,22 +43,6 @@ fn stale_checkout_remote_branch_prompt(
     .then(|| StaleCheckoutPrompt::BranchGone(format!("{remote}/{branch}")))
 }
 
-/// A one-line text field showing `placeholder` while empty.
-pub(super) fn single_line_input(
-    placeholder: &'static str,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> Entity<components::TextInput> {
-    cx.new(|cx| {
-        components::TextInput::new(
-            components::TextInputOptions {
-                placeholder: placeholder.into(),
-                ..Default::default()
-            },
-            cx,
-        )
-    })
-}
-
 impl PopoverHost {
     pub(in crate::view) fn diff_window_init(
         &self,
@@ -375,11 +359,13 @@ impl PopoverHost {
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, Self::observe_model);
 
-        let clone_repo_url_input = single_line_input("https://example.com/org/repo.git", cx);
+        let clone_repo_url_input =
+            components::TextInput::single_line("https://example.com/org/repo.git", cx);
 
-        let clone_repo_parent_dir_input = single_line_input("/path/to/parent/folder", cx);
+        let clone_repo_parent_dir_input =
+            components::TextInput::single_line("/path/to/parent/folder", cx);
 
-        let create_tag_input = single_line_input("v1.0.0", cx);
+        let create_tag_input = components::TextInput::single_line("v1.0.0", cx);
 
         let create_tag_message_scroll = ScrollHandle::new();
         let create_tag_message_input = cx.new(|cx| {
@@ -413,7 +399,7 @@ impl PopoverHost {
             input
         });
 
-        let squash_message_input = single_line_input("Commit message", cx);
+        let squash_message_input = components::TextInput::single_line("Commit message", cx);
 
         let squash_description_scroll = ScrollHandle::new();
         let squash_description_input = cx.new(|cx| {
@@ -431,15 +417,17 @@ impl PopoverHost {
             input
         });
 
-        let remote_name_input = single_line_input("origin", cx);
+        let remote_name_input = components::TextInput::single_line("origin", cx);
 
-        let remote_url_input = single_line_input("https://example.com/org/repo.git", cx);
+        let remote_url_input =
+            components::TextInput::single_line("https://example.com/org/repo.git", cx);
 
-        let remote_url_edit_input = single_line_input("https://example.com/org/repo.git", cx);
+        let remote_url_edit_input =
+            components::TextInput::single_line("https://example.com/org/repo.git", cx);
 
-        let create_branch_input = single_line_input("branch-name", cx);
+        let create_branch_input = components::TextInput::single_line("branch-name", cx);
 
-        let stash_message_input = stash_prompt::name_input(cx);
+        let stash_message_input = components::TextInput::single_line("Stash name", cx);
 
         // The subject input re-renders the host on every keystroke so the
         // Squash button's disabled state (driven by whether the message is
@@ -490,23 +478,25 @@ impl PopoverHost {
             input
         });
 
-        let push_upstream_branch_input = single_line_input("branch-name", cx);
+        let push_upstream_branch_input = components::TextInput::single_line("branch-name", cx);
 
-        let worktree_path_input = single_line_input("/path/to/worktree", cx);
-        let worktree_ref_input = single_line_input("branch-or-commit", cx);
-        let worktree_new_branch_input = single_line_input("Enter a new branch name", cx);
+        let worktree_path_input = components::TextInput::single_line("/path/to/worktree", cx);
+        let worktree_ref_input = components::TextInput::single_line("branch-or-commit", cx);
+        let worktree_new_branch_input =
+            components::TextInput::single_line("Enter a new branch name", cx);
 
-        let submodule_url_input = single_line_input("https://example.com/org/repo.git", cx);
+        let submodule_url_input =
+            components::TextInput::single_line("https://example.com/org/repo.git", cx);
 
-        let submodule_path_input = single_line_input("path/in/repo", cx);
+        let submodule_path_input = components::TextInput::single_line("path/in/repo", cx);
 
-        let submodule_ref_input = single_line_input("branch-or-commit", cx);
+        let submodule_ref_input = components::TextInput::single_line("branch-or-commit", cx);
 
-        let submodule_name_input = single_line_input("submodule-logical-name", cx);
+        let submodule_name_input = components::TextInput::single_line("submodule-logical-name", cx);
 
-        let submodule_branch_input = single_line_input("feature", cx);
+        let submodule_branch_input = components::TextInput::single_line("feature", cx);
 
-        let rebase_reword_input = single_line_input("Commit subject", cx);
+        let rebase_reword_input = components::TextInput::single_line("Commit subject", cx);
         let rebase_reword_description_scroll = ScrollHandle::new();
         let rebase_reword_description_input = cx.new(|cx| {
             let mut input = components::TextInput::new(

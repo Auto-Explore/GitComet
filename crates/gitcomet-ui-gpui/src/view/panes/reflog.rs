@@ -283,15 +283,7 @@ impl ReflogPaneView {
         if self.panels.contains_key(&repo_id) {
             return;
         }
-        let query_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Filter reflog entries".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let query_input = components::TextInput::single_line("Filter reflog entries", cx);
         // The table is filtered by this input's text, which the row builder reads
         // from `ReflogPanelState::query`. The input owns its text (uncontrolled);
         // we mirror it here and never write back, which would reset the cursor.

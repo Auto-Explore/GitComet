@@ -370,15 +370,7 @@ pub struct PickerPromptBenchView {
 
 impl PickerPromptBenchView {
     fn new(_window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
-        let query_input = cx.new(|cx| {
-            TextInput::new(
-                TextInputOptions {
-                    placeholder: "Filter branches".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let query_input = TextInput::single_line("Filter branches", cx);
         Self {
             theme: AppTheme::gitcomet_dark(),
             query_input,

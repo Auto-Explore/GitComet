@@ -1141,25 +1141,9 @@ impl GitCometView {
             })
         };
 
-        let open_repo_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/repo".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let open_repo_input = components::TextInput::single_line("/path/to/repo", cx);
 
-        let auth_prompt_username_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "Username".into(),
-                    ..Default::default()
-                },
-                cx,
-            )
-        });
+        let auth_prompt_username_input = components::TextInput::single_line("Username", cx);
 
         let auth_prompt_secret_input = cx.new(|cx| {
             let mut input = components::TextInput::new(

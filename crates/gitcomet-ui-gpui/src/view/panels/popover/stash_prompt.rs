@@ -65,18 +65,6 @@ struct Draft {
     preview_queue: preview::PreviewQueue,
 }
 
-pub(super) fn name_input(cx: &mut gpui::Context<PopoverHost>) -> Entity<components::TextInput> {
-    cx.new(|cx| {
-        components::TextInput::new(
-            components::TextInputOptions {
-                placeholder: "Stash name".into(),
-                ..Default::default()
-            },
-            cx,
-        )
-    })
-}
-
 impl PopoverHost {
     pub(super) fn open_stash_prompt(
         &mut self,
