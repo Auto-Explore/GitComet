@@ -37,15 +37,27 @@ impl DiffStreamView {
 
     pub(in crate::view) fn assert_source_index_allocations(&mut self, cx: &App) {
         let pitch = self.dimensions.unwrap().0;
-        let section = self.sections[0].live.as_mut().unwrap();
-        let pane = section.renderer.read(cx);
-        assert!(!section.edits.spans.is_empty());
+        let section = &mut self.sections[0];
+        let offset = section.edits().last().unwrap().top;
+        assert!(offset > px(0.));
+        let mut anchor = Some(super::super::geometry::Anchor::at(
+            None, section, offset, pitch, cx,
+        ));
         let _ = measure_allocations(|| {});
         let (_, costs) = measure_allocations(|| {
             for _ in 0..1000 {
-                section
-                    .edits
-                    .measure_source(black_box(pane), black_box(pitch));
+                let live = section.live.as_mut().unwrap();
+                live.edits
+                    .measure_source(black_box(live.renderer.read(cx)), black_box(pitch));
+                let at = super::super::geometry::Anchor::at(
+                    anchor.take(),
+                    section,
+                    black_box(offset),
+                    pitch,
+                    cx,
+                );
+                assert_eq!(at.offset(section, pitch, cx), offset);
+                anchor = Some(at);
             }
         });
         assert_eq!(costs.alloc_ops, 0, "{costs:?}");

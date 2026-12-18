@@ -98,15 +98,15 @@ impl Anchor {
         cx: &App,
     ) -> Self {
         let line = (|| {
-            if offset <= px(0.0)
-                || pitch <= px(0.0)
-                || !matches!(section.measured, Some(MeasuredBody::Rows(_)))
-            {
+            let Some(MeasuredBody::Rows(rows)) = section.measured else {
+                return None;
+            };
+            if offset <= px(0.0) || pitch <= px(0.0) {
                 return None;
             }
             let pane = section.renderer()?.read(cx);
             let visual = (offset / pitch).floor() as usize;
-            if visual >= pane.diff_visible_len() || pane.is_markdown_preview_active() {
+            if visual >= rows || pane.is_markdown_preview_active() {
                 return None;
             }
             let source = pane.diff_source_visible_ix_for_visible_ix(visual)?;
@@ -125,19 +125,26 @@ impl Anchor {
     }
 
     pub(super) fn offset(&self, section: &StreamSection, pitch: Pixels, cx: &App) -> Pixels {
-        let (Some(line), Some(renderer), Some(MeasuredBody::Rows(_))) =
+        let (Some(line), Some(renderer), Some(MeasuredBody::Rows(rows))) =
             (&self.line, section.renderer(), section.measured)
         else {
             return self.offset;
         };
         let pane = renderer.read(cx);
-        if line.source >= pane.diff_source_visible_len() || pane.is_markdown_preview_active() {
+        let source_len = if pane.diff_wrap_projection_active() {
+            pane.diff_wrap_visible_rows
+                .last()
+                .map_or(0, |row| row.source_visible_ix + 1)
+        } else {
+            rows
+        };
+        if line.source >= source_len || pane.is_markdown_preview_active() {
             return self.offset;
         }
         let first = pane.diff_visual_ix_for_source_visible_ix(line.source);
         let visual = if line.segment > 0 && pane.diff_wrap_projection_active() {
-            let next = if line.source + 1 == pane.diff_source_visible_len() {
-                pane.diff_visible_len()
+            let next = if line.source + 1 == source_len {
+                rows
             } else {
                 pane.diff_visual_ix_for_source_visible_ix(line.source + 1)
             };
