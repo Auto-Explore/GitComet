@@ -45,6 +45,10 @@ appears in Home, the repository picker and Workspaces, even if the
 parent checkout is closed. GitComet checks Git’s index to tell a submodule
 from an unrelated repository inside another folder.
 
+On Home, long submodule paths show the parent folders at the end so
+you can tell checkouts with the same name apart. Hover over the path to
+see the full checkout location.
+
 With grouping on, submodule tabs follow their parent worktree in the
 same window. If GitComet has already listed the checkout in **Submodules**,
 the tab opens in place. Otherwise it moves beside the parent as soon as

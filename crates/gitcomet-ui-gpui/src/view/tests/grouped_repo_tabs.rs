@@ -129,8 +129,9 @@ fn a_flat_restored_submodule_gets_its_cube_without_opening_its_parent(
 fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
     cx: &mut gpui::TestAppContext,
 ) {
-    let child = PathBuf::from("/work/feature/syntax_test");
-    let pin = PathBuf::from("/work/project/ui-kit");
+    let root = Path::new("/work/developer/repositories/a-repo-with-a-long-common-path/trees");
+    let child = root.join("feature/fixtures/syntax_test");
+    let pin = root.join("project/fixtures/ui-kit");
     let backend = Arc::new(LocationBackend::default());
     backend
         .gitlinks
@@ -141,7 +142,7 @@ fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
         crate::app::install_app_shortcuts_for_test(app, backend.clone());
         repository_names::initialize(false, app);
     });
-    let (view, cx) = home_view_with(cx, vec![], vec![child]);
+    let (view, cx) = home_view_with(cx, vec![], vec![child.clone()]);
     let home = cx.update(|_, app| view.read(app).home.clone());
     let refresh = |cx: &mut gpui::VisualTestContext| {
         home.update(cx, |home, cx| {
@@ -156,6 +157,16 @@ fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
         cx.debug_bounds("submodule_cube_ST").is_some()
             && cx.debug_bounds("submodule_cube_UK").is_some()
     });
+    for (selector, path) in [("submodule_cube_UK", &pin), ("submodule_cube_ST", &child)] {
+        let cube = cx.debug_bounds(selector).unwrap().center();
+        let detail = cube + gpui::point(px(100.), px(8.));
+        cx.simulate_mouse_move(detail, None, gpui::Modifiers::default());
+        test_support::wait_for_native_tooltip(cx);
+        assert_eq!(
+            test_support::tooltip_text(cx, &view),
+            Some(path_display::home_relative_display(path))
+        );
+    }
     backend.gitlinks.lock().unwrap().pop();
     refresh(cx);
     pump_until(cx, "the former submodule returns to a square", |cx| {
