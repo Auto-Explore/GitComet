@@ -776,9 +776,9 @@ impl DiffRenderer {
                             .file_editor_input
                             .read_with(cx, |input, _| input.text() == text.as_ref());
                         if unchanged {
-                            let read_only = this.file_editor_format_read_only();
+                            let reason = this.file_editor_read_only_reason();
                             let fingerprint = this.file_editor_input.update(cx, |input, cx| {
-                                input.set_read_only(read_only, cx);
+                                input.set_edit_disabled_reason(reason, cx);
                                 file_editor_text_fingerprint(&input.text_snapshot())
                             });
                             document.seat_text(fingerprint, None, cx);
@@ -880,9 +880,10 @@ impl DiffRenderer {
     /// Keep the buffer's format and editability together on reads, restores,
     /// and encoding changes.
     /// Text read in a format it cannot be written back in is view-only.
-    fn file_editor_format_read_only(&self) -> bool {
+    fn file_editor_read_only_reason(&self) -> Option<&'static str> {
         self.file_editor_text_format()
             .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
     /// Seat freshly read text in the input and establish its disk baseline.
@@ -911,11 +912,11 @@ impl DiffRenderer {
         // file on Windows) grows mixed endings, showing up as a diff on lines
         // nobody touched. The resolved-output buffer does the same.
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
-        let read_only = self.file_editor_format_read_only();
+        let reason = self.file_editor_read_only_reason();
         // A place handed over by the preview decides the scroll, not the caret.
         let keeps_view = self.editor_holds_place();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(read_only, cx);
+            input.set_edit_disabled_reason(reason, cx);
             input.set_line_ending(line_ending);
             input.set_text(text, cx);
             match cursor {

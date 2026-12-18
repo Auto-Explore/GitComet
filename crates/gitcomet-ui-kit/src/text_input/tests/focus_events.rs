@@ -27,8 +27,7 @@ fn disabled_edit_commands_explain_selection_clipboard_and_read_only_state(
     );
     cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.read_only = true;
-            cx.notify();
+            input.set_read_only(true, cx);
         });
     });
     crate::test_support::refresh_and_draw(cx);
@@ -36,6 +35,42 @@ fn disabled_edit_commands_explain_selection_clipboard_and_read_only_state(
         hover_tooltip(cx, "text_input_context_cut").as_deref(),
         Some("This field is read-only.")
     );
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_edit_disabled_reason(Some(reason), cx);
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_paste").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_copy").as_deref(),
+        Some("Select text first.")
+    );
+}
+
+#[gpui::test]
+fn selectable_text_keeps_its_edit_lock_off_enabled_menu_rows(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::hover_tooltip;
+    let (input, cx) = multiline_input(cx);
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_text("contents\n".repeat(32), cx);
+        input.selection.range = 0..8;
+        input.set_edit_disabled_reason(Some(reason), cx);
+        input.interaction.context_menu = Some(TextInputContextMenuState {
+            can_paste: true,
+            anchor: point(px(10.), px(10.)),
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(hover_tooltip(cx, "text_input_context_copy"), None);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_cut").as_deref(),
+        Some(reason)
+    );
+    assert_eq!(hover_tooltip(cx, "text_input_context_select_all"), None);
 }
 
 #[gpui::test]

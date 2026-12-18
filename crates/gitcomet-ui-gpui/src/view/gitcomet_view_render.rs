@@ -388,13 +388,13 @@ impl Render for GitCometView {
 
             let is_validating = prompt.status == AuthPromptStatus::Validating
                 || self.auth_prompt_submitted_generation == Some(prompt.generation);
-            self.auth_prompt_username_input.update(cx, |input, cx| {
-                input.set_read_only(is_validating, cx);
-            });
+            let lock = is_validating.then_some("Wait for authentication to finish.");
+            self.auth_prompt_username_input
+                .update(cx, |input, cx| input.set_edit_disabled_reason(lock, cx));
             let is_host_verification = prompt.kind == AuthPromptKind::HostVerification;
             self.auth_prompt_secret_input.update(cx, |input, cx| {
                 input.set_masked(!is_host_verification, cx);
-                input.set_read_only(is_validating, cx);
+                input.set_edit_disabled_reason(lock, cx);
             });
             if is_new_prompt && !is_validating {
                 let first_input = match prompt.kind {
@@ -466,7 +466,7 @@ impl Render for GitCometView {
                 },
             )
             .style(components::ButtonStyle::Filled)
-            .disabled_when(is_validating, "Wait for authentication to finish.")
+            .disabled_reason(lock)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.try_auth_prompt_submit(cx);
             })

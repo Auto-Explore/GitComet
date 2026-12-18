@@ -844,12 +844,14 @@ fn reopening_a_clean_document_during_save_as_preserves_the_pending_buffer(
     assert_eq!(std::fs::read_to_string(destination).unwrap(), "original");
 }
 
-#[gpui::test]
-fn document_controls_explain_clean_and_unsaved_states(cx: &mut gpui::TestAppContext) {
-    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("notes.txt");
-    std::fs::write(&path, "original").unwrap();
+fn open_editable_document(
+    cx: &mut gpui::TestAppContext,
+    path: PathBuf,
+) -> (
+    Entity<GitCometView>,
+    Entity<StandaloneBuffer>,
+    &mut gpui::VisualTestContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -867,6 +869,48 @@ fn document_controls_explain_clean_and_unsaved_states(cx: &mut gpui::TestAppCont
         docs.buffers[&docs.active.unwrap()].clone()
     });
     cx.update(|window, app| buffer.update(app, |b, cx| b.toggle_editing(window, cx)));
+    (root, buffer, cx)
+}
+
+#[gpui::test]
+fn failed_reload_explains_why_the_retained_text_cannot_be_edited(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "original").unwrap();
+    let (root, buffer, cx) = open_editable_document(cx, path.clone());
+    std::fs::remove_file(&path).unwrap();
+    buffer.update(cx, |buffer, cx| buffer.reload(cx));
+    drain(&root, cx);
+    refresh_and_draw(cx);
+    cx.update(|_, app| {
+        let input = buffer.read(app).input.read(app);
+        assert!(input.is_read_only());
+        assert_eq!(input.text(), "original");
+    });
+    assert_eq!(
+        hover_tooltip(cx, "document_editor_scroll").as_deref(),
+        Some("Editing is locked because the file could not be reloaded.")
+    );
+    std::fs::write(&path, "restored").unwrap();
+    buffer.update(cx, |buffer, cx| buffer.reload(cx));
+    drain(&root, cx);
+    refresh_and_draw(cx);
+    cx.update(|_, app| {
+        let input = buffer.read(app).input.read(app);
+        assert!(!input.is_read_only());
+        assert_eq!(input.text(), "restored");
+    });
+    assert_eq!(hover_tooltip(cx, "document_editor_scroll"), None);
+}
+
+#[gpui::test]
+fn document_controls_explain_clean_and_unsaved_states(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "original").unwrap();
+    let (_root, buffer, cx) = open_editable_document(cx, path);
     refresh_and_draw(cx);
     assert_eq!(
         hover_tooltip(cx, "document_save").as_deref(),

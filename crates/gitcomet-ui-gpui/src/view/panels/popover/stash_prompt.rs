@@ -275,8 +275,9 @@ impl PopoverHost {
         let cancellation = state.cancellation.clone();
         state.submitting = true;
         state.error = None;
-        self.stash_message_input
-            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.stash_message_input.update(cx, |input, cx| {
+            input.set_edit_disabled_reason(Some(STASH_IN_PROGRESS), cx)
+        });
         self.store.dispatch(Msg::Stash {
             repo_id,
             submission: StashSubmission::Selected {

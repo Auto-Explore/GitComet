@@ -559,7 +559,10 @@ impl DiffRenderer {
             document.change_text_format(current, cx);
         }
         self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(!current.is_writable(), cx)
+            input.set_edit_disabled_reason(
+                (!current.is_writable()).then_some(ENCODING_READ_ONLY),
+                cx,
+            )
         });
         if self.auto_save_file_edits {
             self.schedule_file_editor_autosave(cx);

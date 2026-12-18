@@ -112,7 +112,9 @@ impl TextInput {
         let mut menu_theme = self.style.menu_theme;
         menu_theme.metrics = self.appearance_metrics;
         let primary = primary_modifier_label();
-        let read_only = self.read_only.then_some("This field is read-only.");
+        let read_only = self
+            .read_only
+            .then_some(self.read_only_reason.unwrap_or("This field is read-only."));
         let selection = self
             .selection
             .range
@@ -215,6 +217,7 @@ impl TextInput {
 
         let menu = crate::components::context_menu_surface(menu_theme, ui_scale)
             .id("text_input_context_menu")
+            .occlude()
             .role(gpui::Role::Menu)
             .w(ui_scale.ui_text(188.0))
             .p_1()

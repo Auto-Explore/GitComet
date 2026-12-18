@@ -126,6 +126,8 @@ pub(crate) struct RepositoryWindow {
     confirming: bool,
 }
 
+const SAVING_NAME: &str = "Wait for the current save to finish.";
+
 impl RepositoryWindow {
     fn new(
         settings: RepositorySettings,
@@ -227,8 +229,9 @@ impl RepositoryWindow {
             return;
         }
         let name = self.input.read(cx).text().trim().to_owned();
-        self.input
-            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.input.update(cx, |input, cx| {
+            input.set_edit_disabled_reason(Some(SAVING_NAME), cx)
+        });
         self.save_state = SaveState::Saving;
         let saved = self.settings.save_name(self.target.clone(), name.clone());
         cx.spawn(async move |view, cx| {
@@ -355,7 +358,7 @@ impl RepositoryWindow {
         let unchanged = (!self.dirty(cx)).then_some("The repository name has not changed.");
         let (button, reason) = match self.save_state {
             SaveState::Idle => ("Save", unchanged),
-            SaveState::Saving => ("Saving…", Some("Wait for the current save to finish.")),
+            SaveState::Saving => ("Saving…", Some(SAVING_NAME)),
             SaveState::Failed { .. } => ("Retry", unchanged),
         };
         let save = components::Button::new("repository_name_save", button)

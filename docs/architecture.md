@@ -142,6 +142,8 @@ For an action that can be unavailable, pass the reason to `disabled_reason` or u
 
 Custom controls use [`gitcomet_control_tooltip`](../crates/gitcomet-ui-kit/src/tooltip.rs) with the same condition that guards activation. Disabled controls expose that reason to accessibility tools and on hover, including inside the active dialog. A control behind a dialog cannot show its tooltip over the dialog.
 
+Use `TextInput::set_edit_disabled_reason` for temporary editing locks. The field and its editing commands share the reason. Selection and copying remain available where the field permits them. Use `set_read_only` for selectable display text that has no editing mode.
+
 ## Resizable side panels
 
 The repository window's [side panel layout](../crates/gitcomet-ui-gpui/src/view/side_panels.rs)

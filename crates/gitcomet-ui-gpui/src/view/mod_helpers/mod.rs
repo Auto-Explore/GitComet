@@ -38,6 +38,8 @@ impl PushRequest {
 }
 
 pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
+pub(in crate::view) const ENCODING_READ_ONLY: &str =
+    "This file is read-only because the editor cannot write its encoding.";
 
 pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
     if !repo.history_rewrite_busy() {

@@ -678,12 +678,18 @@ impl StandaloneBuffer {
                         this.image_animation = Default::default();
                         this.image_timer = Default::default();
                         // Text that cannot be written back as it was read is view-only.
-                        let read_only =
-                            !this.editing || format.is_some_and(|format| !format.is_writable());
+                        let read_only_format = format.is_some_and(|format| !format.is_writable());
                         this.input.update(cx, |input, cx| {
                             input.set_line_ending(TextInput::detect_line_ending(&text));
                             input.set_text(text, cx);
-                            input.set_read_only(read_only, cx);
+                            if this.editing {
+                                input.set_edit_disabled_reason(
+                                    read_only_format.then_some(ENCODING_READ_ONLY),
+                                    cx,
+                                );
+                            } else {
+                                input.set_read_only(true, cx);
+                            }
                         });
                         let fingerprint =
                             file_editor_text_fingerprint(&this.input.read(cx).text_snapshot());
@@ -696,7 +702,19 @@ impl StandaloneBuffer {
                         );
                         this.document.seat_text(fingerprint, None, cx);
                     }
-                    Err(error) => this.document.fail_read(generation, error.into(), cx),
+                    Err(error) => {
+                        this.document.fail_read(generation, error.into(), cx);
+                        if this.editing && this.has_text() {
+                            this.input.update(cx, |input, cx| {
+                                input.set_edit_disabled_reason(
+                                    Some(
+                                        "Editing is locked because the file could not be reloaded.",
+                                    ),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                 }
                 // A restyle asked for while loading waited for this; unchanged
                 // text emits no change event, and a failed read keeps the text.
@@ -800,7 +818,7 @@ impl StandaloneBuffer {
         }
         self.text_format()
             .is_some_and(|format| !format.is_writable())
-            .then_some("This file is read-only because the editor cannot write its encoding.")
+            .then_some(ENCODING_READ_ONLY)
     }
 
     fn edit_toggle_disabled_reason(&self, save_shortcut: &str) -> Option<SharedString> {

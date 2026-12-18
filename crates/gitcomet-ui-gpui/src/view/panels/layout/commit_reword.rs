@@ -122,6 +122,9 @@ pub(in crate::view) fn commit_reword_submittable(original: &str, draft: &str) ->
     reword_message_disabled_reason(original, draft).is_none()
 }
 
+const REWORD_SUBMITTING: &str = "Wait for the commit message update to finish.";
+const REWORD_PAUSED: &str = "Resume or abort the paused Git operation first.";
+
 fn reword_message_disabled_reason(original: &str, draft: &str) -> Option<&'static str> {
     let draft = draft.trim();
     if draft.is_empty() {
@@ -202,7 +205,7 @@ impl DetailsPaneView {
         if request.status.is_pending() {
             draft.submitting = Some(submission);
             self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(true, cx);
+                input.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
             });
             return;
         }
@@ -219,7 +222,7 @@ impl DetailsPaneView {
             draft.retained_request = resumable.then_some(submission.request_id);
             draft.submitting = None;
             self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(resumable, cx);
+                input.set_edit_disabled_reason(resumable.then_some(REWORD_PAUSED), cx);
             });
         }
     }
@@ -354,7 +357,7 @@ impl DetailsPaneView {
         let request_id = gitcomet_state::model::RewordRequestId::new();
         draft.submitting = Some(CommitRewordSubmission { request_id });
         self.commit_reword_input.update(cx, |input, cx| {
-            input.set_read_only(true, cx);
+            input.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
         });
         self.store.dispatch(Msg::RewordCommit {
             repo_id,
@@ -426,8 +429,8 @@ impl DetailsPaneView {
         let submitting = draft.is_some_and(|draft| draft.submitting.is_some());
         let paused = !submitting && draft.is_some_and(|draft| draft.retained_request.is_some());
         let disabled_reason = submitting
-            .then_some("Wait for the commit message update to finish.")
-            .or(paused.then_some("Resume or abort the paused Git operation first."))
+            .then_some(REWORD_SUBMITTING)
+            .or(paused.then_some(REWORD_PAUSED))
             .or(blocker)
             .or_else(|| {
                 draft.map_or(Some("Select a commit to edit."), |draft| {

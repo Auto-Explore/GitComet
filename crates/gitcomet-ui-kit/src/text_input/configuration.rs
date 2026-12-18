@@ -35,6 +35,7 @@ impl TextInput {
             leading_icon: options.leading_icon,
             multiline: options.multiline,
             read_only: options.read_only,
+            read_only_reason: None,
             chromeless: options.chromeless,
             display_text: false,
             soft_wrap: options.soft_wrap,
@@ -319,10 +320,28 @@ impl TextInput {
     }
 
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        if self.read_only == read_only {
+        self.update_read_only(read_only, None, cx);
+    }
+
+    pub fn set_edit_disabled_reason(
+        &mut self,
+        reason: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_read_only(reason.is_some(), reason, cx);
+    }
+
+    fn update_read_only(
+        &mut self,
+        read_only: bool,
+        reason: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only == read_only && self.read_only_reason == reason {
             return;
         }
         self.read_only = read_only;
+        self.read_only_reason = reason;
         self.sync_tab_stop();
         if !self.read_only && self.display_truncation.is_some() {
             self.display_truncation = None;

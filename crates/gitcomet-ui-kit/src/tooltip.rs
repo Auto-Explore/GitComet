@@ -227,6 +227,16 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
         )
     }
 
+    fn gitcomet_read_only_tooltip(self, theme: AppTheme, reason: &'static str) -> Self {
+        text_tooltip(
+            self.aria_description(reason),
+            theme,
+            reason.into(),
+            Vec::new(),
+            true,
+        )
+    }
+
     fn gitcomet_control_tooltip(
         self,
         theme: AppTheme,

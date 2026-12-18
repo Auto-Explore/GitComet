@@ -1017,6 +1017,7 @@ pub struct TextInput {
     pub(super) leading_icon: Option<&'static str>,
     pub(super) multiline: bool,
     pub(super) read_only: bool,
+    pub(super) read_only_reason: Option<&'static str>,
     pub(super) chromeless: bool,
     /// Read-only labels inherit surrounding typography and size to their text.
     pub(super) display_text: bool,
