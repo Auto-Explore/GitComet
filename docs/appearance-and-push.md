@@ -334,10 +334,13 @@ its age. Hover the row to see its base commit.
 A submodule shows any state label immediately after its name, followed by
 its parent folder and branch. An amber **· head mismatch** means the checked-out
 commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its box icon and
+missing entry in `.gitmodules`. An unloaded submodule keeps its cube icon and
 has a dimmed name. The short SHA at the right shows the checked-out commit
 when available, otherwise the recorded commit. Hover for the recorded commit
 and URL.
+
+The **Open submodule** and **Remove submodule** pickers put the folder’s
+initials on the cube. Compact rows and section icons use the plain cube.
 
 Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
 The button opens the same menu as a right-click. It replaces the time or

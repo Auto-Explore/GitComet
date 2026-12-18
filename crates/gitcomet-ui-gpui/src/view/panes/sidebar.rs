@@ -239,7 +239,7 @@ impl CollapsedSidebarSection {
                 "collapsed_sidebar_icon_worktrees",
             ),
             Self::Submodules => (
-                "icons/box.svg",
+                crate::view::icons::SUBMODULE_ICON_PATH,
                 "Submodules",
                 "collapsed_sidebar_icon_submodules",
             ),

@@ -50,7 +50,7 @@ impl Card {
                 Some(("New worktree", PLUS, CardAction::AddWorktree)),
             ),
             EmptySection::Submodules => (
-                "icons/box.svg",
+                crate::view::icons::SUBMODULE_ICON_PATH,
                 "Repositories inside repositories",
                 "Track another repo in this one.",
                 Some(("Add submodule", PLUS, CardAction::AddSubmodule)),

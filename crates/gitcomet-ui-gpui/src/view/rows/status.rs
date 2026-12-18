@@ -810,7 +810,7 @@ fn status_row(
                 theme.colors.accent.foreground
             }
         };
-        ("icons/box.svg", color)
+        (crate::view::icons::SUBMODULE_ICON_PATH, color)
     } else if entry.kind == FileStatusKind::Untracked && area == DiffArea::Staged {
         // An untracked path in the staged lane is an anomaly, not a file type
         // worth naming -- keep flagging it.

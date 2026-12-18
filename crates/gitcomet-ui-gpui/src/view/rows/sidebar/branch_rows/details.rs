@@ -358,7 +358,7 @@ impl SidebarRowContext {
                 "Checked out at the recorded commit".to_owned(),
             ),
             SubmoduleStatus::NotInitialized => (
-                "icons/box.svg",
+                crate::view::icons::SUBMODULE_ICON_PATH,
                 secondary,
                 "Not loaded",
                 "Not cloned or checked out yet".to_owned(),

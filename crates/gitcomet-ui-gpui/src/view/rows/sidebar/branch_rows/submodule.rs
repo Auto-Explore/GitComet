@@ -35,12 +35,12 @@ impl SubmoduleAppearance {
         };
         match status {
             SubmoduleStatus::UpToDate => Self {
-                glyph: "icons/box.svg",
+                glyph: crate::view::icons::SUBMODULE_ICON_PATH,
                 icon_color: primary,
                 note: None,
             },
             SubmoduleStatus::NotInitialized => Self {
-                glyph: "icons/box.svg",
+                glyph: crate::view::icons::SUBMODULE_ICON_PATH,
                 icon_color: with_alpha(
                     theme.colors.sidebar.secondary,
                     if theme.is_dark { 0.78 } else { 0.92 },
@@ -339,7 +339,7 @@ pub(super) fn submodule_row_tooltip(
     );
     let mut tooltip = RichTooltip::default()
         .icon(
-            "icons/box.svg",
+            crate::view::icons::SUBMODULE_ICON_PATH,
             SubmoduleAppearance::new(theme, submodule.status, icon_primary).icon_color,
         )
         .text(name, TooltipTone::Title)
@@ -352,7 +352,7 @@ pub(super) fn submodule_row_tooltip(
             "Checked out at the recorded commit".to_owned(),
         ),
         SubmoduleStatus::NotInitialized => (
-            "icons/box.svg",
+            crate::view::icons::SUBMODULE_ICON_PATH,
             muted,
             "Not loaded; load it from its menu".to_owned(),
         ),
@@ -432,6 +432,23 @@ mod tests {
             branch: Some("main".into()),
             url: Some("https://example.com/lib.git".into()),
         }
+    }
+
+    #[test]
+    fn submodule_glyphs_keep_unloaded_rows_dim_and_problems_visible() {
+        let theme = AppTheme::gitcomet_dark();
+        let appearance = |status| {
+            super::SubmoduleAppearance::new(theme, status, theme.colors.sidebar.foreground)
+        };
+        let ready = appearance(SubmoduleStatus::UpToDate);
+        let unloaded = appearance(SubmoduleStatus::NotInitialized);
+        assert_eq!(ready.glyph, "icons/submodule.svg");
+        assert_eq!(unloaded.glyph, ready.glyph);
+        assert!(unloaded.icon_color.alpha < ready.icon_color.alpha);
+        assert_eq!(
+            appearance(SubmoduleStatus::MergeConflict).glyph,
+            "icons/warning.svg"
+        );
     }
 
     #[test]

@@ -1115,7 +1115,7 @@ fn commit_file_visuals(file: &gitcomet_core::domain::CommitFileChange) -> Commit
     let base = commit_file_kind_visuals(file.kind);
     if file.is_submodule {
         CommitFileKindVisuals {
-            icon: "icons/box.svg",
+            icon: crate::view::icons::SUBMODULE_ICON_PATH,
             kind_key: base.kind_key | 0x40,
             tone: base.tone,
         }

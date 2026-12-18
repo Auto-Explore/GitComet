@@ -7,6 +7,10 @@ use palette::IntoColor;
 pub const REPOSITORY_BADGE_SIZE_PX: f32 = 18.0;
 const REPOSITORY_BADGE_FONT_SIZE_PX: f32 = 8.5;
 const REPOSITORY_BADGE_RADIUS_PX: f32 = 4.0;
+const CUBE_FACE_LEFT: f32 = 1.0;
+const CUBE_FACE_TOP: f32 = 4.5;
+const CUBE_FACE_SIZE: f32 = 12.5;
+const CUBE_TEXT_SIZE: f32 = 11.0;
 const REPOSITORY_BEHIND_PADDING_X_PX: f32 = 3.0;
 
 /// Prefer word/camel-case boundaries (`GitComet`, `git-comet` -> `GC`), then
@@ -84,31 +88,103 @@ pub fn repository_initials_box_with_color(
     active: bool,
     color: Option<gpui::Rgba>,
 ) -> Div {
-    let scale = scale.into();
-    let foreground = color.unwrap_or_else(|| {
-        if active {
-            theme.colors.accent.foreground
+    RepositoryBadge::Repository(initials).render(theme, scale, active, color)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RepositoryBadge {
+    Repository(SharedString),
+    Submodule(SharedString),
+}
+
+impl RepositoryBadge {
+    pub fn for_name(name: &str, submodule: bool) -> Self {
+        let initials = repository_initials(name).into();
+        if submodule {
+            Self::Submodule(initials)
         } else {
-            with_alpha(
-                theme.colors.foreground.primary,
-                if theme.is_dark { 0.72 } else { 0.62 },
-            )
+            Self::Repository(initials)
         }
-    });
-    let opacity = match (active, theme.is_dark) {
-        (true, true) => 0.28,
-        (true, false) => 0.18,
-        (false, true) => 0.16,
-        (false, false) => 0.11,
-    };
-    let background = with_alpha(foreground, opacity);
-    repository_mark_box(
-        scale,
-        initials,
-        foreground,
-        background,
-        scale.px(REPOSITORY_BADGE_SIZE_PX),
-    )
+    }
+
+    pub fn render(
+        self,
+        theme: AppTheme,
+        scale: impl Into<UiScale>,
+        active: bool,
+        color: Option<gpui::Rgba>,
+    ) -> Div {
+        let scale = scale.into();
+        let foreground = color.unwrap_or_else(|| {
+            if active {
+                theme.colors.accent.foreground
+            } else {
+                with_alpha(
+                    theme.colors.foreground.primary,
+                    if theme.is_dark { 0.72 } else { 0.62 },
+                )
+            }
+        });
+        let opacity = match (active, theme.is_dark) {
+            (true, true) => 0.28,
+            (true, false) => 0.18,
+            (false, true) => 0.16,
+            (false, false) => 0.11,
+        };
+        let background = with_alpha(foreground, opacity);
+        match self {
+            Self::Submodule(initials) => submodule_cube(scale, initials, foreground, background),
+            Self::Repository(initials) => repository_mark_box(
+                scale,
+                initials,
+                foreground,
+                background,
+                scale.px(REPOSITORY_BADGE_SIZE_PX),
+            ),
+        }
+    }
+}
+
+fn submodule_cube(
+    scale: UiScale,
+    initials: SharedString,
+    foreground: gpui::Rgba,
+    background: gpui::Rgba,
+) -> Div {
+    let size = scale.px(REPOSITORY_BADGE_SIZE_PX);
+    let label = initials.clone();
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(
+            div()
+                .absolute()
+                .left(scale.px(CUBE_FACE_LEFT))
+                .top(scale.px(CUBE_FACE_TOP))
+                .size(scale.px(CUBE_FACE_SIZE))
+                .bg(background)
+                .child(
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |bounds, (), window, _| {
+                            super::avatar::paint_fitted_initials(
+                                &initials,
+                                bounds,
+                                scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
+                                scale.size(CUBE_TEXT_SIZE, CUBE_TEXT_SIZE),
+                                foreground.into_color(),
+                                window,
+                            )
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
+        .child(
+            crate::icons::svg_icon(crate::icons::SUBMODULE_ICON_PATH, foreground, size)
+                .debug_selector(move || format!("submodule_cube_{label}")),
+        )
 }
 
 /// Width of [`repository_behind_box`] for `text`: the mark's square, widened

@@ -89,7 +89,7 @@ pub use quick_search_bar::{
     quick_search_toggle_tooltip,
 };
 pub use repository_badge::{
-    REPOSITORY_BADGE_SIZE_PX, repository_behind_box, repository_behind_box_width,
+    REPOSITORY_BADGE_SIZE_PX, RepositoryBadge, repository_behind_box, repository_behind_box_width,
     repository_initials, repository_initials_box, repository_initials_box_with_color,
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};

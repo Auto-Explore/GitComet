@@ -703,6 +703,53 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
 }
 
 #[gpui::test]
+fn submodule_pickers_show_the_folder_initials_in_a_cube(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut repo = RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: "/project".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
+        path: "fixtures/syntax_test".into(),
+        ..submodule(SubmoduleStatus::UpToDate)
+    }]));
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(REPO),
+        ..AppState::test_default()
+    });
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx)
+        });
+    });
+    for picker in [
+        SubmodulePopoverKind::OpenPicker,
+        SubmodulePopoverKind::RemovePicker,
+    ] {
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.open_popover_centered(PopoverKind::submodule(REPO, picker), window, cx);
+            });
+        });
+        crate::view::test_support::redraw(cx);
+        let cube = cx
+            .debug_bounds("submodule_cube_ST")
+            .expect("folder initials");
+        let slot = cx
+            .debug_bounds("picker_prompt_repository_badge_0")
+            .expect("repository badge");
+        assert_eq!(cube, slot);
+        assert_eq!(cube.size, gpui::size(px(18.), px(18.)));
+    }
+}
+
+#[gpui::test]
 fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     cx: &mut gpui::TestAppContext,
 ) {
