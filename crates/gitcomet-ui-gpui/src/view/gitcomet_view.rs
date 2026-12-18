@@ -421,16 +421,14 @@ impl GitCometView {
 
     /// Copies the full SHA and says so, since nothing on screen changes.
     pub(super) fn copy_commit_sha(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        let message = format!(
-            "Commit {} copied to clipboard",
-            crate::view::caches::short_commit_sha(commit_id.as_ref())
-        );
-        crate::clipboard::write_text(
-            cx,
+        let short = crate::view::caches::short_commit_sha(commit_id.as_ref());
+        crate::clipboard::copy_text(
+            self.window_handle.window_id(),
             commit_id.as_ref().to_owned(),
             crate::clipboard::CopySource::CommitSha,
+            &format!("Commit {short}"),
+            cx,
         );
-        self.push_toast(components::ToastKind::Success, message, cx);
     }
 
     pub(crate) fn toggle_reveal_commit(
@@ -850,7 +848,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|_cx| ToastHost::new(weak_view.clone()));
+        let toast_host = cx.new(|cx| ToastHost::for_window(weak_view.clone(), window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));

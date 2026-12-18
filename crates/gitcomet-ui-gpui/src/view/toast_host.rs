@@ -270,6 +270,19 @@ fn submodule_add_progress_url_label(url: &str) -> String {
 }
 
 impl ToastHost {
+    pub(super) fn for_window(
+        root_view: WeakEntity<GitCometView>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        crate::clipboard::on_clipboard_notification(
+            window.window_handle().window_id(),
+            cx,
+            Self::push_toast,
+        );
+        Self::new(root_view)
+    }
+
     pub(super) fn new(root_view: WeakEntity<GitCometView>) -> Self {
         Self {
             root_view,

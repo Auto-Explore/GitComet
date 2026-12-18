@@ -1,5 +1,6 @@
 use super::dialog_size::DialogSize;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
@@ -703,11 +704,12 @@ fn operation_detail(
             )
             .style(components::ButtonStyle::Outlined)
             .disabled_when(copy_output.is_empty(), "There is no output to copy.")
-            .on_click(theme, cx, move |_this, _e, _window, cx| {
-                crate::clipboard::write_text(
-                    cx,
+            .on_click(theme, cx, move |this, _e, _window, cx| {
+                this.copy_text(
                     copy_output.clone(),
-                    crate::clipboard::CopySource::HookActivity,
+                    CopySource::HookActivity,
+                    "Git output",
+                    cx,
                 );
             }),
         )
@@ -718,12 +720,8 @@ fn operation_detail(
                     "Copy command",
                 )
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, move |_this, _e, _window, cx| {
-                    crate::clipboard::write_text(
-                        cx,
-                        command.to_string(),
-                        crate::clipboard::CopySource::HookActivity,
-                    );
+                .on_click(theme, cx, move |this, _e, _window, cx| {
+                    this.copy_text(command.to_string(), CopySource::HookActivity, "Command", cx);
                 })
                 .debug_selector(move || format!("hook_activity_copy_command_{}", operation_id.0)),
             )

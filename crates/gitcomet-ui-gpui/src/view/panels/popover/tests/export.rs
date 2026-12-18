@@ -178,12 +178,27 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
 ) {
     let (mut fixture, cx) = Fixture::new(cx);
     let copy = "Copy changes to clipboard";
+    let successes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            fixture
+                .view
+                .read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .into_iter()
+                .filter(|(kind, _)| *kind == components::ToastKind::Success)
+                .map(|(_, message)| message)
+                .collect::<Vec<_>>()
+        })
+    };
     let clipboard = |cx: &mut gpui::VisualTestContext| {
         cx.read_from_clipboard()
             .and_then(|item| item.text())
             .unwrap()
     };
     fixture.activate(cx, 0, copy);
+    assert_eq!(successes(cx), ["Commit changes copied to clipboard"]);
     assert_eq!(
         clipboard(cx),
         "readme.txt\n@@ -0,0 +1,3 @@\n+first\n+old\n+last\n"
@@ -191,9 +206,11 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
     fixture.activate(cx, 2, copy);
     let expected = "readme.txt\n@@ -2 +2 @@\n-old\n+new\n";
     assert_eq!(clipboard(cx), expected);
+    let previous = successes(cx);
     fixture.ids[2] = CommitId("missing".into());
     fixture.activate(cx, 2, copy);
     assert_eq!(clipboard(cx), expected);
+    assert_eq!(successes(cx), previous);
     assert!(cx.update(|_, app| {
         fixture
             .view
@@ -252,6 +269,18 @@ fn the_latest_copy_request_wins_when_the_previous_one_is_still_queued(
             });
     });
     cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, app| fixture
+            .view
+            .read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)),
+        [(
+            components::ToastKind::Success,
+            "Commit changes copied to clipboard".to_owned()
+        )]
+    );
     assert_eq!(
         cx.read_from_clipboard()
             .and_then(|item| item.text())

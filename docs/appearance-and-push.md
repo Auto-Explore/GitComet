@@ -274,8 +274,8 @@ cannot be exported. A failed export leaves the destination unchanged.
 **Export → Copy changes to clipboard** copies the clicked commit's file
 paths, line ranges and added and removed lines. A merge is compared with
 its first parent. A renamed file, a mode change or a binary change can
-appear without any text lines. Empty or truncated results leave your
-clipboard unchanged.
+appear without any text lines. GitComet confirms the copy with a
+notification. Empty or truncated results leave your clipboard unchanged.
 
 In the history, file history and reflog menus, choose **Reset** and then
 **Reset soft**, **Reset mixed** or **Reset hard**. The red icons indicate

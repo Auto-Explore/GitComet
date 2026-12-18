@@ -2698,6 +2698,16 @@ impl PopoverHost {
         }
     }
 
+    pub(super) fn copy_text(
+        &self,
+        text: String,
+        source: crate::clipboard::CopySource,
+        subject: &str,
+        cx: &mut gpui::App,
+    ) {
+        crate::clipboard::copy_text(self.window_id, text, source, subject, cx);
+    }
+
     pub(super) fn push_toast(
         &mut self,
         kind: components::ToastKind,

@@ -1,3 +1,7 @@
+mod notifications;
+
+pub use notifications::on_clipboard_notification;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CopySource {
@@ -60,20 +64,54 @@ enum ClipboardBackend {
 }
 
 pub fn write_text(cx: &mut gpui::App, text: String, source: CopySource) {
-    FILE_CLIPBOARD.with(|owned| owned.borrow_mut().take());
-    bump_files_revision();
+    write_text_with(cx, None, |cx| write_platform_text(cx, text, source));
+}
+
+pub fn copy_text(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    subject: &str,
+    cx: &mut gpui::App,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let message = format!("{subject} copied to clipboard");
+    write_text_with(cx, Some((window, message)), |cx| {
+        write_platform_text(cx, text, source)
+    });
+}
+
+fn write_text_with(
+    cx: &mut gpui::App,
+    confirmation: Option<(gpui::WindowId, String)>,
+    write: impl FnOnce(&mut gpui::App) -> bool,
+) -> bool {
+    let copied = write(cx);
+    if copied {
+        FILE_CLIPBOARD.with(|owned| owned.borrow_mut().take());
+        bump_files_revision();
+    }
+    if let Some((window, message)) = confirmation {
+        notifications::report(window, copied, message, cx);
+    }
+    copied
+}
+
+fn write_platform_text(cx: &mut gpui::App, text: String, source: CopySource) -> bool {
     #[cfg(target_os = "linux")]
     {
         let backend = clipboard_backend();
         write_copy_diagnostic(source, text.len(), backend);
         if backend == ClipboardBackend::X11 {
-            write_text_to_x11(&text);
-            return;
+            return write_text_to_x11(&text);
         }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = source;
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    true
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -393,7 +431,7 @@ fn env_value(name: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn write_text_to_x11(text: &str) {
+fn write_text_to_x11(text: &str) -> bool {
     thread_local! {
         static X11_CLIPBOARD: std::cell::RefCell<Option<x11_clipboard::Clipboard>> =
             const { std::cell::RefCell::new(None) };
@@ -416,7 +454,9 @@ fn write_text_to_x11(text: &str) {
         // Calling the Wayland setter as a fallback here would reintroduce the
         // process-terminating WSLg failure this path exists to avoid.
         eprintln!("Failed to copy text through the X11 clipboard bridge: {err}");
+        return false;
     }
+    true
 }
 
 #[cfg(any(target_os = "linux", test))]

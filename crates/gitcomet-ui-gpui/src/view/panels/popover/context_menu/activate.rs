@@ -1329,12 +1329,7 @@ impl PopoverHost {
             }
             ContextMenuAction::CopyLinkAddress { url } => {
                 window.activate();
-                crate::clipboard::write_text(cx, url, crate::clipboard::CopySource::ContextMenu);
-                self.push_toast(
-                    components::ToastKind::Success,
-                    "Link copied to clipboard".to_string(),
-                    cx,
-                );
+                self.copy_text(url, crate::clipboard::CopySource::ContextMenu, "Link", cx);
             }
             ContextMenuAction::CopyCommitSha { commit_id } => {
                 window.activate();

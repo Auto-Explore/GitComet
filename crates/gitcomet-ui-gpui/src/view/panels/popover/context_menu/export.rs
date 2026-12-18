@@ -122,10 +122,11 @@ impl PopoverHost {
                     return;
                 }
                 match result {
-                    Ok(text) => crate::clipboard::write_text(
-                        cx,
+                    Ok(text) => host.copy_text(
                         text,
                         crate::clipboard::CopySource::ContextMenu,
+                        "Commit changes",
+                        cx,
                     ),
                     Err(error) => host.push_toast(
                         components::ToastKind::Error,

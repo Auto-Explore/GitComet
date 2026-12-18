@@ -3,6 +3,7 @@
 
 use super::dialog_size::DialogSize;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
@@ -310,12 +311,8 @@ fn detail(
         .child(
             components::Button::new(format!("error_details_copy_{id}"), "Copy details")
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, move |_this, _e, _window, cx| {
-                    crate::clipboard::write_text(
-                        cx,
-                        copy.clone(),
-                        crate::clipboard::CopySource::ErrorDetails,
-                    );
+                .on_click(theme, cx, move |this, _e, _window, cx| {
+                    this.copy_text(copy.clone(), CopySource::ErrorDetails, "Error details", cx);
                 })
                 .debug_selector(|| "error_details_copy".to_string()),
         )
