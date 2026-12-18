@@ -32,6 +32,7 @@ fn interleaved() -> AppState {
 
 #[derive(Default)]
 struct LocationBackend {
+    unavailable: Option<PathBuf>,
     requests: Mutex<Vec<PathBuf>>,
     branch_requests: Mutex<Vec<PathBuf>>,
     gitlinks: Mutex<Vec<PathBuf>>,
@@ -58,6 +59,9 @@ impl GitBackend for LocationBackend {
         workdir: &Path,
     ) -> Result<gitcomet_core::services::RepositoryLocation> {
         self.requests.lock().unwrap().push(workdir.into());
+        if self.unavailable.as_deref() == Some(workdir) {
+            return Err(Error::new(ErrorKind::Unsupported("unavailable settings")));
+        }
         Ok(gitcomet_core::services::RepositoryLocation {
             common_dir: Some(if workdir == Path::new("/work/feature") {
                 "/work/project/.git".into()

@@ -5,7 +5,7 @@ use gitcomet_state::model::RepositoryKey;
 use gitcomet_state::session::{self, Workspace, WorkspaceId};
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, SharedString, Window, div, px};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Editor {
@@ -68,18 +68,30 @@ fn groups<'a>(
     let mut groups = Vec::new();
     let mut positions = FxHashMap::default();
     let mut counts_ready = true;
-    let checkouts = workspace.repositories.iter().filter_map(|path| {
-        let Some(target) = names.target(path) else {
-            if !names.unavailable(path) {
+    let paths = workspace.repositories.iter().collect::<FxHashSet<_>>();
+    let mut attached = FxHashMap::<&Path, usize>::default();
+    let checkouts =
+        workspace.repositories.iter().filter_map(|path| {
+            if names.target(path).is_none() && !names.unavailable(path) {
                 counts_ready = false;
+                return None;
             }
-            return None;
-        };
-        let RepositoryKey::CommonDir(key) = &target.key else {
-            return None;
-        };
-        Some((key.as_path(), Some(target)))
-    });
+            let mut root = path;
+            while let Some(parent) = names.superprojects(root).iter().find(|parent| {
+                *parent != root && root.starts_with(parent) && paths.contains(parent)
+            }) {
+                root = parent;
+            }
+            let target = names.target(root)?;
+            let RepositoryKey::CommonDir(key) = &target.key else {
+                return None;
+            };
+            if root != path {
+                *attached.entry(key.as_path()).or_default() += 1;
+                return None;
+            }
+            Some((key.as_path(), Some(target)))
+        });
     let saved = workspace
         .tab_group_names
         .keys()
@@ -110,6 +122,9 @@ fn groups<'a>(
             || editing == Some(group.key)
             || workspace.tab_group_names.contains_key(group.key)
     });
+    for group in &mut groups {
+        group.count += attached.get(group.key).copied().unwrap_or_default();
+    }
     (groups, counts_ready)
 }
 

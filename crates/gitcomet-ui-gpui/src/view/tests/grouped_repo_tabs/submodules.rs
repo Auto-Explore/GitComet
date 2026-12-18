@@ -45,6 +45,56 @@ fn visible(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
 }
 
 #[gpui::test]
+fn workspace_group_count_includes_attached_submodules_without_creating_extra_groups(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::ops::Deref;
+    let paths = [
+        "/work/feature/ui-kit/Wide-Widgets",
+        "/work/project",
+        "/other/project",
+        "/other/project/lib",
+        "/work/feature",
+        "/work/project/syntax_test",
+        "/work/feature/unavailable",
+    ]
+    .map(PathBuf::from);
+    let backend = Arc::new(LocationBackend {
+        unavailable: Some(paths[6].clone()),
+        ..Default::default()
+    });
+    backend.gitlinks.lock().unwrap().extend([
+        paths[0].clone(),
+        paths[0].parent().unwrap().into(),
+        paths[3].clone(),
+        paths[5].clone(),
+        paths[6].clone(),
+    ]);
+    let workspace = session::Workspace::new(paths.to_vec());
+    let id = workspace.id;
+    let handle = cx.update(|app| {
+        crate::app::install_app_shortcuts_for_test(app, backend);
+        crate::workspaces::initialize_for_test(app, vec![workspace]);
+        settings_window::open_settings_window_to_workspace(app, id);
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<settings_window::SettingsWindowView>())
+            .unwrap()
+    });
+    let mut settings = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    settings.simulate_resize(gpui::size(px(960.), px(1640.)));
+    settings.run_until_parked();
+    test_support::redraw(&mut settings);
+    assert!(settings.debug_bounds("submodule_cube_WW").is_some());
+    assert!(
+        settings
+            .debug_bounds("workspace_tab_group_0_count_5")
+            .is_some()
+    );
+    assert!(settings.debug_bounds("workspace_tab_group_1").is_none());
+}
+
+#[gpui::test]
 fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     cx: &mut gpui::TestAppContext,
 ) {

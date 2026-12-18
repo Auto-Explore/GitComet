@@ -70,9 +70,10 @@ The name stays with the workspace when you close tabs or switch to flat
 tabs. You can still edit it in Workspaces. The header appears again when
 you open two or more worktrees together with grouping enabled.
 
-Click the header to collapse the group. The header counts all tabs,
-including submodules. If a submodule is active, its worktree and any open
-parents stay visible beside it. Switching to another
+Click the header to collapse the group. The header and **Workspaces → Tab
+groups** count all tabs in the group, including attached submodules.
+If a submodule is active, its worktree and any open parents stay visible
+beside it. Switching to another
 worktree in the group brings that tab into view. Click the header again
 to show all the tabs. With the header focused, Enter or Space also toggles
 the group. Each window remembers its collapsed groups until the group
