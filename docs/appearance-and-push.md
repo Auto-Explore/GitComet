@@ -57,9 +57,10 @@ Git confirms the link, even when you open the child first or restore a
 workspace. A nested submodule follows its nearest open parent. A single
 worktree with submodules still has no group header.
 
-A thin line runs under each worktree and its open submodules. It uses
-the worktree’s color in the selected group and gray elsewhere. Switching
-to flat tabs removes the lines.
+When you select a worktree or one of its submodules, a single outline
+surrounds the worktree and all its visible submodules. The active
+checkout’s name appears in bold. You can still select or close each tab
+separately. In flat mode, only the active tab gets the outline.
 
 The active hexagon matches the checked-out commit in the submodule’s Git log.
 If that commit is outside the loaded log, the hexagon uses the submodule’s

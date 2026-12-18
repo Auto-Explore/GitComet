@@ -20,23 +20,25 @@ fn with_submodules() -> AppState {
     state
 }
 
+const TAB_SELECTORS: [&str; 7] = [
+    "repo_tab_1",
+    "repo_tab_2",
+    "repo_tab_3",
+    "repo_tab_4",
+    "repo_tab_5",
+    "repo_tab_6",
+    "repo_tab_7",
+];
+
 fn visible(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
-    let mut tabs = [
-        "repo_tab_1",
-        "repo_tab_2",
-        "repo_tab_3",
-        "repo_tab_4",
-        "repo_tab_5",
-        "repo_tab_6",
-        "repo_tab_7",
-    ]
-    .into_iter()
-    .enumerate()
-    .filter_map(|(ix, selector)| {
-        cx.debug_bounds(selector)
-            .map(|bounds| ((ix + 1) as u64, bounds))
-    })
-    .collect::<Vec<_>>();
+    let mut tabs = TAB_SELECTORS
+        .into_iter()
+        .enumerate()
+        .filter_map(|(ix, selector)| {
+            cx.debug_bounds(selector)
+                .map(|bounds| ((ix + 1) as u64, bounds))
+        })
+        .collect::<Vec<_>>();
     tabs.sort_by(|a, b| a.1.left().partial_cmp(&b.1.left()).unwrap());
     assert_eq!(tabs.iter().map(|(id, _)| *id).collect::<Vec<_>>(), expected);
     for pair in tabs.windows(2) {
@@ -94,6 +96,20 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
     assert!(settings.debug_bounds("workspace_tab_group_1").is_none());
 }
 
+fn first_frame_with_motion(
+    view: &Entity<GitCometView>,
+    state: AppState,
+    cx: &mut gpui::VisualTestContext,
+) {
+    cx.update(|_, app| {
+        app.set_reduce_motion(false);
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, Arc::new(state), cx)
+        });
+    });
+    test_support::redraw(cx);
+}
+
 #[gpui::test]
 fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -112,42 +128,78 @@ fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::
         }
         activate_with_reduced_motion(cx);
         publish_tabs(&view, initial, cx);
-        cx.update(|_, app| {
-            app.set_reduce_motion(false);
-            view.update(app, |view, cx| {
-                test_support::push_test_state(view, Arc::new(attached.clone()), cx)
-            });
-        });
-        test_support::redraw(cx);
+        first_frame_with_motion(&view, attached.clone(), cx);
         visible(cx, &[1, 4, 3, 5, 6, 7, 2]);
     }
 }
 
-fn worktree_links(
-    cx: &mut gpui::VisualTestContext,
-) -> Vec<(gpui::Pixels, gpui::Pixels, gpui::Rgba)> {
-    let bottom = cx.debug_bounds("repo_tab_2").unwrap().bottom();
+#[track_caller]
+fn assert_open_tabs(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
+    use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
+    let chrome = cx.update(|_, app| AppTheme::current(app).colors.surface.chrome);
+    let mut selected = Vec::new();
+    for (ix, selector) in [
+        "repo_tab_hover_box_1",
+        "repo_tab_hover_box_2",
+        "repo_tab_hover_box_3",
+        "repo_tab_hover_box_4",
+        "repo_tab_hover_box_5",
+        "repo_tab_hover_box_6",
+        "repo_tab_hover_box_7",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if cx.debug_bounds(selector).is_some()
+            && painted_fills_inside(cx, selector)
+                .iter()
+                .any(|fill| color_close(*fill, chrome))
+        {
+            selected.push(ix as u64 + 1);
+        }
+    }
+    assert_eq!(selected, expected);
+    let outlines = [
+        "joined_tab_selection_0",
+        "joined_tab_selection_1",
+        "joined_tab_selection_3",
+    ]
+    .map(|selector| cx.debug_bounds(selector));
+    let mut outlines = outlines.into_iter().flatten();
+    if expected.len() > 1 {
+        let surface = outlines.next().expect("shared tab surface");
+        let mut bounds = |id: u64| cx.debug_bounds(TAB_SELECTORS[id as usize - 1]).unwrap();
+        let first = bounds(expected[0]);
+        let last = bounds(*expected.last().unwrap());
+        assert!(
+            (first.left() - surface.left()).abs() <= px(1.),
+            "{first:?} {surface:?}"
+        );
+        assert!(
+            (last.right() - surface.right()).abs() <= px(1.),
+            "{last:?} {surface:?}"
+        );
+        assert_eq!(surface.bottom(), first.bottom());
+    }
+    assert!(outlines.next().is_none());
+    let bottom = cx
+        .debug_bounds(TAB_SELECTORS[expected[0] as usize - 1])
+        .unwrap()
+        .bottom();
     cx.update(|window, _| {
         let scale = window.scale_factor();
-        let mut lines = window
-            .painted_quads()
-            .into_iter()
-            .filter_map(|quad| {
+        assert!(
+            !window.painted_quads().iter().any(|quad| {
                 let rect = quad.bounds.intersect(&quad.content_mask.bounds);
-                let left = px(rect.origin.x.0 / scale);
-                let width = px(rect.size.width.0 / scale);
                 let top = px(rect.origin.y.0 / scale);
-                let height = px(rect.size.height.0 / scale);
-                if top < bottom - px(8.) || top >= bottom || height != px(2.) || width < px(90.) {
-                    return None;
-                }
-                let color = gitcomet_ui_kit::test_support::solid_color(&quad.background)?;
-                Some((left, left + width, color))
-            })
-            .collect::<Vec<_>>();
-        lines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        lines
-    })
+                top >= bottom - px(8.)
+                    && top < bottom
+                    && rect.size.height.0 == 2. * scale
+                    && rect.size.width.0 > 90. * scale
+            }),
+            "worktree and submodule tabs have a separate underline"
+        );
+    });
 }
 
 #[gpui::test]
@@ -157,55 +209,156 @@ fn submodule_connections_start_and_stop_at_the_owning_worktree(cx: &mut gpui::Te
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
-    state.active_repo = Some(RepoId(7));
-    publish_tabs(&view, state.clone(), cx);
-    let spans = |cx: &mut gpui::VisualTestContext, expected: &[(&'static str, &'static str)]| {
-        let lines = worktree_links(cx);
-        assert_eq!(lines.len(), expected.len(), "{lines:?}");
-        for ((left, right, _), (parent, last)) in lines.into_iter().zip(expected) {
-            let first = cx.debug_bounds(parent).unwrap();
-            let last = cx.debug_bounds(last).unwrap();
-            assert!(first.left() < left && left < first.center().x);
-            assert!(last.center().x < right && right < last.right());
-        }
-    };
-    spans(
-        cx,
-        &[("repo_tab_1", "repo_tab_4"), ("repo_tab_3", "repo_tab_7")],
-    );
-    assert!(cx.debug_bounds("repo_tab_separator_after_1").is_none());
-    assert!(cx.debug_bounds("repo_tab_separator_after_4").is_some());
-    assert!(cx.debug_bounds("repo_tab_separator_after_5").is_none());
-
+    for (id, selected) in [
+        (2, &[2][..]),
+        (4, &[1, 4]),
+        (3, &[3, 5, 6, 7]),
+        (5, &[3, 5, 6, 7]),
+        (7, &[3, 5, 6, 7]),
+    ] {
+        state.active_repo = Some(RepoId(id));
+        publish_tabs(&view, state.clone(), cx);
+        assert_open_tabs(cx, selected);
+        assert!(cx.debug_bounds("repo_tab_separator_after_1").is_none());
+        assert_eq!(
+            cx.debug_bounds("repo_tab_separator_after_4").is_some(),
+            id == 2
+        );
+        assert!(cx.debug_bounds("repo_tab_separator_after_5").is_none());
+    }
     click_debug_selector(cx, "repo_tab_group_1");
+    cx.simulate_mouse_move(
+        gpui::point(px(600.), px(500.)),
+        None,
+        gpui::Modifiers::default(),
+    );
     test_support::redraw(cx);
-    spans(cx, &[("repo_tab_3", "repo_tab_7")]);
+    assert_open_tabs(cx, &[3, 6, 7]);
     state.active_repo = Some(RepoId(3));
     publish_tabs(&view, state.clone(), cx);
-    spans(cx, &[]);
+    assert_open_tabs(cx, &[3]);
     state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Flat;
+    state.active_repo = Some(RepoId(4));
     publish_tabs(&view, state.clone(), cx);
-    spans(cx, &[]);
+    assert_open_tabs(cx, &[4]);
 
     state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Grouped;
     state.repos.retain(|repo| matches!(repo.id.0, 1 | 2 | 4));
-    state.active_repo = Some(RepoId(2));
     publish_tabs(&view, state.clone(), cx);
     assert!(cx.debug_bounds("repo_tab_group_1").is_none());
-    spans(cx, &[("repo_tab_1", "repo_tab_4")]);
-    let theme = cx.update(|_, app| AppTheme::current(app));
-    assert!(gitcomet_ui_kit::test_support::color_close(
-        worktree_links(cx)[0].2,
-        crate::theme::with_alpha(theme.colors.foreground.secondary, 0.5)
-    ));
+    assert_open_tabs(cx, &[1, 4]);
     state.repos.remove(0);
     publish_tabs(&view, state, cx);
-    spans(cx, &[]);
+    assert_open_tabs(cx, &[4]);
     assert!(cx.debug_bounds("submodule_badge_ST").is_some());
 }
 
 #[gpui::test]
-fn dragging_a_child_keeps_the_line_in_place_and_dragging_its_parent_moves_it(
+fn hiding_a_sibling_keeps_the_active_submodule_inside_the_outline_on_the_first_frame(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    activate_with_reduced_motion(cx);
+    let mut state = with_submodules();
+    state.active_repo = Some(RepoId(7));
+    publish_tabs(&view, state.clone(), cx);
+    state.repos.retain(|repo| repo.id != RepoId(5));
+    first_frame_with_motion(&view, state, cx);
+    assert_open_tabs(cx, &[3, 6, 7]);
+}
+
+#[gpui::test]
+fn right_clicking_another_submodule_keeps_the_active_worktree_open(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    store.replace_snapshot_for_test(Arc::new(with_submodules()));
+    sync_view_snapshot(cx, &view);
+    let active = cx.debug_bounds("joined_tab_selection_1").unwrap();
+    open_repo_tab_context_menu(cx, "repo_tab_7");
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(cx.debug_bounds("joined_tab_selection_1"), Some(active));
+    let preview = cx.debug_bounds("joined_tab_selection_3").unwrap();
+    assert!(preview.left() > active.right());
+    assert!(preview.contains(&cx.debug_bounds("repo_tab_3").unwrap().center()));
+    assert!(preview.contains(&cx.debug_bounds("repo_tab_7").unwrap().center()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("joined_tab_selection_3").is_none());
+    assert_eq!(cx.debug_bounds("joined_tab_selection_1"), Some(active));
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+}
+
+#[gpui::test]
+fn shared_tab_fits_the_selected_name_and_resizes_all_members_together(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1980.), px(840.)));
+    activate_with_reduced_motion(cx);
+    let mut state = with_submodules();
+    let branch = "feature/working-with-nested-submodules";
+    state.repos[2].head_branch = Loadable::Ready(branch.into());
+    let width = cx.update(|window, _| {
+        let mut run = window.text_style().to_run(branch.len());
+        run.font.weight = gpui::FontWeight::SEMIBOLD;
+        window
+            .text_system()
+            .shape_line(branch.into(), px(13.), &[run])
+            .width
+    });
+    let mut bounds = None;
+    for id in [1, 3, 5, 7] {
+        state.active_repo = Some(RepoId(id));
+        publish_tabs(&view, state.clone(), cx);
+        let label = cx.debug_bounds("repo_tab_label_3").unwrap();
+        assert!(label.size.width >= width, "{label:?} should fit {width:?}");
+        assert_eq!(*bounds.get_or_insert(label), label);
+    }
+    let wide = cx.debug_bounds("joined_tab_selection_3").unwrap();
+    let mut renamed = state.clone();
+    renamed.repos[2].head_branch = Loadable::Ready("fix".into());
+    renamed.repos[2].head_branch_rev += 1;
+    first_frame_with_motion(&view, renamed, cx);
+    assert!(
+        cx.debug_bounds("joined_tab_selection_3")
+            .unwrap()
+            .size
+            .width
+            < wide.size.width
+    );
+    assert_open_tabs(cx, &[3, 5, 6, 7]);
+    first_frame_with_motion(&view, state.clone(), cx);
+    visible(cx, &[1, 4, 3, 5, 6, 7, 2]);
+    cx.simulate_resize(gpui::size(px(1280.), px(840.)));
+    test_support::redraw(cx);
+    let narrow = cx.debug_bounds("joined_tab_selection_3").unwrap();
+    assert!(narrow.size.width < wide.size.width, "{narrow:?} {wide:?}");
+    assert_open_tabs(cx, &[3, 5, 6, 7]);
+    visible(cx, &[1, 4, 3, 5, 6, 7, 2]);
+    state.repos.retain(|repo| repo.id != RepoId(2));
+    first_frame_with_motion(&view, state, cx);
+    assert!(
+        cx.debug_bounds("joined_tab_selection_3")
+            .unwrap()
+            .size
+            .width
+            > narrow.size.width
+    );
+    assert_open_tabs(cx, &[3, 5, 6, 7]);
+    visible(cx, &[1, 4, 3, 5, 6, 7]);
+}
+
+#[gpui::test]
+fn dragging_a_child_keeps_the_shared_outline_in_place_and_dragging_its_parent_moves_it(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -221,7 +374,7 @@ fn dragging_a_child_keeps_the_line_in_place_and_dragging_its_parent_moves_it(
         ("repo_tab_6", -36., false),
         ("repo_tab_3", -36., true),
     ] {
-        let before = worktree_links(cx);
+        let before = cx.debug_bounds("joined_tab_selection_3").unwrap();
         let tab = cx.debug_bounds(selector).unwrap();
         let end = tab.center() + gpui::point(px(delta), px(0.));
         hold_tab_at(cx, selector, end);
@@ -229,18 +382,18 @@ fn dragging_a_child_keeps_the_line_in_place_and_dragging_its_parent_moves_it(
         let shift = cx.debug_bounds(selector).unwrap().left() - tab.left();
         assert!(shift.abs() > px(20.));
         let offset = if moves { shift } else { px(0.) };
-        let after = worktree_links(cx);
-        assert_eq!(after.len(), 2);
-        assert_eq!(after[0], before[0]);
-        assert_eq!(after[1].0, before[1].0 + offset);
-        assert_eq!(after[1].1, before[1].1 + offset);
+        let after = cx.debug_bounds("joined_tab_selection_3").unwrap();
+        assert_eq!(after.left(), before.left() + offset);
+        assert_eq!(after.right(), before.right() + offset);
         cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
         test_support::redraw(cx);
     }
 }
 
 #[gpui::test]
-fn submodule_line_stops_at_the_pinned_header_even_during_a_drag(cx: &mut gpui::TestAppContext) {
+fn submodule_selection_stays_with_its_offscreen_parent_during_a_drag(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -254,15 +407,19 @@ fn submodule_line_stops_at_the_pinned_header_even_during_a_drag(cx: &mut gpui::T
     let header = cx.debug_bounds("repo_tab_group_1").unwrap();
     let parent = cx.debug_bounds("repo_tab_3").unwrap();
     assert!(parent.left() < header.right(), "{parent:?} {header:?}");
-    let lines = worktree_links(cx);
-    assert_eq!(lines.len(), 1);
-    assert!((lines[0].0 - header.right()).abs() <= px(1.));
+    let selection = cx.debug_bounds("joined_tab_selection_3").unwrap();
+    let last = cx.debug_bounds("repo_tab_7").unwrap();
+    assert!((parent.left() - selection.left()).abs() <= px(1.));
+    assert!((last.right() - selection.right()).abs() <= px(1.));
     let tab = cx.debug_bounds("repo_tab_6").unwrap();
     let end = tab.center() - gpui::point(px(32.), px(0.));
     hold_tab_at(cx, "repo_tab_6", end);
     test_support::redraw(cx);
     assert!(cx.debug_bounds("repo_tab_6").unwrap().left() < tab.left());
-    assert_eq!(worktree_links(cx), lines);
+    assert_eq!(
+        cx.debug_bounds("joined_tab_selection_3").unwrap(),
+        selection
+    );
     cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
 }
 
@@ -423,12 +580,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
         });
         state.active_repo = Some(RepoId(5));
         publish_tabs(&view, state.clone(), cx);
-        let links = worktree_links(cx);
-        assert_eq!(links.len(), 2);
-        for ((_, _, color), branch) in links.into_iter().zip(["dev", "feat/header"]) {
-            let expected = lane_rgba(theme, colors.branch(branch), LaneTone::Washed);
-            assert!(color_close(color, expected));
-        }
+        assert_open_tabs(cx, &[3, 5, 6, 7]);
         assert_inactive_mark(cx, "repo_tab_initials_1", Some(colors.branch("dev")));
         assert_inactive_mark(cx, "repo_tab_initials_4", Some(colors.branch("dev")));
         for id in [

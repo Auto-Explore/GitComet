@@ -1,4 +1,4 @@
-use super::{ControlInteractionExt, InteractionState, InteractionStyle};
+use super::{ControlInteractionExt, InteractionState, InteractionStyle, TabBarScroll};
 use crate::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ElementId, IntoElement, Pixels, Stateful, Window, div, point, px};
@@ -11,12 +11,11 @@ pub(super) const TAB_HEIGHT_PX: f32 = 34.0;
 /// Paints the selected tab as one continuous browser-style silhouette. The
 /// lower curves are deliberately concave: each starts on a vertical tab edge
 /// one radius above the rail and ends one radius outside the tab on the rail.
-fn selected_tab_shape(
-    fill: gpui::Rgba,
-    border: gpui::Rgba,
-    top_radius: Pixels,
-    bottom_curve_radius: Pixels,
-) -> AnyElement {
+fn selected_tab_shape(theme: AppTheme) -> AnyElement {
+    let fill = theme.colors.surface.chrome;
+    let border = Tab::outline_color(theme);
+    let top_radius = px(theme.radii.control);
+    let bottom_curve_radius = px(Tab::TAB_BOTTOM_CURVE_RADIUS_PX);
     let paint = move |bounds: gpui::Bounds<Pixels>, window: &mut Window| {
         use gpui::PathBuilder;
 
@@ -234,6 +233,45 @@ impl Tab {
     }
 
     pub fn render(self, theme: AppTheme) -> Stateful<Div> {
+        let shape = self.selected.then(|| selected_tab_shape(theme));
+        self.render_body(theme, shape)
+    }
+
+    pub fn render_joined(
+        self,
+        theme: AppTheme,
+        scroll: &TabBarScroll,
+        index: usize,
+        span: &std::ops::RangeInclusive<usize>,
+    ) -> Stateful<Div> {
+        let shape = (index == *span.start()).then(|| {
+            let scroll = scroll.clone();
+            let last = *span.end();
+            gpui::canvas(
+                move |mut bounds, window, cx| {
+                    if let (Some(first), Some(last)) =
+                        (scroll.tab_bounds(index), scroll.tab_bounds(last))
+                    {
+                        bounds.size.width += last.right() - first.right();
+                    }
+                    let mut surface = div()
+                        .debug_selector(move || format!("joined_tab_selection_{index}"))
+                        .size_full()
+                        .child(selected_tab_shape(theme))
+                        .into_any_element();
+                    surface.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                    surface
+                },
+                |_, mut surface, window, cx| surface.paint(window, cx),
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element()
+        });
+        self.render_body(theme, shape)
+    }
+
+    fn render_body(self, theme: AppTheme, selected_shape: Option<AnyElement>) -> Stateful<Div> {
         let horizontal_padding = self
             .horizontal_padding
             .unwrap_or_else(|| px(Self::TAB_HORIZONTAL_PADDING_PX));
@@ -243,14 +281,6 @@ impl Tab {
             theme.colors.foreground.secondary
         };
         let natural_width = self.natural_width;
-        let selected_shape = self.selected.then(|| {
-            selected_tab_shape(
-                theme.colors.surface.chrome,
-                Self::outline_color(theme),
-                px(theme.radii.control),
-                px(Self::TAB_BOTTOM_CURVE_RADIUS_PX),
-            )
-        });
 
         let end_slot = self.end_slot.map(|slot| {
             div()

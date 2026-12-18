@@ -12,6 +12,7 @@ use gitcomet_state::model::RepoIncomingState;
 use gitcomet_state::msg::RepoTabSource;
 use layout::{Content, GroupSpan, Header, Slot};
 use rustc_hash::FxHasher;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 mod drag;
@@ -168,15 +169,17 @@ fn repo_tab_drag_direction(
     }
 }
 
-fn repo_tab_text_width(label: SharedString, font_size: Pixels, window: &mut Window) -> Pixels {
+fn repo_tab_text_width(label: SharedString, can_emphasize: bool, window: &mut Window) -> Pixels {
     if label.is_empty() {
         return px(0.0);
     }
-    let style = window.text_style();
-    let run = style.to_run(label.len());
+    let mut run = window.text_style().to_run(label.len());
+    if can_emphasize {
+        run.font.weight = gpui::FontWeight::SEMIBOLD;
+    }
     window
         .text_system()
-        .shape_line(label, font_size, &[run])
+        .shape_line(label, px(REPO_TAB_FONT_SIZE_PX), &[run])
         .width
 }
 
@@ -230,41 +233,54 @@ impl GroupSpan {
     }
 }
 
-struct WorktreeLink {
-    paint_after: RepoTabSource,
-    color: gpui::Rgba,
-    paint: Cell<TabPaint>,
+#[derive(Clone, Copy)]
+enum TabMotion {
+    Snap,
+    Continue,
+    Slide,
+}
+
+impl TabMotion {
+    fn for_layout(
+        previous: &[Slot],
+        entries: &[layout::Entry<'_>],
+        layout_changed: bool,
+        resized: bool,
+    ) -> Self {
+        let before = previous.iter().copied().filter_map(Slot::attachment);
+        let mut after = entries.iter().filter_map(|entry| entry.slot.attachment());
+        if before.clone().next().is_none() && after.clone().next().is_none() {
+            return Self::Slide;
+        }
+        if resized || previous.len() != entries.len() {
+            return Self::Snap;
+        }
+        if !layout_changed {
+            return Self::Continue;
+        }
+        let mut links: FxHashSet<_> = before.collect();
+        if after.any(|link| !links.remove(&link)) || !links.is_empty() {
+            Self::Snap
+        } else {
+            Self::Slide
+        }
+    }
 }
 
 struct RepoTabSlide {
-    link: Option<Rc<WorktreeLink>>,
     id: ElementId,
     child: Option<AnyElement>,
     slot: Slot,
     scroll: components::TabBarScroll,
     band: gpui::Rgba,
-    animate: bool,
+    motion: TabMotion,
     drag: Option<(usize, Pixels)>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct TabPaint {
     clip: Option<gpui::ContentMask<Pixels>>,
     band: Option<Bounds<Pixels>>,
-}
-
-impl TabPaint {
-    fn paint_band(self, color: gpui::Rgba, radius: Pixels, window: &mut Window) {
-        if let Some(band) = self.band {
-            window.with_content_mask(self.clip, |window| {
-                window.paint_quad(
-                    gpui::PaintQuad::new(band)
-                        .background(color)
-                        .corner_radii(radius),
-                );
-            });
-        }
-    }
 }
 
 impl RepoTabSlide {
@@ -376,11 +392,17 @@ impl Element for RepoTabSlide {
         let mut offset_x = window.with_element_state(
             global_id.expect("repo tab slide requires a stable element id"),
             |state: Option<RepoTabSlideState>, window| {
-                let mut state = state.filter(|_| self.animate).unwrap_or(RepoTabSlideState {
-                    layout_x,
-                    from_offset_x: px(0.0),
-                    started_at: now - REPO_TAB_SLIDE_DURATION,
-                });
+                let mut state = state
+                    .filter(|state| match self.motion {
+                        TabMotion::Snap => false,
+                        TabMotion::Continue => state.layout_x == layout_x,
+                        TabMotion::Slide => true,
+                    })
+                    .unwrap_or(RepoTabSlideState {
+                        layout_x,
+                        from_offset_x: px(0.0),
+                        started_at: now - REPO_TAB_SLIDE_DURATION,
+                    });
 
                 let offset_x = if let Some(offset_x) = drag_offset {
                     state.layout_x = layout_x;
@@ -407,20 +429,6 @@ impl Element for RepoTabSlide {
         );
 
         let paint = self.group_layout(bounds, &mut offset_x);
-        if let Some(link) = &self.link
-            && self.slot.attachment().is_none()
-            && let Some(last) = self.scroll.tab_bounds(self.slot.last)
-        {
-            let inset = px(7.0);
-            let line = Bounds::new(
-                point(bounds.left() + offset_x + inset, bounds.bottom() - px(6.0)),
-                gpui::size(last.right() - bounds.left() - inset * 2.0, px(2.0)),
-            );
-            link.paint.set(TabPaint {
-                band: Some(line),
-                clip: paint.clip,
-            });
-        }
         window.with_content_mask(paint.clip, |window| {
             window.with_element_offset(point(offset_x, px(0.0)), |window| {
                 child.prepaint(window, cx);
@@ -439,13 +447,14 @@ impl Element for RepoTabSlide {
         window: &mut Window,
         cx: &mut App,
     ) {
-        prepaint.paint_band(self.band, px(5.0), window);
-        window.with_content_mask(prepaint.clip, |window| child.paint(window, cx));
-        if let Some(link) = &self.link
-            && link.paint_after == self.slot.source
-        {
-            link.paint.get().paint_band(link.color, px(1.0), window);
+        if let Some(band) = prepaint.band {
+            window.paint_quad(
+                gpui::PaintQuad::new(band)
+                    .background(self.band)
+                    .corner_radii(px(5.0)),
+            );
         }
+        window.with_content_mask(prepaint.clip, |window| child.paint(window, cx));
     }
 }
 
@@ -453,6 +462,17 @@ impl Element for RepoTabSlide {
 struct RepoTabSpinnerDelayState {
     repo_id: RepoId,
     show_spinner: bool,
+}
+
+struct RepoTabSelection {
+    active_color: Option<gpui::Rgba>,
+    spans: [Option<RangeInclusive<usize>>; 2],
+}
+
+impl RepoTabSelection {
+    fn span(&self, ix: usize) -> Option<&RangeInclusive<usize>> {
+        self.spans.iter().flatten().find(|span| span.contains(&ix))
+    }
 }
 
 struct RepoTabLabel {
@@ -471,9 +491,11 @@ impl RepoTabsBarView {
         repo: &RepoState,
         (name, checkout): (SharedString, Option<SharedString>),
         initials_color: Option<gpui::Rgba>,
-        grouped: bool,
+        ix: usize,
         window: &mut Window,
     ) -> RepoTabLabel {
+        let slot = self.slots[ix];
+        let in_shared_tab = slot.last > ix || slot.attachment().is_some();
         let incoming = Self::repo_tab_incoming_text(repo);
         let status_width = incoming
             .as_ref()
@@ -486,17 +508,17 @@ impl RepoTabsBarView {
             });
         let mut width = status_width
             + px(REPO_TAB_LABEL_GAP_PX)
-            + repo_tab_text_width(name.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+            + repo_tab_text_width(name.clone(), in_shared_tab, window);
         let checkout = checkout.map(|folder| {
             let suffix: SharedString = format!("· {folder}").into();
             width += px(REPO_TAB_LABEL_GAP_PX + 2.0)
-                + repo_tab_text_width(suffix.clone(), px(REPO_TAB_FONT_SIZE_PX), window);
+                + repo_tab_text_width(suffix.clone(), in_shared_tab, window);
             suffix
         });
         if self.open_terminal_repo_ids.contains(&repo.id) {
             width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
         }
-        let padding = if grouped {
+        let padding = if slot.group.is_some() {
             width = width.ceil() + px(2.0);
             px(WORKTREE_TAB_SIDE_PADDING_PX)
         } else {
@@ -1350,28 +1372,33 @@ impl RepoTabsBarView {
             })
     }
 
-    fn worktree_link(&self, first: usize, color: gpui::Rgba) -> Rc<WorktreeLink> {
-        let last = self.slots[first].last;
-        let paint_after = self
-            .repo_tab_drag_visual
-            .and_then(|drag| {
-                self.slots[first + 1..=last]
-                    .iter()
-                    .find(|child| child.source == drag.source)
-            })
-            .map_or(last, |dragged| dragged.last);
-        Rc::new(WorktreeLink {
-            paint_after: self.slots[paint_after].source,
-            color,
-            paint: Cell::default(),
-        })
+    fn tab_selection(&self, active_color: Option<gpui::Rgba>) -> RepoTabSelection {
+        let menu = self
+            .active_context_menu_invoker
+            .as_deref()
+            .and_then(|invoker| invoker.strip_prefix("repo_tab_")?.parse().ok().map(RepoId));
+        let spans = [self.active_repo_id(), menu].map(|id| {
+            let id = id?;
+            let mut first = self
+                .slots
+                .iter()
+                .position(|slot| slot.checkout() == Some(id))?;
+            while self.slots[first].attachment().is_some() {
+                first = self.slots[first].parent?;
+            }
+            Some(first..=self.slots[first].last)
+        });
+        RepoTabSelection {
+            active_color,
+            spans,
+        }
     }
 
     fn render_checkout(
         &self,
         ix: usize,
         tab: layout::Checkout<'_>,
-        active_color: Option<gpui::Rgba>,
+        selection: &RepoTabSelection,
         strip_bg: gpui::Rgba,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -1379,32 +1406,27 @@ impl RepoTabsBarView {
         let theme = AppTheme::current(cx);
         let repo = tab.repo;
         let repo_id = repo.id;
-        let active = self.active_repo_id();
-        let next_repo_id = self
-            .slots
-            .get(ix + 1)
-            .filter(|next| next.group == self.slots[ix].group && next.attachment().is_none())
-            .and_then(|next| next.checkout());
-        let is_active = Some(repo_id) == active;
-
+        let is_active = Some(repo_id) == self.active_repo_id();
+        let open = selection.span(ix);
+        let joined = open.filter(|span| span.start() != span.end());
+        let show_inactive_separator = open.is_none()
+            && selection.span(ix + 1).is_none()
+            && self.slots.get(ix + 1).is_some_and(|next| {
+                next.group == self.slots[ix].group
+                    && next.checkout().is_some()
+                    && next.attachment().is_none()
+            });
         let context_menu_invoker: SharedString = format!("repo_tab_{}", repo_id.0).into();
         let context_menu_active =
             self.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-        let next_context_menu_active = next_repo_id.is_some_and(|next_repo_id| {
-            self.active_context_menu_invoker
-                .as_ref()
-                .is_some_and(|invoker| invoker.as_ref() == format!("repo_tab_{}", next_repo_id.0))
-        });
-        let show_inactive_separator = !is_active
-            && !context_menu_active
-            && next_repo_id.is_some()
-            && next_repo_id != active
-            && !next_context_menu_active;
-        let context_menu_invoker_for_right_click = context_menu_invoker;
         let is_hovered = self.hovered_repo_tab == Some(repo_id);
         let is_pressed = self.pressed_repo_tab == Some(repo_id);
         let label_bg = controls::InteractionStyle::new(theme).resolved_background(
-            strip_bg,
+            if open.is_some() {
+                theme.colors.surface.chrome
+            } else {
+                strip_bg
+            },
             controls::InteractionState::default().selected(
                 is_active || context_menu_active,
                 theme.colors.surface.chrome,
@@ -1420,12 +1442,12 @@ impl RepoTabsBarView {
 
         let grouped = self.slots[ix].group.is_some();
         let initials_color = if is_active {
-            active_color
+            selection.active_color
         } else {
             tab.sibling_lane
                 .map(|index| lane_rgba(theme, index, LaneTone::Washed))
         };
-        let measured = self.measure_tab_label(repo, tab.parts, initials_color, grouped, window);
+        let measured = self.measure_tab_label(repo, tab.parts, initials_color, ix, window);
         let mut tab = components::Tab::new(("repo_tab", repo_id.0))
             .selected(is_active || context_menu_active)
             .horizontal_padding(measured.padding)
@@ -1437,10 +1459,17 @@ impl RepoTabsBarView {
         if grouped && !repo.is_submodule() && Self::repo_tab_tracking(repo).is_none() {
             tooltip = format!("{}\n{tooltip}", measured.name).into();
         }
-        let tab_label = self.checkout_label(repo, measured, grouped, label_bg, cx);
-        tab.child(tab_label)
-            .render(theme)
-            .relative()
+        let tab_label = self
+            .checkout_label(repo, measured, grouped, label_bg, cx)
+            .when(joined.is_some() && is_active, |label| {
+                label.font_weight(gpui::FontWeight::SEMIBOLD)
+            });
+        let tab = tab.child(tab_label);
+        let tab = match joined {
+            Some(span) => tab.render_joined(theme, &self.tab_scroll, ix, span),
+            None => tab.render(theme),
+        };
+        tab.relative()
             .when(show_inactive_separator, |tab| {
                 tab.child(
                     div()
@@ -1480,7 +1509,7 @@ impl RepoTabsBarView {
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.hovered_repo_tab = Some(repo_id);
-                    let invoker = context_menu_invoker_for_right_click.clone();
+                    let invoker = context_menu_invoker.clone();
                     let anchor = e.position;
                     let _ = this.root_view.request(
                         RootRequest::OpenPopoverAt(
@@ -1789,7 +1818,7 @@ impl RepoTabsBarView {
             )
     }
 
-    fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) -> bool {
+    fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) -> TabMotion {
         let active = self.active_repo_id();
         let slots = entries.iter().map(|entry| entry.slot);
         let group_names = entries.iter().filter_map(|entry| match &entry.content {
@@ -1802,21 +1831,11 @@ impl RepoTabsBarView {
             self.group_names.extend(group_names.cloned());
         }
         let width = window.viewport_size().width;
+        let resized = width != self.window_width;
         let layout_changed = !self.slots.iter().copied().eq(slots.clone());
-        let attaching = layout_changed && {
-            let previous: FxHashSet<_> = self
-                .slots
-                .iter()
-                .copied()
-                .filter_map(Slot::attachment)
-                .collect();
-            slots
-                .clone()
-                .filter_map(Slot::attachment)
-                .any(|link| !previous.contains(&link))
-        };
+        let motion = TabMotion::for_layout(&self.slots, entries, layout_changed, resized);
         let keep_visible = self.repo_tab_drag_visual.is_none()
-            && (renamed || layout_changed || width != self.window_width)
+            && (renamed || layout_changed || resized)
             && active.is_some_and(|id| {
                 self.slots
                     .iter()
@@ -1834,7 +1853,7 @@ impl RepoTabsBarView {
         }
         self.reveal_pending_repo_tab(window);
         self.drive_repo_tab_drag_scroll(window);
-        attaching
+        motion
     }
 
     fn slide(
@@ -1842,8 +1861,7 @@ impl RepoTabsBarView {
         ix: usize,
         tab: gpui::Stateful<gpui::Div>,
         band: gpui::Rgba,
-        link: Option<Rc<WorktreeLink>>,
-        animate: bool,
+        motion: TabMotion,
         window: &Window,
     ) -> AnyElement {
         let slot = self.slots[ix];
@@ -1860,13 +1878,12 @@ impl RepoTabsBarView {
             Some((source, drag.left))
         });
         let slide = RepoTabSlide {
-            link,
             id: (kind, slot.source.repo_id().0).into(),
             child: Some(self.draggable(tab, ix, window).into_any_element()),
             slot,
             scroll: self.tab_scroll.clone(),
             band,
-            animate,
+            motion,
             drag,
         };
         if drag.is_some() {
@@ -1917,10 +1934,12 @@ impl Render for RepoTabsBarView {
         let sidebar = theme.colors.sidebar;
         let background = composite_over(theme.colors.surface.chrome, sidebar.background);
         let band = composite_over(background, sidebar.tab_track);
-        let attaching = self.refresh_slots(&entries, window);
-        let animate = !attaching && window.is_window_active() && !cx.reduce_motion();
+        let mut motion = self.refresh_slots(&entries, window);
+        if !window.is_window_active() || cx.reduce_motion() {
+            motion = TabMotion::Snap;
+        }
+        let selection = self.tab_selection(active_color);
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
-        let mut pending_link = None;
         for (ix, entry) in entries.into_iter().enumerate() {
             let bg = if entry.slot.group.is_some() {
                 band
@@ -1929,23 +1948,9 @@ impl Render for RepoTabsBarView {
             };
             let tab = match entry.content {
                 Content::Header(header) => self.render_header(ix, header, cx),
-                Content::Checkout(tab) => {
-                    if entry.slot.attachment().is_none() && entry.slot.last > ix {
-                        let color = tab.sibling_lane.map_or_else(
-                            || with_alpha(theme.colors.foreground.secondary, 0.5),
-                            |index| lane_rgba(theme, index, LaneTone::Washed),
-                        );
-                        pending_link = Some(self.worktree_link(ix, color));
-                    }
-                    self.render_checkout(ix, tab, active_color, bg, window, cx)
-                }
+                Content::Checkout(tab) => self.render_checkout(ix, tab, &selection, bg, window, cx),
             };
-            let link = if entry.slot.attachment().is_none() {
-                pending_link.clone()
-            } else {
-                pending_link.take_if(|link| link.paint_after == entry.slot.source)
-            };
-            bar = bar.tab(self.slide(ix, tab, band, link, animate, window));
+            bar = bar.tab(self.slide(ix, tab, band, motion, window));
         }
         let bar = bar.tab_end(self.add_button(theme, cx)).render();
         let external_drop_target = self.external_drop_target(theme, cx);
