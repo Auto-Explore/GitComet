@@ -1302,7 +1302,7 @@ fn summarize_command(
             RepoCommandKind::PullBranch { .. } => "Pull",
             RepoCommandKind::MergeRef { .. } => "Merge",
             RepoCommandKind::SquashRef { .. } => "Squash",
-            RepoCommandKind::PushWithTags { request } => request.mode.label(),
+            RepoCommandKind::PushWithTags { push } => push.request.mode.label(),
             RepoCommandKind::Push => "Push",
             RepoCommandKind::PushAfterCommit { .. } => "Push after commit",
             RepoCommandKind::ForcePush => "Force push",
@@ -1482,11 +1482,11 @@ fn summarize_command(
         RepoCommandKind::ForcePushWithLease { .. } => {
             format!("Force push with lease: {}", push_outcome(output))
         }
-        RepoCommandKind::PushWithTags { request } => format!(
+        RepoCommandKind::PushWithTags { push } => format!(
             "{} to {}/{}: Completed",
-            request.mode.label(),
-            request.remote,
-            request.branch
+            push.request.mode.label(),
+            push.request.remote,
+            push.request.branch
         ),
         RepoCommandKind::PushSetUpstream { remote, branch } => {
             format!("Push -u {remote}/{branch}: {}", push_outcome(output))

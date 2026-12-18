@@ -274,6 +274,7 @@ fn unknown_repo_handlers_are_noops() {
             &mut state,
             repo_id,
             Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: Vec::new(),
                 ssh_config: Default::default(),
             })
@@ -1908,6 +1909,41 @@ fn clearing_selection_dissolves_multi_selection() {
 }
 
 #[test]
+fn remotes_publish_push_only_changes_even_with_an_unchanged_fetch_url() {
+    use gitcomet_core::tag_push::PushDestinations;
+    let repo_id = RepoId(1);
+    let mut state = new_state_with_repo(repo_id);
+    let mut load = |destinations| {
+        remotes_loaded(
+            &crate::store::reducer::test_inputs::clock(),
+            &mut state,
+            repo_id,
+            Ok(crate::msg::LoadedRemotes {
+                remotes: vec![gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: Some("/fetch".into()),
+                    default_branch: None,
+                }],
+                ssh_config: Default::default(),
+                push_destinations: [("origin".into(), destinations)].into(),
+            }),
+        );
+        let repo = repo_mut(&mut state, repo_id);
+        assert_eq!(repo.push_destinations.get("origin"), Some(&destinations));
+        repo.remotes_rev
+    };
+    let one = PushDestinations::from_urls(["/main"]);
+    let first = load(one);
+    assert_eq!(first, load(one));
+    assert_ne!(
+        first,
+        load(PushDestinations::from_urls(["/main", "/second"]))
+    );
+    repo_mut(&mut state, repo_id).set_remotes(Loadable::NotLoaded);
+    assert!(repo_mut(&mut state, repo_id).push_destinations.is_empty());
+}
+
+#[test]
 fn remotes_keep_the_ssh_config_they_were_read_with() {
     use gitcomet_core::ssh_config::SshConfig;
 
@@ -1926,6 +1962,7 @@ fn remotes_keep_the_ssh_config_they_were_read_with() {
     };
     let loaded = |ssh_config: &Arc<SshConfig>| {
         Ok(crate::msg::LoadedRemotes {
+            push_destinations: Default::default(),
             remotes: Vec::new(),
             ssh_config: Arc::clone(ssh_config),
         })
@@ -1979,6 +2016,7 @@ fn loaded_handlers_reschedule_when_pending() {
         &mut state,
         repo_id,
         Ok(crate::msg::LoadedRemotes {
+            push_destinations: Default::default(),
             remotes: Vec::new(),
             ssh_config: Default::default(),
         }),

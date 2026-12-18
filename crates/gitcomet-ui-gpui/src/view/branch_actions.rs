@@ -146,7 +146,7 @@ impl<'a> BranchActions<'a> {
                     && local.target == original.head
                     && configure == original.set_upstream
                     // A set-upstream prompt has its own remote and branch fields.
-                    && (configure || (remote == original.remote && target == original.branch))
+                    && (configure || (remote == original.remote && target == original.branch && self.repo.push_destinations.get(remote).copied()==original.expected_destinations))
             })
     }
 
@@ -155,6 +155,7 @@ impl<'a> BranchActions<'a> {
         Some(TagPushRequest {
             mode,
             remote: remote.to_owned(),
+            expected_destinations: self.repo.push_destinations.get(remote).copied(),
             branch: target.to_owned(),
             local_branch: local.name.clone(),
             head: local.target.clone(),

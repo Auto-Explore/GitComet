@@ -1209,6 +1209,18 @@ impl GitRepository for GixRepo {
         Ok(remotes)
     }
 
+    fn list_remotes_with_push_destinations(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::tag_push::RemoteListing> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
+        cancellation.check_cancelled()?;
+        let listing = self.remote_listing_with_push_destinations()?;
+        cancellation.check_cancelled()?;
+        Ok(listing)
+    }
+
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>> {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);

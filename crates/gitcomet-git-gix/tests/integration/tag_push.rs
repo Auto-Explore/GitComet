@@ -61,6 +61,7 @@ impl Fixture {
         TagPushRequest {
             mode,
             remote: "origin".into(),
+            expected_destinations: None,
             branch: "release".into(),
             local_branch: "main".into(),
             head: CommitId(git(&self.local, &["rev-parse", "HEAD"]).into()),
@@ -224,6 +225,70 @@ fn multiple_push_urls_deduplicate_new_tags_and_transport_failure_is_unavailable(
         repo.preview_tag_push(&request, &CancellationToken::new())
             .is_err()
     );
+}
+
+#[test]
+fn a_push_only_url_change_requires_a_new_tag_request() {
+    for add_second in [false, true] {
+        let fixture = Fixture::new();
+        let other = fixture._dir.path().join("other.git");
+        fs::create_dir_all(&other).unwrap();
+        git_bare(&other, &["init", "--bare"]);
+        let repo = GixBackend.open(&fixture.local).unwrap();
+        let cancellation = CancellationToken::new();
+        let listed = repo
+            .list_remotes_with_push_destinations(&cancellation)
+            .unwrap();
+        let mut request = fixture.request(TagPushMode::All);
+        request.expected_destinations = Some(listed.push_destinations["origin"]);
+        repo.preview_tag_push(&request, &cancellation).unwrap();
+        if add_second {
+            git(
+                &fixture.local,
+                &[
+                    "remote",
+                    "set-url",
+                    "--push",
+                    "origin",
+                    fixture.remote.to_str().unwrap(),
+                ],
+            );
+        }
+        git(
+            &fixture.local,
+            &[
+                "remote",
+                "set-url",
+                "--add",
+                "--push",
+                "origin",
+                other.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(repo.list_remotes(&cancellation).unwrap(), listed.remotes);
+        let preview = repo.preview_tag_push(&request, &cancellation);
+        let push = repo.push_with_tags(&request);
+        for destination in [&fixture.remote, &other] {
+            assert_eq!(
+                git_bare(destination, &["for-each-ref", "--format=%(refname)"]),
+                "",
+                "an unconfirmed destination received a branch"
+            );
+        }
+        assert!(preview.is_err() && push.is_err());
+        let next = repo
+            .list_remotes_with_push_destinations(&cancellation)
+            .unwrap();
+        assert_ne!(next.push_destinations, listed.push_destinations);
+        request.expected_destinations = Some(next.push_destinations["origin"]);
+        let preview = repo.preview_tag_push(&request, &cancellation).unwrap();
+        assert_eq!(preview.destinations.len(), 1 + usize::from(add_second));
+        repo.push_with_tags(&request).unwrap();
+        assert_eq!(
+            git_bare(&other, &["for-each-ref", "--format=%(refname)"]),
+            "refs/heads/release"
+        );
+    }
 }
 
 #[test]

@@ -371,15 +371,28 @@ pub(super) fn push_with_tags(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
-    request: gitcomet_core::tag_push::TagPushRequest,
+    push: crate::msg::TagPushCommand,
 ) -> Vec<Effect> {
     if let Some(effects) = super::annex_adjusted_refusal(inputs, state, repo_id, "Push with tags") {
         return effects;
     }
+    let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+        return Vec::new();
+    };
+    if repo.lifetime_id() != push.opening || repo.open.ready().is_none() {
+        return Vec::new();
+    }
+    if repo.push_destinations.get(&push.request.remote).copied()
+        != push.request.expected_destinations
+    {
+        repo.feedback_mut().last_error =
+            Some("The push destinations changed. Open Push again to confirm them.".into());
+        return Vec::new();
+    }
     bump_in_flight(repos, state, repo_id, InFlightKind::Push);
     vec![Effect::RepoCommand(RepoCommandEffect::PushWithTags {
         repo_id,
-        request,
+        push,
         auth: None,
     })]
 }

@@ -1479,14 +1479,28 @@ fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
 
 #[test]
 fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
+    tag_auth_retry(false);
+}
+
+#[test]
+fn tag_push_auth_retry_cannot_run_in_a_replaced_repository() {
+    tag_auth_retry(true);
+}
+
+fn tag_auth_retry(replaced: bool) {
     use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
     let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     for mode in TagPushMode::ALL {
         let repo_id = RepoId(1);
         let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-push-auth");
+        state.repos[0].set_open(crate::model::Loadable::Ready(()));
+        let destination =
+            gitcomet_core::tag_push::PushDestinations::from_urls(["origin", "mirror"]);
+        state.repos[0].set_push_destinations([("publish".into(), destination)].into());
         let request = TagPushRequest {
             mode,
+            expected_destinations: Some(destination),
             remote: "publish".into(),
             branch: "releases/stable".into(),
             local_branch: "main".into(),
@@ -1502,10 +1516,17 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
             operation: AuthRetryOperation::RepoCommand {
                 repo_id,
                 command: RepoCommandKind::PushWithTags {
-                    request: request.clone(),
+                    push: crate::msg::TagPushCommand {
+                        opening: state.repos[0].lifetime_id(),
+                        request: request.clone(),
+                    },
                 },
             },
         });
+        if replaced {
+            state.repos[0].retire_repository_lifetime();
+            state.repos[0].set_open(crate::model::Loadable::Ready(()));
+        }
         let effects = reduce(
             &mut repos,
             &AtomicU64::new(1),
@@ -1516,8 +1537,17 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
                 secret: "test-token".into(),
             },
         );
+        if replaced {
+            assert!(
+                effects.is_empty(),
+                "a retry meant for an old opening must not stage credentials or push"
+            );
+            assert_eq!(state.repos[0].push_in_flight, 0);
+            assert!(state.auth_prompt.is_none());
+            continue;
+        }
         assert!(
-            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { request: retry, .. })] if retry == &request)
+            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { push, .. })] if push.request == request && push.opening==state.repos[0].lifetime_id())
         );
         assert_eq!(effects[0].git_auth().unwrap().secret, "test-token");
         assert_eq!(state.repos[0].push_in_flight, 1);
@@ -1535,6 +1565,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     state.repos[0].set_open(crate::model::Loadable::Ready(()));
     let id_alloc = AtomicU64::new(1);
     let mut request = TagPushRequest {
+        expected_destinations: None,
         mode: TagPushMode::All,
         remote: "origin".into(),
         branch: "main".into(),

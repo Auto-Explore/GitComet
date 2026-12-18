@@ -213,7 +213,7 @@ pub enum RepoCommandEffect {
     },
     PushWithTags {
         repo_id: RepoId,
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
         auth: Option<StagedGitAuth>,
     },
     Push {
@@ -740,9 +740,9 @@ impl RepoCommandEffect {
             RepoCommandEffect::SquashRef { repo_id, reference } => {
                 Some(RepoCommandKind::SquashRef { reference }.finished(repo_id, Err(error)))
             }
-            RepoCommandEffect::PushWithTags {
-                repo_id, request, ..
-            } => Some(RepoCommandKind::PushWithTags { request }.finished(repo_id, Err(error))),
+            RepoCommandEffect::PushWithTags { repo_id, push, .. } => {
+                Some(RepoCommandKind::PushWithTags { push }.finished(repo_id, Err(error)))
+            }
             RepoCommandEffect::Push { repo_id, .. } => {
                 Some(RepoCommandKind::Push.finished(repo_id, Err(error)))
             }

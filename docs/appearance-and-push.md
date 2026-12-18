@@ -441,7 +441,14 @@ dialogs. If a preview needs credentials or cannot reach the remote, it shows
 authentication, hooks and signing, and keeps the chosen tag option when setting
 an upstream or retrying authentication. The option applies to that push only.
 
-The remote can change after a preview. Conflicting tags are not force-updated.
+If the selected remote disappears or its URLs change while you are setting an
+upstream, select a destination again. GitComet checks the current branch, its
+tip and the configured push URLs before running the tag push, including on an
+authentication retry. Reopen **Push** if these have changed. A repository that
+reopens during a conversion needs a new request.
+
+Tags on the remote can change after a preview. GitComet leaves conflicting
+tags untouched.
 
 ## Skip Git hooks
 

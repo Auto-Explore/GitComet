@@ -129,12 +129,12 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             MergeFastForward::Never => format!("{reference} → current branch · no fast-forward"),
         },
         RepoCommandKind::SquashRef { reference } => reference.clone(),
-        RepoCommandKind::PushWithTags { request } => format!(
+        RepoCommandKind::PushWithTags { push } => format!(
             "{} → {}/{} · {}",
-            request.local_branch,
-            request.remote,
-            request.branch,
-            request.mode.flag()
+            push.request.local_branch,
+            push.request.remote,
+            push.request.branch,
+            push.request.mode.flag()
         ),
         RepoCommandKind::Push | RepoCommandKind::ForcePush => {
             "Current branch → configured upstream".to_string()
@@ -1417,7 +1417,7 @@ fn schedule_push_with_tags(
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    request: gitcomet_core::tag_push::TagPushRequest,
+    push: crate::msg::TagPushCommand,
     auth: Option<StagedGitAuth>,
 ) {
     schedule_repo_command_with_context(
@@ -1425,17 +1425,15 @@ fn schedule_push_with_tags(
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::PushWithTags {
-            request: request.clone(),
-        },
+        RepoCommandKind::PushWithTags { push: push.clone() },
         Some(format!(
             "{} → {}/{} · {}",
-            request.local_branch,
-            request.remote,
-            request.branch,
-            request.mode.flag()
+            push.request.local_branch,
+            push.request.remote,
+            push.request.branch,
+            push.request.mode.flag()
         )),
-        move |repo| run_with_git_auth(auth, || repo.push_with_tags(&request)),
+        move |repo| run_with_git_auth(auth, || repo.push_with_tags(&push.request)),
     );
 }
 
@@ -2761,9 +2759,9 @@ pub(super) fn schedule(
         }
         RepoCommandEffect::PushWithTags {
             repo_id,
-            request,
+            push,
             auth,
-        } => schedule_push_with_tags(executor, repos, msg_tx, repo_id, request, auth),
+        } => schedule_push_with_tags(executor, repos, msg_tx, repo_id, push, auth),
         RepoCommandEffect::Push { repo_id, auth } => schedule_push(
             executor,
             repos,

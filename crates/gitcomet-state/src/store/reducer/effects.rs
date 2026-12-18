@@ -2280,6 +2280,7 @@ pub(super) fn remotes_loaded(
             let remotes = match result {
                 Ok(loaded) => {
                     repo_state.set_ssh_config(loaded.ssh_config);
+                    repo_state.set_push_destinations(loaded.push_destinations);
                     Loadable::Ready(loaded.remotes)
                 }
                 Err(e) => error_loadable(inputs, repo_state, &e),

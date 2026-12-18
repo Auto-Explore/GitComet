@@ -117,9 +117,10 @@ fn run(
         ReferenceEffect::LoadRemotes { repo_id } => InternalMsg::RemotesLoaded {
             repo_id,
             result: repo
-                .list_remotes(cancellation)
-                .map(|remotes| LoadedRemotes {
-                    remotes,
+                .list_remotes_with_push_destinations(cancellation)
+                .map(|listing| LoadedRemotes {
+                    remotes: listing.remotes,
+                    push_destinations: listing.push_destinations,
                     ssh_config: Arc::new(gitcomet_core::ssh_config::read_user_config()),
                 }),
         },

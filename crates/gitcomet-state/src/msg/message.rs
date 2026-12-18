@@ -33,6 +33,8 @@ use super::{RepoPath, RepoPathList};
 #[derive(Clone, Debug)]
 pub struct LoadedRemotes {
     pub remotes: Vec<Remote>,
+    pub push_destinations:
+        std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,
     pub ssh_config: Arc<gitcomet_core::ssh_config::SshConfig>,
 }
 
@@ -1135,7 +1137,7 @@ pub enum Msg {
     },
     PushWithTags {
         repo_id: RepoId,
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
     },
     PreviewTagPush {
         repo_id: RepoId,

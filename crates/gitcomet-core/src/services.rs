@@ -1168,6 +1168,18 @@ pub trait GitRepository: Send + Sync {
 
     fn list_remotes(&self, cancellation: &CancellationToken) -> Result<Vec<Remote>>;
 
+    /// A remote may push to several destinations, independently of its fetch
+    /// URL. Backends with that information return it alongside the listing.
+    fn list_remotes_with_push_destinations(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<crate::tag_push::RemoteListing> {
+        Ok(crate::tag_push::RemoteListing {
+            remotes: self.list_remotes(cancellation)?,
+            ..Default::default()
+        })
+    }
+
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>>;
 
     fn worktree_status(&self, cancellation: &CancellationToken) -> Result<Vec<FileStatus>> {

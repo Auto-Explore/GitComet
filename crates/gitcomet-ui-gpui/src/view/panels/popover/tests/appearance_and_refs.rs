@@ -827,6 +827,22 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             host.select_push_upstream_remote("origin".into(), cx);
             assert_eq!(host.tag_push_requests(cx).unwrap().1[0].remote, "origin");
             assert!(host.can_submit_push_set_upstream(cx));
+            let pushed = gitcomet_core::tag_push::PushDestinations::from_urls(["/main", "/second"]);
+            state.repos[0].push_destinations = Arc::new([("origin".into(), pushed)].into());
+            store.replace_snapshot_for_test(Arc::new(state.clone()));
+            host.submit_push_set_upstream(cx);
+            assert!(
+                host.pending_tag_push.is_some(),
+                "push URLs changed even though the fetch URL stayed the same"
+            );
+            host.state = store.snapshot();
+            assert!(host.tag_push_requests(cx).is_none());
+            host.select_push_upstream_remote("origin".into(), cx);
+            assert!(host.can_submit_push_set_upstream(cx));
+            assert_eq!(
+                host.tag_push_requests(cx).unwrap().1[0].expected_destinations,
+                Some(pushed)
+            );
             let changed = Remote {
                 url: Some("ssh://example.test/other".into()),
                 ..origin

@@ -30,6 +30,14 @@ pub enum FileHistoryAction {
     },
 }
 
+/// Bind a tag push and any authenticated retry to the opening that the
+/// caller confirmed. An in-place conversion can reuse the same tab ID.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TagPushCommand {
+    pub opening: crate::model::RepoLifetime,
+    pub request: gitcomet_core::tag_push::TagPushRequest,
+}
+
 /// A mutation of a selected stash, after any required confirmation.
 #[derive(Clone, Debug)]
 pub enum StashAction {

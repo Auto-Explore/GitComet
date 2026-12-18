@@ -139,6 +139,9 @@ pub struct RepoState {
     pub remote_tags: Loadable<Arc<Vec<RemoteTag>>>,
     pub remote_tags_rev: u64,
     pub remotes: Loadable<Arc<Vec<Remote>>>,
+    /// Effective push URL identities read with the remote list.
+    pub push_destinations:
+        Arc<std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>>,
     /// The SSH config read with the last remotes that loaded; web links of
     /// SSH remotes resolve their host aliases through it. A change to it
     /// counts as a change to the remotes.
@@ -443,6 +446,7 @@ impl RepoState {
             remote_tags: Loadable::NotLoaded,
             remote_tags_rev: 0,
             remotes: Loadable::NotLoaded,
+            push_destinations: Default::default(),
             ssh_config: Arc::default(),
             remotes_rev: 0,
             remote_branches: Loadable::NotLoaded,
@@ -676,9 +680,22 @@ impl RepoState {
         if self.remotes == remotes {
             return;
         }
+        if !matches!(remotes, Loadable::Ready(_)) {
+            self.push_destinations = Default::default();
+        }
         self.remotes = remotes;
         self.remotes_rev = self.remotes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    pub(crate) fn set_push_destinations(
+        &mut self,
+        destinations: std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,
+    ) {
+        if *self.push_destinations != destinations {
+            self.push_destinations = Arc::new(destinations);
+            self.remotes_rev = self.remotes_rev.wrapping_add(1);
+        }
     }
 
     pub(crate) fn set_ssh_config(&mut self, ssh_config: Arc<SshConfig>) {

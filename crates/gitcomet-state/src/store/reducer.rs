@@ -1810,8 +1810,8 @@ fn reduce_inner(
                 reference,
             })]
         }
-        Msg::PushWithTags { repo_id, request } => {
-            actions_emit_effects::push_with_tags(inputs, repos, state, repo_id, request)
+        Msg::PushWithTags { repo_id, push } => {
+            actions_emit_effects::push_with_tags(inputs, repos, state, repo_id, push)
         }
         Msg::PreviewTagPush {
             repo_id,

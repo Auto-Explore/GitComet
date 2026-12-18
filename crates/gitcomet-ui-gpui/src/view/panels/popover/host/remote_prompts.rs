@@ -163,15 +163,13 @@ impl PopoverHost {
         else {
             return;
         };
-        if let Some(configured) = self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == *repo_id)
-            .and_then(|repo| super::super::tag_push::remote(repo, &selected))
+        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
+            && let Some(configured) = super::super::tag_push::remote(repo, &selected)
         {
             if let Some(pending) = &mut self.pending_tag_push {
                 pending.selected_url = configured.url.clone();
+                pending.original.expected_destinations =
+                    repo.push_destinations.get(&selected).copied();
             }
             *remote = selected;
         }
@@ -224,7 +222,10 @@ impl PopoverHost {
             request.set_upstream = true;
             Msg::PushWithTags {
                 repo_id: *repo_id,
-                request,
+                push: gitcomet_state::msg::TagPushCommand {
+                    opening: repo.lifetime_id(),
+                    request,
+                },
             }
         } else {
             let Some(message) = upstream_prompt_submission(&kind, remote, branch) else {

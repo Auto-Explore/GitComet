@@ -21,6 +21,7 @@ pub(super) fn remote<'a>(
 impl PendingTagPush {
     pub(super) fn accepts_remote(&self, repo: &RepoState, name: &str) -> bool {
         remote(repo, name).is_some_and(|r| r.url == self.selected_url)
+            && repo.push_destinations.get(name).copied() == self.original.expected_destinations
     }
 
     pub(super) fn matches(
@@ -85,8 +86,9 @@ impl PopoverHost {
                     .is_some_and(|r| {
                         matches!(r.open, Loadable::Ready(()))
                             && repo.lifetime_id() == r.lifetime_id()
-                            && remote(repo, &request.remote).map(|r| &r.url)
-                                == remote(r, &request.remote).map(|r| &r.url)
+                            && remote(repo, &request.remote).is_some_and(|shown| {
+                                remote(r, &request.remote).is_some_and(|live| live.url == shown.url)
+                            })
                             && crate::view::BranchActions::new(r, &state.large_file_settings)
                                 .matches_tag_request(&request)
                     })
@@ -94,7 +96,13 @@ impl PopoverHost {
             self.push_toast(components::ToastKind::Warning, CHANGED.into(), cx);
             return true;
         }
-        self.store.dispatch(Msg::PushWithTags { repo_id, request });
+        self.store.dispatch(Msg::PushWithTags {
+            repo_id,
+            push: gitcomet_state::msg::TagPushCommand {
+                opening: repo.lifetime_id(),
+                request,
+            },
+        });
         false
     }
 }

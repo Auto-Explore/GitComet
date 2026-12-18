@@ -10,6 +10,7 @@ use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, MergeFastForward, RemoteUrlKind, Result,
 };
+use gitcomet_core::tag_push::{PushDestinations, RemoteListing};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
@@ -103,6 +104,14 @@ struct FetchRemotes {
     names: Vec<String>,
     /// Fetch exactly `names` with --multiple instead of --all.
     explicit: bool,
+}
+
+pub(super) fn push_destinations(remote: &gix::Remote<'_>) -> PushDestinations {
+    PushDestinations::from_urls(
+        remote
+            .urls(gix::remote::Direction::Push)
+            .map(|url| url.to_bstring()),
+    )
 }
 
 /// Display label for `git remote add`; the URL is masked because the label
@@ -941,6 +950,19 @@ impl GixRepo {
     }
 
     pub(super) fn list_remotes_impl(&self) -> Result<Vec<Remote>> {
+        self.remote_listing(None)
+    }
+
+    pub(super) fn remote_listing_with_push_destinations(&self) -> Result<RemoteListing> {
+        let mut listing = RemoteListing::default();
+        listing.remotes = self.remote_listing(Some(&mut listing.push_destinations))?;
+        Ok(listing)
+    }
+
+    fn remote_listing(
+        &self,
+        mut targets: Option<&mut std::collections::BTreeMap<String, PushDestinations>>,
+    ) -> Result<Vec<Remote>> {
         let repo = self.reopen_repo()?;
         let refs = crate::refs::view(&repo).ok();
         let mut remotes = Vec::new();
@@ -961,6 +983,9 @@ impl GixRepo {
                 .filter(|url| !url.is_empty());
 
             let name = name.to_str_lossy().into_owned();
+            if let Some(targets) = &mut targets {
+                targets.insert(name.clone(), push_destinations(&remote));
+            }
             let default_branch = refs
                 .as_ref()
                 .and_then(|refs| remote_default_branch(refs, &name));

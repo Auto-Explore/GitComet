@@ -1147,6 +1147,7 @@ fn hidden_remotes_leave_the_hidden_set_only_when_removed() {
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
             result: Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: names
                     .iter()
                     .map(|name| gitcomet_core::domain::Remote {
