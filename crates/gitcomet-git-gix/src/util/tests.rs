@@ -1856,3 +1856,99 @@ fn run_git_with_stdin_capture_forwards_stdin_and_captures_stdout() {
 
     assert_eq!(output, input);
 }
+
+#[test]
+fn large_binary_input_round_trips_through_both_captured_and_streamed_output() {
+    use crate::test_support::{git_command, init_test_repo};
+    let temp = tempfile::tempdir().unwrap();
+    init_test_repo(temp.path());
+    let command = |args: &[&str]| {
+        let mut cmd = git_command();
+        cmd.current_dir(temp.path()).args(args);
+        cmd
+    };
+    let bytes: Vec<u8> = (0..4 * 1024 * 1024 + 19).map(|i| (i % 251) as u8).collect();
+    let timeout = Duration::from_secs(30);
+    let id = run_git_with_stdin_capture(
+        command(&["hash-object", "-w", "--stdin"]),
+        bytes.clone(),
+        "git hash-object",
+        timeout,
+        None,
+    )
+    .unwrap();
+    let id = std::str::from_utf8(&id).unwrap().trim();
+    let cat = || command(&["cat-file", "blob", id]);
+    let output = run_command_with_timeout(cat(), "git cat-file", timeout, None).unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout == bytes);
+
+    let count = run_git_parsed_stdout_maybe_cancellable(
+        cat(),
+        "git cat-file",
+        false,
+        None,
+        timeout,
+        |mut reader| {
+            let mut chunk = [0; 8192];
+            let mut offset = 0;
+            loop {
+                let read = reader.read(&mut chunk)?;
+                if read == 0 {
+                    return Ok(offset);
+                }
+                for (i, &byte) in chunk[..read].iter().enumerate() {
+                    assert_eq!(byte, ((offset + i) % 251) as u8);
+                }
+                offset += read;
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(count, bytes.len());
+}
+
+#[test]
+fn streamed_parse_errors_follow_process_failure_and_timeout_but_survive_allowed_exits() {
+    let parse = |command, allow_one, timeout| {
+        run_git_parsed_stdout_maybe_cancellable(
+            command,
+            "git synthetic",
+            allow_one,
+            None,
+            timeout,
+            |mut stdout| {
+                io::copy(&mut stdout, &mut io::sink())?;
+                Err::<(), _>(Error::new(ErrorKind::Backend("parser".into())))
+            },
+        )
+        .unwrap_err()
+    };
+    let timeout = Duration::from_secs(10);
+    let error = parse(failing_command_with_streams(), false, timeout);
+    assert!(matches!(error.kind(), ErrorKind::Git(failure) if failure.exit_code() == Some(7)));
+    let error = parse(shell_command("exit 1"), true, timeout);
+    assert!(matches!(error.kind(), ErrorKind::Backend(text) if text == "parser"));
+    let error = parse(sleep_command(3), false, Duration::from_millis(100));
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stdin_writer_remains_subject_to_timeout_after_the_leader_exits() {
+    // The background child inherits the read end of stdin but neither output
+    // pipe. Only the writer is blocked once the leader exits.
+    let error = run_git_with_stdin_capture(
+        shell_command("exec 3<&0; sleep 3 <&3 >/dev/null 2>&1 &"),
+        vec![0; 4 * 1024 * 1024],
+        "git synthetic",
+        Duration::from_millis(150),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout)
+    );
+}
