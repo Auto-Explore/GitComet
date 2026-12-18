@@ -237,8 +237,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
 
     let seeded = gitcomet_state::session::load().recent_repos;
     assert_eq!(seeded.len(), 2, "expected two seeded recent repositories");
-    let removed = seeded[0].clone();
-    let kept = seeded[1].clone();
+    let (removed, kept) = seeded.split_first().unwrap();
 
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
@@ -290,8 +289,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
         );
         let host = view.read(app).popover_host.read(app);
         assert_eq!(
-            host.cached_recent_repos,
-            vec![kept.clone()],
+            host.cached_recent_repos, kept,
             "expected the removed repository to leave the picker list"
         );
     });
@@ -309,25 +307,22 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
     cx.update(|_, app| {
         let root = view.read(app);
         assert!(crate::view::test_support::popover_is_open(root, app));
-        assert_eq!(
-            root.popover_host.read(app).cached_recent_repos,
-            [kept.clone()]
-        );
+        assert_eq!(root.popover_host.read(app).cached_recent_repos, kept);
         let home = root.home.clone();
         home.update(app, |home, cx| home.refresh_repositories(cx));
-        assert_eq!(home.read(app).recent_repos, [kept.clone()]);
+        assert_eq!(home.read(app).recent_repos, kept);
     });
     drop(paused);
     AppStore::flush_session_updates();
     assert_eq!(
         gitcomet_state::session::load_from_path(&session_file).recent_repos,
-        vec![kept],
+        kept,
         "expected the removal to persist to the session file"
     );
     assert!(
         !gitcomet_state::session::load()
             .recent_repos
-            .contains(&removed),
+            .contains(removed),
         "expected the removed repository to stay gone"
     );
 }
