@@ -1,5 +1,5 @@
 use super::super::RepositoryWindow;
-use super::{GitFlowPage, SaveStatus, check, settings, setup, shared, shared_config, table};
+use super::{GitFlowPage, SaveStatus, check, settings, setup, shared, table};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use crate::view::components::{self, SettingsNoteTone};
@@ -34,6 +34,7 @@ fn actions(
     dirty: bool,
     can_save: bool,
     theme: AppTheme,
+    scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
     let setup = form.data.snapshot.config.is_none();
@@ -52,19 +53,7 @@ fn actions(
         .flex()
         .items_center()
         .gap_2()
-        .when(!setup, |row| {
-            row.child(
-                components::Button::new("git_flow_presets", "Presets")
-                    .style(components::ButtonStyle::Subtle)
-                    .selected(form.show_presets)
-                    .on_click(theme, cx, |view, _, _, cx| {
-                        if let Some(form) = view.git_flow.form_mut() {
-                            form.show_presets = !form.show_presets;
-                            cx.notify();
-                        }
-                    }),
-            )
-        })
+        .child(setup::preset_menu(form, setup, theme, scale, cx))
         .when(
             dirty || matches!(form.status, SaveStatus::Failed(_)),
             |row| row.child(reload(theme, cx, if dirty { "Revert" } else { "Reload" })),
@@ -125,15 +114,16 @@ impl RepositoryWindow {
         if let Some(saved) = &data.snapshot.config {
             problems.extend(saved.missing_bases(data.local.iter().map(String::as_str)));
         }
-        let actions = actions(form, dirty, check.can_save, theme, cx);
+        let actions = actions(form, dirty, check.can_save, theme, scale, cx);
         let mut card = components::settings_card_with_action(CARD, TITLE, actions, theme).when(
-            form.merge_menu.is_some(),
+            form.merge_menu.is_some() || form.presets_open,
             |card| {
                 card.capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape"
                         && let Some(form) = view.git_flow.form_mut()
                     {
                         form.merge_menu = None;
+                        form.presets_open = false;
                         cx.stop_propagation();
                         cx.notify();
                     }
@@ -160,24 +150,6 @@ impl RepositoryWindow {
         }
         if !setup && data.can_share() {
             card = card.child(shared::section(form, dirty, theme, scale, cx));
-        }
-        if form.show_presets {
-            card = card
-                .child(notice(
-                    theme,
-                    SettingsNoteTone::Secondary,
-                    if setup {
-                        "Choose a preset and adjust the branches for this repository."
-                    } else {
-                        "Choosing a preset replaces the branch definitions below. Save to apply it."
-                    },
-                ))
-                .child(setup::preset_picker(
-                    form.preset,
-                    setup && shared_config(data).is_some(),
-                    theme,
-                    cx,
-                ));
         }
         if !check.errors.is_empty() {
             card = card.child(

@@ -21,7 +21,7 @@ pub(in super::super) struct SettingsForm {
     pub(super) data: Arc<GitFlowSettings>,
     pub(super) status: SaveStatus,
     pub(super) preset: Option<SetupPreset>,
-    pub(super) show_presets: bool,
+    pub(super) presets_open: bool,
     pub(super) initial: FlowConfig,
     /// The settings the form does not edit, kept as they were.
     carried: FlowConfig,
@@ -243,7 +243,7 @@ impl SettingsForm {
             data: Arc::new(data),
             status: SaveStatus::Idle,
             preset,
-            show_presets: preset.is_some(),
+            presets_open: false,
             initial: config.clone(),
             carried: config.clone(),
             bases: Vec::new(),

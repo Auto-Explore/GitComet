@@ -79,6 +79,13 @@ fn click(editor: &mut gpui::VisualTestContext, selector: &'static str) {
     redraw(editor);
 }
 
+/// Opens the Presets menu and picks the entry, which closes it.
+fn choose_preset(editor: &mut gpui::VisualTestContext, entry: &'static str) {
+    click(editor, "git_flow_presets");
+    click(editor, entry);
+    assert!(editor.debug_bounds("git_flow_presets_list").is_none());
+}
+
 fn config(
     handle: gpui::WindowHandle<RepositoryWindow>,
     cx: &mut gpui::TestAppContext,
@@ -95,17 +102,21 @@ fn setup_uses_the_production_branch_and_keeps_drafts_between_sections(
     let (dir, settings, target) = repository("master");
     let (handle, mut editor) = open_editor(settings.clone(), target.clone(), cx);
     assert_eq!(config(handle, cx), FlowPreset::Classic.config("master"));
-    assert!(editor.debug_bounds("git_flow_preset_shared").is_none());
+    click(&mut editor, "git_flow_presets");
+    assert!(editor.debug_bounds("git_flow_presets_classic").is_some());
+    assert!(editor.debug_bounds("git_flow_presets_shared").is_none());
+    click(&mut editor, "git_flow_presets");
+    assert!(editor.debug_bounds("git_flow_presets_list").is_none());
     assert!(editor.debug_bounds("git_flow_creations").is_some());
     assert!(editor.debug_bounds("git_flow_errors").is_none());
     assert!(!handle.read_with(cx, |view, app| view.dirty(app)).unwrap());
-    click(&mut editor, "git_flow_preset_github");
+    choose_preset(&mut editor, "git_flow_presets_github");
     click(&mut editor, "settings_window_nav_general");
     assert!(editor.debug_bounds("repository_name_input").is_some());
     assert!(handle.read_with(cx, |view, app| view.dirty(app)).unwrap());
     click(&mut editor, "settings_window_nav_git_flow");
     assert_eq!(config(handle, cx), FlowPreset::GitHubFlow.config("master"));
-    click(&mut editor, "git_flow_preset_classic");
+    choose_preset(&mut editor, "git_flow_presets_classic");
     click(&mut editor, "git_flow_setup_submit");
     assert!(editor.debug_bounds("git_flow_settings_submit").is_some());
     assert!(editor.debug_bounds("git_flow_setup_submit").is_none());
@@ -310,19 +321,21 @@ fn the_team_preset_uses_the_shared_remote_and_leaves_hook_paths_out(cx: &mut gpu
     let (dir, settings, target) = repository("main");
     team_file(dir.path());
     let (handle, mut editor) = open_editor(settings, target, cx);
+    click(&mut editor, "git_flow_presets");
     assert!(
         editor
-            .debug_bounds("git_flow_preset_shared")
+            .debug_bounds("git_flow_presets_shared")
             .unwrap()
-            .left()
+            .top()
             < editor
-                .debug_bounds("git_flow_preset_classic")
+                .debug_bounds("git_flow_presets_classic")
                 .unwrap()
-                .left()
+                .top()
     );
+    click(&mut editor, "git_flow_presets");
     assert_eq!(config(handle, cx).topics[0].prefix, "feat/");
-    click(&mut editor, "git_flow_preset_classic");
-    click(&mut editor, "git_flow_preset_shared");
+    choose_preset(&mut editor, "git_flow_presets_classic");
+    choose_preset(&mut editor, "git_flow_presets_shared");
     click(&mut editor, "git_flow_setup_submit");
     assert_eq!(git(dir.path(), &["config", "gitflow.origin"]), "upstream");
     assert!(!git(dir.path(), &["config", "--local", "--list"]).contains("gitflow.path.hooks"));
@@ -492,7 +505,7 @@ fn the_narrow_editor_keeps_branch_controls_inside_the_content_pane(cx: &mut gpui
         let pane = editor.debug_bounds("settings_window_content_pane").unwrap();
         for selector in [
             "git_flow_setup_submit",
-            "git_flow_preset_github",
+            "git_flow_presets",
             "git_flow_add_base",
             "git_flow_add_type",
             "git_flow_base_remove_1",
@@ -520,7 +533,7 @@ fn the_narrow_editor_keeps_branch_controls_inside_the_content_pane(cx: &mut gpui
 fn a_concurrent_edit_keeps_the_draft_until_the_user_reverts_it(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, target) = repository("main");
     let (handle, mut editor) = open_editor(settings.clone(), target.clone(), cx);
-    click(&mut editor, "git_flow_preset_github");
+    choose_preset(&mut editor, "git_flow_presets_github");
     configure(&settings, &target, FlowPreset::Classic.config("main"));
     click(&mut editor, "git_flow_setup_submit");
     assert!(editor.debug_bounds("git_flow_save_failed").is_some());
@@ -538,9 +551,8 @@ fn existing_setups_can_preview_a_preset_before_replacing_the_branch_definitions(
     let (_dir, settings, target) = repository("main");
     configure(&settings, &target, FlowPreset::Classic.config("main"));
     let (handle, mut editor) = open_editor(settings.clone(), target.clone(), cx);
-    assert!(editor.debug_bounds("git_flow_preset_github").is_none());
-    click(&mut editor, "git_flow_presets");
-    click(&mut editor, "git_flow_preset_github");
+    assert!(editor.debug_bounds("git_flow_presets_github").is_none());
+    choose_preset(&mut editor, "git_flow_presets_github");
     assert_eq!(config(handle, cx).topics.len(), 1);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     redraw(&mut editor);
@@ -571,8 +583,7 @@ fn existing_setups_can_preview_a_preset_before_replacing_the_branch_definitions(
     );
     click(&mut editor, "git_flow_reload");
     assert_eq!(config(handle, cx).bases.len(), 2);
-    click(&mut editor, "git_flow_presets");
-    click(&mut editor, "git_flow_preset_github");
+    choose_preset(&mut editor, "git_flow_presets_github");
     click(&mut editor, "git_flow_settings_submit");
     assert_eq!(
         settings
@@ -664,7 +675,7 @@ fn a_linked_worktree_shortcut_cannot_redirect_a_git_flow_draft(cx: &mut gpui::Te
         .resolve(&dir.path().join("linked"))
         .unwrap();
     let (handle, mut editor) = open_editor(settings.clone(), target.clone(), cx);
-    click(&mut editor, "git_flow_preset_github");
+    choose_preset(&mut editor, "git_flow_presets_github");
     cx.update(|app| {
         show_section(
             settings.clone(),
