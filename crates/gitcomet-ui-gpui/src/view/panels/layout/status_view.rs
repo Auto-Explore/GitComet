@@ -521,22 +521,22 @@ impl DetailsPaneView {
         body: AnyElement,
         cx: &mut gpui::Context<Self>,
     ) -> Div {
-        self.status_section_container(names.section, cx)
+        let header = status_section_header(
+            components::content_header_height(
+                ui_scale::UiScale::from_percent(v.ui_scale_percent)
+                    .with_appearance(v.theme.metrics),
+            ),
+            names.header_id,
+            title,
+            watch_controls_for(names.section, v.watch_disabled)
+                .map(|reason| Self::watch_controls(v, reason, cx)),
+            (v.state(names.section).count > 0).then_some(actions),
+        );
+        self.status_section_container(names.section, header, cx)
             .flex()
             .flex_col()
             .min_h(px(STATUS_SECTION_MIN_HEIGHT_PX))
             .overflow_hidden()
-            .child(status_section_header(
-                components::content_header_height(
-                    ui_scale::UiScale::from_percent(v.ui_scale_percent)
-                        .with_appearance(v.theme.metrics),
-                ),
-                names.header_id,
-                title,
-                watch_controls_for(names.section, v.watch_disabled)
-                    .map(|reason| Self::watch_controls(v, reason, cx)),
-                (v.state(names.section).count > 0).then_some(actions),
-            ))
             .child(
                 div()
                     .flex()

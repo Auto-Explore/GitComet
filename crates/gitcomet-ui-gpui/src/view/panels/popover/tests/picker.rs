@@ -2424,7 +2424,7 @@ fn repo_picker_reorders_names_without_changing_the_selected_checkout(
             for query in ["apollo", "zephyr", "/work/zephyr"] {
                 assert_eq!(
                     repo_picker::cached(host, query).filtered_payloads(),
-                    [entry.clone()]
+                    std::slice::from_ref(&entry)
                 );
             }
             let model = host.repo_picker_row_menu_model(&entry);

@@ -436,7 +436,7 @@ impl DetailsPaneView {
             .child(heading)
             .child(filters)
             .child(
-                self.review_file_container(crate::view::rows::FileListId::CommitFiles, cx)
+                self.review_file_container(crate::view::rows::FileListId::CommitFiles, None, cx)
                     .flex()
                     .flex_col()
                     .flex_1()

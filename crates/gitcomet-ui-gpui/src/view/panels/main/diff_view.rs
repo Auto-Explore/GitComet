@@ -1719,6 +1719,7 @@ impl DiffRenderer {
             &self.diff_search_bar,
             stream_search.unwrap_or_else(|| self.diff_search_status()),
         )
+        .wide_label(stream_search.is_some())
         .floating()
         .input(
             div()
