@@ -110,22 +110,20 @@ pub(super) fn panel(
         .map(|path| path.display().to_string().into())
         .collect();
     let target = move |this: &PopoverHost, state: &AppState, paths: &RepoPathList| {
-        state
+        let repo = state
             .repos
             .iter()
-            .find(|repo| {
-                repo.id == repo_id
-                    && repo.lifetime() == lifetime
-                    && disabled_reason(this, state, repo, area, paths).is_none()
-            })
-            .map(|repo| repo.spec.workdir.clone())
+            .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            .ok_or(SELECTION_CHANGED)?;
+        match disabled_reason(this, state, repo, area, paths) {
+            Some(reason) => Err(reason),
+            None => Ok(repo.spec.workdir.clone()),
+        }
     };
-    let enabled = target(this, &this.state, &paths).is_some();
-    let note = if enabled {
-        "Only working tree files will be removed. Staged changes will stay in the index."
-    } else {
-        "The selection is no longer available. Check the file list and try again."
-    };
+    let blocked = target(this, &this.state, &paths).err();
+    let note = blocked.unwrap_or(
+        "Only working tree files will be removed. Staged changes will stay in the index.",
+    );
     ConfirmDialog::new(
         if paths.len() == 1 {
             "Delete file"
@@ -142,12 +140,12 @@ pub(super) fn panel(
         dialog_cancel_button("trash_files_cancel", "trash_files_cancel_hint", theme, cx),
         components::Button::new("trash_files_confirm", "Move to Trash")
             .style(components::ButtonStyle::Danger)
-            .disabled(!enabled)
+            .disabled_reason(blocked)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 let Some(worktree) = this
                     .store
                     .snapshot()
-                    .and_then(|state| target(this, &state, &paths))
+                    .and_then(|state| target(this, &state, &paths).ok())
                 else {
                     this.push_toast(
                         components::ToastKind::Warning,

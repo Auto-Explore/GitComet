@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_clone = this.can_submit_clone_repo(cx);
+    let disabled_reason = this.clone_repo_disabled_reason(cx);
     let scaled_px = super::popover_scaled_px_fn(cx);
 
     div()
@@ -96,7 +96,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                             "Enter",
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_clone)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, |this, _e, _w, cx| {
                             this.submit_clone_repo(cx);
                         }),

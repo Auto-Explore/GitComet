@@ -609,6 +609,19 @@ fn stash_prompt_combines_selected_hunks_lines_and_untracked_files(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn empty_stash_section_explains_why_select_all_is_disabled(cx: &mut gpui::TestAppContext) {
+    let (dir, store, events, _) = stash_store();
+    git(dir.path(), &["restore", "--staged", "--", "a.txt"]);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "stash_staged_all").as_deref(),
+        Some("There are no staged files to select.")
+    );
+}
+
+#[gpui::test]
 fn stash_prompt_stashes_just_the_selected_section_without_opening_a_diff(
     cx: &mut gpui::TestAppContext,
 ) {

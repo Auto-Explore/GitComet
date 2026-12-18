@@ -3,6 +3,14 @@
 
 use super::*;
 
+fn branch_name_disabled_reason(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("Enter a branch name.")
+    } else {
+        (!is_submittable_branch_name(name)).then_some("Complete the branch name after the slash.")
+    }
+}
+
 impl PopoverHost {
     pub(super) fn focus_branch_name(
         &self,
@@ -131,9 +139,10 @@ impl PopoverHost {
                             Ok(_) | Err(WorktreeAddBlocked::CheckedOut(_)) => {
                                 this.worktree_focus.submit.clone()
                             }
-                            Err(WorktreeAddBlocked::FolderRequired) => {
-                                this.worktree_path_input.read(cx).focus_handle()
-                            }
+                            Err(
+                                WorktreeAddBlocked::FolderRequired
+                                | WorktreeAddBlocked::FolderInUse,
+                            ) => this.worktree_path_input.read(cx).focus_handle(),
                             Err(_) if this.worktree_add_create_branch => {
                                 this.worktree_new_branch_input.read(cx).focus_handle()
                             }
@@ -180,23 +189,24 @@ impl PopoverHost {
         }
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_create_branch(
+    pub(in crate::view::panels::popover) fn create_branch_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.create_branch_prompt_repo_and_target()
-            .is_some_and(|(repo_id, _)| {
-                !self.create_branch_checkout_enabled
-                    || !self
-                        .state
-                        .repos
-                        .iter()
-                        .find(|repo| repo.id == repo_id)
-                        .is_some_and(RepoState::is_bare)
-            })
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let Some((repo_id, _)) = self.create_branch_prompt_repo_and_target() else {
+            return Some("Select a starting point for the branch.");
+        };
+        if self.create_branch_checkout_enabled
             && self
-                .create_branch_input
-                .read_with(cx, |input, _| is_submittable_branch_name(input.text()))
+                .state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .is_some_and(RepoState::is_bare)
+        {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        branch_name_disabled_reason(self.create_branch_input.read(cx).text())
     }
 
     pub(in crate::view::panels::popover) fn create_branch_prompt_repo_and_target(
@@ -227,7 +237,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.can_submit_create_branch(cx) {
+        if self.create_branch_disabled_reason(cx).is_some() {
             return;
         }
         let Some((repo_id, target)) = self.create_branch_prompt_repo_and_target() else {
@@ -264,17 +274,16 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_rename_branch(
+    pub(in crate::view::panels::popover) fn rename_branch_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
         let Some(PopoverKind::RenameBranchPrompt { name, .. }) = &self.popover else {
-            return false;
+            return Some("Select a branch to rename.");
         };
-        self.create_branch_input.read_with(cx, |input, _| {
-            let new_name = input.text().trim();
-            is_submittable_branch_name(new_name) && new_name != name
-        })
+        let new_name = self.create_branch_input.read(cx).text().trim();
+        branch_name_disabled_reason(new_name)
+            .or_else(|| (new_name == name).then_some("Enter a different branch name."))
     }
 
     pub(in crate::view::panels::popover) fn submit_rename_branch(
@@ -303,22 +312,31 @@ impl PopoverHost {
 
     /// Keep the typed name while the reflog is loading. The host dismisses
     /// the prompt if the next complete list no longer identifies the stash.
-    fn stash_branch_target(&self) -> Option<(RepoId, StashTarget)> {
-        let PopoverKind::StashBranchPrompt { repo_id, stash } = self.popover.as_ref()? else {
-            return None;
+    fn stash_branch_target(&self) -> Result<(RepoId, StashTarget), &'static str> {
+        let Some(PopoverKind::StashBranchPrompt { repo_id, stash }) = self.popover.as_ref() else {
+            return Err("Select a stash.");
         };
-        let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
-        Some((*repo_id, repo.resolve_stash(stash)?))
+        let repo = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == *repo_id)
+            .ok_or(OPEN_REPO_REASON)?;
+        let target = repo.resolve_stash(stash).ok_or(match &repo.stashes {
+            Loadable::Loading | Loadable::NotLoaded => "Wait for the stash list to load.",
+            Loadable::Error(_) => "The stash list could not be loaded.",
+            Loadable::Ready(_) => "This stash is no longer available.",
+        })?;
+        Ok((*repo_id, target))
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_stash_branch(
+    pub(in crate::view::panels::popover) fn stash_branch_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.stash_branch_target().is_some()
-            && self.create_branch_input.read_with(cx, |input, _| {
-                is_submittable_branch_name(input.text().trim())
-            })
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        self.stash_branch_target()
+            .err()
+            .or_else(|| branch_name_disabled_reason(self.create_branch_input.read(cx).text()))
     }
 
     pub(in crate::view::panels::popover) fn submit_stash_branch(
@@ -326,7 +344,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some((repo_id, stash)) = self.stash_branch_target() else {
+        let Ok((repo_id, stash)) = self.stash_branch_target() else {
             return;
         };
         let name = self

@@ -37,7 +37,6 @@ impl PushRequest {
     }
 }
 
-/// Why an action waits on repository data that has not loaded.
 pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
 
 pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
@@ -47,6 +46,19 @@ pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Opti
         Some("Wait for the current Git operation to finish.")
     } else {
         Some("Finish or abort the current Git operation first.")
+    }
+}
+
+pub(in crate::view) fn file_status_unavailable_reason(repo: &RepoState) -> &'static str {
+    if matches!(repo.status, Loadable::Error(_))
+        || (repo.staged_status_entries().is_none()
+            && matches!(repo.staged_status, Loadable::Error(_)))
+        || (repo.worktree_status_entries().is_none()
+            && matches!(repo.worktree_status, Loadable::Error(_)))
+    {
+        "File status could not be loaded. Refresh the repository."
+    } else {
+        "Wait for file status to load."
     }
 }
 

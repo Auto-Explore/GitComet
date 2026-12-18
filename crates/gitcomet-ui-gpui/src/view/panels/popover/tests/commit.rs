@@ -99,7 +99,7 @@ fn clean_repo_disables_commit_prompt_submission(cx: &mut gpui::TestAppContext) {
                     .update(cx, |input, cx| input.set_text("Commit message", cx));
 
                 assert!(
-                    !host.can_submit_commit_prompt(cx),
+                    host.commit_prompt_disabled_reason(cx).is_some(),
                     "expected a clean repo to disable the Commit button"
                 );
                 host.submit_commit_prompt(window, cx);
@@ -211,7 +211,7 @@ fn submit_prompt_with_staged_repo(
                 host.open_popover_at(PopoverKind::CommitPrompt { repo_id }, anchor, window, cx);
                 host.commit_prompt_message_input
                     .update(cx, |input, cx| input.set_text("finish merge", cx));
-                assert!(host.can_submit_commit_prompt(cx));
+                assert!(host.commit_prompt_disabled_reason(cx).is_none());
                 host.submit_commit_prompt(window, cx);
             });
         });

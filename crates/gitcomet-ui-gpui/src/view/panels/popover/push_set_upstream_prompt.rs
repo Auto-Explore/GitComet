@@ -109,21 +109,11 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_submit = this.can_submit_push_set_upstream(cx);
+    let disabled_reason = this.push_set_upstream_disabled_reason(cx);
     let configure_only = configure_only_for.is_some();
-    let remotes = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(remote_names)
-        .unwrap_or_default();
-    let selected_remote = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| selected_remote(repo, &remote));
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let remotes = repo.map(remote_names).unwrap_or_default();
+    let selected_remote = repo.and_then(|repo| selected_remote(repo, &remote));
     let scaled_px = super::popover_scaled_px_fn(cx);
 
     let remote_control = if remotes.len() > 1 {
@@ -232,7 +222,15 @@ pub(super) fn panel(
         }
         div().px_2().pb_1().w_full().min_w(px(0.0)).child(selector)
     } else {
-        let label = selected_remote.unwrap_or_else(|| "No remotes configured".to_string());
+        let label = selected_remote.unwrap_or_else(|| {
+            match repo.map(|r| &r.remotes) {
+                None => OPEN_REPO_REASON,
+                Some(Loadable::NotLoaded | Loadable::Loading) => "Loading remotes…",
+                Some(Loadable::Error(_)) => "Remotes could not be loaded",
+                Some(Loadable::Ready(_)) => "No remotes configured",
+            }
+            .to_string()
+        });
         div()
             .debug_selector(|| "push_upstream_remote_static".to_string())
             .px_2()
@@ -294,7 +292,7 @@ pub(super) fn panel(
                         },
                     )
                     .focus_handle(this.push_upstream_focus.submit.clone())
-                    .disabled(!can_submit)
+                    .disabled_reason(disabled_reason)
                     .separated_end_slot(super::hotkey_hint(theme, "push_upstream_go_hint", "Enter"))
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, |this, _e, _w, cx| {

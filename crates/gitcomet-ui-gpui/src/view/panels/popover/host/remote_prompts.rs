@@ -34,15 +34,19 @@ pub(in crate::view::panels::popover) fn upstream_prompt_submission(
 }
 
 impl PopoverHost {
-    pub(in crate::view::panels::popover) fn can_submit_remote_add(
+    pub(in crate::view::panels::popover) fn remote_add_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.remote_name_input
-            .read_with(cx, |i, _| !i.text().trim().is_empty())
-            && self
-                .remote_url_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if self.remote_name_input.read(cx).text().trim().is_empty() {
+            return Some("Enter a remote name.");
+        }
+        self.remote_url_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter the remote URL.")
     }
 
     pub(in crate::view::panels::popover) fn submit_remote_add(
@@ -56,7 +60,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if !self.can_submit_remote_add(cx) {
+        if self.remote_add_disabled_reason(cx).is_some() {
             return;
         }
         let name = self
@@ -103,31 +107,43 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_push_set_upstream(
+    pub(in crate::view::panels::popover) fn push_set_upstream_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let local_branch_exists = match self.popover.as_ref() {
-            Some(PopoverKind::PushSetUpstreamPrompt {
-                repo_id,
-                configure_only_for: Some(branch),
-                ..
-            }) => self
-                .state
-                .repos
-                .iter()
-                .find(|repo| repo.id == *repo_id)
-                .is_some_and(|repo| {
-                    super::super::upstream_picker::local_branch_exists(repo, branch)
-                }),
-            Some(PopoverKind::PushSetUpstreamPrompt { .. }) => true,
-            _ => false,
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let Some(PopoverKind::PushSetUpstreamPrompt {
+            repo_id,
+            configure_only_for,
+            ..
+        }) = &self.popover
+        else {
+            return Some(OPEN_REPO_REASON);
         };
-        local_branch_exists
-            && self.selected_push_upstream_remote().is_some()
-            && self
-                .push_upstream_branch_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
+            return Some(OPEN_REPO_REASON);
+        };
+        if let Some(branch) = configure_only_for
+            && !super::super::upstream_picker::local_branch_exists(repo, branch)
+        {
+            return Some(match &repo.branches {
+                Loadable::Loading | Loadable::NotLoaded => "Wait for local branches to load.",
+                Loadable::Error(_) => "Local branches could not be loaded.",
+                Loadable::Ready(_) => "The local branch no longer exists.",
+            });
+        }
+        if self.selected_push_upstream_remote().is_none() {
+            return Some(match &repo.remotes {
+                Loadable::Loading | Loadable::NotLoaded => "Wait for remotes to load.",
+                Loadable::Error(_) => "Remotes could not be loaded.",
+                Loadable::Ready(_) => "Add a remote first.",
+            });
+        }
+        self.push_upstream_branch_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter a remote branch name.")
     }
 
     pub(in crate::view::panels::popover) fn selected_push_upstream_remote(&self) -> Option<String> {
@@ -175,7 +191,7 @@ impl PopoverHost {
         let Some(kind @ PopoverKind::PushSetUpstreamPrompt { .. }) = self.popover.clone() else {
             return;
         };
-        if !self.can_submit_push_set_upstream(cx) {
+        if self.push_set_upstream_disabled_reason(cx).is_some() {
             return;
         }
         let Some(remote) = self.selected_push_upstream_remote() else {

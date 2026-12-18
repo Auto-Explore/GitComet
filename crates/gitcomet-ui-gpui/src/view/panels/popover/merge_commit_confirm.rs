@@ -47,7 +47,7 @@ pub(super) fn panel(
         })
         .unwrap_or_default();
     let destination = merge_commit_destination_label(repo);
-    let merge_ready = merge_commit_disabled_reason(repo, &this.state.large_file_settings).is_none();
+    let disabled_reason = merge_commit_disabled_reason(repo, &this.state.large_file_settings);
 
     let dispatch = move |this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>| {
         // The dialog can stay open while another command starts. Recheck the
@@ -86,7 +86,7 @@ pub(super) fn panel(
         dialog_cancel_button("merge_commit_cancel", "merge_commit_cancel_hint", theme, cx),
         div().flex().items_center().gap_1().child(
             components::Button::new("merge_commit_confirm", "Merge")
-                .disabled(!merge_ready)
+                .disabled_reason(disabled_reason)
                 .style(components::ButtonStyle::Filled)
                 .on_click(theme, cx, move |this, _e, _w, cx| dispatch(this, cx)),
         ),

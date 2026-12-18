@@ -9,10 +9,28 @@ use std::path::{Path, PathBuf};
 /// the branch is checked out at the path already, which the dialog offers to open.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum WorktreeAddBlocked {
-    Incomplete,
+    RepositoryClosed,
+    CheckoutRequired,
+    BranchNameRequired,
     FolderRequired,
+    FolderInUse,
     Refused(String),
     CheckedOut(PathBuf),
+}
+
+impl WorktreeAddBlocked {
+    fn disabled_reason(&self) -> Option<SharedString> {
+        let reason = match self {
+            Self::RepositoryClosed => OPEN_REPO_REASON,
+            Self::CheckoutRequired => "Select a branch to check out.",
+            Self::BranchNameRequired => "Enter a new branch name.",
+            Self::FolderRequired => "Choose a folder for the worktree.",
+            Self::FolderInUse => "Choose a folder that is not already a worktree.",
+            Self::Refused(reason) => return Some(reason.clone().into()),
+            Self::CheckedOut(_) => return None,
+        };
+        Some(reason.into())
+    }
 }
 
 pub(super) struct WorktreeAddFields<'a> {
@@ -195,8 +213,11 @@ pub(super) fn worktree_add_request(
     } else {
         existing_checkout(repo, open_repos, source)?
     };
-    if folder.is_empty() || is_listed_worktree(repo, &path) {
+    if folder.is_empty() {
         return Err(WorktreeAddBlocked::FolderRequired);
+    }
+    if is_listed_worktree(repo, &path) {
+        return Err(WorktreeAddBlocked::FolderInUse);
     }
     Ok((path, checkout))
 }
@@ -248,7 +269,7 @@ fn existing_checkout(
     // worktree. Only a new branch takes its starting point as a revision.
     let source = source.strip_prefix("refs/heads/").unwrap_or(source);
     if source.is_empty() {
-        return Err(WorktreeAddBlocked::Incomplete);
+        return Err(WorktreeAddBlocked::CheckoutRequired);
     }
     if let Some(at) = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos)
         .checked_out_at(repo, source)
@@ -268,7 +289,7 @@ fn new_branch_checkout(
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
     let name = fields.new_branch.trim().to_owned();
     if name.is_empty() {
-        return Err(WorktreeAddBlocked::Incomplete);
+        return Err(WorktreeAddBlocked::BranchNameRequired);
     }
     if !gitcomet_core::branch_name::is_valid_branch_name(&name) {
         return Err(WorktreeAddBlocked::Refused(format!(
@@ -364,6 +385,18 @@ fn browse_folder(
         .detach();
 }
 
+fn submit_button(theme: AppTheme, blocked: Option<&WorktreeAddBlocked>) -> components::Button {
+    match blocked {
+        Some(WorktreeAddBlocked::CheckedOut(_)) => {
+            components::Button::new("worktree_add_open", "Open worktree")
+                .separated_end_slot(super::hotkey_hint(theme, "worktree_add_open_hint", "Enter"))
+        }
+        _ => components::Button::new("worktree_add_go", "Add")
+            .disabled_reason(blocked.and_then(WorktreeAddBlocked::disabled_reason))
+            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_go_hint", "Enter")),
+    }
+}
+
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
@@ -372,7 +405,7 @@ pub(super) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let blocked = this.worktree_add_request(repo_id, cx).err();
-    let can_submit = blocked.is_none();
+    let submit = submit_button(theme, blocked.as_ref());
     let (refused, checked_out_at) = match blocked {
         Some(WorktreeAddBlocked::Refused(reason)) => (Some(reason), None),
         Some(WorktreeAddBlocked::CheckedOut(at)) => (None, Some(at)),
@@ -386,13 +419,6 @@ pub(super) fn panel(
         )
     });
     // Unticked, a branch that is checked out already opens where it is.
-    let submit = match checked_out {
-        Some(_) => components::Button::new("worktree_add_open", "Open worktree")
-            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_open_hint", "Enter")),
-        None => components::Button::new("worktree_add_go", "Add")
-            .disabled(!can_submit)
-            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_go_hint", "Enter")),
-    };
     let create_branch = this.worktree_add_create_branch;
     let detached = this
         .state
@@ -868,7 +894,7 @@ mod tests {
     fn a_new_branch_requires_a_name_even_with_a_manual_folder() {
         assert_eq!(
             request("/tmp/ws/shiny", "main", true, "  "),
-            Err(WorktreeAddBlocked::Incomplete)
+            Err(WorktreeAddBlocked::BranchNameRequired)
         );
     }
 
@@ -973,7 +999,7 @@ mod tests {
         for folder in [".", "../main", "./sub/.."] {
             assert_eq!(
                 request(folder, "free", false, ""),
-                Err(WorktreeAddBlocked::FolderRequired),
+                Err(WorktreeAddBlocked::FolderInUse),
                 "{folder} names the current worktree"
             );
         }
@@ -1007,32 +1033,32 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_worktree_folder_blocks_add_without_a_reason() {
+    fn an_existing_worktree_folder_blocks_add() {
         assert_eq!(
             request("/tmp/ws/main", "free", false, ""),
-            Err(WorktreeAddBlocked::FolderRequired),
+            Err(WorktreeAddBlocked::FolderInUse),
             "the current worktree cannot be the destination"
         );
         assert_eq!(
             request("/tmp/ws/main/", "main", true, "fresh"),
-            Err(WorktreeAddBlocked::FolderRequired)
+            Err(WorktreeAddBlocked::FolderInUse)
         );
         assert_eq!(
             request("/tmp/ws/main", "main", true, ""),
-            Err(WorktreeAddBlocked::Incomplete),
+            Err(WorktreeAddBlocked::BranchNameRequired),
             "a blank branch is incomplete even if the current folder names a branch"
         );
     }
 
     #[test]
-    fn missing_fields_block_without_a_reason() {
+    fn missing_fields_explain_what_is_required() {
         assert_eq!(
             request("  ", "main", true, "x"),
             Err(WorktreeAddBlocked::FolderRequired)
         );
         assert_eq!(
             request("/tmp/ws/z", "", false, ""),
-            Err(WorktreeAddBlocked::Incomplete)
+            Err(WorktreeAddBlocked::CheckoutRequired)
         );
     }
 }

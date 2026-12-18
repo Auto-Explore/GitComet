@@ -124,7 +124,17 @@ pub(super) fn panel(
             )
             .style(components::ButtonStyle::Filled)
             .busy(busy)
-            .disabled(preview.is_none())
+            .disabled_reason(match conversion {
+                BareModeConversionState::AwaitingConfirmation(_) => None,
+                BareModeConversionState::Idle | BareModeConversionState::Previewing => {
+                    Some("Wait for Git to finish checking the repository.")
+                }
+                BareModeConversionState::Converting => Some("Bare mode is already being disabled."),
+                BareModeConversionState::Reopening => Some("Wait for the repository to reopen."),
+                BareModeConversionState::Failed(_) => {
+                    Some("Resolve the error shown here and try again.")
+                }
+            })
             .on_click(theme, cx, move |this, _, _, _| {
                 if let Some(preview) = preview.clone() {
                     this.store

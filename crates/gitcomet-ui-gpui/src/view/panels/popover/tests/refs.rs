@@ -795,7 +795,7 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
                 // The button's gate and the submit's gate have to be the same
@@ -805,13 +805,13 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0/", cx));
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected a trailing-slash name to disable Create"
                 );
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0.0", cx));
                 assert!(
-                    host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_none(),
                     "expected non-empty create-tag input to enable Create"
                 );
             });
@@ -877,7 +877,7 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
             });

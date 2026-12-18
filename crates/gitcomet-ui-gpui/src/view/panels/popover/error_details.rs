@@ -284,32 +284,25 @@ fn detail(
         body,
     );
 
-    let available = notice
-        .actions
-        .iter()
-        .map(|action| this.diff_renderer.read(cx).error_action_available(action))
-        .collect::<Vec<_>>();
     let mut actions = div().w_full().flex_none().flex().items_center().gap_2();
-    for (ix, (action, available)) in notice.actions.iter().zip(available).enumerate() {
+    for (ix, action) in notice.actions.iter().enumerate() {
+        let disabled_reason = this
+            .diff_renderer
+            .read(cx)
+            .error_action_disabled_reason(action);
         let action_for_click = action.clone();
-        let mut button =
+        let button =
             components::Button::new(format!("error_details_action_{id}_{ix}"), action.label())
                 .style(if ix == 0 {
                     components::ButtonStyle::Filled
                 } else {
                     components::ButtonStyle::Outlined
                 })
-                .disabled(!available)
+                .disabled_reason(disabled_reason)
                 .on_click(theme, cx, move |this, _e, window, cx| {
                     run_action(this, id, action_for_click.clone(), window, cx);
                 })
                 .debug_selector(move || format!("error_details_action_{ix}"));
-        if !available {
-            button = button.gitcomet_tooltip(
-                theme,
-                "Open the file in the editor again to use this".into(),
-            );
-        }
         actions = actions.child(button);
     }
     let copy = notice.details_for_copy();

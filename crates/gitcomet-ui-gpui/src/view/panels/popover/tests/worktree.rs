@@ -669,6 +669,46 @@ fn branch_menu_opens_the_add_dialog_ready_to_name_a_new_branch(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn worktree_add_explains_the_blocking_field_as_inputs_change(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::hover_tooltip;
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);
+    open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
+    let (name, folder) = host_read(&view, cx, |host, _| {
+        (
+            host.worktree_new_branch_input.clone(),
+            host.worktree_path_input.clone(),
+        )
+    });
+    let set = |cx: &mut gpui::VisualTestContext,
+               input: &gpui::Entity<components::TextInput>,
+               value: &'static str| {
+        cx.simulate_mouse_move(gpui::Point::default(), None, gpui::Modifiers::default());
+        cx.update(|_, app| input.update(app, |input, cx| input.set_text(value, cx)));
+        cx.run_until_parked();
+        redraw(cx);
+    };
+    set(cx, &folder, "/tmp/my-checkout");
+    assert_eq!(
+        hover_tooltip(cx, "worktree_add_go").as_deref(),
+        Some("Enter a new branch name.")
+    );
+    set(cx, &name, "main");
+    assert_eq!(
+        hover_tooltip(cx, "worktree_add_go").as_deref(),
+        Some("Branch 'main' already exists")
+    );
+    set(cx, &name, "feature/new");
+    set(cx, &folder, MAIN);
+    assert_eq!(
+        hover_tooltip(cx, "worktree_add_go").as_deref(),
+        Some("Choose a folder that is not already a worktree.")
+    );
+    set(cx, &folder, "/tmp/new-worktree");
+    assert_eq!(hover_tooltip(cx, "worktree_add_go"), None);
+}
+
+#[gpui::test]
 fn worktree_folder_tracks_the_effective_branch_until_edited(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_default_branch(repo_id), repo_id);

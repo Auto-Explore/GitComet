@@ -613,7 +613,10 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
                 .update(cx, |input, cx| input.set_text("restored", cx));
             host.submit_stash_branch(window, cx);
             assert!(host.is_open());
-            assert!(!host.can_submit_stash_branch(cx));
+            assert_eq!(
+                host.stash_branch_disabled_reason(cx),
+                Some("Wait for the stash list to load.")
+            );
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });
@@ -621,7 +624,7 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
     replace_stashes(&view, cx, vec![chosen]);
     cx.update(|_, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
-            assert!(host.can_submit_stash_branch(cx));
+            assert!(host.stash_branch_disabled_reason(cx).is_none());
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });

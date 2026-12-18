@@ -23,10 +23,13 @@ pub(super) fn panel(
         repo.staged_status_entries()
             .is_some_and(|entries| !entries.is_empty())
     });
-    let actions_disabled = mainline.pending
-        || staged_changes
-        || !merge_commit_repo_is_ready(repo)
-        || commit_mainline::mainline_actions_disabled(mainline_choices.len(), selected_mainline);
+    let disabled_reason = commit_mainline::disabled_reason(
+        repo,
+        mainline.pending,
+        mainline_choices.len(),
+        selected_mainline,
+    )
+    .or(staged_changes.then_some("Commit or unstage your changes before reverting."));
 
     let dispatch = move |this: &mut PopoverHost,
                          commit_now: bool,
@@ -95,7 +98,7 @@ pub(super) fn panel(
             .child(
                 components::Button::new("revert_commit_no", "No")
                     .style(components::ButtonStyle::Outlined)
-                    .disabled(actions_disabled)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, {
                         let dispatch = dispatch.clone();
                         move |this, _e, window, cx| dispatch(this, false, window, cx)
@@ -104,7 +107,7 @@ pub(super) fn panel(
             .child(
                 components::Button::new("revert_commit_yes", "Yes")
                     .style(components::ButtonStyle::Filled)
-                    .disabled(actions_disabled)
+                    .disabled_reason(disabled_reason)
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         dispatch(this, true, window, cx)
                     }),

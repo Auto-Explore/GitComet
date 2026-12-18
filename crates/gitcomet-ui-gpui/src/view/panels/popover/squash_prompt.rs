@@ -148,7 +148,7 @@ pub(super) fn panel(
                     components::Button::new("squash_go", "Squash")
                         .focus_handle(this.squash_submit_focus_handle.clone())
                         .style(components::ButtonStyle::Filled)
-                        .disabled(message_empty)
+                        .disabled_when(message_empty, "Enter a commit message.")
                         .on_click(theme, cx, move |this, _e, _w, cx| {
                             this.submit_squash(cx);
                         }),

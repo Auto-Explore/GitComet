@@ -104,27 +104,34 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_create_tag(
+    pub(in crate::view::panels::popover) fn create_tag_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        matches!(self.popover, Some(PopoverKind::CreateTagPrompt { .. }))
-            && self
-                .create_tag_input
-                .read_with(cx, |input, _| is_submittable_branch_name(input.text()))
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let name = self.create_tag_input.read(cx).text();
+        if !matches!(self.popover, Some(PopoverKind::CreateTagPrompt { .. }))
+            || name.trim().is_empty()
+        {
+            return Some("Enter a tag name.");
+        }
+        (!is_submittable_branch_name(name)).then_some("Complete the tag name after the slash.")
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_clone_repo(
+    pub(in crate::view::panels::popover) fn clone_repo_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        matches!(self.popover, Some(PopoverKind::CloneRepo))
-            && self
-                .clone_repo_url_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
-            && self
-                .clone_repo_parent_dir_input
-                .read_with(cx, |input, _| !input.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if !matches!(self.popover, Some(PopoverKind::CloneRepo))
+            || self.clone_repo_url_input.read(cx).text().trim().is_empty()
+        {
+            return Some("Enter a repository URL or path.");
+        }
+        self.clone_repo_parent_dir_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Choose a destination parent folder.")
     }
 
     pub(in crate::view::panels::popover) fn can_submit_submodule_change_pointer(
@@ -218,7 +225,7 @@ impl PopoverHost {
             .read_with(cx, |input, _| input.text().to_string());
         let unused =
             annex_prompt::droppable_unused(self.state.repos.iter().find(|r| r.id == repo_id));
-        let Ok(command) = annex_prompt::prompt_command(&prompt, &text, unused) else {
+        let Ok(command) = annex_prompt::prompt_command(&prompt, &text, unused.ok()) else {
             return;
         };
         self.store
@@ -259,7 +266,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.can_submit_commit_prompt(cx) {
+        if self.commit_prompt_disabled_reason(cx).is_some() {
             return;
         }
         let Some(PopoverKind::CommitPrompt { repo_id }) = self.popover.clone() else {
@@ -348,20 +355,29 @@ impl PopoverHost {
         }
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_commit_prompt(
+    pub(in crate::view::panels::popover) fn commit_prompt_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.active_repo().is_some_and(|repo| {
-            repo.commit_in_flight == 0
-                && !self.pending_commit_prompts.contains_key(&repo.id)
-                && (repo
-                    .staged_status_entries()
-                    .is_some_and(|entries| !entries.is_empty())
-                    || merge_in_progress(repo))
-        }) && self
-            .commit_prompt_message_input
-            .read_with(cx, |input, _| !input.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let Some(repo) = self.active_repo() else {
+            return Some(OPEN_REPO_REASON);
+        };
+        if repo.commit_in_flight != 0 || self.pending_commit_prompts.contains_key(&repo.id) {
+            return Some("Wait for the current commit to finish.");
+        }
+        if !merge_in_progress(repo) {
+            match repo.staged_status_entries() {
+                None => return Some(file_status_unavailable_reason(repo)),
+                Some([]) => return Some("Stage changes before committing."),
+                Some(_) => {}
+            }
+        }
+        self.commit_prompt_message_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter a commit message.")
     }
 
     /// The `git worktree add` the open dialog's fields describe, or why Add is off.
@@ -377,7 +393,7 @@ impl PopoverHost {
         worktree_add_prompt::WorktreeAddBlocked,
     > {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
-            return Err(worktree_add_prompt::WorktreeAddBlocked::Incomplete);
+            return Err(worktree_add_prompt::WorktreeAddBlocked::RepositoryClosed);
         };
         let folder = self.worktree_path_input.read(cx).text().to_string();
         let new_branch = self.worktree_new_branch_input.read(cx).text().to_string();
@@ -434,15 +450,19 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_submodule_add(
+    pub(in crate::view::panels::popover) fn submodule_add_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.submodule_url_input
-            .read_with(cx, |i, _| !i.text().trim().is_empty())
-            && self
-                .submodule_path_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if self.submodule_url_input.read(cx).text().trim().is_empty() {
+            return Some("Enter the submodule URL.");
+        }
+        self.submodule_path_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter a path for the submodule.")
     }
 
     pub(in crate::view::panels::popover) fn submit_submodule_add(
@@ -456,7 +476,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if !self.can_submit_submodule_add(cx) {
+        if self.submodule_add_disabled_reason(cx).is_some() {
             return;
         }
         let url = self
