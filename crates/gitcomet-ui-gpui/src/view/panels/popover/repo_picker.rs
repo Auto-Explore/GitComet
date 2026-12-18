@@ -819,7 +819,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         // Match the Create Branch search field: a chromeless input, here with a
         // leading magnifier to read as a search box, sitting in the popover card.
         search.update(cx, |input, cx| {
-            input.set_chromeless(true, cx);
+            input.set_chrome(components::TextInputChrome::None, cx);
             input.set_leading_icon(Some("icons/zoom.svg"), cx);
         });
 

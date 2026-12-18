@@ -15,11 +15,7 @@ impl TextInput {
         let focus_handle = cx
             .focus_handle()
             .tab_index(options.tab_index)
-            .tab_stop(is_tab_stop(
-                options.read_only,
-                options.chromeless,
-                options.tab,
-            ));
+            .tab_stop(is_tab_stop(options.read_only, &options.chrome, options.tab));
         let selection_owner_observer = crate::text_selection_owner::observe(cx, |this, cx| {
             this.clear_selection_on_ownership_loss(cx);
         });
@@ -36,7 +32,7 @@ impl TextInput {
             leading_icon: options.leading_icon,
             multiline: options.multiline,
             read_only: options.read_only,
-            chromeless: options.chromeless,
+            chrome: options.chrome,
             invalid: false,
             display_text: false,
             soft_wrap: options.soft_wrap,
@@ -119,11 +115,11 @@ impl TextInput {
         }
     }
 
-    pub fn set_chromeless(&mut self, chromeless: bool, cx: &mut Context<Self>) {
-        if self.chromeless == chromeless {
+    pub fn set_chrome(&mut self, chrome: TextInputChrome, cx: &mut Context<Self>) {
+        if self.chrome == chrome {
             return;
         }
-        self.chromeless = chromeless;
+        self.chrome = chrome;
         self.sync_tab_stop();
         self.invalidate_layout_caches();
         cx.notify();
@@ -167,7 +163,7 @@ impl TextInput {
 
     /// Opt into label typography without changing the defaults for form inputs.
     pub fn set_display_text(&mut self, cx: &mut Context<Self>) {
-        assert!(self.read_only && self.chromeless);
+        assert!(self.read_only && self.chrome == TextInputChrome::None);
         self.display_text = true;
         cx.notify();
     }
@@ -325,7 +321,7 @@ impl TextInput {
     /// text on a page. A code editor is one even while it shows a file that
     /// cannot be edited, so its text stays reachable for selecting.
     fn sync_tab_stop(&mut self) {
-        let tab_stop = is_tab_stop(self.read_only, self.chromeless, self.tab);
+        let tab_stop = is_tab_stop(self.read_only, &self.chrome, self.tab);
         if self.focus_handle.tab_stop != tab_stop {
             self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
         }
@@ -509,6 +505,6 @@ impl Focusable for TextInput {
     }
 }
 
-fn is_tab_stop(read_only: bool, chromeless: bool, tab: TextInputTab) -> bool {
-    !(read_only && chromeless) || tab == TextInputTab::Insert
+fn is_tab_stop(read_only: bool, chrome: &TextInputChrome, tab: TextInputTab) -> bool {
+    !(read_only && *chrome == TextInputChrome::None) || tab == TextInputTab::Insert
 }

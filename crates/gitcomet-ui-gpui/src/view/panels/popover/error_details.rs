@@ -37,7 +37,7 @@ fn text(
                 let mut input = components::TextInput::new_inert(
                     components::TextInputOptions {
                         read_only: true,
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         multiline,
                         soft_wrap: multiline,
                         ..Default::default()

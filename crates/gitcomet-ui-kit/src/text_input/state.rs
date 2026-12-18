@@ -614,6 +614,20 @@ impl TextInputStyle {
     }
 }
 
+/// What a [`TextInput`] draws around its text.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TextInputChrome {
+    /// A filled, bordered field.
+    #[default]
+    Field,
+    /// A field's geometry with no fill or border until the pointer is over
+    /// it, or over the element group named here, such as its table row.
+    /// Focus and an invalid value show as on a field.
+    Quiet { group: Option<SharedString> },
+    /// Bare text, for a surface that draws its own frame.
+    None,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TextInputOptions {
     /// Text size in design pixels. `None` follows the surrounding font role.
@@ -626,7 +640,7 @@ pub struct TextInputOptions {
     pub leading_icon: Option<&'static str>,
     pub multiline: bool,
     pub read_only: bool,
-    pub chromeless: bool,
+    pub chrome: TextInputChrome,
     pub soft_wrap: bool,
     /// Minimum number of visible text rows. Only effective when `multiline: true`.
     pub min_lines: u32,
@@ -656,7 +670,7 @@ impl TextInputOptions {
     pub fn selectable() -> Self {
         Self {
             read_only: true,
-            chromeless: true,
+            chrome: TextInputChrome::None,
             ..Self::default()
         }
     }
@@ -1045,7 +1059,7 @@ pub struct TextInput {
     pub(super) leading_icon: Option<&'static str>,
     pub(super) multiline: bool,
     pub(super) read_only: bool,
-    pub(super) chromeless: bool,
+    pub(super) chrome: TextInputChrome,
     /// Draws the border in the danger colour, focused or not.
     pub(super) invalid: bool,
     /// Read-only labels inherit surrounding typography and size to their text.

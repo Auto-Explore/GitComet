@@ -122,5 +122,5 @@ pub use truncated_text::{
 pub use crate::text_truncation::TextTruncationProfile;
 pub use crate::{
     MINIMAP_COLUMN_WIDTH_PX, MinimapColumn, Scrollbar, ScrollbarAxis, ScrollbarMarker,
-    ScrollbarMarkerKind, TextInput, TextInputOptions, TextInputTab,
+    ScrollbarMarkerKind, TextInput, TextInputChrome, TextInputOptions, TextInputTab,
 };

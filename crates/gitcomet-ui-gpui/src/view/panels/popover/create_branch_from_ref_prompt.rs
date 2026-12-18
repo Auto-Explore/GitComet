@@ -38,7 +38,14 @@ fn source_row(
             .read_with(cx, |input, _| input.focus_handle())
             .is_focused(window);
         search.update(cx, |input, cx| {
-            input.set_chromeless(is_focused, cx);
+            input.set_chrome(
+                if is_focused {
+                    components::TextInputChrome::None
+                } else {
+                    components::TextInputChrome::Field
+                },
+                cx,
+            );
             input.set_leading_icon(is_focused.then_some("icons/git_branch.svg"), cx);
         });
 

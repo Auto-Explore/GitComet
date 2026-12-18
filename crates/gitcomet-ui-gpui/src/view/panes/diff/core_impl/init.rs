@@ -95,7 +95,7 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Resolve file contents…".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
@@ -124,7 +124,7 @@ impl DiffRenderer {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
@@ -157,7 +157,7 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Search diff".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 window,

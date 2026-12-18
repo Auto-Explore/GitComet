@@ -113,8 +113,8 @@ mod wrap;
 pub use editing::utf8_edit_delta_between_texts;
 pub use selection::{past_within_line, scrolled_since};
 pub use state::{
-    HighlightProvider, HighlightProviderResult, TextInput, TextInputChanged, TextInputOptions,
-    TextInputTab,
+    HighlightProvider, HighlightProviderResult, TextInput, TextInputChanged, TextInputChrome,
+    TextInputOptions, TextInputTab,
 };
 
 #[cfg(feature = "benchmarks")]

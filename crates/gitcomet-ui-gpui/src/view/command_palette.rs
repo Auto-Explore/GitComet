@@ -1409,7 +1409,7 @@ impl CommandPaletteView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Search commands…".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     // Tab walks the command list.
                     tab: components::TextInputTab::Report,
                     ..Default::default()

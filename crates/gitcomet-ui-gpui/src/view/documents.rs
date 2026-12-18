@@ -9,7 +9,7 @@ use super::panes::diff::helpers::state::FileImagePreviewAnimationSide;
 use super::panes::diff::preflight_worktree_file_for_editing;
 use super::panes::diff::read_worktree_file_version_for_editing;
 use super::*;
-use crate::kit::{TextInput, TextInputOptions, TextInputTab};
+use crate::kit::{TextInput, TextInputChrome, TextInputOptions, TextInputTab};
 use buffers::{BufferId, BufferSave, DocumentBuffer, DocumentOwner, SaveOrigin};
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, Operation, OperationId, Request};
 use gitcomet_core::text_format::{SideKind, SideTextFormat};
@@ -457,7 +457,7 @@ impl StandaloneBuffer {
                 TextInputOptions {
                     multiline: true,
                     read_only: initial.is_none(),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     tab: TextInputTab::Insert,
                     ..Default::default()
                 },

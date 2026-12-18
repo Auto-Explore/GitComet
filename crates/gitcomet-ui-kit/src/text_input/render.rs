@@ -57,7 +57,7 @@ impl Render for TextInput {
         let style = self.style;
         let focus = self.focus_handle.clone();
         let entity_id = cx.entity().entity_id();
-        let chromeless = self.chromeless;
+        let chromeless = self.chrome == TextInputChrome::None;
         let multiline = self.multiline;
         let internal_scroll = self
             .scroll_max_height
@@ -350,8 +350,8 @@ impl Render for TextInput {
             })
             .child(text_content);
 
-        if !chromeless {
-            input = field_chrome(input, style, is_focused, self.invalid);
+        if self.chrome != TextInputChrome::None {
+            input = field_chrome(input, style, &self.chrome, is_focused, self.invalid);
         }
 
         let mut outer = div().id(ElementId::from(("text_input_root", entity_id)));
@@ -408,17 +408,34 @@ impl Render for TextInput {
 }
 
 /// The field's fill and border. An invalid field keeps its danger border in
-/// every state and shows hover and focus as a ring inside it.
+/// every state and shows hover and focus as a ring inside it. A quiet field
+/// rests with neither, and shows them while it has focus or the pointer is
+/// over it or over the group it names.
 fn field_chrome(
     input: gpui::Stateful<gpui::Div>,
     style: TextInputStyle,
+    chrome: &TextInputChrome,
     is_focused: bool,
     invalid: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let quiet = matches!(chrome, TextInputChrome::Quiet { .. });
+    let clear = gpui::rgba(0x00000000);
+    let revealed = style.menu_theme.hover_overlay();
+    let reveal = move |s: gpui::StyleRefinement| if quiet { s.bg(revealed) } else { s };
     let input = input
-        .bg(style.background)
+        .bg(if quiet && !is_focused {
+            clear
+        } else {
+            style.background
+        })
         .border_1()
         .rounded(px(style.radius));
+    let input = match chrome {
+        TextInputChrome::Quiet { group: Some(group) } if !is_focused => {
+            input.group_hover_style(group.clone(), reveal)
+        }
+        _ => input,
+    };
     if invalid {
         let InvalidMarks {
             border,
@@ -429,16 +446,16 @@ fn field_chrome(
         let input = if is_focused {
             input.shadow(vec![focus_ring.clone()])
         } else {
-            input.hover_style(move |s| s.shadow(vec![hover_ring]))
+            input.hover_style(move |s| reveal(s).shadow(vec![hover_ring]))
         };
-        return input.focus_style(move |s| s.shadow(vec![focus_ring]));
+        return input.focus_style(move |s| s.bg(style.background).shadow(vec![focus_ring]));
     }
     let input = if is_focused {
         input.border_color(style.focus_border)
     } else {
         input
-            .border_color(style.border)
-            .hover_style(move |s| s.border_color(style.hover_border))
+            .border_color(if quiet { clear } else { style.border })
+            .hover_style(move |s| reveal(s).border_color(style.hover_border))
     };
-    input.focus_style(move |s| s.border_color(style.focus_border))
+    input.focus_style(move |s| s.bg(style.background).border_color(style.focus_border))
 }

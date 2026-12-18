@@ -280,7 +280,7 @@ impl SettingsWindowView {
                     let mut input = components::TextInput::new_inert(
                         components::TextInputOptions {
                             read_only: true,
-                            chromeless: true,
+                            chrome: components::TextInputChrome::None,
                             ..Default::default()
                         },
                         cx,

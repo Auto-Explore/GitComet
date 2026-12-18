@@ -459,7 +459,7 @@ impl DetailsPaneView {
                     multiline: true,
                     soft_wrap: true,
                     // The commit box draws the card around the input.
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     min_lines: 4,
                     ..Default::default()
                 },
@@ -538,7 +538,7 @@ impl DetailsPaneView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Filter files".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 window,

@@ -615,7 +615,7 @@ impl ToastHost {
                 components::TextInputOptions {
                     multiline: true,
                     read_only: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     soft_wrap: true,
                     text_size: title.is_some().then_some(DETAIL_TEXT_SIZE),
                     secondary_text: title.is_some(),
