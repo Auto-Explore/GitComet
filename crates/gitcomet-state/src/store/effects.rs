@@ -34,11 +34,11 @@ pub(super) fn worktree_eviction_test_lock() -> std::sync::MutexGuard<'static, ()
 }
 
 use crate::model::AppState;
+use crate::msg::StashAction;
 use crate::msg::{Effect, Msg};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, GitBackend};
-use repo_actions::StashAction;
 use std::sync::{Arc, RwLock};
 
 use super::RepoId;

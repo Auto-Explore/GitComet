@@ -1901,3 +1901,59 @@ fn stage_hunk_command_finished_reloads_commit_png_image_preview_only() {
         "png reload should not request text diff"
     );
 }
+
+#[test]
+fn stash_actions_reject_an_identical_reflog_in_a_replaced_repository() {
+    let repo_id = RepoId(93);
+    let same_tab = || {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("checkout"),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        repo.stashes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+            index: 0,
+            id: CommitId("a".into()),
+            message: "same".into(),
+            created_at: None,
+        }]));
+        repo
+    };
+    let stash = same_tab().stash_targets().next().unwrap();
+    let mut state = AppState {
+        active_repo: Some(repo_id),
+        repos: vec![same_tab()],
+        ..AppState::test_default()
+    };
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    for msg in [
+        Msg::ApplyStash {
+            repo_id,
+            stash: stash.clone(),
+        },
+        Msg::PopStash {
+            repo_id,
+            stash: stash.clone(),
+        },
+        Msg::DropStash {
+            repo_id,
+            stash: stash.clone(),
+        },
+        Msg::StashBranch {
+            repo_id,
+            name: "from-stash".into(),
+            stash: stash.clone(),
+        },
+    ] {
+        let effects = reduce(&mut repos, &ids, &mut state, msg);
+        assert!(
+            effects.is_empty(),
+            "old action escaped into new repository: {effects:?}"
+        );
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    }
+    assert!(state.repos[0].resolve_stash(&stash).is_none());
+}

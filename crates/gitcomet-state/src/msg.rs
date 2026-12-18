@@ -30,6 +30,13 @@ pub enum FileHistoryAction {
     },
 }
 
+pub(crate) enum StashAction {
+    Apply,
+    Pop,
+    Drop,
+    Branch(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum StashSubmission {
     All {

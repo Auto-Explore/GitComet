@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use crate::msg::{RepoCommandEffect, StashSubmission};
+use crate::msg::{RepoCommandEffect, StashAction};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 mod actions_emit_effects;
@@ -46,6 +46,7 @@ pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
 mod settings;
+mod stash;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
@@ -170,33 +171,6 @@ fn begin_local_action(state: &mut AppState, repo_id: RepoId) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_add(1);
         repo_state.bump_ops_rev();
     }
-}
-
-fn begin_stash(state: &mut AppState, repo_id: RepoId, submission: StashSubmission) -> Vec<Effect> {
-    if let StashSubmission::Selected {
-        lifetime,
-        completion,
-        ..
-    } = &submission
-        && !state.repos.iter().any(|repo| {
-            repo.id == repo_id
-                && repo.lifetime() == *lifetime
-                && repo.local_actions_in_flight == 0
-                && !repo.git_operation_in_flight()
-        })
-    {
-        let _ = completion.try_send(Err(gitcomet_core::error::Error::new(
-            gitcomet_core::error::ErrorKind::Backend(
-                "The repository changed or is busy. Review the changes and try again.".into(),
-            ),
-        )));
-        return Vec::new();
-    }
-    begin_local_action(state, repo_id);
-    vec![Effect::Stash {
-        repo_id,
-        submission,
-    }]
 }
 
 /// The repo of a command that writes sequencer state or moves HEAD. Counted
@@ -2327,36 +2301,21 @@ fn reduce_inner(
         Msg::Stash {
             repo_id,
             submission,
-        } => begin_stash(state, repo_id, submission),
+        } => stash::submit(state, repo_id, submission),
         Msg::ApplyStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::ApplyStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Apply)
         }
         Msg::PopStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::PopStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Pop)
         }
         Msg::DropStash { repo_id, stash } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::DropStash { repo_id, stash }]
+            stash::act(inputs, state, repo_id, stash, StashAction::Drop)
         }
         Msg::StashBranch {
             repo_id,
             name,
             stash,
-        } => {
-            // The branch is checked out before the stash is applied, so HEAD
-            // moves even when the apply then fails.
-            if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo_state.set_detached_head_commit(None);
-            }
-            begin_head_changing_local_action(state, repo_id);
-            vec![Effect::StashBranch {
-                repo_id,
-                name,
-                stash,
-            }]
-        }
+        } => stash::act(inputs, state, repo_id, stash, StashAction::Branch(name)),
         Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),

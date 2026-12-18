@@ -525,7 +525,7 @@ impl RepoState {
         self.repository_mode == Some(RepositoryMode::Bare)
     }
 
-    pub(crate) fn worktree_unavailable_reason(&self) -> Option<&'static str> {
+    pub fn worktree_unavailable_reason(&self) -> Option<&'static str> {
         if matches!(
             self.bare_mode_conversion,
             BareModeConversionState::Converting | BareModeConversionState::Reopening
