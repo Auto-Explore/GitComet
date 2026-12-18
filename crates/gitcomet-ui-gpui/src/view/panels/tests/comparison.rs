@@ -724,6 +724,20 @@ mod worktree_uncommitted {
         }
     }
 
+    #[gpui::test]
+    fn edit_explains_how_to_open_a_linked_worktree(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) =
+            draw_sorted_worktree_inline_diff(cx, RepoId(98), 2, crate::view::FileListLayout::Flat);
+        cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+        crate::view::test_support::redraw(cx);
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, "diff_edit").as_deref(),
+            Some(
+                "This preview is read-only. Open the linked worktree in its own tab to make changes."
+            )
+        );
+    }
+
     /// Rows draw c, b, a under a reversed sort, so next-file from c.rs is b.rs.
     /// Walking source order instead either dead-ends or opens a file the user
     /// never saw next to the one on screen.

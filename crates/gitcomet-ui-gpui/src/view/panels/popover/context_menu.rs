@@ -1043,7 +1043,7 @@ impl PopoverHost {
                 copy_text,
                 copy_target,
             } => Some(diff_editor::model(
-                &self.diff_renderer.read(cx).store,
+                self.diff_renderer.read(cx),
                 context_actions,
                 *repo_id,
                 *area,
@@ -1837,10 +1837,39 @@ fn group_context_menu_rows(
     out
 }
 
-fn patch_disabled_reason(blocked: Option<&'static str>, has_patch: bool) -> Option<SharedString> {
-    blocked
-        .or_else(|| (!has_patch).then_some("Select changes that can be applied as a patch."))
-        .map(Into::into)
+fn index_patch_disabled_reason(
+    pane: &crate::view::DiffRenderer,
+    has_patch: bool,
+) -> Option<SharedString> {
+    patch_disabled_reason(pane, pane.store.index_patch_disabled_reason(), has_patch)
+}
+
+fn patch_disabled_reason(
+    pane: &crate::view::DiffRenderer,
+    blocked: Option<&'static str>,
+    has_patch: bool,
+) -> Option<SharedString> {
+    if let Some(reason) = blocked {
+        return Some(reason.into());
+    }
+    if has_patch {
+        return None;
+    }
+    let reason = if pane.displays_converted_payload() {
+        "Line and hunk actions require the original, unconverted file content."
+    } else if let Some(reason) = pane.inline_diff_read_only_reason() {
+        reason
+    } else if pane.is_file_preview_active() {
+        "Whole-file previews do not support line or hunk actions."
+    } else if !matches!(
+        pane.rendered_diff_target(),
+        Some(DiffTarget::WorkingTree { .. })
+    ) {
+        "Line and hunk actions require staged or unstaged changes."
+    } else {
+        "Select changes that can be applied as a patch."
+    };
+    Some(reason.into())
 }
 
 fn edit_file_disabled_reason(path: &std::path::Path) -> Option<SharedString> {

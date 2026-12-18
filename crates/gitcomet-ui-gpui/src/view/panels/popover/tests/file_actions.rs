@@ -1395,6 +1395,13 @@ fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppC
                     .context_menu_model(&popover_kind, cx)
                     .expect("expected diff editor menu model");
 
+                for action in ["Unstage line", "Unstage hunk"] {
+                    assert_disabled_reason(
+                        &model,
+                        action,
+                        "Whole-file previews do not support line or hunk actions.",
+                    );
+                }
                 let labels: Vec<String> = model
                     .entry_labels()
                     .into_iter()
@@ -2431,6 +2438,30 @@ fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestApp
                 }
             });
         }
+        let mut policy = gitcomet_extension_api::DiffPanePolicy::default();
+        policy.allow_stage = false;
+        renderer.update(app, |pane, _| pane.store.set_policy(policy));
+        host.update(app, |host, cx| {
+            let mut menu = editor.clone();
+            let PopoverKind::DiffEditorMenu { hunk_patch, lines_patch, discard_lines_patch, .. } = &mut menu else {
+                unreachable!()
+            };
+            *hunk_patch = None;
+            *lines_patch = None;
+            *discard_lines_patch = None;
+            let model = host.context_menu_model(&menu, cx).unwrap();
+            assert_disabled_reason(&model, "Stage line", "The staging area is read-only in this view.");
+            assert_disabled_reason(
+                &model, "Discard line",
+                "This editor requires staging access to prepare line or hunk changes.",
+            );
+
+            let hunk_without_patch = PopoverKind::DiffHunkMenu {repo_id: id, src_ix: 0};
+            let model = host.context_menu_model(&hunk_without_patch, cx).unwrap();
+            assert_disabled_reason(
+                &model, "Discard hunk", "Select changes that can be applied as a patch."
+            );
+        });
         renderer.update(app, |pane, _| {
             pane.store.set_policy(gitcomet_extension_api::DiffPanePolicy::default());
             pane.store.set_linked(true);
@@ -2498,7 +2529,11 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
                 let model = host
                     .context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 }, cx)
                     .unwrap();
-                assert!(context_menu_entry_disabled(&model, "Stage hunk"));
+                assert_disabled_reason(
+                    &model,
+                    "Stage hunk",
+                    "Line and hunk actions require the original, unconverted file content.",
+                );
             });
         });
     });

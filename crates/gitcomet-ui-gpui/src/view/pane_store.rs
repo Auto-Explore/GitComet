@@ -78,6 +78,9 @@ fn bound_worktree(state: &AppState, binding: DiffBinding) -> Option<std::path::P
         .map(std::path::Path::to_path_buf)
 }
 
+pub(in crate::view) const LINKED_WORKTREE_READ_ONLY: &str =
+    "This preview is read-only. Open the linked worktree in its own tab to make changes.";
+
 impl PaneStore {
     pub(in crate::view) fn stage_status_store(&self) -> Option<Arc<AppStore>> {
         self.store
@@ -141,9 +144,7 @@ impl PaneStore {
 
     fn patch_restriction(&self, allowed: bool, reason: &'static str) -> Option<&'static str> {
         if self.linked {
-            return Some(
-                "This preview is read-only. Open the linked worktree in its own tab to make changes.",
-            );
+            return Some(LINKED_WORKTREE_READ_ONLY);
         }
         (!allowed).then_some(reason)
     }

@@ -1275,6 +1275,34 @@ impl DiffRenderer {
             .debug_selector(|| "diff_annotate".to_string())
     }
 
+    fn file_edit_disabled_reason(&self, cx: &gpui::App) -> Option<&'static str> {
+        if self.editable_path_for_current_target(cx).is_some() {
+            return None;
+        }
+        if let Some(reason) = self.inline_diff_read_only_reason() {
+            return Some(reason);
+        }
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let target = self.rendered_diff_target();
+        if target
+            .and_then(DiffTarget::file_path)
+            .is_some_and(|path| self.preview_is_picture(path))
+        {
+            return Some("This editor only supports text files.");
+        }
+        if matches!(target, Some(DiffTarget::CommitRange { .. })) {
+            return Some("Open a working-tree file to edit it outside this comparison.");
+        }
+        if matches!(target, Some(DiffTarget::WorkingTree { .. }))
+            && self.one_sided_change_side() == Some(gitcomet_core::domain::DiffPreviewTextSide::Old)
+        {
+            return Some("This side shows a deleted file.");
+        }
+        Some("This view has no working-tree file to edit.")
+    }
+
     /// The "Edit" toggle, shared by the diff toolbar and the file content view.
     ///
     /// Turning it on always goes through `OpenFileEditor`, which re-targets the
@@ -1288,38 +1316,22 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let dirty = editing && self.file_editor_is_dirty();
-        let disabled = self.editable_path_for_current_target(cx).is_none();
-        let tooltip: SharedString = if self.active_repo().is_some_and(RepoState::is_bare) {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()
-        } else if disabled
-            && self
-                .rendered_diff_target()
-                .and_then(DiffTarget::file_path)
-                .is_some_and(|path| self.preview_is_picture(path))
-        {
-            "This editor only supports text files.".into()
-        } else if disabled {
-            "This view has no working-tree file to edit".into()
-        } else if dirty {
-            format!(
-                "Unsaved changes — {} saves",
-                crate::kit::components::secondary_shortcut("S")
-            )
-            .into()
-        } else {
-            "Edit the working-tree file".into()
-        };
-        let shortcuts: Vec<SharedString> = if disabled || dirty {
-            Vec::new()
-        } else {
-            vec![crate::kit::components::alt_shortcut("E").into()]
-        };
-
-        components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
+        let button = components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .disabled_when(disabled, tooltip.clone())
-            .tooltip_keyed(tooltip, shortcuts)
+            .disabled_reason(self.file_edit_disabled_reason(cx));
+        let button = if dirty {
+            button.tooltip(format!(
+                "Unsaved changes — {} saves",
+                crate::kit::components::secondary_shortcut("S")
+            ))
+        } else {
+            button.tooltip_keyed(
+                "Edit the working-tree file",
+                vec![crate::kit::components::alt_shortcut("E").into()],
+            )
+        };
+        button
             .selected(editing)
             .selected_bg(selected_bg)
             .on_click(theme, cx, move |this, _e, window, cx| {
