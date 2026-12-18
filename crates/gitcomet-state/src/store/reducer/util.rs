@@ -1347,6 +1347,7 @@ fn failure_label(
         RepoCommandKind::ForcePush => "Force push",
         RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
         RepoCommandKind::PushSetUpstream { .. } => "Push",
+        RepoCommandKind::PushSubmodules { .. } => "Push submodules",
         RepoCommandKind::SetUpstreamBranch { .. } => "Set as tracking upstream",
         RepoCommandKind::UnsetUpstreamBranch { .. } => "Unlink upstream branch",
         RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
@@ -1542,6 +1543,9 @@ fn summarize_command(
         ),
         RepoCommandKind::PushSetUpstream { remote, branch } => {
             format!("Push -u {remote}/{branch}: {}", push_outcome(output))
+        }
+        RepoCommandKind::PushSubmodules { .. } => {
+            format!("Push submodules: {}", push_outcome(output))
         }
         RepoCommandKind::SetUpstreamBranch { branch, upstream } => {
             format!(

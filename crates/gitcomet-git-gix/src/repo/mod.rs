@@ -90,6 +90,7 @@ mod shared_ranges;
 mod signatures;
 mod stash;
 mod status;
+mod submodule_sync;
 mod submodules;
 mod tags;
 mod text_attributes;
@@ -2455,6 +2456,26 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.remove_submodule_with_output_impl(path)
+    }
+
+    fn unpushed_submodule_pointers(
+        &self,
+        tips: &[CommitId],
+    ) -> Result<Vec<gitcomet_core::domain::SubmodulePointer>> {
+        let _operation = self.operation_lease()?;
+        if self.repository_mode_impl()? == gitcomet_core::domain::RepositoryMode::Bare {
+            return Ok(Vec::new());
+        }
+        self.unpushed_submodule_pointers_impl(tips)
+    }
+
+    fn push_submodule_commit_with_output(
+        &self,
+        pointer: &gitcomet_core::domain::SubmodulePointer,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.push_submodule_commit_with_output_impl(pointer)
     }
 
     fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {

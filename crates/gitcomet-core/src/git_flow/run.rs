@@ -18,6 +18,7 @@ use crate::git_flow::undo::{FinishUndo, UndoWithheld};
 use crate::services::{
     BranchUpdate, CancellationToken, CommandOutput, GitRepository, RefUpdate, Result,
 };
+use crate::submodule_push::SubmodulePushGuard;
 use std::path::{Path, PathBuf};
 
 mod pending;
@@ -282,15 +283,24 @@ pub fn execute(
     repo: &dyn GitRepository,
     options: &FlowOptions,
     confirmed: &FlowPlan,
+    submodule_guard: SubmodulePushGuard,
     cancellation: &CancellationToken,
 ) -> Result<FlowOutcome> {
-    execute_recording(repo, options, confirmed, cancellation, || {})
+    execute_recording(
+        repo,
+        options,
+        confirmed,
+        submodule_guard,
+        cancellation,
+        || {},
+    )
 }
 
 pub fn execute_recording(
     repo: &dyn GitRepository,
     options: &FlowOptions,
     confirmed: &FlowPlan,
+    submodule_guard: SubmodulePushGuard,
     cancellation: &CancellationToken,
     recorded: impl FnOnce(),
 ) -> Result<FlowOutcome> {
@@ -334,6 +344,7 @@ pub fn execute_recording(
     };
     let record = FlowOperationRecord::new(confirmed.clone(), original_positions(confirmed, &facts));
     let mut run = Run::new(repo, record, cancellation, hook);
+    run.submodule_guard = submodule_guard;
     run.outputs = pre_hook;
     cancellation.check_cancelled()?;
     run.save()?;
@@ -347,6 +358,7 @@ pub fn execute_recording(
 /// the remaining steps run, each skipped when already done.
 pub fn continue_operation(
     repo: &dyn GitRepository,
+    submodule_guard: SubmodulePushGuard,
     cancellation: &CancellationToken,
 ) -> Result<FlowOutcome> {
     let _lease = repo.acquire_git_flow_lease()?;
@@ -359,6 +371,7 @@ pub fn continue_operation(
             .config
             .and_then(|config| HookContext::of(&config, &record.plan));
         let mut run = Run::new(repo, record, cancellation, hook);
+        run.submodule_guard = submodule_guard;
         run.resolve_pause()?;
         return run.run_remaining();
     }
@@ -369,11 +382,16 @@ pub fn continue_operation(
             repo,
             &inputs,
             resume::Foreign::GitFlowNext(state),
+            submodule_guard,
             cancellation,
         ),
-        Some(PausedOperation::Avh { target }) => {
-            resume::resume(repo, &inputs, resume::Foreign::Avh { target }, cancellation)
-        }
+        Some(PausedOperation::Avh { target }) => resume::resume(
+            repo,
+            &inputs,
+            resume::Foreign::Avh { target },
+            submodule_guard,
+            cancellation,
+        ),
         Some(PausedOperation::Own { .. } | PausedOperation::Aborting { .. }) | None => {
             Err(refused(FlowRefusal::NothingPaused))
         }
@@ -508,6 +526,8 @@ struct Run<'a> {
     /// or when a step fails without pausing; running it takes it, so one run
     /// never runs it twice.
     hook: Option<HookContext>,
+    /// Checked before the push step; abort and undo only put old tips back.
+    submodule_guard: SubmodulePushGuard,
 }
 
 impl<'a> Run<'a> {
@@ -523,6 +543,7 @@ impl<'a> Run<'a> {
             cancellation,
             outputs: Vec::new(),
             hook,
+            submodule_guard: SubmodulePushGuard::Check,
         }
     }
 

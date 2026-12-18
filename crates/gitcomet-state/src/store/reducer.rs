@@ -50,6 +50,7 @@ mod reword;
 mod sequencer;
 mod settings;
 mod stash;
+mod submodule_push;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
@@ -1563,6 +1564,18 @@ fn reduce_inner(
             }
             Vec::new()
         }
+        Msg::AnswerUnpushedSubmodulesPrompt { prompt, answer } => {
+            submodule_push::answer(inputs, repos, id_alloc, state, prompt, answer)
+        }
+        Msg::DismissUnpushedSubmodulesPrompt { prompt } => {
+            submodule_push::dismiss(state, &prompt);
+            Vec::new()
+        }
+        Msg::PushSubmodules {
+            repo_id,
+            pointers,
+            then,
+        } => submodule_push::push_submodules(repos, state, repo_id, pointers, then),
         Msg::AddSubmodule {
             repo_id,
             url,

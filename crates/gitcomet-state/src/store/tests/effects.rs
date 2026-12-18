@@ -1406,3 +1406,4 @@ mod prepared_patch;
 mod repository_operations;
 mod retries_errors;
 mod reword;
+mod submodule_push;
