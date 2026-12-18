@@ -280,15 +280,13 @@ mod tests {
     }
 
     #[test]
-    fn the_minimap_has_no_settings_row() {
-        // The minimap always shows the merge itself; kdiff3's pairwise
-        // overview modes are not offered.
+    fn the_marker_map_has_no_pairwise_selector() {
         let model = model(true);
 
         assert!(!model.items.iter().any(|item| matches!(
             item,
             ContextMenuItem::Segmented { label, .. }
-                if label.as_ref() == "Overview" || label.as_ref() == "Minimap"
+                if matches!(label.as_ref(), "Overview" | "Minimap" | "Marker map" | "Show marker map")
         )));
     }
 }

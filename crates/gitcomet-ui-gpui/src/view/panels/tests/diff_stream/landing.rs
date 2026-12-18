@@ -1,5 +1,6 @@
 use super::markers::{changed_files, load_edits, painted_markers};
 use super::*;
+use crate::view::test_support::click_with;
 use gitcomet_core::domain::FileDiffText;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -111,6 +112,46 @@ fn full_selection_reveals_the_first_edit_once_without_selecting_it(cx: &mut Test
     check(cx, 7);
 }
 
+fn toggle_marker_map(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    menu: PopoverKind,
+    was_enabled: bool,
+) {
+    let host = cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            let model = host.context_menu_model(&menu, cx).unwrap();
+            assert!(model.items.iter().any(|item| matches!(
+                item,
+                ContextMenuItem::Entry { label, icon, action, disabled: false, .. }
+                    if label.as_ref() == "Show marker map"
+                        && icon.is_some() == was_enabled
+                        && matches!(
+                            action.as_ref(),
+                            ContextMenuAction::SetShowMarkerMap { enabled: next } if *next != was_enabled
+                        )
+            )));
+            host.open_popover_at(menu, gpui::point(px(72.), px(72.)), window, cx);
+        });
+        host
+    });
+    draw_and_drain_test_window(cx);
+    click_with(cx, "context_menu_show_marker_map", Default::default());
+    cx.update(|_, app| {
+        assert!(host.read(app).is_open());
+        assert_eq!(
+            crate::view::preferences::patch::last_queued(app),
+            &gitcomet_state::session::UiSettings {
+                show_marker_map: Some(!was_enabled),
+                ..Default::default()
+            }
+        );
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+    draw_and_drain_test_window(cx);
+}
+
 #[gpui::test]
 fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     cx: &mut TestAppContext,
@@ -119,36 +160,11 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     let (view, cx) = viewport::files(cx, 12);
     let (other, second) = viewport::files(&mut second_app, 12);
     let path = "dir/0001.txt";
-    let toggle = |cx: &mut VisualTestContext, view: &Entity<GitCometView>, menu, enabled: bool| {
-        cx.update(|window, app| {
-            view.read(app).popover_host.clone().update(app, |host, cx| {
-                let model = host.context_menu_model(&menu, cx).unwrap();
-                let action = model.items.into_iter().find_map(|item| match item {
-                    ContextMenuItem::Entry { label, icon, action, disabled: false, .. }
-                        if label.as_ref() == "Show marker map" => {
-                            assert_eq!(icon.is_some(), enabled);
-                            assert!(matches!(&*action, ContextMenuAction::SetShowMarkerMap { enabled: next } if *next != enabled));
-                            Some(*action)
-                        }
-                    _ => None,
-                }).expect("marker map setting");
-                host.context_menu_activate_action(action, window, cx);
-                assert_eq!(
-                    crate::view::preferences::patch::last_queued(cx),
-                    &gitcomet_state::session::UiSettings {
-                        show_marker_map: Some(!enabled),
-                        ..Default::default()
-                    }
-                );
-            });
-        });
-        draw_and_drain_test_window(cx);
-    };
     let width =
         |cx: &mut VisualTestContext| cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width;
     assert_eq!(width(cx), px(36.));
     assert_eq!(width(second), px(36.));
-    toggle(cx, &view, PopoverKind::DiffMenu(DiffMenu::Actions), true);
+    toggle_marker_map(cx, &view, PopoverKind::DiffMenu(DiffMenu::Actions), true);
     assert_eq!(width(cx), px(16.));
     assert_eq!(width(second), px(16.));
     previews::load_section(cx, &view, path, |diff| diff.diff_file = Loadable::Loading);
@@ -160,7 +176,7 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     });
     let before = stream_scroll(cx, &view).0;
     assert_eq!(width(cx), px(16.));
-    toggle(second, &other, PopoverKind::MergetoolSettingsMenu, false);
+    toggle_marker_map(second, &other, PopoverKind::MergetoolSettingsMenu, false);
     assert_eq!(width(second), px(36.));
     assert_eq!(width(cx), px(36.));
     assert_eq!(painted_markers(cx).len(), 1);
