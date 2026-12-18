@@ -173,14 +173,14 @@ fn option_row(
         .flex()
         .items_start()
         .gap_2()
-        .control_interaction(
+        .control_interaction_with_help(
+            theme,
             InteractionStyle::new(theme).selection_outline(false),
-            InteractionState::default()
-                .selected(selected, selected_bg)
-                .disabled(disabled),
+            InteractionState::default().selected(selected, selected_bg),
+            disabled_reason,
+            None,
         )
         // Center the mark on the label, even with a second line.
-        .gitcomet_control_tooltip(theme, disabled_reason, None)
         .child(marker.mt((line_height - scale.px(16.0)) * 0.5))
         .child(
             div()

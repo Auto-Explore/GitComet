@@ -197,7 +197,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 470 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source_licenses_page 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 197 -
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 215 -
-fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 227 -
+fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 225 -
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 187 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 259 -

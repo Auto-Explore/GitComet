@@ -1,7 +1,6 @@
 use super::shortcut_keys::{compact_keycap_plate, compact_keycaps};
 use crate::icons::svg_spinner;
 use crate::theme::{AppTheme, composite_over, mix_rgba};
-use crate::tooltip::GitCometTooltipExt;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
@@ -644,9 +643,7 @@ impl Button {
         if !borderless {
             base = base.border_1().border_color(border);
         }
-        interaction
-            .apply(base, state)
-            .gitcomet_control_tooltip(theme, disabled_reason, tooltip)
+        base.control_interaction_with_help(theme, interaction, state, disabled_reason, tooltip)
     }
 }
 

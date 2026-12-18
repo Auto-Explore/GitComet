@@ -1218,20 +1218,18 @@ impl GitCometView {
                     .justify_center()
                     .size(control_height)
                     .rounded(px(theme.radii.row))
-                    .control_interaction(
+                    .control_interaction_with_help(
+                        theme,
                         InteractionStyle::new(theme),
-                        InteractionState::default().disabled(reason.is_some()),
+                        InteractionState::default(),
+                        reason.map(Into::into),
+                        Some((tip.into(), Vec::new())),
                     )
                     .child(svg_icon(
                         icon,
                         theme.colors.foreground.primary,
                         ui_scale.px(14.0),
                     ))
-                    .gitcomet_control_tooltip(
-                        theme,
-                        reason.map(Into::into),
-                        Some((tip.into(), Vec::new())),
-                    )
             };
 
         let mut tabs_row = div()

@@ -1063,16 +1063,18 @@ fn markdown_preview_blocked_image(
         return base()
             .debug_selector(move || debug_selector.clone())
             .id(SharedString::from(control_id))
-            .control_interaction(
+            .control_interaction_with_help(
+                theme,
                 controls::InteractionStyle::new(theme).resting_background(blocked_background),
-                controls::InteractionState::default().disabled(disabled_reason.is_some()),
+                controls::InteractionState::default(),
+                disabled_reason,
+                Some((tooltip, Vec::new())),
             )
             .child(
                 div()
                     .debug_selector(move || icon_selector.clone())
                     .child(svg_icon("icons/refresh.svg", danger, icon_size)),
             )
-            .gitcomet_control_tooltip(theme, disabled_reason, Some((tooltip, Vec::new())))
             .when_some(
                 access.approval_view.clone().filter(|_| !linked),
                 move |control, view| {
