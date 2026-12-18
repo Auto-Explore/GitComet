@@ -741,7 +741,7 @@ pub(super) fn open_initial_gitcomet_windows(
         return;
     }
 
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     crate::view::repository_names::initialize(ui_session.has_custom_repository_names, cx);
     let all_workspaces = ui_session.workspaces.clone();
     crate::workspaces::initialize(cx, all_workspaces.clone());
@@ -884,7 +884,7 @@ pub(super) fn open_gitcomet_window(
     launch: &WindowLaunchConfig,
 ) -> gpui::WindowHandle<GitCometView> {
     clear_clean_shutdown_request(cx);
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     {
         let _stage = gitcomet_core::startup_trace::span("register_ui_font");
         if let Err(err) =
@@ -958,8 +958,12 @@ pub(super) fn open_gitcomet_window(
     // The store's own workers can open the active repository while the native
     // window initializes its renderer. Entry gates and store settings are applied
     // before any repository request, and the view consumes this decision once.
-    let bootstrap =
-        crate::view::window_bootstrap::PreparedWindowBootstrap::new(&store, view_config, cx);
+    let bootstrap = crate::view::window_bootstrap::PreparedWindowBootstrap::new(
+        &store,
+        view_config,
+        ui_session,
+        cx,
+    );
 
     let window = crate::ui_probe::time_section("open main window", || {
         let _stage = gitcomet_core::startup_trace::span("open_window");

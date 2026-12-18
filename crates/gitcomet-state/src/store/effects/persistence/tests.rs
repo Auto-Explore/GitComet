@@ -366,7 +366,18 @@ fn a_new_window_reads_pending_preferences_for_its_session_before_the_writer_catc
         let _guard = session::push_test_session_file_path_override(other);
         assert!(writes.load().auto_fetch_interval_minutes.is_none());
     }
+    writes.enqueue(UiSettings {
+        window_width: Some(1280),
+        window_height: Some(920),
+        ui_font_family: Some("window-font".into()),
+        ..Default::default()
+    });
     let reopened = writes.load();
+    assert_eq!(reopened.ui_font_family.as_deref(), Some("window-font"));
+    assert_eq!(
+        reopened.window_width.zip(reopened.window_height),
+        Some((1280, 920))
+    );
     writes.enqueue(UiSettings {
         auto_fetch_enabled: Some(true),
         auto_fetch_interval_minutes: reopened

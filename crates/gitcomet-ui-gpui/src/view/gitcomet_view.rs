@@ -630,7 +630,12 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(&store, config, cx);
+        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(
+            &store,
+            config,
+            crate::session_writes::load_for_window(cx),
+            cx,
+        );
         Self::new_with_bootstrap(store, events, bootstrap, window, cx)
     }
 
