@@ -524,8 +524,12 @@ fn comparison_diff_steps_through_range_files_with_arrows_and_f1_f4(cx: &mut gpui
         "file icon and path share a centre: {icon:?}, {text:?}"
     );
     assert_eq!(
-        cx.update(|_window, app| view.read(app).diff_renderer.read(app).rendered_file_kind()),
-        Some(FileStatusKind::Modified)
+        cx.update(|_window, app| view
+            .read(app)
+            .diff_renderer
+            .read(app)
+            .rendered_file_change()),
+        Some((FileStatusKind::Modified, false))
     );
 
     cx.simulate_keystrokes("f4");

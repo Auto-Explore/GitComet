@@ -542,7 +542,7 @@ fn submodule_status_model(
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: None,
         disabled: !submodule_menu_state.can_open,
         action: Box::new(ContextMenuAction::OpenRepo {

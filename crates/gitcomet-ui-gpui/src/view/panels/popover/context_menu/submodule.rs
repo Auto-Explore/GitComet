@@ -106,7 +106,7 @@ pub(super) fn model(
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: Some("O".into()),
         disabled: !state.can_open,
         action: Box::new(ContextMenuAction::OpenRepo {

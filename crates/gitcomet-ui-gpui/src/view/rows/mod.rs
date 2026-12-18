@@ -910,6 +910,22 @@ pub(in crate::view) fn file_row_icon(
     (icon, color)
 }
 
+pub(in crate::view) fn file_change_icon(
+    path: &std::path::Path,
+    kind: FileStatusKind,
+    is_submodule: bool,
+    theme: &AppTheme,
+) -> (&'static str, gpui::Rgba) {
+    if is_submodule {
+        (
+            crate::view::icons::SUBMODULE_ICON_PATH,
+            commit_file_kind_visuals(kind).color(theme),
+        )
+    } else {
+        file_row_icon(path, kind, theme)
+    }
+}
+
 /// Design size of the kind badge riding on a file row's type icon, and of the
 /// disc it sits on. The glyphs are drawn for a 16px box, so below ~10 the
 /// pencil turns to mush and the minus reads as nothing at all; the disc is what
@@ -969,7 +985,12 @@ pub(in crate::view) fn file_row_icon_slot(
         .flex()
         .items_center()
         .justify_center()
-        .child(svg_icon(icon, color, scaled(icon_px)))
+        .child(
+            svg_icon(icon, color, scaled(icon_px))
+                .when(icon == crate::view::icons::SUBMODULE_ICON_PATH, |icon| {
+                    icon.debug_selector(|| "file_submodule_icon".to_string())
+                }),
+        )
         .when_some(badge, |slot, (badge_icon, badge_color)| {
             slot.child(
                 div()

@@ -517,6 +517,14 @@ fn a_submodule_is_a_card_that_opens_its_summary(cx: &mut gpui::TestAppContext) {
             .any(|session| session.target == submodule)
     });
     assert!(!loads_it, "the submodule opens no diff session");
+    let cube = cx
+        .debug_bounds("diff_stream_section_submodule_icon_0")
+        .expect("submodule heading");
+    assert!(
+        cx.debug_bounds("diff_stream")
+            .unwrap()
+            .contains(&cube.center())
+    );
     assert!(cx.debug_bounds("diff_stream_section_stage_0").is_none());
     assert!(cx.debug_bounds("diff_stream_section_stage_1").is_some());
 

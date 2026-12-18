@@ -340,7 +340,9 @@ when available, otherwise the recorded commit. Hover for the recorded commit
 and URL.
 
 The **Open submodule** and **Remove submodule** pickers put the folder’s
-initials on the cube. Compact rows and section icons use the plain cube.
+initials on the cube. Look for the plain cube in the Files tree, changed
+files, diff headings and the commands that open a submodule. Files inside
+a submodule keep their usual file icons.
 
 Hover a worktree, branch, stash, submodule or tag to see **⋮** at the right.
 The button opens the same menu as a right-click. It replaces the time or

@@ -86,7 +86,7 @@ fn notify_fingerprint_tracks_line_stats_for_the_open_diff_area() {
 }
 
 #[test]
-fn notify_fingerprint_tracks_disk_revs_only_for_working_tree_targets() {
+fn notify_fingerprint_tracks_disk_and_submodule_revs_only_for_working_tree_targets() {
     let repo_id = RepoId(1);
     let mut state = AppState::test_default();
     state.active_repo = Some(repo_id);
@@ -99,34 +99,40 @@ fn notify_fingerprint_tracks_disk_revs_only_for_working_tree_targets() {
 
     state.repos[0].diff_state.diff_target =
         Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
-    let before =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let fingerprint = |state: &AppState| {
+        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())))
+    };
+    let before = fingerprint(&state);
     state.repos[0].worktree_change_rev += 1;
-    let after_worktree =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let after_worktree = fingerprint(&state);
     assert_ne!(
         before, after_worktree,
         "a worktree change must reach the pane"
     );
     state.repos[0].local_worktree_write_rev += 1;
-    let after_local =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let after_local = fingerprint(&state);
     assert_ne!(
         after_worktree, after_local,
         "a finished git command must reach the pane"
+    );
+    state.repos[0].submodules_rev += 1;
+    assert_ne!(
+        after_local,
+        fingerprint(&state),
+        "a late submodule listing can change the icon"
     );
 
     state.repos[0].diff_state.diff_target = Some(DiffTarget::commit(
         gitcomet_core::domain::CommitId(std::sync::Arc::from("abc")),
         "a.rs".into(),
     ));
-    let commit_before =
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())));
+    let commit_before = fingerprint(&state);
     state.repos[0].worktree_change_rev += 1;
     state.repos[0].local_worktree_write_rev += 1;
+    state.repos[0].submodules_rev += 1;
     assert_eq!(
         commit_before,
-        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone()))),
+        fingerprint(&state),
         "a commit's file does not live on disk; nothing to check"
     );
 }

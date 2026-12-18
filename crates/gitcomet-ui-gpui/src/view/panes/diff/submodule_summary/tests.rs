@@ -147,6 +147,14 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
         (50_000, "submodule_change_50001"),
     ] {
         publish(&view, cx, RepoId(71), summary(count));
+        let cube = cx
+            .debug_bounds("file_submodule_icon")
+            .expect("submodule title");
+        assert!(
+            cx.debug_bounds("diff_title_icon")
+                .unwrap()
+                .contains(&cube.center())
+        );
         assert!(cx.debug_bounds("submodule_change_2").is_some());
         assert!(cx.debug_bounds(last_selector).is_none());
         let built = cx.update(|_window, app| {
@@ -242,6 +250,10 @@ fn large_submodule_summaries_render_a_bounded_window_and_reuse_their_rows(
                     .diff_renderer
                     .clone()
                     .update(app, |pane, cx| {
+                        assert_eq!(
+                            pane.rendered_file_change(),
+                            Some((FileStatusKind::Modified, false))
+                        );
                         assert!(pane.try_select_adjacent_diff_file(RepoId(71), -1, window, cx));
                     });
             });

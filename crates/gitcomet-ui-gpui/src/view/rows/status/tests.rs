@@ -226,6 +226,24 @@ fn status_section_entries_index_filtered_sections_directly() {
 }
 
 #[test]
+fn deleted_submodule_icons_require_a_gitlink_at_head_or_a_listed_checkout() {
+    let mut repo = repo_with_status_entries(Vec::new());
+    repo.head_gitlink_paths.insert(pb("vendor/removed"));
+    let lookup = submodule_status_lookup(&repo);
+    for (path, kind, expected) in [
+        ("vendor/removed", FileStatusKind::Deleted, true),
+        ("vendor/removed", FileStatusKind::Untracked, false),
+        ("vendor/removed", FileStatusKind::Modified, false),
+        ("vendor/other", FileStatusKind::Deleted, false),
+    ] {
+        assert_eq!(
+            status_submodule(&repo, &lookup, &file_status(path, kind)),
+            (expected, None)
+        );
+    }
+}
+
+#[test]
 fn submodule_status_lookup_maps_ready_submodules_by_path() {
     let mut repo = repo_with_status_entries(Vec::new());
     repo.submodules = Loadable::Ready(Arc::new(vec![
