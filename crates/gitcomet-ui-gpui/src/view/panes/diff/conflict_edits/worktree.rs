@@ -165,7 +165,7 @@ impl DiffRenderer {
             return;
         };
         if self.focused_mergetool_exit_code.is_some()
-            || self.conflict_resolver.is_binary_conflict
+            || self.conflict_resolver.uses_side_picker()
             || !self
                 .repositories()
                 .iter()

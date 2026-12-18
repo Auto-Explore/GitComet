@@ -357,8 +357,6 @@ pub(crate) struct ConflictResolverUiState {
     pub(crate) hide_resolved: bool,
     /// True when any conflict side contains non-UTF8 binary data.
     pub(crate) is_binary_conflict: bool,
-    /// Byte sizes of the three conflict sides (for binary UI display).
-    pub(crate) binary_side_sizes: [Option<usize>; 3],
     /// The resolver strategy for the current conflict (set during sync).
     pub(crate) strategy: Option<gitcomet_core::conflict_session::ConflictResolverStrategy>,
     /// A pending conversion belongs only to this loaded conflict.
@@ -444,7 +442,6 @@ impl Default for ConflictResolverUiState {
             nav_anchor: None,
             hide_resolved: false,
             is_binary_conflict: false,
-            binary_side_sizes: [None; 3],
             strategy: None,
             output_save_format: None,
             output_saved_format: None,
@@ -520,6 +517,12 @@ pub(crate) fn append_conflict_row_without_whitespace(
 }
 
 impl ConflictResolverUiState {
+    pub(crate) fn uses_side_picker(&self) -> bool {
+        self.is_binary_conflict
+            || self.strategy
+                == Some(gitcomet_core::conflict_session::ConflictResolverStrategy::BinarySidePick)
+    }
+
     pub(crate) fn matches_target(&self, repo_id: RepoId, path: &std::path::Path) -> bool {
         self.repo_id == Some(repo_id) && self.path.as_deref() == Some(path)
     }

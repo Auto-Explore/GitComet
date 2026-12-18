@@ -193,6 +193,7 @@ fn finish_conflict_read(
     stages: gitcomet_core::services::Result<Option<ConflictFileStages>>,
 ) -> gitcomet_core::services::Result<Option<crate::model::ConflictFile>> {
     let current_started = Instant::now();
+    let mut read_error = None;
     let (current_trace_stage, current_bytes, current) = if let Some((current_bytes, current)) =
         session_ref.and_then(conflict_file_current_from_session)
     {
@@ -203,8 +204,13 @@ fn finish_conflict_read(
         )
     } else {
         let current_bytes =
-            gitcomet_core::filesystem::read_worktree_file_if_present(workdir, path)?
-                .map(Arc::<[u8]>::from);
+            match gitcomet_core::filesystem::read_worktree_file_if_present(workdir, path) {
+                Ok(bytes) => bytes.map(Arc::<[u8]>::from),
+                Err(error) => {
+                    read_error = Some(error);
+                    None
+                }
+            };
         (MergetoolTraceStage::LoadCurrentRead, current_bytes, None)
     };
     let current_text = current.as_deref().or_else(|| {
@@ -247,7 +253,11 @@ fn finish_conflict_read(
         })
     }?;
     if let Some(file) = &mut result {
-        file.capture_disk_version(workdir);
+        if let Some(error) = read_error {
+            file.disk_version = Err(error.to_string().into());
+        } else {
+            file.capture_disk_version(workdir);
+        }
     }
     Ok(result)
 }

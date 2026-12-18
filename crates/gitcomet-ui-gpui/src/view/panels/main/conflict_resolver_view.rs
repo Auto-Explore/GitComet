@@ -758,7 +758,7 @@ impl DiffRenderer {
                                     .into_any_element()
                             }
                             RenderableConflictFile::File(file)
-                                if self.conflict_resolver.is_binary_conflict
+                                if self.conflict_resolver.uses_side_picker()
                                     || conflict_file_is_binary(&file) =>
                             {
                                 // Binary/non-UTF8 side-pick resolver panel.

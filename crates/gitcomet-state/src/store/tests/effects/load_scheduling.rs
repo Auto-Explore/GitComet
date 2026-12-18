@@ -388,9 +388,14 @@ fn unreadable_conflict_output_is_not_an_absent_file() {
         };
         *result
     };
-    assert!(load().unwrap().unwrap().current.is_none());
+    let absent = load().unwrap().unwrap();
+    assert!(absent.current.is_none());
+    assert_eq!(absent.disk_version, Ok(None));
     std::fs::create_dir(dir.path().join(&path)).unwrap();
-    assert!(load().is_err());
+    let unreadable = load().unwrap().unwrap();
+    assert!(unreadable.current.is_none());
+    assert!(unreadable.current_bytes.is_none());
+    assert!(unreadable.disk_version.is_err());
     assert!(dir.path().join(&path).is_dir());
 }
 

@@ -1248,7 +1248,7 @@ impl GixRepo {
         } else {
             self.spec.workdir.join(path)
         };
-        if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+        if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
             return Ok(None);
         }
 
@@ -1293,10 +1293,10 @@ impl GixRepo {
             match gitcomet_core::filesystem::read_worktree_file_if_present(
                 &self.spec.workdir,
                 &repo_path,
-            )? {
-                Some(bytes) => {
+            ) {
+                Ok(bytes) => {
                     let (payload, format) = ConflictPayload::decode(
-                        Some(Arc::from(bytes)),
+                        bytes.map(Arc::from),
                         None,
                         SideKind::Worktree,
                         &attributes,
@@ -1304,7 +1304,7 @@ impl GixRepo {
                     );
                     (Some(payload), format)
                 }
-                None => (Some(ConflictPayload::Absent), None),
+                Err(_) => (None, None),
             };
 
         let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();

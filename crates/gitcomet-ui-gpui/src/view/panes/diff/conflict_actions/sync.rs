@@ -177,6 +177,7 @@ impl DiffRenderer {
                         .is_none_or(|loaded| {
                             loaded.current != file.current
                                 || loaded.current_bytes != file.current_bytes
+                                || loaded.current_is_unreadable() != file.current_is_unreadable()
                                 || !same_stages(loaded, file)
                         })));
         if same_target
@@ -228,6 +229,7 @@ impl DiffRenderer {
             .is_some_and(|loaded| {
                 loaded.current == file.current
                     && loaded.current_bytes == file.current_bytes
+                    && loaded.current_is_unreadable() == file.current_is_unreadable()
                     && conflict_resolver::generate_resolved_text(
                         &self.conflict_resolver.marker_segments,
                     ) == self.conflict_resolver_input.read(cx).text()
@@ -277,12 +279,6 @@ impl DiffRenderer {
         let is_same_conflict = self.conflict_resolver.matches_target(repo_id, &path);
         self.clear_conflict_diff_style_caches();
 
-        // A CurrentOnly load intentionally omits all three immutable conflict
-        // sides. Specialized resolvers need those exact bytes before their
-        // completion actions can be enabled.
-        let needs_full_side_payloads =
-            file.base_bytes.is_none() && file.ours_bytes.is_none() && file.theirs_bytes.is_none();
-
         let (conflict_strategy, is_binary) = Self::conflict_file_strategy(
             repo.conflict_state.conflict_session.as_ref(),
             file,
@@ -291,13 +287,10 @@ impl DiffRenderer {
         let conflict_syntax_language = rows::diff_syntax_language_for_path(&path);
         let shared_path = gitcomet_state::msg::RepoPath::from(path.clone());
 
-        // For binary conflicts, populate minimal state and return early.
-        if is_binary {
-            let binary_side_sizes = [
-                file.base_bytes.as_ref().map(|b| b.len()),
-                file.ours_bytes.as_ref().map(|b| b.len()),
-                file.theirs_bytes.as_ref().map(|b| b.len()),
-            ];
+        if is_binary
+            || conflict_strategy
+                == Some(gitcomet_core::conflict_session::ConflictResolverStrategy::BinarySidePick)
+        {
             if let Some(cancel) = self.conflict_image_preview_cancel.take() {
                 cancel.store(true, std::sync::atomic::Ordering::Release);
             }
@@ -313,8 +306,7 @@ impl DiffRenderer {
                 loaded_file: Some(file.clone()),
                 conflict_syntax_language,
                 source_hash: Some(source_hash),
-                is_binary_conflict: true,
-                binary_side_sizes,
+                is_binary_conflict: is_binary,
                 strategy: conflict_strategy,
                 conflict_kind,
                 last_autosolve_summary: None,
@@ -323,11 +315,7 @@ impl DiffRenderer {
                 ..ConflictResolverUiState::default()
             };
             self.conflict_resolver_invalidate_resolved_outline();
-            if needs_full_side_payloads {
-                let _ = self.request_conflict_file_load_mode(
-                    gitcomet_state::model::ConflictFileLoadMode::Full,
-                );
-            }
+            self.request_conflict_file_load_mode(ConflictFileLoadMode::Full);
             return;
         }
 
@@ -551,7 +539,6 @@ impl DiffRenderer {
             nav_anchor,
             hide_resolved,
             is_binary_conflict: false,
-            binary_side_sizes: [None; 3],
             strategy: conflict_strategy,
             conflict_kind,
             last_autosolve_summary,
@@ -672,8 +659,16 @@ impl DiffRenderer {
         Option<gitcomet_core::conflict_session::ConflictResolverStrategy>,
         bool,
     ) {
-        // Use the ConflictSession from state for strategy if available,
-        // otherwise fall back to local computation.
+        use gitcomet_core::conflict_session::ConflictResolverStrategy;
+        if file.current_is_unreadable()
+            && Self::conflict_resolver_strategy(conflict_kind, false)
+                == Some(ConflictResolverStrategy::FullTextResolver)
+        {
+            return (
+                Some(ConflictResolverStrategy::BinarySidePick),
+                conflict_file_is_binary(file),
+            );
+        }
         if let Some(session) = session {
             let binary =
                 session.base.is_binary() || session.ours.is_binary() || session.theirs.is_binary();

@@ -2232,7 +2232,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_row_styling_enabled(&self) -> bool {
-        !self.conflict_resolver.is_binary_conflict
+        !self.conflict_resolver.uses_side_picker()
     }
 
     pub(in crate::view) fn conflict_row_syntax_language(&self) -> Option<rows::DiffSyntaxLanguage> {

@@ -612,6 +612,10 @@ impl ConflictFile {
         }
     }
 
+    pub fn current_is_unreadable(&self) -> bool {
+        self.disk_version.is_err() && self.current.is_none() && self.current_bytes.is_none()
+    }
+
     pub fn capture_disk_version(&mut self, workdir: &std::path::Path) {
         let contents = self
             .current_bytes
