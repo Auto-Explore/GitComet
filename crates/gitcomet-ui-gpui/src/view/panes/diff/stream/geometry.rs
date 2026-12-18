@@ -1,11 +1,70 @@
 //! Row counts for a stream file that has not loaded, so the stream's length
 //! and its scrollbar hold still while files load.
 
-use super::{MeasuredBody, StreamSection};
+use super::{DiffPreferences, DiffStreamView, DiffViewMode, MeasuredBody, StreamSection};
+use crate::bundled_fonts::FontGeneration;
+use crate::ui_scale::UiScale;
 use crate::view::DiffContentMode;
 use gitcomet_core::domain::LineStats;
 use gpui::{App, Pixels, px};
 use std::path::PathBuf;
+
+#[derive(PartialEq)]
+pub(super) struct MeasurementSettings {
+    diff: DiffPreferences,
+    width: Pixels,
+    split_ratio: f32,
+    scale: UiScale,
+    fonts: FontGeneration,
+}
+
+impl DiffStreamView {
+    pub(super) fn follow_layout(&mut self, diff: &DiffPreferences, scale: UiScale) {
+        let current = MeasurementSettings {
+            diff: diff.clone(),
+            width: self.scroll.handle().bounds().size.width,
+            split_ratio: self.split_ratio,
+            scale,
+            fonts: FontGeneration::current(),
+        };
+        let Some(old) = &self.measured_under else {
+            self.measured_under = Some(current);
+            return;
+        };
+        if *old == current {
+            return;
+        }
+        let previous = &old.diff;
+        let text_changed = previous.engine != diff.engine
+            || previous.whitespace_mode != diff.whitespace_mode
+            || previous.case_mode != diff.case_mode;
+        let reflow = current.width != old.width
+            || current.scale != old.scale
+            || current.fonts != old.fonts
+            || previous.show_line_numbers != diff.show_line_numbers
+            || previous.reveal_whitespace_chars != diff.reveal_whitespace_chars
+            || previous.tab_size != diff.tab_size;
+        for section in &mut self.sections {
+            let layout = section.display.layout;
+            let comparison_changed = text_changed
+                || (layout.is_none() && previous.view_mode != diff.view_mode)
+                || (section.display.content.is_none()
+                    && previous.content_mode != diff.content_mode);
+            let split_resized = layout.unwrap_or(diff.view_mode) == DiffViewMode::Split
+                && current.split_ratio != old.split_ratio;
+            let flows =
+                diff.word_wrap || matches!(section.measured, Some(MeasuredBody::Document(_)));
+            if previous.word_wrap != diff.word_wrap
+                || (comparison_changed && !section.one_sided())
+                || (flows && (reflow || split_resized))
+            {
+                section.forget_measurement();
+                self.dimensions = None;
+            }
+        }
+        self.measured_under = Some(current);
+    }
+}
 
 pub(super) struct Anchor {
     pub(super) key: PathBuf,

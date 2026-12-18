@@ -485,7 +485,7 @@ fn file_headings_keep_fading_when_pinned_and_settle_immediately_with_reduced_mot
     });
 }
 
-fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
+pub(super) fn choose_heading_action(cx: &mut gpui::VisualTestContext, id: &'static str) {
     let button = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
     cx.simulate_click(button.center(), Modifiers::default());
     draw_and_drain_test_window(cx);

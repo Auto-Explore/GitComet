@@ -7,6 +7,7 @@ use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, Re
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
 
 mod annotations;
+mod markers;
 mod menus;
 mod ownership;
 mod previews;

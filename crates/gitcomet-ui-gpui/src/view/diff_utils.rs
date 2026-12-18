@@ -1,6 +1,7 @@
 use super::*;
 
 const MULTILINE_TEXT_COPY_BYTES_PER_LINE_ESTIMATE: usize = 64;
+pub(super) const SCROLLBAR_MARKER_BUCKETS: usize = 240;
 
 pub(in crate::view) fn multiline_text_copy_capacity_hint(line_count: usize) -> usize {
     line_count.saturating_mul(MULTILINE_TEXT_COPY_BYTES_PER_LINE_ESTIMATE)
@@ -57,7 +58,7 @@ pub(super) fn scrollbar_markers_from_flags(
         return Vec::new();
     }
 
-    let bucket_count = 240usize.min(len).max(1);
+    let bucket_count = SCROLLBAR_MARKER_BUCKETS.min(len);
     let mut buckets = vec![0u8; bucket_count];
     for ix in 0..len {
         let flag = flag_at_index(ix);
@@ -81,7 +82,7 @@ pub(super) fn scrollbar_markers_from_visible_ranges(
         return Vec::new();
     }
 
-    let bucket_count = 240usize.min(len).max(1);
+    let bucket_count = SCROLLBAR_MARKER_BUCKETS.min(len);
     let mut buckets = vec![0u8; bucket_count];
     for (start, end, flag) in ranges {
         if flag == 0 || start >= end || start >= len {

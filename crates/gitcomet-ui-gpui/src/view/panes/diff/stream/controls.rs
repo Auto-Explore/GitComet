@@ -273,8 +273,8 @@ impl DiffStreamView {
             cx.notify();
             return true;
         }
-        section.measured = None;
-        section.bottom_gutter = px(0.0);
+        section.forget_measurement();
+        self.scrollbar_markers = None;
         if let Some(search) = &mut self.search {
             search.forget(&section.entry.key);
         }

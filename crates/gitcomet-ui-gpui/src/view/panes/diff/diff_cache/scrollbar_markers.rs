@@ -126,6 +126,9 @@ impl DiffRenderer {
     }
 
     pub(super) fn refresh_file_diff_projection(&mut self) {
+        if self.diff_word_wrap {
+            self.invalidate_diff_wrap_visible_cache();
+        }
         if self.diff_case_mode == DiffCaseMode::Ignore {
             self.reset_collapsed_diff_projection(false);
             self.ensure_diff_visible_indices_for_search();

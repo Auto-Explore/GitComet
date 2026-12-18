@@ -8,7 +8,10 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, po
 use std::rc::Rc;
 use std::sync::Arc;
 
-fn files(cx: &mut TestAppContext, count: usize) -> (Entity<GitCometView>, &mut VisualTestContext) {
+pub(super) fn files(
+    cx: &mut TestAppContext,
+    count: usize,
+) -> (Entity<GitCometView>, &mut VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
