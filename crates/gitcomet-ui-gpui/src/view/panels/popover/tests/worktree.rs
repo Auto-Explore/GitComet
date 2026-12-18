@@ -9,6 +9,10 @@ use std::path::PathBuf;
 const MAIN: &str = "/tmp/ws/main";
 const FEATURE: &str = "/tmp/ws/feature";
 
+fn sibling_folder(name: &str) -> String {
+    Path::new(MAIN).with_file_name(name).display().to_string()
+}
+
 fn worktree(path: &str, branch: Option<&str>) -> Worktree {
     Worktree {
         bare: false,
@@ -546,7 +550,7 @@ fn add_worktree_creates_a_branch_from_the_default_branch_by_default(cx: &mut gpu
     assert_eq!(
         host_read(&view, cx, |host, app| host
             .worktree_path_input_text_for_tests(app)),
-        format!("{MAIN}-main"),
+        sibling_folder("main-main"),
         "the suggested folder names the starting branch"
     );
     assert_eq!(source, "main", "the remote's default branch is preselected");
@@ -700,8 +704,8 @@ fn branch_menu_opens_the_add_dialog_ready_to_name_a_new_branch(cx: &mut gpui::Te
         )
     });
     assert_eq!(
-        PathBuf::from(path),
-        PathBuf::from(format!("{MAIN}-feat-free")),
+        path,
+        sibling_folder("main-feat-free"),
         "the suggested folder flattens the selected branch"
     );
     assert_eq!(source, "feat/free");
@@ -792,17 +796,17 @@ fn worktree_folder_tracks_the_effective_branch_until_edited(cx: &mut gpui::TestA
     };
 
     set(cx, &name, "fix/session");
-    assert_eq!(path(cx), format!("{MAIN}-fix-session"));
+    assert_eq!(path(cx), sibling_folder("main-fix-session"));
     click(cx, "worktree_add_create_branch");
-    assert_eq!(path(cx), format!("{MAIN}-feat-free"));
+    assert_eq!(path(cx), sibling_folder("main-feat-free"));
     select(cx, "refs/heads/main");
-    assert_eq!(path(cx), format!("{MAIN}-main"));
+    assert_eq!(path(cx), sibling_folder("main-main"));
     click(cx, "worktree_add_create_branch");
-    assert_eq!(path(cx), format!("{MAIN}-fix-session"));
+    assert_eq!(path(cx), sibling_folder("main-fix-session"));
     set(cx, &name, "");
     select(cx, "refs/heads/main");
     assert!(cx.update(|window, app| name.read(app).focus_handle().is_focused(window)));
-    assert_eq!(path(cx), format!("{MAIN}-main"));
+    assert_eq!(path(cx), sibling_folder("main-main"));
 
     set(cx, &folder, "/custom/path");
     set(cx, &name, "fix/custom");
@@ -819,9 +823,9 @@ fn worktree_folder_tracks_the_effective_branch_until_edited(cx: &mut gpui::TestA
 
     click(cx, "worktree_add_cancel");
     open_branch_in_new_worktree(&view, cx, repo_id, BranchMenuTarget::local("feat/free"));
-    assert_eq!(path(cx), format!("{MAIN}-feat-free"));
+    assert_eq!(path(cx), sibling_folder("main-feat-free"));
     set(cx, &name, "again");
-    assert_eq!(path(cx), format!("{MAIN}-again"));
+    assert_eq!(path(cx), sibling_folder("main-again"));
 }
 
 #[gpui::test]
@@ -834,7 +838,7 @@ fn browse_overrides_the_worktree_suggestion_only_after_choosing_a_path(
     let name = host_read(&view, cx, |host, _| host.worktree_new_branch_input.clone());
     browse_start(cx, "worktree_browse");
     cx.update(|_, app| name.update(app, |input, cx| input.set_text("next", cx)));
-    let chosen = format!("{MAIN}-next");
+    let chosen = sibling_folder("main-next");
     assert_eq!(
         host_read(&view, cx, |host, app| host
             .worktree_path_input_text_for_tests(app)),
