@@ -2,7 +2,7 @@ use super::GixRepo;
 use crate::util::{run_git_with_output, run_git_with_stdin_to_file};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{CommandOutput, Result};
+use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
@@ -46,19 +46,22 @@ fn patch_staging_file(dest: &Path) -> std::io::Result<NamedTempFile> {
     builder.tempfile_in(dir)
 }
 
-fn patch_commit(
-    repo: &gix::Repository,
+fn patch_commit<'repo>(
+    repo: &'repo gix::Repository,
     shallow: &super::ShallowSnapshot,
     id: &CommitId,
-) -> Result<CommitId> {
+) -> Result<gix::Commit<'repo>> {
     let commit = super::log::find_commit_by_id(repo, id)?;
-    let mut parents = commit.parent_ids();
-    let first = parents.next();
-    if parents.next().is_some() {
-        return Err(Error::new(ErrorKind::Backend(format!(
-            "Cannot export merge commit {id} as a patch"
-        ))));
-    }
+    let first = {
+        let mut parents = commit.parent_ids();
+        let first = parents.next();
+        if parents.next().is_some() {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "Cannot export merge commit {id} as a patch"
+            ))));
+        }
+        first
+    };
     let tree = |commit: &gix::Commit<'_>| {
         commit.tree_id().map(|tree| tree.detach()).map_err(|error| {
             Error::new(ErrorKind::Backend(format!(
@@ -86,14 +89,19 @@ fn patch_commit(
             "Cannot export empty commit {id} as a patch"
         ))));
     }
-    Ok(CommitId(commit.id().to_string().into()))
+    Ok(commit)
 }
 
-fn check_patch_series(file: &NamedTempFile, ids: &[CommitId]) -> Result<()> {
+fn check_patch_series(
+    file: &NamedTempFile,
+    ids: &[CommitId],
+    cancellation: &CancellationToken,
+) -> Result<()> {
     let mut reader = BufReader::new(file.reopen()?);
     let mut line = Vec::new();
     let mut expected = ids.iter();
     while (&mut reader).take(128).read_until(b'\n', &mut line)? != 0 {
+        cancellation.check_cancelled()?;
         if !line.ends_with(b"\n") {
             reader.skip_until(b'\n')?;
         } else if let Some(sha) = line
@@ -124,10 +132,14 @@ impl GixRepo {
     ) -> Result<CommandOutput> {
         let repo = self.repo();
         let shallow = super::log::shallow_snapshot(&repo)?;
-        let mut ids = commit_ids
-            .iter()
-            .map(|id| patch_commit(&repo, &shallow, id))
-            .collect::<Result<Vec<_>>>()?;
+        let mut order = super::log::ReplayOrder::new(&shallow);
+        let cancellation = order.cancellation.clone();
+        for id in commit_ids {
+            cancellation.check_cancelled()?;
+            let commit = patch_commit(&repo, &shallow, id)?;
+            order.select(CommitId(super::oid_to_arc_str(&commit.id)), &commit)?;
+        }
+        let ids = order.finish(&repo)?;
         let command = match ids.as_slice() {
             [] => {
                 return Err(Error::new(ErrorKind::Backend(
@@ -135,13 +147,11 @@ impl GixRepo {
                 )));
             }
             [id] => format!("Export patch {id}"),
-            many => {
-                ids = self.topologically_order_commits_impl(many)?;
-                format!("Export {} commits as patches", ids.len())
-            }
+            many => format!("Export {} commits as patches", many.len()),
         };
         let mut input = Vec::new();
         for id in ids.iter().rev() {
+            cancellation.check_cancelled()?;
             input.extend_from_slice(id.as_ref().as_bytes());
             input.push(b'\n');
         }
@@ -164,10 +174,8 @@ impl GixRepo {
         let output = file.as_file().try_clone().map_err(io_error)?;
         let input = write_patch_file(&input)?;
         run_git_with_stdin_to_file(cmd, input.reopen()?, output, "git format-patch --stdout")?;
-        check_patch_series(&file, &ids)?;
-        if let Some(operation) = gitcomet_core::git_operation::current() {
-            operation.cancellation().check_cancelled()?;
-        }
+        check_patch_series(&file, &ids, &cancellation)?;
+        cancellation.check_cancelled()?;
         file.persist(dest).map_err(|error| io_error(error.error))?;
         Ok(CommandOutput {
             command,

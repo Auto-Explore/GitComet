@@ -5,9 +5,10 @@ use crate::view::test_support::{push_test_state, redraw};
 const REPO: RepoId = RepoId(22);
 const TARGET: &str = "0123456789abcdef";
 
-fn open_reflog(
+fn open_menu(
     cx: &mut gpui::TestAppContext,
     at: Point<Pixels>,
+    kind: PopoverKind,
 ) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -19,20 +20,45 @@ fn open_reflog(
             let repo = opening_repo_state(REPO, Path::new("/test/Comet"));
             push_test_state(view, app_state_with_repo(repo, REPO), cx);
             view.popover_host.update(cx, |host, cx| {
-                host.open_popover_at(
-                    PopoverKind::ReflogEntryMenu {
-                        repo_id: REPO,
-                        selector: "HEAD@{2}".into(),
-                        target: CommitId(TARGET.into()),
-                    },
-                    at,
-                    window,
-                    cx,
-                );
+                host.open_popover_at(kind, at, window, cx);
             });
         });
     });
     redraw(cx);
+    (view, cx)
+}
+
+fn open_reflog(
+    cx: &mut gpui::TestAppContext,
+    at: Point<Pixels>,
+) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    open_menu(
+        cx,
+        at,
+        PopoverKind::ReflogEntryMenu {
+            repo_id: REPO,
+            selector: "HEAD@{2}".into(),
+            target: CommitId(TARGET.into()),
+        },
+    )
+}
+
+fn open_rebase(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    let (view, cx) = open_menu(
+        cx,
+        point(px(48.), px(72.)),
+        PopoverKind::CommitMenu {
+            repo_id: REPO,
+            commit_id: CommitId(TARGET.into()),
+            refs: CommitMenuRefs::All,
+        },
+    );
+    let rebase = cx.debug_bounds("context_menu_rebase").unwrap();
+    cx.simulate_click(rebase.center(), gpui::Modifiers::default());
+    redraw(cx);
+    assert!(cx.debug_bounds("context_submenu_1").is_some());
     (view, cx)
 }
 
@@ -47,6 +73,21 @@ fn popover(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> Opt
 
 fn key(cx: &mut gpui::VisualTestContext, key: &str) {
     simulate_key_press(cx, key);
+    redraw(cx);
+}
+
+fn refresh_repo(
+    view: &Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    change: impl FnOnce(&mut RepoState),
+) {
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            let mut repo = view.state.repos[0].clone();
+            change(&mut repo);
+            push_test_state(view, app_state_with_repo(repo, REPO), cx);
+        });
+    });
     redraw(cx);
 }
 
@@ -275,18 +316,128 @@ fn the_active_descendant_tracks_the_keyboard_as_it_enters_and_leaves_reset(
 }
 
 #[gpui::test]
+fn bare_mode_refresh_does_not_redirect_hard_reset_to_soft_reset(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_reflog(cx, point(px(48.), px(72.)));
+    key(cx, "right");
+    key(cx, "end");
+    refresh_repo(&view, cx, |repo| {
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    });
+    key(cx, "enter");
+    assert!(matches!(
+        popover(&view, cx),
+        Some(PopoverKind::ReflogEntryMenu { .. })
+    ));
+    assert!(cx.debug_bounds("context_menu_reset_hard").is_some());
+    key(cx, "home");
+    key(cx, "enter");
+    assert_eq!(
+        popover(&view, cx),
+        Some(PopoverKind::ResetPrompt {
+            repo_id: REPO,
+            target: TARGET.to_owned(),
+            mode: ResetMode::Soft,
+        })
+    );
+}
+
+#[gpui::test]
+fn branch_refresh_keeps_interactive_rebase_selected_when_its_label_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_rebase(cx);
+    key(cx, "end");
+    refresh_repo(&view, cx, |repo| {
+        repo.head_branch = Loadable::Ready("main".to_owned());
+    });
+    assert!(
+        cx.debug_bounds("context_menu_interactive_rebase_main_onto_01234567")
+            .is_some()
+    );
+    key(cx, "enter");
+    assert_eq!(popover(&view, cx), None);
+}
+
+#[gpui::test]
+fn a_replaced_rebase_target_requires_a_new_selection(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_rebase(cx);
+    refresh_repo(&view, cx, |repo| {
+        repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+            name: "release".into(),
+            target: CommitId(TARGET.into()),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+            committed_at: None,
+        }]));
+    });
+    key(cx, "enter");
+    assert!(matches!(
+        popover(&view, cx),
+        Some(PopoverKind::CommitMenu { .. })
+    ));
+    key(cx, "home");
+    key(cx, "enter");
+    assert_eq!(
+        popover(&view, cx),
+        Some(PopoverKind::RebaseOntoConfirm {
+            repo_id: REPO,
+            onto: "release".into()
+        })
+    );
+}
+
+#[gpui::test]
+fn losing_the_open_submenu_does_not_activate_a_root_action(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_rebase(cx);
+    key(cx, "end");
+    refresh_repo(&view, cx, |repo| {
+        repo.detached_head_commit = Some(CommitId(TARGET.into()));
+    });
+    assert!(cx.debug_bounds("context_menu_rebase").is_none());
+    key(cx, "enter");
+    assert!(matches!(
+        popover(&view, cx),
+        Some(PopoverKind::CommitMenu { .. })
+    ));
+    assert!(cx.debug_bounds("context_submenu_1").is_none());
+}
+
+#[gpui::test]
+fn adjacent_disabled_rows_keep_their_shared_tooltip_in_both_directions(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_reflog(cx, point(px(48.), px(72.)));
+    refresh_repo(&view, cx, |repo| {
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    });
+    key(cx, "right");
+    let tooltip = cx.update(|_, app| view.read(app).tooltip_host_for_test());
+    for row in [
+        "context_menu_reset_hard",
+        "context_menu_reset_mixed",
+        "context_menu_reset_hard",
+    ] {
+        let bounds = cx.debug_bounds(row).unwrap();
+        cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+        redraw(cx);
+        assert_eq!(
+            cx.update(|_, app| tooltip.read(app).tooltip_text_for_test())
+                .as_deref(),
+            Some("Requires a working tree; this repository is bare."),
+            "{row}",
+        );
+    }
+}
+
+#[gpui::test]
 fn hovering_disabled_hard_reset_does_not_redirect_enter_to_soft_reset(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx) = open_reflog(cx, point(px(48.), px(72.)));
-    cx.update(|_, app| {
-        view.update(app, |view, cx| {
-            let mut repo = opening_repo_state(REPO, Path::new("/test/Comet"));
-            repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
-            push_test_state(view, app_state_with_repo(repo, REPO), cx);
-        });
+    refresh_repo(&view, cx, |repo| {
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
     });
-    redraw(cx);
     key(cx, "right");
     let hard = cx.debug_bounds("context_menu_reset_hard").unwrap();
     cx.simulate_mouse_move(hard.center(), None, gpui::Modifiers::default());

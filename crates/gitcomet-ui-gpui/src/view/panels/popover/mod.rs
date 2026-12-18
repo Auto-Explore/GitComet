@@ -277,7 +277,6 @@ pub(in super::super) struct PopoverHost {
     picker_search_inputs: Vec<Entity<components::TextInput>>,
     context_menu_selected_ix: Option<usize>,
     submenus: submenus::Submenus,
-    copy_commit_cancellation: Option<gitcomet_core::services::CancellationToken>,
     worktree_menu_location: Option<(std::path::PathBuf, Option<bool>)>,
     worktree_menu_location_task: Option<gpui::Task<()>>,
     context_menu_scroll: ScrollHandle,

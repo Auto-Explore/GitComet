@@ -429,9 +429,43 @@ pub fn complete_file_move<T: 'static>(
     }
 }
 
-#[cfg(target_os = "windows")]
-pub fn snapshot<T: 'static>(cx: &gpui::Context<T>) -> Option<gpui::ClipboardItem> {
-    cx.read_from_clipboard()
+pub struct ClipboardSnapshot {
+    revision: u64,
+    item: Option<gpui::ClipboardItem>,
+    requires_focus: bool,
+}
+
+pub fn snapshot(cx: &gpui::App) -> ClipboardSnapshot {
+    ClipboardSnapshot {
+        revision: files_revision(),
+        item: cx.read_from_clipboard(),
+        #[cfg(target_os = "linux")]
+        requires_focus: cx.compositor_name() == "Wayland"
+            && clipboard_backend() == ClipboardBackend::Gpui,
+        #[cfg(not(target_os = "linux"))]
+        requires_focus: false,
+    }
+}
+
+impl ClipboardSnapshot {
+    pub fn is_current(&self, cx: &gpui::App) -> bool {
+        self.revision == files_revision() && self.item == cx.read_from_clipboard()
+    }
+
+    pub fn copy_text_if_unchanged(
+        self,
+        window: gpui::WindowId,
+        text: String,
+        source: CopySource,
+        subject: &str,
+        cx: &mut gpui::App,
+    ) {
+        if self.requires_focus && cx.active_window().is_none() {
+            notifications::report(window, false, String::new(), cx);
+        } else if self.is_current(cx) {
+            copy_text(window, text, source, subject, cx);
+        }
+    }
 }
 
 pub fn read_text<T: 'static>(cx: &gpui::Context<T>) -> Option<String> {

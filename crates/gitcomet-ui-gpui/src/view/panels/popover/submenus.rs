@@ -21,6 +21,14 @@ pub(super) struct Submenus {
     pub(super) root: Option<Rc<ContextMenuModel>>,
     panels: Vec<Panel>,
     pending: Option<PendingHover>,
+    tooltip: Option<RowTooltip>,
+    selection_lost: bool,
+}
+
+struct RowTooltip {
+    depth: usize,
+    ix: usize,
+    text: SharedString,
 }
 
 struct Panel {
@@ -90,6 +98,8 @@ impl Submenus {
         self.root = None;
         self.panels.clear();
         self.pending = None;
+        self.tooltip = None;
+        self.selection_lost = false;
     }
 
     pub(super) fn sync(&mut self, root: &Rc<ContextMenuModel>) {
@@ -114,14 +124,16 @@ impl Submenus {
                 break;
             };
             if menu != &panel.model {
-                panel.selected = panel
-                    .selected
-                    .and_then(|ix| menu.matching_selection(&panel.model, ix));
+                if let Some(ix) = panel.selected {
+                    panel.selected = menu.matching_selection(&panel.model, ix);
+                    self.selection_lost |= panel.selected.is_none();
+                }
                 panel.model = menu.clone();
             }
             current = menu.clone();
             valid += 1;
         }
+        self.selection_lost |= valid < self.panels.len();
         self.panels.truncate(valid);
     }
 
@@ -131,7 +143,7 @@ impl Submenus {
             .is_some_and(|panel| panel.parent == ix)
     }
 
-    pub(super) fn leave(&mut self, depth: usize, ix: usize) {
+    fn leave(&mut self, depth: usize, ix: usize) {
         if self
             .pending
             .as_ref()
@@ -148,6 +160,11 @@ impl Submenus {
 
 impl ContextMenuModel {
     pub(super) fn matching_selection(&self, previous: &Self, index: usize) -> Option<usize> {
+        if let ContextMenuItem::Entry { action, .. } = previous.items.get(index)? {
+            return self.items.iter().position(|item| {
+                matches!(item, ContextMenuItem::Entry { action: next, .. } if next == action)
+            });
+        }
         let key = context_menu::selection_key(previous, index)?;
         self.selectable_indices()
             .find(|&ix| context_menu::selection_key(self, ix).as_ref() == Some(&key))
@@ -171,6 +188,9 @@ impl PopoverHost {
     }
 
     pub(super) fn menu_selection(&self, depth: usize, model: &ContextMenuModel) -> Option<usize> {
+        if self.submenus.selection_lost && depth == self.submenus.active_depth() {
+            return None;
+        }
         if depth > 0 {
             self.submenus.panels.get(depth - 1)?.selected
         } else if self.picker_row_menu.is_some() {
@@ -202,6 +222,9 @@ impl PopoverHost {
         model: &ContextMenuModel,
         selected: Option<usize>,
     ) {
+        if selected.is_some() && depth == self.submenus.active_depth() {
+            self.submenus.selection_lost = false;
+        }
         if depth > 0 {
             self.submenus.panels[depth - 1].selected = selected;
         } else if self.picker_row_menu.is_some() {
@@ -269,6 +292,38 @@ impl PopoverHost {
             });
         }
         cx.notify();
+    }
+
+    pub(super) fn menu_row_hover_changed(
+        &mut self,
+        depth: usize,
+        ix: usize,
+        hovered: &Option<Option<SharedString>>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if hovered.is_none() {
+            self.submenus.leave(depth, ix);
+        }
+        if let Some(Some(text)) = hovered {
+            self.submenus.tooltip = Some(RowTooltip {
+                depth,
+                ix,
+                text: text.clone(),
+            });
+            let _ = self.tooltip_host.update(cx, |host, cx| {
+                host.on_mouse_moved(window.mouse_position(), cx);
+                host.set_tooltip_text_if_changed(Some(text.clone()), cx);
+            });
+        } else if let Some(previous) = self
+            .submenus
+            .tooltip
+            .take_if(|previous| hovered.is_some() || (previous.depth, previous.ix) == (depth, ix))
+        {
+            let _ = self.tooltip_host.update(cx, |host, cx| {
+                host.clear_tooltip_if_matches(&previous.text, cx)
+            });
+        }
     }
 
     pub(super) fn hover_menu_row(
@@ -353,6 +408,7 @@ impl PopoverHost {
     fn back_one_menu(&mut self, cx: &mut gpui::Context<Self>) {
         self.submenus.pending = None;
         self.submenus.panels.pop();
+        self.submenus.selection_lost = false;
         cx.notify();
     }
 
@@ -384,13 +440,19 @@ impl PopoverHost {
             .map(|panel| panel.model.clone())
             .unwrap_or_else(|| root.clone());
         let selected = self.menu_selection(depth, &model);
-        if depth == 0
-            && self.picker_row_menu.is_some()
-            && !(matches!(key, "right" | "space")
+        let navigate = matches!(
+            key,
+            "up" | "down" | "tab" | "home" | "end" | "pageup" | "pagedown"
+        );
+        let activate = matches!(key, "right" | "enter" | "space");
+        if depth == 0 && self.picker_row_menu.is_some() {
+            let open_child = matches!(key, "right" | "space")
                 && selected
-                    .is_some_and(|ix| matches!(model.items[ix], ContextMenuItem::Submenu { .. })))
-        {
-            return;
+                    .is_some_and(|ix| matches!(model.items[ix], ContextMenuItem::Submenu { .. }));
+            let recover_selection = self.submenus.selection_lost && (navigate || activate);
+            if !open_child && !recover_selection {
+                return;
+            }
         }
         self.latch_context_menu_placement();
         match key {
@@ -406,7 +468,7 @@ impl PopoverHost {
                     cx,
                 );
             }
-            "up" | "down" | "tab" | "home" | "end" | "pageup" | "pagedown" => {
+            _ if navigate => {
                 let backwards = key == "up" || (key == "tab" && mods.shift);
                 let next = match key {
                     "home" | "pageup" => model.first_selectable(),
@@ -419,9 +481,12 @@ impl PopoverHost {
                 }
                 cx.notify();
             }
-            "right" | "enter" | "space" => {
+            _ if activate => {
                 let Some(ix) = context_menu::context_menu_activate_entry_ix(&model, selected)
+                    .filter(|_| !self.submenus.selection_lost)
                 else {
+                    window.prevent_default();
+                    cx.stop_propagation();
                     return;
                 };
                 if key == "right"

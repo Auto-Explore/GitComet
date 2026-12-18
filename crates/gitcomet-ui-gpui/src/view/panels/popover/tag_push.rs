@@ -294,8 +294,5 @@ impl Drop for PopoverHost {
         for cancellation in &self.tag_push_cancellations {
             cancellation.cancel();
         }
-        if let Some(cancellation) = &self.copy_commit_cancellation {
-            cancellation.cancel();
-        }
     }
 }

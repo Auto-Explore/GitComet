@@ -122,6 +122,42 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_delayed_wayland_copy_requires_focus_at_completion(cx: &mut TestAppContext) {
+        use crate::clipboard::{ClipboardSnapshot, snapshot};
+
+        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        let pending = cx.update(|window, app| {
+            window.activate();
+            ClipboardSnapshot {
+                requires_focus: true,
+                ..snapshot(app)
+            }
+        });
+        let revision = files_revision();
+        cx.deactivate_window();
+        cx.update(|window, app| {
+            pending.copy_text_if_unchanged(
+                window.window_handle().window_id(),
+                "changes".into(),
+                CopySource::ContextMenu,
+                "Commit changes",
+                app,
+            );
+        });
+        assert_eq!(files_revision(), revision);
+        cx.update(|_, app| {
+            receiver.update(app, |_, cx| assert!(read_text(cx).is_none()));
+            assert_eq!(
+                receiver.read(app).0,
+                [(
+                    ToastKind::Error,
+                    "Could not write to the clipboard.".to_owned()
+                )]
+            );
+        });
+    }
+
+    #[gpui::test]
     fn copying_a_selected_blank_line_is_distinct_from_no_selection(cx: &mut TestAppContext) {
         let (receiver, cx) = cx.add_window_view(Receiver::new);
         cx.update(|window, app| {

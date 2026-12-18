@@ -81,7 +81,7 @@ impl GitCometView {
                 return;
             }
             let _ = view.update(cx, |this, cx| {
-                if crate::clipboard::snapshot(cx) != clipboard_before {
+                if !clipboard_before.is_current(cx) {
                     return;
                 }
                 match result {

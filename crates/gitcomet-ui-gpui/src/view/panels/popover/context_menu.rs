@@ -1709,7 +1709,7 @@ impl PopoverHost {
             .cloned()
             .or(default_tooltip)
             .or_else(|| disabled.then_some("There are no actions for this selection.".into()));
-        let tooltip_text_for_move = tooltip_text.clone();
+        let has_tooltip = tooltip_text.is_some();
         let move_model = menu_model.clone();
         let activate_model = menu_model.clone();
         entry
@@ -1725,23 +1725,18 @@ impl PopoverHost {
             .debug_selector(move || selector.clone())
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 this.hover_menu_row(depth, &move_model, ix, cx);
-                if let Some(text) = &tooltip_text_for_move {
+                if has_tooltip {
                     let _ = this.tooltip_host.update(cx, |host, cx| {
                         host.on_mouse_moved(event.position, cx);
-                        host.set_tooltip_text_if_changed(Some(text.clone()), cx);
                     });
                 }
             }))
-            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
-                if !*hovering {
-                    this.submenus.leave(depth, ix);
-                    if let Some(text) = &tooltip_text {
-                        let _ = this
-                            .tooltip_host
-                            .update(cx, |host, cx| host.clear_tooltip_if_matches(text, cx));
-                    }
-                }
-            }))
+            .on_hover_region(
+                move |_, _| Some(tooltip_text.clone()),
+                cx.listener(move |this, hovered, window, cx| {
+                    this.menu_row_hover_changed(depth, ix, hovered, window, cx);
+                }),
+            )
             .on_menu_activate(
                 disabled,
                 cx.listener(move |this, _: &ClickEvent, window, cx| {

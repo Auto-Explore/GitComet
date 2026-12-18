@@ -102,6 +102,60 @@ fn remove_confirm(repo_id: RepoId, branch: Option<&str>) -> PopoverKind {
 }
 
 #[gpui::test]
+fn folder_availability_refreshes_the_tooltip_under_a_stationary_pointer(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    let (host, tooltip) = cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| {
+            host.open_popover_at(
+                PopoverKind::worktree(
+                    repo_id,
+                    WorktreePopoverKind::Menu {
+                        path: FEATURE.into(),
+                        branch: Some("feat/x".to_owned()),
+                    },
+                ),
+                point(px(120.), px(72.)),
+                window,
+                cx,
+            );
+            host.worktree_menu_location_task = None;
+        });
+        (host, view.read(app).tooltip_host_for_test())
+    });
+    redraw(cx);
+    let row = cx
+        .debug_bounds("context_menu_open_folder_location")
+        .unwrap();
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    redraw(cx);
+    let text = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| tooltip.read(app).tooltip_text_for_test())
+    };
+    assert_eq!(text(cx).as_deref(), Some("Checking the worktree folder."));
+    for (available, expected) in [
+        (true, None),
+        (
+            false,
+            Some("The worktree folder could not be found or accessed."),
+        ),
+        (true, None),
+    ] {
+        cx.update(|_, app| {
+            host.update(app, |host, cx| {
+                host.worktree_menu_location = Some((FEATURE.into(), Some(available)));
+                cx.notify();
+            });
+        });
+        redraw(cx);
+        assert_eq!(text(cx).as_deref(), expected);
+    }
+}
+
+#[gpui::test]
 fn worktree_branch_submenu_targets_the_selected_checkout(cx: &mut gpui::TestAppContext) {
     use crate::view::extension_host::ExtensionRefMenuEntry;
 

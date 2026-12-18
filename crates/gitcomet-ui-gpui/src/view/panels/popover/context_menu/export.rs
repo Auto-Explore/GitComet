@@ -10,6 +10,19 @@ use std::sync::Arc;
 const SELECT_COMMITS: &str =
     "Select at least two commits in history, then right-click one of them.";
 
+struct PendingCommitCopy {
+    cancellation: CancellationToken,
+    _on_close: gpui::Subscription,
+}
+
+impl gpui::Global for PendingCommitCopy {}
+
+impl Drop for PendingCommitCopy {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+    }
+}
+
 fn selected_commits<'a>(repo: &'a RepoState, clicked: &CommitId) -> Option<&'a [CommitId]> {
     let selection = &repo.history_state.multi_selection;
     (selection.is_multi() && selection.contains(clicked)).then_some(selection.commits.as_slice())
@@ -89,11 +102,15 @@ impl PopoverHost {
         };
         let lifetime = repo.lifetime();
         let store = self.store.clone();
-        let clipboard_revision = crate::clipboard::files_revision();
         let cancellation = CancellationToken::new();
-        if let Some(previous) = self.copy_commit_cancellation.replace(cancellation.clone()) {
-            previous.cancel();
-        }
+        let on_close = cx.on_release(|_, cx| {
+            cx.remove_global::<PendingCommitCopy>();
+        });
+        cx.set_global(PendingCommitCopy {
+            cancellation: cancellation.clone(),
+            _on_close: on_close,
+        });
+        let clipboard_before = crate::clipboard::snapshot(cx);
         cx.spawn(async move |host, cx| {
             let worker = cancellation.clone();
             let read = move || {
@@ -111,28 +128,29 @@ impl PopoverHost {
                 if cancellation.is_cancelled() {
                     return;
                 }
-                host.copy_commit_cancellation = None;
+                cx.remove_global::<PendingCommitCopy>();
                 if !host
                     .state
                     .repos
                     .iter()
                     .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-                    || crate::clipboard::files_revision() != clipboard_revision
                 {
                     return;
                 }
                 match result {
-                    Ok(text) => host.copy_text(
+                    Ok(text) => clipboard_before.copy_text_if_unchanged(
+                        host.window_id,
                         text,
                         crate::clipboard::CopySource::ContextMenu,
                         "Commit changes",
                         cx,
                     ),
-                    Err(error) => host.push_toast(
+                    Err(error) if clipboard_before.is_current(cx) => host.push_toast(
                         components::ToastKind::Error,
                         format!("Could not copy changes. {error}"),
                         cx,
                     ),
+                    Err(_) => {}
                 }
             });
         })

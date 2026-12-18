@@ -988,7 +988,6 @@ impl PopoverHost {
             picker_search_inputs: Vec::new(),
             context_menu_selected_ix: None,
             submenus: Default::default(),
-            copy_commit_cancellation: None,
             worktree_menu_location: None,
             worktree_menu_location_task: None,
             context_menu_scroll: ScrollHandle::new(),

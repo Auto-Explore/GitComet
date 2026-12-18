@@ -80,6 +80,11 @@ impl Fixture {
     }
 
     fn activate(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
+        self.queue(cx, index, label);
+        cx.run_until_parked();
+    }
+
+    fn queue(&self, cx: &mut gpui::VisualTestContext, index: usize, label: &str) {
         let model = self.menu(cx, index, false);
         let action = context_menu_action_for(model.submenu("Export"), label);
         cx.update(|window, app| {
@@ -91,7 +96,16 @@ impl Fixture {
                     host.context_menu_activate_action(action, window, cx);
                 });
         });
-        cx.run_until_parked();
+    }
+
+    fn toasts(&self, cx: &mut gpui::VisualTestContext) -> Vec<(components::ToastKind, String)> {
+        cx.update(|_, app| {
+            self.view
+                .read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app)
+        })
     }
 }
 
@@ -178,19 +192,13 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
 ) {
     let (mut fixture, cx) = Fixture::new(cx);
     let copy = "Copy changes to clipboard";
-    let successes = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            fixture
-                .view
-                .read(app)
-                .toast_host
-                .read(app)
-                .toasts_for_tests(app)
-                .into_iter()
-                .filter(|(kind, _)| *kind == components::ToastKind::Success)
-                .map(|(_, message)| message)
-                .collect::<Vec<_>>()
-        })
+    let successes = |fixture: &Fixture, cx: &mut gpui::VisualTestContext| {
+        fixture
+            .toasts(cx)
+            .into_iter()
+            .filter(|(kind, _)| *kind == components::ToastKind::Success)
+            .map(|(_, message)| message)
+            .collect::<Vec<_>>()
     };
     let clipboard = |cx: &mut gpui::VisualTestContext| {
         cx.read_from_clipboard()
@@ -198,7 +206,10 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
             .unwrap()
     };
     fixture.activate(cx, 0, copy);
-    assert_eq!(successes(cx), ["Commit changes copied to clipboard"]);
+    assert_eq!(
+        successes(&fixture, cx),
+        ["Commit changes copied to clipboard"]
+    );
     assert_eq!(
         clipboard(cx),
         "readme.txt\n@@ -0,0 +1,3 @@\n+first\n+old\n+last\n"
@@ -206,21 +217,17 @@ fn copy_changes_uses_only_the_clicked_commit_and_keeps_the_clipboard_on_error(
     fixture.activate(cx, 2, copy);
     let expected = "readme.txt\n@@ -2 +2 @@\n-old\n+new\n";
     assert_eq!(clipboard(cx), expected);
-    let previous = successes(cx);
+    let previous = successes(&fixture, cx);
     fixture.ids[2] = CommitId("missing".into());
     fixture.activate(cx, 2, copy);
     assert_eq!(clipboard(cx), expected);
-    assert_eq!(successes(cx), previous);
-    assert!(cx.update(|_, app| {
+    assert_eq!(successes(&fixture, cx), previous);
+    assert!(
         fixture
-            .view
-            .read(app)
-            .toast_host
-            .read(app)
-            .toasts_for_tests(app)
+            .toasts(cx)
             .iter()
             .any(|(_, text)| text.contains("Could not copy changes"))
-    }));
+    );
 }
 
 #[gpui::test]
@@ -249,33 +256,11 @@ fn the_latest_copy_request_wins_when_the_previous_one_is_still_queued(
     cx: &mut gpui::TestAppContext,
 ) {
     let (fixture, cx) = Fixture::new(cx);
-    cx.update(|window, app| {
-        fixture
-            .view
-            .read(app)
-            .popover_host
-            .clone()
-            .update(app, |host, cx| {
-                for id in [&fixture.ids[0], &fixture.ids[2]] {
-                    host.context_menu_activate_action(
-                        ContextMenuAction::CopyCommitChanges {
-                            repo_id: REPO,
-                            commit_id: id.clone(),
-                        },
-                        window,
-                        cx,
-                    );
-                }
-            });
-    });
+    fixture.queue(cx, 0, "Copy changes to clipboard");
+    fixture.queue(cx, 2, "Copy changes to clipboard");
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|_, app| fixture
-            .view
-            .read(app)
-            .toast_host
-            .read(app)
-            .toasts_for_tests(app)),
+        fixture.toasts(cx),
         [(
             components::ToastKind::Success,
             "Commit changes copied to clipboard".to_owned()
@@ -287,4 +272,70 @@ fn the_latest_copy_request_wins_when_the_previous_one_is_still_queued(
             .as_deref(),
         Some("readme.txt\n@@ -2 +2 @@\n-old\n+new\n"),
     );
+}
+
+#[gpui::test]
+fn the_latest_commit_copy_wins_across_windows(cx: &mut gpui::TestAppContext) {
+    let mut other = cx.clone();
+    let (first, left) = Fixture::new(cx);
+    let (second, right) = Fixture::new(&mut other);
+    first.queue(left, 0, "Copy changes to clipboard");
+    second.queue(right, 2, "Copy changes to clipboard");
+    right.run_until_parked();
+    assert_eq!(
+        right
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("readme.txt\n@@ -2 +2 @@\n-old\n+new\n"),
+    );
+    assert!(first.toasts(left).is_empty());
+    assert_eq!(
+        second.toasts(right),
+        [(
+            components::ToastKind::Success,
+            "Commit changes copied to clipboard".to_owned()
+        )]
+    );
+}
+
+#[gpui::test]
+fn copying_the_same_text_again_still_supersedes_a_queued_commit_copy(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = Fixture::new(cx);
+    let copy = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            crate::clipboard::write_text(
+                app,
+                "same".into(),
+                crate::clipboard::CopySource::ContextMenu,
+            );
+        });
+    };
+    copy(cx);
+    fixture.queue(cx, 0, "Copy changes to clipboard");
+    copy(cx);
+    let revision = crate::clipboard::files_revision();
+    cx.run_until_parked();
+    assert_eq!(crate::clipboard::files_revision(), revision);
+    assert!(fixture.toasts(cx).is_empty());
+}
+
+#[gpui::test]
+fn queued_commit_copy_preserves_an_external_clipboard_write(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = Fixture::new(cx);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".to_owned()));
+    let revision = crate::clipboard::files_revision();
+    fixture.queue(cx, 0, "Copy changes to clipboard");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("external".to_owned()));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("external"),
+    );
+    assert_eq!(crate::clipboard::files_revision(), revision);
+    assert!(fixture.toasts(cx).is_empty());
 }
