@@ -20,7 +20,7 @@ use crate::model::{
 use crate::msg::{Effect, RepoActionKind, RepoExternalChange, RepoPathList};
 use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
-use gitcomet_core::domain::{DiffArea, DiffTarget, LogCursor, LogPage, LogScope};
+use gitcomet_core::domain::{Commit, DiffArea, DiffTarget, LogCursor, LogPage, LogScope};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{InteractiveRebaseEntry, SequencerState};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -38,35 +38,46 @@ fn should_reserve_log_append_exact(existing_len: usize, additional: usize) -> bo
 }
 
 fn reserve_log_append_capacity<T>(existing: &mut Vec<T>, additional: usize) {
-    if additional == 0 {
-        return;
-    }
-
-    let spare = existing.capacity().saturating_sub(existing.len());
-    if spare >= additional {
-        return;
-    }
-
-    let missing = additional - spare;
+    // Both reserve methods count from len(), including when there is already
+    // spare capacity for part of the incoming page.
     if should_reserve_log_append_exact(existing.len(), additional) {
-        existing.reserve_exact(missing);
+        existing.reserve_exact(additional);
     } else {
-        existing.reserve(missing);
+        existing.reserve(additional);
     }
 }
 
 fn reserve_initial_paginated_log_append_slack<T>(commits: &mut Vec<T>) {
-    if commits.is_empty() {
-        return;
-    }
+    commits.reserve_exact(commits.len().min(INITIAL_PAGINATED_LOG_APPEND_SLACK_CAP));
+}
 
-    let desired_spare = commits.len().min(INITIAL_PAGINATED_LOG_APPEND_SLACK_CAP);
-    let spare = commits.capacity().saturating_sub(commits.len());
-    if spare >= desired_spare {
-        return;
+fn append_log_page(existing: &mut Arc<LogPage>, incoming: Arc<LogPage>) {
+    let additional = incoming.commits.len();
+    let append = |commits: &mut Vec<Commit>| match Arc::try_unwrap(incoming) {
+        Ok(page) => {
+            commits.extend(page.commits);
+            page.next_cursor
+        }
+        Err(page) => {
+            // The backend retained this page. Copy straight into the result.
+            commits.extend_from_slice(&page.commits);
+            page.next_cursor.clone()
+        }
+    };
+    if let Some(page) = Arc::get_mut(existing) {
+        reserve_log_append_capacity(&mut page.commits, additional);
+        page.next_cursor = append(&mut page.commits);
+    } else {
+        // A displayed snapshot still owns the prefix. Cloning the Vec first
+        // would allocate it at its old length, then grow it immediately.
+        let mut commits = Vec::with_capacity(existing.commits.len() + additional);
+        commits.extend_from_slice(&existing.commits);
+        let next_cursor = append(&mut commits);
+        *existing = Arc::new(LogPage {
+            commits,
+            next_cursor,
+        });
     }
-
-    commits.reserve_exact(desired_spare - spare);
 }
 
 pub(super) fn reload_repo(
@@ -647,14 +658,7 @@ pub(super) fn log_loaded(
             Ok(gitcomet_core::services::HistoryReadResult::Page { mut page, snapshot }) => {
                 if is_load_more && let Loadable::Ready(existing) = &mut repo_state.history_state.log
                 {
-                    // In place, unless a published snapshot still shares the page.
-                    let existing = Arc::make_mut(existing);
-                    // A page the backend still holds in its cache is copied
-                    // once here; a freshly walked page is moved.
-                    let mut page = Arc::unwrap_or_clone(page);
-                    reserve_log_append_capacity(&mut existing.commits, page.commits.len());
-                    existing.commits.append(&mut page.commits);
-                    existing.next_cursor = page.next_cursor;
+                    append_log_page(existing, page);
                     repo_state.bump_log_rev();
                 } else if !is_load_more {
                     // Slack for later appends only when the page is ours alone;
@@ -1052,12 +1056,22 @@ mod tests {
     }
 
     #[test]
+    fn append_reserves_the_whole_page_even_if_there_is_some_spare_capacity() {
+        for (len, additional) in [(100, 70), (5000, 200)] {
+            let mut commits = Vec::with_capacity(len + 50);
+            commits.extend(0..len);
+            reserve_log_append_capacity(&mut commits, additional);
+            assert!(commits.capacity() >= len + additional, "length {len}");
+        }
+    }
+
+    #[test]
     fn initial_paginated_log_keeps_bounded_append_slack() {
-        let mut values = Vec::with_capacity(600);
-        values.extend(0..600);
-
-        reserve_initial_paginated_log_append_slack(&mut values);
-
-        assert!(values.capacity() >= values.len() + 512);
+        for capacity in [600, 800] {
+            let mut values = Vec::with_capacity(capacity);
+            values.extend(0..600);
+            reserve_initial_paginated_log_append_slack(&mut values);
+            assert!(values.capacity() >= values.len() + 512);
+        }
     }
 }
