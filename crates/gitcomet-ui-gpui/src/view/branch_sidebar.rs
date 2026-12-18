@@ -74,6 +74,60 @@ pub(super) enum BranchSection {
     Remote,
 }
 
+/// A built-in section of the branch list.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) enum SidebarSection {
+    Worktrees,
+    Local,
+    Remote,
+    Submodules,
+    Annex,
+    Stashes,
+    Tags,
+}
+
+impl SidebarSection {
+    /// The branch list's order. Worktrees come first: they are where the
+    /// work happens.
+    pub(super) const DEFAULT_ORDER: [Self; 7] = [
+        Self::Worktrees,
+        Self::Local,
+        Self::Remote,
+        Self::Submodules,
+        Self::Annex,
+        Self::Stashes,
+        Self::Tags,
+    ];
+
+    /// The key of the section's header, which names it in saved folds and
+    /// in the hidden set.
+    pub(super) const fn storage_key(self) -> &'static str {
+        match self {
+            Self::Worktrees => WORKTREES_SECTION_KEY,
+            Self::Local => LOCAL_SECTION_KEY,
+            Self::Remote => REMOTE_SECTION_KEY,
+            Self::Submodules => SUBMODULES_SECTION_KEY,
+            Self::Annex => ANNEX_SECTION_KEY,
+            Self::Stashes => STASH_SECTION_KEY,
+            Self::Tags => TAGS_SECTION_KEY,
+        }
+    }
+
+    /// The section as the extension API names it.
+    pub(super) const fn builtin(self) -> gitcomet_extension_api::BuiltinSection {
+        use gitcomet_extension_api::BuiltinSection;
+        match self {
+            Self::Worktrees => BuiltinSection::Worktrees,
+            Self::Local => BuiltinSection::LocalBranches,
+            Self::Remote => BuiltinSection::RemoteBranches,
+            Self::Submodules => BuiltinSection::Submodules,
+            Self::Annex => BuiltinSection::Annex,
+            Self::Stashes => BuiltinSection::Stashes,
+            Self::Tags => BuiltinSection::Tags,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum BranchMenuTarget {
     Local {
@@ -298,16 +352,8 @@ pub(super) const fn remote_section_storage_key() -> &'static str {
     REMOTE_SECTION_KEY
 }
 
-pub(super) const fn worktrees_section_storage_key() -> &'static str {
-    WORKTREES_SECTION_KEY
-}
-
 pub(super) const fn submodules_section_storage_key() -> &'static str {
     SUBMODULES_SECTION_KEY
-}
-
-pub(super) const fn annex_section_storage_key() -> &'static str {
-    ANNEX_SECTION_KEY
 }
 
 pub(super) const fn stash_section_storage_key() -> &'static str {
@@ -1806,6 +1852,48 @@ fn visible_count<T>(list: &Loadable<Arc<Vec<T>>>, collapsed: bool) -> usize {
     }
 }
 
+/// What every section's rows are built from.
+struct SectionRowsInput<'a> {
+    repo: &'a RepoState,
+    collapsed_items: &'a BTreeSet<String>,
+    hidden_sections: &'a BTreeSet<String>,
+    /// The lowercased branch filter. It narrows only the Local/Remote (and
+    /// pinned) branch sections, and a live query force-expands them so
+    /// matches are always visible.
+    filter: String,
+    folds: SectionFolds,
+    head: Option<&'a str>,
+    upstream: Option<(&'a str, &'a str)>,
+}
+
+impl SectionRowsInput<'_> {
+    fn filtering(&self) -> bool {
+        !self.filter.is_empty()
+    }
+
+    /// A hidden section builds like a closed one, and then has no header
+    /// either; not even a search opens it.
+    fn hidden(&self, section: SidebarSection) -> bool {
+        self.hidden_sections.contains(section.storage_key())
+    }
+
+    fn collapsed(&self, section: SidebarSection) -> bool {
+        let closes = || {
+            self.folds
+                .closes(self.collapsed_items, section.storage_key())
+        };
+        self.hidden(section)
+            || match section {
+                SidebarSection::Local | SidebarSection::Remote => !self.filtering() && closes(),
+                SidebarSection::Worktrees
+                | SidebarSection::Submodules
+                | SidebarSection::Annex
+                | SidebarSection::Stashes
+                | SidebarSection::Tags => closes(),
+            }
+    }
+}
+
 fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
@@ -1814,51 +1902,60 @@ fn sidebar_rows(
     folds: SectionFolds,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
-    let head = match &repo.head_branch {
-        Loadable::Ready(head) => Some(head.as_str()),
-        _ => None,
+    let input = SectionRowsInput {
+        repo,
+        collapsed_items,
+        hidden_sections,
+        filter: branch_filter.trim().to_ascii_lowercase(),
+        folds,
+        head: match &repo.head_branch {
+            Loadable::Ready(head) => Some(head.as_str()),
+            _ => None,
+        },
+        upstream: head_upstream(repo),
     };
-    // The branch filter narrows only the Local/Remote (and pinned) branch
-    // sections; a live query force-expands them so matches are always visible.
-    let filter = branch_filter.trim().to_ascii_lowercase();
-    let filtering = !filter.is_empty();
-    let closes = |section_key: &str| folds.closes(collapsed_items, section_key);
-    // A hidden section builds like a closed one, and then has no header
-    // either; not even a search opens it.
-    let hidden = |section_key: &str| hidden_sections.contains(section_key);
-    let local_hidden = hidden(local_section_storage_key());
-    let remote_hidden = hidden(remote_section_storage_key());
-    let worktrees_hidden = hidden(worktrees_section_storage_key());
-    let submodules_hidden = hidden(submodules_section_storage_key());
-    let stash_hidden = hidden(stash_section_storage_key());
-    let tags_hidden = hidden(tags_section_storage_key());
-    let local_collapsed = local_hidden || (!filtering && closes(local_section_storage_key()));
-    let remote_collapsed = remote_hidden || (!filtering && closes(remote_section_storage_key()));
-    let worktrees_collapsed = worktrees_hidden || closes(worktrees_section_storage_key());
-    let submodules_collapsed = submodules_hidden || closes(submodules_section_storage_key());
-    let stash_collapsed = stash_hidden || closes(stash_section_storage_key());
-    let visible_rows = visible_count(&repo.branches, local_collapsed)
-        + visible_count(&repo.remote_branches, remote_collapsed)
-        + visible_count(&repo.worktrees, worktrees_collapsed)
-        + visible_count(&repo.submodules, submodules_collapsed)
-        + visible_count(&repo.stashes, stash_collapsed);
+    let visible_rows = visible_count(&repo.branches, input.collapsed(SidebarSection::Local))
+        + visible_count(
+            &repo.remote_branches,
+            input.collapsed(SidebarSection::Remote),
+        )
+        + visible_count(&repo.worktrees, input.collapsed(SidebarSection::Worktrees))
+        + visible_count(
+            &repo.submodules,
+            input.collapsed(SidebarSection::Submodules),
+        )
+        + visible_count(&repo.stashes, input.collapsed(SidebarSection::Stashes));
     let approx_rows = 16 + visible_rows + visible_rows / 8;
     let mut rows = Vec::with_capacity(approx_rows);
-    let upstream = head_upstream(repo);
+    for section in SidebarSection::DEFAULT_ORDER {
+        match section {
+            SidebarSection::Worktrees => push_worktree_section_rows(&input, &mut rows),
+            SidebarSection::Local => push_local_section_rows(&input, &mut rows),
+            SidebarSection::Remote => push_remote_section_rows(&input, &mut rows),
+            SidebarSection::Submodules => push_submodule_section_rows(&input, &mut rows),
+            SidebarSection::Annex => push_annex_section_rows(&input, &mut rows),
+            SidebarSection::Stashes => push_stash_section_rows(&input, &mut rows),
+            SidebarSection::Tags => push_tag_section_rows(&input, tag_rows, &mut rows),
+        }
+    }
+    rows
+}
 
-    // Worktrees come first: they are where the work happens.
-    if !worktrees_hidden {
+fn push_worktree_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    let collapsed = input.collapsed(SidebarSection::Worktrees);
+    if !input.hidden(SidebarSection::Worktrees) {
         rows.push(BranchSidebarRow::WorktreesHeader {
-            collapsed: worktrees_collapsed,
-            collapse_key: worktrees_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Worktrees.storage_key().into(),
             count: loaded_count(&repo.worktrees),
         });
     }
 
-    if !worktrees_collapsed {
+    if !collapsed {
         match &repo.worktrees {
             Loadable::Ready(worktrees) if worktrees.is_empty() => {
-                push_empty_card(&mut rows, EmptySection::Worktrees);
+                push_empty_card(rows, EmptySection::Worktrees);
             }
             Loadable::Ready(worktrees) => {
                 for worktree in worktrees.iter() {
@@ -1885,28 +1982,33 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
+}
 
-    if !local_hidden {
+fn push_local_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    let head = input.head;
+    let collapsed = input.collapsed(SidebarSection::Local);
+    if !input.hidden(SidebarSection::Local) {
         rows.push(BranchSidebarRow::SectionHeader {
             section: BranchSection::Local,
-            collapsed: local_collapsed,
-            collapse_key: local_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Local.storage_key().into(),
             count: shown_branch_count(repo, &repo.branches, |branch| {
                 head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name)
             }),
         });
     }
 
-    if !local_collapsed {
+    if !collapsed {
         match &repo.branches {
             Loadable::Ready(branches) if branches.is_empty() => {
-                push_empty_card(&mut rows, EmptySection::Branches);
+                push_empty_card(rows, EmptySection::Branches);
             }
             Loadable::Ready(branches) => {
                 let mut tree = SlashTree::default();
                 let mut local_leaf_meta = Vec::with_capacity(branches.len());
                 for branch in branches.iter() {
-                    if !matches_branch_filter(&branch.name, &filter) {
+                    if !matches_branch_filter(&branch.name, &input.filter) {
                         continue;
                     }
                     if head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name) {
@@ -1919,16 +2021,16 @@ fn sidebar_rows(
                 let mut group_path_prefix = String::new();
                 push_slash_tree_rows(
                     &tree,
-                    &mut rows,
+                    rows,
                     Some(local_leaf_meta.as_slice()),
-                    upstream,
+                    input.upstream,
                     0,
                     false,
                     BranchSection::Local,
                     &mut name_prefix,
                     &mut group_path_prefix,
                     None,
-                    collapsed_items,
+                    input.collapsed_items,
                 );
             }
             Loadable::Loading => rows.push(BranchSidebarRow::Placeholder {
@@ -1947,19 +2049,24 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
+}
 
-    if !remote_hidden {
+fn push_remote_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    let filtering = input.filtering();
+    let collapsed = input.collapsed(SidebarSection::Remote);
+    if !input.hidden(SidebarSection::Remote) {
         rows.push(BranchSidebarRow::SectionHeader {
             section: BranchSection::Remote,
-            collapsed: remote_collapsed,
-            collapse_key: remote_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Remote.storage_key().into(),
             count: shown_branch_count(repo, &repo.remote_branches, |branch| {
                 repo.hides_annex_ref(&branch.name)
             }),
         });
     }
 
-    if !remote_collapsed {
+    if !collapsed {
         let known_remote_count = match &repo.remotes {
             Loadable::Ready(remotes) => remotes.len(),
             _ => 0,
@@ -1975,7 +2082,7 @@ fn sidebar_rows(
                     if !matches_remote_branch_filter(
                         branch.remote.as_str(),
                         branch.name.as_str(),
-                        &filter,
+                        &input.filter,
                     ) {
                         continue;
                     }
@@ -2024,7 +2131,7 @@ fn sidebar_rows(
 
             if remotes.is_empty() {
                 if !filtering {
-                    push_empty_card(&mut rows, EmptySection::Remotes);
+                    push_empty_card(rows, EmptySection::Remotes);
                 }
             } else {
                 if remote_names_need_sort {
@@ -2040,9 +2147,9 @@ fn sidebar_rows(
                     push_remote_branch_sidebar_rows(
                         remote.name,
                         remote.branches,
-                        &mut rows,
-                        upstream,
-                        collapsed_items,
+                        rows,
+                        input.upstream,
+                        input.collapsed_items,
                         hidden_in_history.contains(remote.name),
                     );
                 }
@@ -2051,19 +2158,23 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
+}
 
-    if !submodules_hidden {
+fn push_submodule_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    let collapsed = input.collapsed(SidebarSection::Submodules);
+    if !input.hidden(SidebarSection::Submodules) {
         rows.push(BranchSidebarRow::SubmodulesHeader {
-            collapsed: submodules_collapsed,
-            collapse_key: submodules_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Submodules.storage_key().into(),
             count: loaded_count(&repo.submodules),
         });
     }
 
-    if !submodules_collapsed {
+    if !collapsed {
         match &repo.submodules {
             Loadable::Ready(submodules) if submodules.is_empty() => {
-                push_empty_card(&mut rows, EmptySection::Submodules);
+                push_empty_card(rows, EmptySection::Submodules);
             }
             Loadable::Ready(submodules) => {
                 for submodule in submodules.iter() {
@@ -2092,23 +2203,23 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
+}
 
-    if !hidden(annex_section_storage_key()) {
-        push_annex_section_rows(repo, closes(annex_section_storage_key()), &mut rows);
-    }
-
-    if !stash_hidden {
+fn push_stash_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    let repo = input.repo;
+    let collapsed = input.collapsed(SidebarSection::Stashes);
+    if !input.hidden(SidebarSection::Stashes) {
         rows.push(BranchSidebarRow::StashHeader {
-            collapsed: stash_collapsed,
-            collapse_key: stash_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Stashes.storage_key().into(),
             count: loaded_count(&repo.stashes),
         });
     }
 
-    if !stash_collapsed {
+    if !collapsed {
         match &repo.stashes {
             Loadable::Ready(stashes) if stashes.is_empty() => {
-                push_empty_card(&mut rows, EmptySection::Stashes);
+                push_empty_card(rows, EmptySection::Stashes);
             }
             Loadable::Ready(_) => {
                 for stash in repo.stash_targets() {
@@ -2133,15 +2244,23 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
-    let tags_collapsed = tags_hidden || closes(tags_section_storage_key());
-    if !tags_hidden {
+}
+
+fn push_tag_section_rows(
+    input: &SectionRowsInput<'_>,
+    tag_rows: &mut SortedTagRows,
+    rows: &mut Vec<BranchSidebarRow>,
+) {
+    let repo = input.repo;
+    let collapsed = input.collapsed(SidebarSection::Tags);
+    if !input.hidden(SidebarSection::Tags) {
         rows.push(BranchSidebarRow::TagsHeader {
-            collapsed: tags_collapsed,
-            collapse_key: tags_section_storage_key().into(),
+            collapsed,
+            collapse_key: SidebarSection::Tags.storage_key().into(),
             count: loaded_count(&repo.tags),
         });
     }
-    if !tags_collapsed {
+    if !collapsed {
         match &repo.tags {
             Loadable::Ready(tags) if tags.is_empty() => {
                 rows.push(BranchSidebarRow::TagPlaceholder {
@@ -2161,7 +2280,6 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
-    rows
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2457,7 +2575,12 @@ fn shown_branch_count<T>(
 }
 
 /// Only repositories that use git-annex get the section.
-fn push_annex_section_rows(repo: &RepoState, collapsed: bool, rows: &mut Vec<BranchSidebarRow>) {
+fn push_annex_section_rows(input: &SectionRowsInput<'_>, rows: &mut Vec<BranchSidebarRow>) {
+    if input.hidden(SidebarSection::Annex) {
+        return;
+    }
+    let repo = input.repo;
+    let collapsed = input.collapsed(SidebarSection::Annex);
     let Loadable::Ready(support) = &repo.large_file_support else {
         return;
     };
@@ -2472,7 +2595,7 @@ fn push_annex_section_rows(repo: &RepoState, collapsed: bool, rows: &mut Vec<Bra
     };
     rows.push(BranchSidebarRow::AnnexHeader {
         collapsed,
-        collapse_key: annex_section_storage_key().into(),
+        collapse_key: SidebarSection::Annex.storage_key().into(),
         count: annex.initialized().then(|| {
             annex
                 .repositories

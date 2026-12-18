@@ -444,7 +444,7 @@ fn a_hidden_section_is_not_requested_but_worktrees_always_are() {
     let stash = branch_sidebar::stash_section_storage_key();
     let tags = branch_sidebar::tags_section_storage_key();
     let submodules = branch_sidebar::submodules_section_storage_key();
-    let worktrees = branch_sidebar::worktrees_section_storage_key();
+    let worktrees = branch_sidebar::SidebarSection::Worktrees.storage_key();
     let rail_open = [stash, tags, submodules]
         .into_iter()
         .filter_map(branch_sidebar::expanded_default_section_storage_key)
@@ -489,7 +489,7 @@ fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
         repos: vec![repo],
         ..AppState::test_default()
     };
-    let hidden = hiding(&[branch_sidebar::worktrees_section_storage_key()]);
+    let hidden = hiding(&[branch_sidebar::SidebarSection::Worktrees.storage_key()]);
     let presentation = build_hiding(
         &mut SidebarPresentationCache::default(),
         &state,
@@ -511,11 +511,11 @@ fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
 fn with_every_section_hidden_the_list_says_so_under_the_pins() {
     let (state, pins) = review_cache_fixture();
     let every: Vec<&str> = [
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
         branch_sidebar::local_section_storage_key(),
         branch_sidebar::remote_section_storage_key(),
         branch_sidebar::submodules_section_storage_key(),
-        branch_sidebar::annex_section_storage_key(),
+        branch_sidebar::SidebarSection::Annex.storage_key(),
         branch_sidebar::stash_section_storage_key(),
         branch_sidebar::tags_section_storage_key(),
     ]
@@ -915,7 +915,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         ..AppState::test_default()
     };
     let expanded_worktrees = branch_sidebar::expanded_default_section_storage_key(
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     )
     .expect("worktrees should support explicit expansion");
     let collapsed_items = BTreeMap::from([(
@@ -1594,7 +1594,7 @@ mod contributed {
         );
         let local = header_ix(&p, branch_sidebar::local_section_storage_key());
         let remote = header_ix(&p, branch_sidebar::remote_section_storage_key());
-        let worktrees = header_ix(&p, branch_sidebar::worktrees_section_storage_key());
+        let worktrees = header_ix(&p, branch_sidebar::SidebarSection::Worktrees.storage_key());
         let after_local = header_ix(&p, &sections[0].id);
         let before_worktrees = header_ix(&p, &sections[1].id);
         assert_eq!(next_section_after(&p, local), after_local);
@@ -1806,7 +1806,7 @@ mod contributed {
         // Hidden along with every built-in section, nothing is left to show.
         let mut every: Vec<&str> = sections.iter().map(|section| section.id.as_ref()).collect();
         every.extend([
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
             branch_sidebar::local_section_storage_key(),
             branch_sidebar::remote_section_storage_key(),
             branch_sidebar::submodules_section_storage_key(),

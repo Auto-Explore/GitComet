@@ -7,7 +7,7 @@ mod keyboard;
 pub(in crate::view) struct SidebarHeaderChanged;
 
 impl gpui::EventEmitter<SidebarHeaderChanged> for SidebarPaneView {}
-use super::super::branch_sidebar::{BranchSection, BranchSidebarRow};
+use super::super::branch_sidebar::{BranchSection, BranchSidebarRow, SidebarSection};
 use super::super::caches::BranchSidebarFingerprint;
 use super::super::file_icons;
 use super::super::sidebar_presentation::{SidebarPresentation, SidebarPresentationCache};
@@ -170,13 +170,7 @@ fn file_browser_row_label_color(theme: AppTheme, selected: bool) -> gpui::Rgba {
 /// when clicked, opens in a floating popover without expanding the sidebar.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum CollapsedSidebarSection {
-    Local,
-    Remote,
-    Worktrees,
-    Submodules,
-    Annex,
-    Stashes,
-    Tags,
+    Builtin(SidebarSection),
     Files,
     /// A section an extension contributes, by its header's key
     /// (`section:extension:…`): the one name that outlives a provider's
@@ -194,34 +188,23 @@ pub(in crate::view) struct CollapsedSidebarItem {
     pub(in crate::view) element_id: SharedString,
 }
 
-impl CollapsedSidebarSection {
-    /// The built-in sections in rail order, top to bottom, matching the
-    /// expanded sidebar. Contributed sections take their places among them
-    /// in [`SidebarPaneView::collapsed_sidebar_items`].
-    pub(in crate::view) const ALL: [Self; 8] = [
-        Self::Worktrees,
-        Self::Local,
-        Self::Remote,
-        Self::Submodules,
-        Self::Annex,
-        Self::Stashes,
-        Self::Tags,
-        Self::Files,
-    ];
-
-    /// Whether the rail shows this built-in section for `repo`. The git-annex
-    /// section exists only where annex is in use, like its expanded
-    /// counterpart.
-    pub(in crate::view) fn is_available(&self, repo: Option<&RepoState>) -> bool {
+impl SidebarSection {
+    /// Whether the branch list shows this section for `repo`. The git-annex
+    /// section exists only where annex is in use.
+    pub(in crate::view) fn is_available(self, repo: Option<&RepoState>) -> bool {
         match self {
             Self::Annex => repo.is_some_and(repo_uses_annex),
-            _ => true,
+            Self::Worktrees
+            | Self::Local
+            | Self::Remote
+            | Self::Submodules
+            | Self::Stashes
+            | Self::Tags => true,
         }
     }
 
-    /// A built-in section's rail icon. A contributed section's comes from
-    /// its extension, so it has none here.
-    fn builtin_item(&self) -> Option<CollapsedSidebarItem> {
+    /// The section's rail icon.
+    fn rail_item(self) -> CollapsedSidebarItem {
         let (icon, title, element_id) = match self {
             Self::Local => (
                 "icons/computer.svg",
@@ -254,37 +237,19 @@ impl CollapsedSidebarSection {
                 "collapsed_sidebar_icon_stashes",
             ),
             Self::Tags => ("icons/tag.svg", "Tags", "collapsed_sidebar_icon_tags"),
-            Self::Files => ("icons/file.svg", "Files", "collapsed_sidebar_icon_files"),
-            Self::Contributed(_) => return None,
         };
-        Some(CollapsedSidebarItem {
-            section: self.clone(),
+        CollapsedSidebarItem {
+            section: CollapsedSidebarSection::Builtin(self),
             icon: icon.into(),
             title: title.into(),
             element_id: element_id.into(),
-        })
+        }
     }
 
-    /// The built-in section the extension API names, if this is one.
-    fn builtin_section(&self) -> Option<gitcomet_extension_api::BuiltinSection> {
-        use gitcomet_extension_api::BuiltinSection;
-        Some(match self {
-            Self::Local => BuiltinSection::LocalBranches,
-            Self::Remote => BuiltinSection::RemoteBranches,
-            Self::Worktrees => BuiltinSection::Worktrees,
-            Self::Submodules => BuiltinSection::Submodules,
-            Self::Annex => BuiltinSection::Annex,
-            Self::Stashes => BuiltinSection::Stashes,
-            Self::Tags => BuiltinSection::Tags,
-            Self::Files | Self::Contributed(_) => return None,
-        })
-    }
-
-    /// A built-in section's own menu. Ask [`SidebarPaneView::section_header_menu`]
+    /// The section's own menu. Ask [`SidebarPaneView::section_header_menu`]
     /// instead: it also knows the contributed sections, by their titles.
-    fn builtin_menu(&self, repo_id: RepoId) -> Option<(SharedString, PopoverKind)> {
+    fn menu(self, repo_id: RepoId) -> (SharedString, PopoverKind) {
         let (invoker, kind): (String, PopoverKind) = match self {
-            Self::Contributed(_) => return None,
             Self::Local => (
                 format!("branch_section_menu_{}_local", repo_id.0),
                 PopoverKind::BranchSectionMenu {
@@ -319,25 +284,62 @@ impl CollapsedSidebarSection {
                 format!("tags_section_menu_{}", repo_id.0),
                 PopoverKind::TagSectionMenu { repo_id },
             ),
-            Self::Files => (
-                format!("explorer_settings_menu_{}", repo_id.0),
-                PopoverKind::ExplorerSettingsMenu { repo_id },
-            ),
         };
-        Some((invoker.into(), kind))
+        (invoker.into(), kind)
+    }
+}
+
+impl CollapsedSidebarSection {
+    /// Whether the rail shows this section for `repo`.
+    pub(in crate::view) fn is_available(&self, repo: Option<&RepoState>) -> bool {
+        match self {
+            Self::Builtin(section) => section.is_available(repo),
+            Self::Files | Self::Contributed(_) => true,
+        }
+    }
+
+    /// A built-in section's rail icon, or Files'. A contributed section's
+    /// comes from its extension, so it has none here.
+    fn builtin_item(&self) -> Option<CollapsedSidebarItem> {
+        match self {
+            Self::Builtin(section) => Some(section.rail_item()),
+            Self::Files => Some(CollapsedSidebarItem {
+                section: Self::Files,
+                icon: "icons/file.svg".into(),
+                title: "Files".into(),
+                element_id: "collapsed_sidebar_icon_files".into(),
+            }),
+            Self::Contributed(_) => None,
+        }
+    }
+
+    /// The built-in section the extension API names, if this is one.
+    fn builtin_section(&self) -> Option<gitcomet_extension_api::BuiltinSection> {
+        match self {
+            Self::Builtin(section) => Some(section.builtin()),
+            Self::Files | Self::Contributed(_) => None,
+        }
+    }
+
+    /// A built-in section's own menu, or Files' settings. Ask
+    /// [`SidebarPaneView::section_header_menu`] instead: it also knows the
+    /// contributed sections, by their titles.
+    fn builtin_menu(&self, repo_id: RepoId) -> Option<(SharedString, PopoverKind)> {
+        match self {
+            Self::Builtin(section) => Some(section.menu(repo_id)),
+            Self::Files => Some((
+                format!("explorer_settings_menu_{}", repo_id.0).into(),
+                PopoverKind::ExplorerSettingsMenu { repo_id },
+            )),
+            Self::Contributed(_) => None,
+        }
     }
 
     /// The key of this section's header in the branch list, which scopes the
     /// rail's popover to the section's rows.
     fn storage_key(&self) -> Option<&str> {
         match self {
-            Self::Local => Some(branch_sidebar::local_section_storage_key()),
-            Self::Remote => Some(branch_sidebar::remote_section_storage_key()),
-            Self::Worktrees => Some(branch_sidebar::worktrees_section_storage_key()),
-            Self::Submodules => Some(branch_sidebar::submodules_section_storage_key()),
-            Self::Annex => Some(branch_sidebar::annex_section_storage_key()),
-            Self::Stashes => Some(branch_sidebar::stash_section_storage_key()),
-            Self::Tags => Some(branch_sidebar::tags_section_storage_key()),
+            Self::Builtin(section) => Some(section.storage_key()),
             Self::Files => None,
             Self::Contributed(key) => Some(key.as_ref()),
         }
@@ -1988,7 +1990,7 @@ impl SidebarPaneView {
         };
         let repo_id = repo.id;
         match section {
-            CollapsedSidebarSection::Submodules
+            CollapsedSidebarSection::Builtin(SidebarSection::Submodules)
                 if matches!(repo.submodules, Loadable::Error(_)) =>
             {
                 self.store.dispatch(Msg::LoadSubmodules { repo_id });

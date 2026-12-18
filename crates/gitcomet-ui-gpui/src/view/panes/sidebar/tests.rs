@@ -281,33 +281,33 @@ fn toggling_default_closed_sections_persists_expanded_overrides() {
 
     branch_sidebar::toggle_collapse_state(
         &mut collapsed_items,
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     );
 
     assert!(
         !branch_sidebar::is_collapsed(
             &collapsed_items,
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
         ),
         "opening a default-closed section should persist an expanded override"
     );
     assert_eq!(
         collapsed_items,
         BTreeSet::from([branch_sidebar::expanded_default_section_storage_key(
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
         )
         .expect("worktrees should support explicit expansion")])
     );
 
     branch_sidebar::toggle_collapse_state(
         &mut collapsed_items,
-        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::SidebarSection::Worktrees.storage_key(),
     );
 
     assert!(
         branch_sidebar::is_collapsed(
             &collapsed_items,
-            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::SidebarSection::Worktrees.storage_key(),
         ),
         "closing a default-closed section should drop the override"
     );
@@ -493,18 +493,33 @@ fn branch_names(rows: &[BranchSidebarRow]) -> Vec<String> {
 #[test]
 fn collapsed_popover_search_stays_within_the_open_section() {
     assert_eq!(
-        branch_names(&filter_rows("feature", CollapsedSidebarSection::Local)),
+        branch_names(&filter_rows(
+            "feature",
+            CollapsedSidebarSection::Builtin(SidebarSection::Local)
+        )),
         ["feature/alpha"]
     );
     assert_eq!(
-        branch_names(&filter_rows("feature", CollapsedSidebarSection::Remote)),
+        branch_names(&filter_rows(
+            "feature",
+            CollapsedSidebarSection::Builtin(SidebarSection::Remote)
+        )),
         ["origin/feature/beta"]
     );
     assert_eq!(
-        branch_names(&filter_rows("main", CollapsedSidebarSection::Local)),
+        branch_names(&filter_rows(
+            "main",
+            CollapsedSidebarSection::Builtin(SidebarSection::Local)
+        )),
         ["main"]
     );
-    assert!(branch_names(&filter_rows("release", CollapsedSidebarSection::Local)).is_empty());
+    assert!(
+        branch_names(&filter_rows(
+            "release",
+            CollapsedSidebarSection::Builtin(SidebarSection::Local)
+        ))
+        .is_empty()
+    );
 }
 
 /// The accent row colours, the eye column and the "Focusing x/y" banner are

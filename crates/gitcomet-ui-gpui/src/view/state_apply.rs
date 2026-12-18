@@ -726,7 +726,8 @@ impl GitCometView {
         let git_runtime_changed = self.state.git_runtime != next.git_runtime;
         let prev_git_runtime_available = self.state.git_runtime.is_available();
         let prev_had_repos = !self.state.repos.is_empty();
-        let prev_annex_rail = CollapsedSidebarSection::Annex.is_available(self.active_repo());
+        let prev_annex_rail = CollapsedSidebarSection::Builtin(SidebarSection::Annex)
+            .is_available(self.active_repo());
         let merge_view_active = self
             .repositories
             .active
@@ -901,8 +902,12 @@ impl GitCometView {
             self.open_repo_panel = false;
         }
         // The rail's git-annex icon comes and goes with the active repository.
-        let annex_rail = CollapsedSidebarSection::Annex.is_available(self.active_repo());
-        if !annex_rail && self.sidebar_collapsed_popover == Some(CollapsedSidebarSection::Annex) {
+        let annex_rail = CollapsedSidebarSection::Builtin(SidebarSection::Annex)
+            .is_available(self.active_repo());
+        if !annex_rail
+            && self.sidebar_collapsed_popover
+                == Some(CollapsedSidebarSection::Builtin(SidebarSection::Annex))
+        {
             self.close_sidebar_collapsed_popover(cx);
         }
         // Extensions' sections follow the active repository too.

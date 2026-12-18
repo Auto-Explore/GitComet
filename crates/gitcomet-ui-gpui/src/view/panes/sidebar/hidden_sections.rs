@@ -4,6 +4,7 @@
 
 use super::{CollapsedSidebarSection, SidebarPaneView};
 use crate::preference_writer::PreferenceWriter;
+use crate::view::branch_sidebar::SidebarSection;
 use crate::view::preference_change::PreferenceChange;
 use crate::view::{GitCometView, PopoverKind};
 use gitcomet_state::model::{RepoId, RepoState};
@@ -20,31 +21,31 @@ pub(in crate::view) struct HideableSection {
     pub(in crate::view) title: SharedString,
 }
 
-impl CollapsedSidebarSection {
-    /// A built-in section of the branch list as a section to hide; `None`
-    /// for Files, which is a tab, and for a contributed section.
-    fn hideable(&self) -> Option<HideableSection> {
-        Some(HideableSection {
-            key: self.storage_key()?.to_owned().into(),
-            title: self.builtin_item()?.title,
-        })
+impl SidebarSection {
+    fn hideable(self) -> HideableSection {
+        HideableSection {
+            key: self.storage_key().into(),
+            title: self.rail_item().title,
+        }
     }
+}
 
+impl CollapsedSidebarSection {
     /// The section whose header has `key`: a built-in one, or else one an
     /// extension contributes.
     pub(in crate::view) fn for_key(key: &str) -> Self {
-        Self::ALL
+        SidebarSection::DEFAULT_ORDER
             .into_iter()
-            .find(|section| section.storage_key() == Some(key))
-            .unwrap_or_else(|| Self::Contributed(key.to_owned().into()))
+            .find(|section| section.storage_key() == key)
+            .map_or_else(|| Self::Contributed(key.to_owned().into()), Self::Builtin)
     }
 }
 
 /// The built-in sections of the branch list, in its order.
 pub(in crate::view) fn builtin_hideable_sections() -> Vec<HideableSection> {
-    CollapsedSidebarSection::ALL
-        .iter()
-        .filter_map(CollapsedSidebarSection::hideable)
+    SidebarSection::DEFAULT_ORDER
+        .into_iter()
+        .map(SidebarSection::hideable)
         .collect()
 }
 
@@ -63,17 +64,14 @@ pub(in crate::view) fn section_of_menu(
             title: title.clone(),
         });
     }
-    CollapsedSidebarSection::ALL.iter().find_map(|section| {
-        let hideable = section.hideable()?;
-        repos
-            .iter()
-            .any(|repo| {
-                section
-                    .builtin_menu(repo.id)
-                    .is_some_and(|(_, kind)| kind == *menu)
-            })
-            .then_some(hideable)
-    })
+    SidebarSection::DEFAULT_ORDER
+        .into_iter()
+        .find_map(|section| {
+            repos
+                .iter()
+                .any(|repo| section.menu(repo.id).1 == *menu)
+                .then(|| section.hideable())
+        })
 }
 
 /// The menu entry that hides the section called `title`.

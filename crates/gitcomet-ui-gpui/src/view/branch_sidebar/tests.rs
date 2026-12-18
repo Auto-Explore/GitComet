@@ -923,7 +923,11 @@ fn expanded_worktrees_show_loading_until_a_list_arrives() {
     for worktrees in [Loadable::NotLoaded, Loadable::Loading] {
         repo.worktrees = worktrees;
         let mut collapsed = BTreeSet::new();
-        set_collapse_state(&mut collapsed, worktrees_section_storage_key(), false);
+        set_collapse_state(
+            &mut collapsed,
+            SidebarSection::Worktrees.storage_key(),
+            false,
+        );
         let rows = branch_sidebar_rows(&repo, &collapsed, &BTreeSet::new(), "");
         assert!(
             rows.iter().any(|row| matches!(row,
@@ -931,7 +935,11 @@ fn expanded_worktrees_show_loading_until_a_list_arrives() {
             )),
             "an expanded section must explain why there are no rows"
         );
-        set_collapse_state(&mut collapsed, worktrees_section_storage_key(), true);
+        set_collapse_state(
+            &mut collapsed,
+            SidebarSection::Worktrees.storage_key(),
+            true,
+        );
         let rows = branch_sidebar_rows(&repo, &collapsed, &BTreeSet::new(), "");
         assert!(
             !rows
@@ -1641,4 +1649,35 @@ fn unfolding_a_section_clears_its_fold_and_opens_the_rails_key() {
     ]);
     assert!(unfold_section(&mut items, REMOTE_SECTION_KEY));
     assert!(items.is_empty());
+}
+
+#[test]
+fn sections_come_in_the_default_order_with_one_gap_after_each() {
+    let none = BTreeSet::new();
+    let rows = expanded_sidebar_rows(&foldable_repo(), &none, &none, "", &mut Default::default());
+    let outline: Vec<Option<&str>> = rows
+        .iter()
+        .filter_map(|row| match row {
+            BranchSidebarRow::SectionSpacer => Some(None),
+            row => section_header(row).map(|(key, ..)| Some(key)),
+        })
+        .collect();
+    // Without git-annex in use its section leaves no gap either.
+    assert_eq!(
+        outline,
+        [
+            Some(WORKTREES_SECTION_KEY),
+            None,
+            Some(LOCAL_SECTION_KEY),
+            None,
+            Some(REMOTE_SECTION_KEY),
+            None,
+            Some(SUBMODULES_SECTION_KEY),
+            None,
+            Some(STASH_SECTION_KEY),
+            None,
+            Some(TAGS_SECTION_KEY),
+            None,
+        ]
+    );
 }

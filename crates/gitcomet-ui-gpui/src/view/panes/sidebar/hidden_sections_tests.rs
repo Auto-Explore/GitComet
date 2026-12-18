@@ -17,7 +17,7 @@ fn open_sidebar(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(long_list_tests::fixture(
         3,
-        CollapsedSidebarSection::Stashes,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
     ));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
@@ -206,7 +206,10 @@ fn hiding_the_section_a_rail_flyout_shows_closes_the_flyout(cx: &mut gpui::TestA
     cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_sidebar_collapsed(true, cx);
-            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+            view.open_sidebar_collapsed_popover(
+                CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
+                cx,
+            );
         })
     });
     test_support::redraw(cx);
@@ -234,7 +237,7 @@ fn a_hidden_section_is_hidden_in_every_window(cx: &mut gpui::TestAppContext) {
     let (other_store, other_events) = AppStore::new_test(Arc::new(TestBackend));
     other_store.replace_snapshot_for_test(long_list_tests::fixture(
         2,
-        CollapsedSidebarSection::Stashes,
+        CollapsedSidebarSection::Builtin(SidebarSection::Stashes),
     ));
     let other = cx.add_window(|window, cx| {
         GitCometView::new(other_store.clone(), other_events, None, window, cx)

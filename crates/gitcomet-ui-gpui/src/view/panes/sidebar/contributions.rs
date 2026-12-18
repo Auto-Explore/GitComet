@@ -162,24 +162,22 @@ impl SidebarPaneView {
     pub(in crate::view) fn collapsed_sidebar_items(&self) -> Vec<CollapsedSidebarItem> {
         use crate::view::sidebar_presentation::RailSection;
         let repo = self.active_repo();
-        let builtins: Vec<(BuiltinSection, CollapsedSidebarSection)> = CollapsedSidebarSection::ALL
+        let builtins: Vec<SidebarSection> = SidebarSection::DEFAULT_ORDER
             .into_iter()
             .filter(|section| section.is_available(repo))
-            .filter(|section| !self.section_is_hidden(section))
-            .filter_map(|section| Some((section.builtin_section()?, section)))
+            .filter(|section| !self.section_is_hidden(&CollapsedSidebarSection::Builtin(*section)))
             .collect();
         let mut items: Vec<CollapsedSidebarItem> = match &self.contributions {
             Some(contributions) => {
                 let listed: Vec<BuiltinSection> =
-                    builtins.iter().map(|(builtin, _)| *builtin).collect();
+                    builtins.iter().map(|section| section.builtin()).collect();
                 crate::view::sidebar_presentation::rail_sections(&listed, contributions.sections())
                     .into_iter()
                     .filter_map(|listed| match listed {
                         RailSection::Builtin(wanted) => builtins
                             .iter()
-                            .find(|(builtin, _)| *builtin == wanted)?
-                            .1
-                            .builtin_item(),
+                            .find(|section| section.builtin() == wanted)
+                            .map(|section| section.rail_item()),
                         RailSection::Contributed(section) => {
                             let data = contributions.sections.get(section)?;
                             if self.hidden_sections.contains(data.id.as_ref()) {
@@ -198,10 +196,7 @@ impl SidebarPaneView {
                     })
                     .collect()
             }
-            None => builtins
-                .iter()
-                .filter_map(|(_, section)| section.builtin_item())
-                .collect(),
+            None => builtins.iter().map(|section| section.rail_item()).collect(),
         };
         items.extend(CollapsedSidebarSection::Files.builtin_item());
         items
