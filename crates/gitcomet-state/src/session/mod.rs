@@ -840,6 +840,7 @@ fn session_value_version(value: &serde_json::Value) -> u32 {
 
 #[cfg(test)]
 thread_local! {
+    static SESSION_ENCODED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SESSION_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -850,6 +851,8 @@ pub(crate) fn session_writes_on_this_thread() -> usize {
 
 fn persist_to_path(path: &Path, session: &impl Serialize) -> io::Result<()> {
     let contents = serde_json::to_vec(session).expect("serializing session file should succeed");
+    #[cfg(test)]
+    SESSION_ENCODED_BYTES.set(SESSION_ENCODED_BYTES.get() + contents.len());
     // Records every open repository path; keep it owner-only.
     gitcomet_core::fs_utils::write_private_file(path, &contents)?;
     #[cfg(test)]
