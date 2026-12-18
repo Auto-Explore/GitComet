@@ -74,7 +74,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 7
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 764 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 177 -
-fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 179 -
+fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 178 -
 fn-lines crates/gitcomet-ui-gpui/src/view/home.rs::home_screen 188 -
 fn-lines crates/gitcomet-ui-gpui/src/view/pane_store.rs::dispatch 174 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/action_bar.rs::bar_items 855 -

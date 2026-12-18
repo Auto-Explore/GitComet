@@ -308,6 +308,7 @@ pub(crate) mod history_mode;
 mod history_refs_hover;
 mod home;
 pub(crate) mod hosted;
+mod hover_layout;
 mod lane_colors;
 mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
