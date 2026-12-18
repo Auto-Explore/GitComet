@@ -469,12 +469,19 @@ fn submodule_selection_stays_with_its_offscreen_parent_during_a_drag(
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    cx.simulate_resize(gpui::size(px(740.), px(840.)));
+    cx.simulate_resize(crate::app::main_window_min_size_for_percent(100));
     activate_with_reduced_motion(cx);
     let mut state = with_submodules();
     state.active_repo = Some(RepoId(7));
     publish_tabs(&view, state, cx);
     test_support::redraw(cx);
+    test_support::redraw(cx);
+    let viewport = cx.update(|_, app| test_support::repo_tab_strip_viewport(view.read(app), app));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(-viewport.size.width, px(0.))),
+        ..Default::default()
+    });
     test_support::redraw(cx);
     let header = cx.debug_bounds("repo_tab_group_1").unwrap();
     let parent = cx.debug_bounds("repo_tab_3").unwrap();
