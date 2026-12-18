@@ -205,6 +205,9 @@ pub struct AppState {
     /// Every force prompt has a distinct generation, so a refusal that
     /// repeats the last one is still a new prompt.
     pub force_remove_worktree_prompt_generation: u64,
+    pub unpushed_submodules_prompt: Option<UnpushedSubmodulesPrompt>,
+    pub unpushed_submodules_prompt_generation: u64,
+    pub submodule_push_override: Option<SubmodulePushOverride>,
     pub submodule_trust_prompt: Option<SubmoduleTrustPromptState>,
     /// A submodule trust check is running in the background. Set the moment the
     /// add/update/load is triggered and cleared when the check resolves, so the
@@ -421,6 +424,30 @@ pub struct ForceRemoveWorktreePrompt {
     /// The local branch to delete once the worktree is gone.
     pub delete_branch: Option<String>,
     pub blocker: gitcomet_core::error::WorktreeRemovalBlocker,
+}
+
+/// A push stopped because its commits record submodule commits the
+/// submodules' remotes do not have. Either answer runs `push` again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnpushedSubmodulesPrompt {
+    pub generation: u64,
+    pub repo_id: RepoId,
+    pub pointers: Vec<gitcomet_core::domain::SubmodulePointer>,
+    pub push: crate::msg::RepoCommandKind,
+}
+
+/// The push "Push anyway" started, which skips the unpushed-submodule check,
+/// as does its sign-in retry.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubmodulePushOverride {
+    pub repo_id: RepoId,
+    pub push: crate::msg::RepoCommandKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnpushedSubmodulesAnswer {
+    PushSubmodulesFirst,
+    PushAnyway,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
