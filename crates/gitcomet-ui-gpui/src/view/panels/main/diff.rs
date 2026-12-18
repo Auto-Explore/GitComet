@@ -661,7 +661,7 @@ impl DiffRenderer {
         }
     }
 
-    fn markdown_diff_layout(&self) -> &rows::MarkdownDocumentLayoutCache {
+    pub(in crate::view) fn markdown_diff_layout(&self) -> &rows::MarkdownDocumentLayoutCache {
         &self.diff_markdown.layouts[match self.diff_view {
             DiffViewMode::Split => 0,
             DiffViewMode::Inline => 2,
@@ -708,8 +708,9 @@ impl DiffRenderer {
         let Loadable::Ready(diff) = &self.diff_markdown.preview else {
             return None;
         };
-        let split = self.diff_view == DiffViewMode::Split;
-        let labels = if split {
+        let split =
+            (self.diff_view == DiffViewMode::Split).then(|| self.markdown_split_geometry(px(0.)));
+        let labels = if split.is_some() {
             scale.px(components::CONTROL_HEIGHT_PX)
         } else {
             px(0.0)

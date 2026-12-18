@@ -222,6 +222,35 @@ fn warmed_stream_minimap_is_allocation_free(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn measuring_markdown_blocks_updates_edit_positions_without_allocating(cx: &mut TestAppContext) {
+    crate::perf_alloc::in_allocation_test_process(
+        concat!(
+            module_path!(),
+            "::measuring_markdown_blocks_updates_edit_positions_without_allocating"
+        ),
+        || {
+            gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+            let dir = tempfile::tempdir().unwrap();
+            let paths = ["notes.md".into()];
+            let old = (0..400)
+                .map(|i| format!("Paragraph {i}.\n\n"))
+                .collect::<String>();
+            let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+                old.replace("Paragraph 0.", "New first.")
+                    .replace("Paragraph 350.", "Late edit.")
+            });
+            wait_for_stream(cx, &view, "a rendered Markdown comparison", |cx| {
+                stream_scroll(cx, &view).1[1] > px(8_000.) && painted_markers(cx).len() >= 2
+            });
+            cx.update(|_, app| {
+                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+                stream.update(app, |s, cx| s.assert_markdown_minimap_allocations(cx));
+            });
+        },
+    );
+}
+
+#[gpui::test]
 fn dense_edits_share_ticks_without_losing_navigation_stops(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 1);
     let edits = (0..1000).step_by(2).collect::<Vec<_>>();
@@ -420,6 +449,59 @@ fn replacing_wrapped_rows_repositions_an_edit_without_changing_the_height(cx: &m
             .is_some_and(|start| *start < 0.3)
     });
     assert_eq!(stream_scroll(cx, &view).1, tops);
+}
+
+#[gpui::test]
+fn an_offscreen_markdown_neighbor_reflows_with_the_pane_and_split_divider(cx: &mut TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["a.txt".into(), "b.md".into()];
+    let old = (0..60)
+        .map(|i| format!("Paragraph {i}. {}\n\n", "a wide paragraph ".repeat(24)))
+        .collect::<String>();
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+        old.replace("Paragraph 0.", "A new beginning.")
+    });
+    let height = |cx: &mut VisualTestContext| {
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[2] - tops[1]
+    };
+    cx.simulate_resize(gpui::size(px(1910.), px(690.)));
+    wait_for_stream(cx, &view, "both comparisons", |cx| {
+        stream_scroll(cx, &view).1[1] > px(2000.) && height(cx) > px(4000.)
+    });
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[1]);
+    wait_until(cx, "measured Markdown", |cx| {
+        cx.debug_bounds("diff_markdown_preview_document").is_some()
+    });
+    scroll_stream_to(cx, &view, px(0.));
+    assert!(cx.debug_bounds("diff_markdown_preview_document").is_none());
+    let wide = height(cx);
+    cx.simulate_resize(gpui::size(px(1250.), px(690.)));
+    for _ in 0..4 {
+        draw_and_drain_test_window(cx);
+    }
+    let narrow = height(cx);
+    assert!(
+        narrow > wide + px(1000.),
+        "wide {wide:?}, narrow {narrow:?}"
+    );
+    cx.update(|_, app| {
+        renderers_of(&view, app)[0].update(app, |pane, cx| {
+            pane.diff_split_ratio = 0.2;
+            cx.notify();
+        });
+    });
+    for _ in 0..4 {
+        draw_and_drain_test_window(cx);
+    }
+    let asymmetric = height(cx);
+    assert!(
+        asymmetric > narrow + px(1000.),
+        "even {narrow:?}, asymmetric {asymmetric:?}"
+    );
+    assert_eq!(stream_scroll(cx, &view).0, px(0.));
 }
 
 #[gpui::test]

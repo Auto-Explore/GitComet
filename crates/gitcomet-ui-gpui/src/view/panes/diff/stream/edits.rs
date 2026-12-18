@@ -116,12 +116,32 @@ impl StreamSection {
         self.bottom_gutter = px(0.);
         let Some(live) = &mut self.live else { return };
         let pane = live.renderer.read(cx);
+        if self.measured.is_none() {
+            pane.markdown_diff_layout().forget_width();
+        }
         let revision = pane.stream_markdown_layout();
         if live.edits.layout == Some(Layout::Markdown { revision, indexed }) {
             return;
         }
         let previously_measured = matches!(self.measured, Some(MeasuredBody::Document(_)))
             && matches!(live.edits.layout, Some(Layout::Markdown { revision: old, .. }) if old.0 == revision.0 && old.1 == revision.1 && old.2 == revision.2);
+        if previously_measured
+            && indexed
+            && matches!(
+                live.edits.layout,
+                Some(Layout::Markdown { indexed: true, .. })
+            )
+            && pane
+                .markdown_diff_layout()
+                .apply_stream_offsets(|ix, top, bottom| {
+                    let edit = &mut live.edits.spans[ix];
+                    edit.top += top;
+                    edit.bottom += bottom;
+                })
+        {
+            live.edits.layout = Some(Layout::Markdown { revision, indexed });
+            return;
+        }
         live.edits.clear();
         let mut record = |top, bottom, row: usize, flags: u8| {
             live.edits.spans.push(EditSpan {

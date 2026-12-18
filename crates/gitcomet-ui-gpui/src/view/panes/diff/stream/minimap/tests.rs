@@ -3,6 +3,37 @@ use crate::perf_alloc::measure_allocations;
 use std::hint::black_box;
 
 impl DiffStreamView {
+    pub(in crate::view) fn assert_markdown_minimap_allocations(&mut self, cx: &mut App) {
+        let section = &mut self.sections[0];
+        let layout = section
+            .renderer()
+            .unwrap()
+            .read(cx)
+            .markdown_diff_layout()
+            .clone();
+        assert!(section.edits().len() >= 2);
+        let measure = |section: &mut super::super::StreamSection, height, cx: &mut App| {
+            layout.record_block_height(0, px(height));
+            layout.record_block_height(1, px(100. - height));
+            section.measure_markdown(true, cx);
+        };
+        measure(section, 30., cx);
+        let first = section.edits()[0];
+        let last = *section.edits().last().unwrap();
+        let _ = measure_allocations(|| {});
+        let (_, costs) = measure_allocations(|| {
+            for _ in 0..100 {
+                measure(section, 50., cx);
+                assert_eq!(section.edits()[0].bottom, first.bottom + px(20.));
+                assert_eq!(section.edits().last(), Some(&last));
+                measure(section, 30., cx);
+                assert_eq!(section.edits()[0], first);
+            }
+        });
+        assert_eq!(costs.alloc_ops, 0, "{costs:?}");
+        assert_eq!(costs.realloc_ops, 0, "{costs:?}");
+    }
+
     pub(in crate::view) fn assert_minimap_allocations(&self, cx: &App) {
         let map = self.minimap.projection.get().unwrap();
         let top = self.placed;
