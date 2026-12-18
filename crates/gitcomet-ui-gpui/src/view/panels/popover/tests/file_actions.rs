@@ -20,6 +20,23 @@ fn context_menu_entry_disabled(model: &ContextMenuModel, label: &str) -> bool {
         .unwrap_or_else(|| panic!("expected `{label}` context menu entry"))
 }
 
+fn assert_disabled_reason(model: &ContextMenuModel, label: &str, reason: &str) {
+    let ix = model
+        .items
+        .iter()
+        .position(|item| match item {
+            ContextMenuItem::Entry { label: name, .. } => name.as_ref() == label,
+            _ => false,
+        })
+        .unwrap_or_else(|| panic!("expected '{label}' context menu entry"));
+    assert!(!model.is_selectable(ix), "{label}");
+    assert_eq!(
+        model.tooltip(ix).map(AsRef::as_ref),
+        Some(reason),
+        "{label}"
+    );
+}
+
 fn context_menu_has_entry(model: &ContextMenuModel, label: &str) -> bool {
     model.items.iter().any(|item| {
         matches!(
@@ -2414,6 +2431,33 @@ fn hunk_and_line_menus_honor_the_current_pane_permissions(cx: &mut gpui::TestApp
                 }
             });
         }
+        renderer.update(app, |pane, _| {
+            pane.store.set_policy(gitcomet_extension_api::DiffPanePolicy::default());
+            pane.store.set_linked(true);
+        });
+        let mut staged = editor.clone();
+        let PopoverKind::DiffEditorMenu { area, .. } = &mut staged else {
+            unreachable!();
+        };
+        *area = DiffArea::Staged;
+        host.update(app, |host, cx| {
+            for (kind, labels) in [
+                (&hunk, &["Stage hunk", "Discard hunk"][..]),
+                (&editor, &["Stage line", "Discard line", "Stage hunk", "Discard hunk"][..]),
+                (&staged, &["Unstage line", "Unstage hunk"][..]),
+            ] {
+                let model = host.context_menu_model(kind, cx).unwrap();
+                for &label in labels {
+                    assert_disabled_reason(
+                        &model, label,
+                        "This preview is read-only. Open the linked worktree in its own tab to make changes.",
+                    );
+                }
+                if matches!(kind, PopoverKind::DiffEditorMenu { .. }) {
+                    assert!(!context_menu_entry_disabled(&model, "Copy"));
+                }
+            }
+        });
     });
 }
 

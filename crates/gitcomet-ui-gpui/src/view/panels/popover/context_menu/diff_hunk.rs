@@ -64,11 +64,7 @@ pub(super) fn model(
         disabled_reason: if disabled {
             Some("Only working tree changes can be staged or unstaged.".into())
         } else {
-            super::patch_disabled_reason(
-                policy.allow_stage,
-                patch.is_some(),
-                "Staging is disabled in this diff view.",
-            )
+            super::patch_disabled_reason(pane.store.index_patch_disabled_reason(), patch.is_some())
         },
         action: Box::new(diff_hunk_primary_action(repo_id, src_ix, diff_target)),
     });
@@ -100,9 +96,8 @@ pub(super) fn model(
                 Some("Only unstaged changes can be discarded.".into())
             } else {
                 super::patch_disabled_reason(
-                    policy.allow_edit,
+                    pane.store.worktree_patch_disabled_reason(),
                     patch.is_some(),
-                    "This diff view does not allow editing the working tree.",
                 )
             },
             action: Box::new(ContextMenuAction::ApplyWorktreePatch {

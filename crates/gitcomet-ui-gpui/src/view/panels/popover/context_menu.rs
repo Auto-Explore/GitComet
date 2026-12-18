@@ -1043,7 +1043,7 @@ impl PopoverHost {
                 copy_text,
                 copy_target,
             } => Some(diff_editor::model(
-                self.diff_renderer.read(cx).store.policy,
+                &self.diff_renderer.read(cx).store,
                 context_actions,
                 *repo_id,
                 *area,
@@ -1837,16 +1837,10 @@ fn group_context_menu_rows(
     out
 }
 
-fn patch_disabled_reason(
-    allowed: bool,
-    has_patch: bool,
-    blocked: &'static str,
-) -> Option<SharedString> {
-    if !allowed {
-        Some(blocked.into())
-    } else {
-        (!has_patch).then_some("Select changes that can be applied as a patch.".into())
-    }
+fn patch_disabled_reason(blocked: Option<&'static str>, has_patch: bool) -> Option<SharedString> {
+    blocked
+        .or_else(|| (!has_patch).then_some("Select changes that can be applied as a patch."))
+        .map(Into::into)
 }
 
 fn edit_file_disabled_reason(path: &std::path::Path) -> Option<SharedString> {

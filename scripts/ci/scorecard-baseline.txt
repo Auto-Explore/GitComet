@@ -108,7 +108,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/branch_gro
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit.rs::model_with_header 343 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit_file.rs::model 175 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/conflict_resolver_chunk.rs::model 205 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/diff_editor.rs::model 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/file_list_folder.rs::model 171 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/large_file.rs::status_file_items 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/status_file.rs::model 330 -

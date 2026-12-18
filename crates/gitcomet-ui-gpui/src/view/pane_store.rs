@@ -125,6 +125,29 @@ impl PaneStore {
         !self.read_only && self.policy.allow_edit && (!stage || self.policy.allow_stage)
     }
 
+    pub(in crate::view) fn index_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_stage,
+            "The staging area is read-only in this view.",
+        )
+    }
+
+    pub(in crate::view) fn worktree_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_edit,
+            "Working tree files are read-only in this view.",
+        )
+    }
+
+    fn patch_restriction(&self, allowed: bool, reason: &'static str) -> Option<&'static str> {
+        if self.linked {
+            return Some(
+                "This preview is read-only. Open the linked worktree in its own tab to make changes.",
+            );
+        }
+        (!allowed).then_some(reason)
+    }
+
     pub fn set_policy(&mut self, policy: DiffPanePolicy) {
         self.owner_policy = policy;
         self.apply_policy();

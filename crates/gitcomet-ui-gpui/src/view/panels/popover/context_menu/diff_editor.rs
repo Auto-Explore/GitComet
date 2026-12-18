@@ -53,7 +53,7 @@ fn push_file_entries(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn model(
-    policy: gitcomet_extension_api::DiffPanePolicy,
+    store: &crate::view::pane_store::PaneStore,
     context_actions: &[gitcomet_extension_api::HostedAction],
     repo_id: Option<RepoId>,
     area: DiffArea,
@@ -96,9 +96,8 @@ pub(super) fn model(
             icon: Some(line_icon.into()),
             shortcut: line_shortcut.map(Into::into),
             disabled_reason: super::patch_disabled_reason(
-                policy.allow_stage,
+                store.index_patch_disabled_reason(),
                 lines_patch.is_some(),
-                "Staging is disabled in this diff view.",
             ),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
@@ -115,9 +114,8 @@ pub(super) fn model(
                 // Unstage is U too, but only in a staged diff.
                 shortcut: Some("U".into()),
                 disabled_reason: super::patch_disabled_reason(
-                    policy.allow_edit,
+                    store.worktree_patch_disabled_reason(),
                     discard_lines_patch.is_some(),
-                    "This diff view does not allow editing the working tree.",
                 ),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
@@ -138,9 +136,8 @@ pub(super) fn model(
             icon: Some(hunk_icon.into()),
             shortcut: None,
             disabled_reason: super::patch_disabled_reason(
-                policy.allow_stage,
+                store.index_patch_disabled_reason(),
                 hunk_patch.is_some(),
-                "Staging is disabled in this diff view.",
             ),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
@@ -155,9 +152,8 @@ pub(super) fn model(
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
                 disabled_reason: super::patch_disabled_reason(
-                    policy.allow_edit,
+                    store.worktree_patch_disabled_reason(),
                     hunk_patch.is_some(),
-                    "This diff view does not allow editing the working tree.",
                 ),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
