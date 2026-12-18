@@ -761,7 +761,7 @@ impl DiffRenderer {
                             {
                                 // Binary/non-UTF8 side-pick resolver panel.
                                 self.render_binary_conflict_resolver(
-                                    theme,
+                                    ConflictFrame { theme, title },
                                     repo_id,
                                     path,
                                     &file,
@@ -780,7 +780,7 @@ impl DiffRenderer {
                                     gitcomet_core::domain::FileConflictKind::DeletedByUs,
                                 );
                                 self.render_keep_delete_conflict_resolver(
-                                    theme, repo_id, path, &file, kind, cx,
+                                    ConflictFrame { theme, title }, repo_id, path, &file, kind, cx,
                                 )
                             }
                             RenderableConflictFile::File(file)
@@ -790,7 +790,7 @@ impl DiffRenderer {
                                 ) =>
                             {
                                 // Decision-only resolver for BothDeleted conflicts.
-                                self.render_decision_conflict_resolver(theme, repo_id, path, &file, cx)
+                                self.render_decision_conflict_resolver(ConflictFrame { theme, title }, repo_id, path, &file, cx)
                             }
                             RenderableConflictFile::File(file) => {
                             let has_current = file.current.is_some();

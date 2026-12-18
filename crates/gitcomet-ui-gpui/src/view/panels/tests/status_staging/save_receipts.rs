@@ -641,7 +641,7 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
     cx: &mut gpui::TestAppContext,
 ) {
     use gitcomet_core::domain::{DiffArea, DiffTarget};
-    let (dir, store, view, renderer, cx) = super::open_text_resolver_on(cx, |dir| {
+    let (dir, store, view, renderer, cx) = super::open_resolver_on(cx, |dir| {
         super::conflicted_merge_files(dir, false, &["a.txt", "b.txt"]);
     });
     pick_ours(cx, &renderer, &view, &store);

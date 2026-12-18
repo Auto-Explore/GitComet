@@ -3,6 +3,7 @@ use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
 use gitcomet_core::services::GitBackend;
 use std::path::PathBuf;
 
+mod conflict_panels;
 mod fixture;
 mod line_keys;
 mod marker_handoff;
@@ -1334,13 +1335,13 @@ fn open_text_resolver(
     Entity<DiffRenderer>,
     &mut gpui::VisualTestContext,
 ) {
-    open_text_resolver_on(cx, conflicted_merge)
+    open_resolver_on(cx, conflicted_merge)
 }
 
 /// [`open_text_resolver`] on the conflict `fixture` leaves in `a.txt`.
-fn open_text_resolver_on(
+fn open_resolver_on(
     cx: &mut gpui::TestAppContext,
-    fixture: fn(&Path),
+    fixture: impl FnOnce(&Path),
 ) -> (
     tempfile::TempDir,
     AppStore,
@@ -1359,7 +1360,7 @@ fn open_text_resolver_on(
         matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
     });
     let diff_renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
-    super::shortcuts::wait_until(cx, "the text resolver", |cx| {
+    super::shortcuts::wait_until(cx, "the conflict resolver", |cx| {
         draw_and_drain_test_window(cx);
         cx.update(|_, app| {
             diff_renderer.read(app).conflict_resolver.path.as_deref() == Some(Path::new("a.txt"))
@@ -1581,7 +1582,7 @@ fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext
 /// `git add` refuses it under `core.safecrlf=true`.
 fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
     let (dir, store, view, diff_renderer, cx) =
-        open_text_resolver_on(cx, |dir| conflicted_merge_with_autocrlf(dir, true));
+        open_resolver_on(cx, |dir| conflicted_merge_with_autocrlf(dir, true));
     let file = dir.path().join("a.txt");
     assert!(std::fs::read(&file).unwrap().ends_with(b"theirs\r\n"));
     wait_for(cx, &view, &store, "the full conflict payload", |repo| {

@@ -16,13 +16,14 @@ impl DiffRenderer {
     /// "Use Ours" / "Use Theirs" actions for binary-safe side checkout.
     pub(super) fn render_binary_conflict_resolver(
         &mut self,
-        theme: AppTheme,
+        frame: ConflictFrame,
         repo_id: RepoId,
         path: std::path::PathBuf,
         file: &gitcomet_state::model::ConflictFile,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let theme = frame.theme;
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
         let [base_size, ours_size, theirs_size] = self.conflict_resolver.binary_side_sizes;
@@ -343,70 +344,33 @@ impl DiffRenderer {
                 )
         });
 
-        let title: SharedString =
-            format!("Resolve conflict: {}", self.cached_path_display(&path)).into();
-
-        div()
-            .id("binary_conflict_resolver_panel")
-            .flex()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .px_2()
-            .py_2()
-            .gap_2()
-            // Header
-            .child(
-                div().flex().items_center().gap_2().child(
+        frame.render("binary_conflict_resolver_panel", action_section, |panel| {
+            panel
+                .items_center()
+                .justify_center()
+                .gap_4()
+                // Icon/label
+                .child(
                     div()
-                        .text_size(theme.ui_text(14.0))
+                        .text_size(theme.ui_text(18.0))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(title),
-                ),
-            )
-            // Content panel
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_1()
-                    .border_color(theme.colors.stroke.default)
-                    .rounded(px(theme.radii.row))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_4()
-                    .bg(theme.colors.surface.canvas)
-                    // Icon/label
-                    .child(
-                        div()
-                            .text_size(theme.ui_text(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.colors.status.warning.foreground)
-                            .child("Binary file conflict"),
-                    )
-                    .child(div().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
-                        "This file contains binary or non-UTF8 data and cannot be merged as text.",
-                    ))
-                    .when_some(image_preview, |d, preview| d.child(preview))
-                    // Side info
-                    .child(
-                        div()
-                            .border_1()
-                            .border_color(theme.colors.stroke.default)
-                            .rounded(px(theme.radii.row))
-                            .bg(theme.colors.surface.raised)
-                            .child(info_section),
-                    )
-                    // Action buttons
-                    .child(action_section),
-            )
-            .into_any_element()
+                        .text_color(theme.colors.status.warning.foreground)
+                        .child("Binary file conflict"),
+                )
+                .child(div().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
+                    "This file contains binary or non-UTF8 data and cannot be merged as text.",
+                ))
+                .when_some(image_preview, |d, preview| d.child(preview))
+                // Side info
+                .child(
+                    div()
+                        .border_1()
+                        .border_color(theme.colors.stroke.default)
+                        .rounded(px(theme.radii.row))
+                        .bg(theme.colors.surface.raised)
+                        .child(info_section),
+                )
+        })
     }
 }
 
