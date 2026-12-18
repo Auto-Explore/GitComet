@@ -11,45 +11,6 @@ mod settings_sync;
 #[cfg(test)]
 pub(super) use remote_prompts::upstream_prompt_submission;
 
-fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&PopoverKind>) -> bool {
-    let Some(kind) = popover else {
-        return false;
-    };
-    let repo_id = match kind {
-        PopoverKind::StashMenu { repo_id, .. }
-        | PopoverKind::StashPickerPrompt { repo_id, .. }
-        | PopoverKind::StashDropConfirm { repo_id, .. }
-        | PopoverKind::StashBranchPrompt { repo_id, .. } => *repo_id,
-        _ => return false,
-    };
-    let Some(current) = after.repos.iter().find(|repo| repo.id == repo_id) else {
-        return true;
-    };
-    let Some(previous) = before.repos.iter().find(|repo| repo.id == repo_id) else {
-        return false;
-    };
-    if previous.stashes_rev == current.stashes_rev {
-        return false;
-    }
-    match kind {
-        // A picker cursor is an index into a filtered list. Once actionable
-        // rows change, Enter must not inherit the new occupant of that index.
-        PopoverKind::StashPickerPrompt { .. } => previous.stashes.ready().is_some_and(|rows| {
-            !rows.is_empty() && !previous.stash_targets().eq(current.stash_targets())
-        }),
-        PopoverKind::StashBranchPrompt { stash, .. } => current
-            .stashes
-            .ready()
-            .is_some_and(|_| current.resolve_stash(stash).is_none()),
-        PopoverKind::StashMenu { stash, .. } | PopoverKind::StashDropConfirm { stash, .. } => {
-            current
-                .resolve_stash(stash)
-                .is_none_or(|entry| entry.index != stash.index)
-        }
-        _ => false,
-    }
-}
-
 /// Why an open checkout prompt can no longer be satisfied.
 enum StaleCheckoutPrompt {
     /// The repository the prompt belongs to is gone from state, e.g. its tab
@@ -286,15 +247,12 @@ impl PopoverHost {
                 .find(|repo| repo.id == repo_id)
                 .map(|repo| repo.feedback.hook_activity_rev)
         });
-        let stale_stash = stale_stash_prompt(&self.state, &next_state, self.popover.as_ref());
+        let stale_stash =
+            stash_actions::stale_reason(&self.state, &next_state, self.popover.as_ref());
         self.state = next_state;
-        if stale_stash {
+        if let Some(reason) = stale_stash {
             self.close_popover(cx);
-            self.push_toast(
-                components::ToastKind::Warning,
-                "The stash list changed. Select the stash again.".to_owned(),
-                cx,
-            );
+            self.push_toast(components::ToastKind::Warning, reason.to_owned(), cx);
         }
         self.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
         self.sync_bare_mode_confirmation(cx);
@@ -1863,24 +1821,6 @@ impl PopoverHost {
         self.open_popover(kind, PopoverAnchor::Bounds(anchor_bounds), window, cx);
     }
 
-    /// Repository opens and cancelled background reads can leave a picker
-    /// or branch prompt with no list. A folded sidebar won't request one.
-    fn retry_unloaded_stashes(&self) {
-        let Some(
-            PopoverKind::StashPickerPrompt { repo_id, .. }
-            | PopoverKind::StashBranchPrompt { repo_id, .. },
-        ) = &self.popover
-        else {
-            return;
-        };
-        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
-            && matches!(repo.open, Loadable::Ready(()))
-            && matches!(repo.stashes, Loadable::NotLoaded)
-        {
-            self.store.dispatch(Msg::LoadStashes { repo_id: *repo_id });
-        }
-    }
-
     pub(super) fn request_lazy_popover_repo_data(&self, kind: &PopoverKind) {
         let repo_id = match kind {
             PopoverKind::CommitMenu { repo_id, .. } | PopoverKind::TagMenu { repo_id, .. } => {
@@ -1914,11 +1854,7 @@ impl PopoverHost {
         }
 
         if matches!(kind, PopoverKind::StashPickerPrompt { .. }) {
-            if matches!(repo.stashes, Loadable::NotLoaded | Loadable::Error(_))
-                || repo.stashes.ready().is_some_and(|rows| rows.is_empty())
-            {
-                self.store.dispatch(Msg::LoadStashes { repo_id });
-            }
+            self.request_stash_list(repo);
             return;
         }
 
@@ -1956,10 +1892,8 @@ impl PopoverHost {
             markdown_image_approval,
             extension_items,
         } = kind.into();
-        if let Some(repo_id) = kind.working_tree_repository(self.active_repo_id())
-            && self.repository_is_bare(repo_id)
-        {
-            self.explain_working_tree_required(cx);
+        if let Some(reason) = self.popover_unavailable_reason(&kind) {
+            self.explain_unavailable(reason, cx);
             return;
         }
         self.focus_return = focus_return;

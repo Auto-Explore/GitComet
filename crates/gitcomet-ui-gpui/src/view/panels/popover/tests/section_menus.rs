@@ -78,7 +78,7 @@ fn description(model: &ContextMenuModel) -> String {
         .expect("expected a description")
 }
 
-fn stash(index: usize, id: &str, message: &str) -> StashEntry {
+pub(super) fn stash(index: usize, id: &str, message: &str) -> StashEntry {
     StashEntry {
         index,
         id: CommitId(id.into()),
@@ -426,7 +426,7 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
     ));
 }
 
-fn replace_stashes(
+pub(super) fn replace_stashes(
     view: &Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     entries: Vec<StashEntry>,
@@ -1122,4 +1122,80 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
             title: "Coding agents".into()
         }]
     );
+}
+
+#[gpui::test]
+fn menu_and_picker_refuse_stale_inactive_and_read_only_stash_targets(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) =
+        super::branch::create_tracking_store("stash-entry-points");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    replace_stashes(&view, cx, vec![stash(0, "chosen", "same message")]);
+    let state = store.snapshot();
+    let target = state.repos[0].stash_targets().next().unwrap();
+    // Simulate each change after the list was drawn but before the UI observes it.
+    for case in [
+        "available",
+        "inactive",
+        "replaced",
+        "renumbered",
+        "read-only",
+    ] {
+        let mut live = (*state).clone();
+        match case {
+            "inactive" => live.active_repo = None,
+            "replaced" => {
+                let mut other = RepoState::new_opening(repo_id, live.repos[0].spec.clone());
+                other.stashes = live.repos[0].stashes.clone();
+                other.open = Loadable::Ready(());
+                live.repos[0] = other;
+            }
+            "renumbered" => {
+                live.repos[0].stashes = Loadable::Ready(Arc::new(vec![
+                    stash(0, "other", "same message"),
+                    stash(1, "chosen", "same message"),
+                ]))
+            }
+            _ => {}
+        }
+        store.replace_snapshot_for_test(Arc::new(live));
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                if case == "read-only" {
+                    host.store.disable_commands();
+                }
+                let allowed = case == "available";
+                let menu = ContextMenuAction::Stash {
+                    purpose: StashPickerPurpose::Drop,
+                    repo_id,
+                    stash: target.clone(),
+                };
+                host.context_menu_activate_action(menu, window, cx);
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "menu {case}"
+                );
+                host.close_popover(cx);
+                super::super::stash_picker_prompt::activate(
+                    host,
+                    repo_id,
+                    StashPickerPurpose::Drop,
+                    target.clone(),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "picker {case}"
+                );
+                host.close_popover(cx);
+            });
+        });
+    }
+    assert!(repo.actions().is_empty());
 }

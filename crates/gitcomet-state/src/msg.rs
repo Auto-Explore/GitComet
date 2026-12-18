@@ -30,11 +30,28 @@ pub enum FileHistoryAction {
     },
 }
 
-pub(crate) enum StashAction {
+/// A mutation of a selected stash, after any required confirmation.
+#[derive(Clone, Debug)]
+pub enum StashAction {
     Apply,
     Pop,
     Drop,
     Branch(String),
+}
+
+impl StashAction {
+    pub fn message(self, repo_id: crate::model::RepoId, stash: crate::model::StashTarget) -> Msg {
+        match self {
+            Self::Apply => Msg::ApplyStash { repo_id, stash },
+            Self::Pop => Msg::PopStash { repo_id, stash },
+            Self::Drop => Msg::DropStash { repo_id, stash },
+            Self::Branch(name) => Msg::StashBranch {
+                repo_id,
+                stash,
+                name,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

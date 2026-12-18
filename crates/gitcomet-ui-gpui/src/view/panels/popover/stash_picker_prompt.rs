@@ -22,7 +22,7 @@ fn rows_signature(this: &PopoverHost) -> u64 {
         let Some(repo) = picker_repo(this) else {
             return;
         };
-        repo.id.hash(hasher);
+        repo.lifetime_id().hash(hasher);
         repo.stashes_rev.hash(hasher);
         super::rows_cache::loadable_kind(&repo.stashes).hash(hasher);
     })
@@ -67,31 +67,12 @@ pub(super) fn activate(
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
-    match purpose {
-        StashPickerPurpose::Pop => {
-            this.store.dispatch(Msg::PopStash {
-                repo_id,
-                stash: row,
-            });
-            this.close_popover(cx);
-        }
-        StashPickerPurpose::Apply => {
-            this.store.dispatch(Msg::ApplyStash {
-                repo_id,
-                stash: row,
-            });
-            this.close_popover(cx);
-        }
-        StashPickerPurpose::Drop => {
-            this.open_popover_centered(
-                PopoverKind::StashDropConfirm {
-                    repo_id,
-                    stash: row,
-                },
-                window,
-                cx,
-            );
-        }
+    if let Some(confirm) =
+        this.act_on_stash(repo_id, &row, stash_actions::Intent::Pick(purpose), cx)
+    {
+        this.open_popover_centered(confirm, window, cx);
+    } else {
+        this.close_popover(cx);
     }
 }
 

@@ -177,9 +177,8 @@ impl PopoverHost {
         !state.submitting
             && draft.selection.ready()
             && !draft.selection_is_stale()
-            && self.active_repo().is_some_and(|repo| {
-                repo.id == state.repo_id
-                    && repo.lifetime() == state.lifetime
+            && self.stash_repository(state.repo_id).is_ok_and(|repo| {
+                repo.lifetime() == state.lifetime
                     && repo.local_actions_in_flight == 0
                     && !repo.git_operation_in_flight()
             })

@@ -32,7 +32,8 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some("A".into()),
             disabled: false,
-            action: Box::new(ContextMenuAction::ApplyStash {
+            action: Box::new(ContextMenuAction::Stash {
+                purpose: StashPickerPurpose::Apply,
                 repo_id,
                 stash: stash.clone(),
             }),
@@ -42,7 +43,8 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("P".into()),
             disabled: false,
-            action: Box::new(ContextMenuAction::PopStash {
+            action: Box::new(ContextMenuAction::Stash {
+                purpose: StashPickerPurpose::Pop,
                 repo_id,
                 stash: stash.clone(),
             }),
@@ -97,7 +99,8 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,
-        action: Box::new(ContextMenuAction::DropStashConfirm {
+        action: Box::new(ContextMenuAction::Stash {
+            purpose: StashPickerPurpose::Drop,
             repo_id,
             stash: stash.clone(),
         }),

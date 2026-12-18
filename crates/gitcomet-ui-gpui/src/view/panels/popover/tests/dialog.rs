@@ -50,7 +50,8 @@ fn force_push_confirm_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn stash_prompt_renders_cancel_hint(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (store, events, _repo, _workdir) =
+        super::branch::create_tracking_store("stash_prompt_renders_cancel_hint");
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|window, app| {
@@ -334,7 +335,8 @@ fn force_push_confirm_escape_closes(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn stash_prompt_escape_closes(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (store, events, _repo, _workdir) =
+        super::branch::create_tracking_store("stash_prompt_escape_closes");
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|window, app| {

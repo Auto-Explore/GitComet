@@ -175,7 +175,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             apply_action,
-            Some(ContextMenuAction::ApplyStash {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Apply,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -189,7 +189,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             pop_action,
-            Some(ContextMenuAction::PopStash {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Pop,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -203,7 +203,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         });
         assert!(matches!(
             drop_action,
-            Some(ContextMenuAction::DropStashConfirm {
+            Some(ContextMenuAction::Stash { purpose: StashPickerPurpose::Drop,
                 repo_id: rid,
                 stash
             }) if rid == repo_id && stash == target
@@ -220,19 +220,24 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn stash_menu_drop_action_opens_drop_confirm_popover(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (store, events, _repo, _workdir) = create_tracking_store("stash-drop-prompt");
+    let repo_id = store.snapshot().active_repo.unwrap();
     let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    let repo_id = RepoId(9);
-    let index = 1usize;
-    let target = crate::view::test_support::stash_target(index, "a", "Drop me", None);
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    super::section_menus::replace_stashes(
+        &view,
+        cx,
+        vec![super::section_menus::stash(0, "a", "Drop me")],
+    );
+    let target = store.snapshot().repos[0].stash_targets().next().unwrap();
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.popover_anchor = Some(PopoverAnchor::Point(point(px(32.0), px(48.0))));
                 host.context_menu_activate_action(
-                    ContextMenuAction::DropStashConfirm {
+                    ContextMenuAction::Stash {
+                        purpose: StashPickerPurpose::Drop,
                         repo_id,
                         stash: target.clone(),
                     },

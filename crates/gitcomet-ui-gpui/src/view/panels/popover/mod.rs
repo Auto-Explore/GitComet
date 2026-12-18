@@ -64,6 +64,7 @@ pub(in crate::view) mod rows_cache;
 mod search_inputs;
 mod squash_prompt;
 mod stage_conflict_markers_confirm;
+mod stash_actions;
 mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;

@@ -4,6 +4,7 @@
     reason = "checks that a clicked path still exists before opening it"
 )]
 
+use super::super::stash_actions::Intent as StashIntent;
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
     InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
@@ -109,8 +110,8 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.bare_action_reason(&action).is_some() {
-            self.explain_working_tree_required(cx);
+        if let Some(reason) = self.bare_action_reason(&action) {
+            self.explain_unavailable(reason, cx);
             return;
         }
         let mut close_after_action = true;
@@ -1106,21 +1107,17 @@ impl PopoverHost {
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });
             }
-            ContextMenuAction::ApplyStash { repo_id, stash } => {
-                self.store.dispatch(Msg::ApplyStash { repo_id, stash });
-            }
-            ContextMenuAction::PopStash { repo_id, stash } => {
-                self.store.dispatch(Msg::PopStash { repo_id, stash });
-            }
-            ContextMenuAction::DropStashConfirm { repo_id, stash } => {
-                let anchor = self.popover_anchor_point();
-                self.open_popover_at(
-                    PopoverKind::StashDropConfirm { repo_id, stash },
-                    anchor,
-                    window,
-                    cx,
-                );
-                return;
+            ContextMenuAction::Stash {
+                repo_id,
+                stash,
+                purpose,
+            } => {
+                if let Some(confirm) =
+                    self.act_on_stash(repo_id, &stash, StashIntent::Pick(purpose), cx)
+                {
+                    self.open_popover_at(confirm, self.popover_anchor_point(), window, cx);
+                    return;
+                }
             }
             ContextMenuAction::PushWithTags { repo_id, mode } => {
                 let anchor = self.popover_anchor_point();
