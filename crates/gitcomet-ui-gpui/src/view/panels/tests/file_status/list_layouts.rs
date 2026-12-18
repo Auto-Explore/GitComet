@@ -409,10 +409,21 @@ fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppC
     };
     assert!(cx.debug_bounds("review_file_search").is_none());
 
+    // Each section's filter opens below the header that holds its icon.
+    click(cx, "status_unstaged_search_button");
+    assert!(is_open(cx, unstaged));
+    let header = cx.debug_bounds("unstaged_header").unwrap();
+    let bar = cx.debug_bounds("review_file_search").unwrap();
+    assert!(bar.top() >= header.bottom(), "{bar:?} below {header:?}");
+    click(cx, "status_unstaged_search_button");
+    assert!(!is_open(cx, unstaged));
+
     click(cx, "status_staged_search_button");
     assert!(is_open(cx, staged));
     assert!(!is_open(cx, unstaged));
-    assert!(cx.debug_bounds("review_file_search").is_some());
+    let header = cx.debug_bounds("staged_header").unwrap();
+    let bar = cx.debug_bounds("review_file_search").unwrap();
+    assert!(bar.top() >= header.bottom(), "{bar:?} below {header:?}");
     assert_eq!(input_state(cx), (true, String::new()));
 
     let query = |cx: &mut gpui::VisualTestContext| {

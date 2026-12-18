@@ -256,6 +256,7 @@ impl DetailsPaneView {
                             .child(
                                 self.review_file_container(
                                     crate::view::rows::FileListId::WorktreeFiles,
+                                    None,
                                     cx,
                                 )
                                 .flex()
