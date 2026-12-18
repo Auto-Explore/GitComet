@@ -118,16 +118,10 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
             repo_picker::RepoPickerEntry::Closed(_)
             | repo_picker::RepoPickerEntry::Workspace(_) => false,
         };
-        items.push(super::repo_tab::settings_entry(&workdir, provisional));
-        items.push(ContextMenuItem::Entry {
-            label: "Open repository location".into(),
-            icon: Some("icons/folder.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::OpenRepositoryLocation {
-                path: workdir.clone(),
-            }),
-        });
+        items.extend(super::repo_tab::location_and_settings(
+            &workdir,
+            provisional,
+        ));
         if host.external_editor_available() {
             items.push(ContextMenuItem::Entry {
                 label: "Open in code editor".into(),
@@ -158,7 +152,7 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
     // A pin is what keeps a closed repository listed, so forgetting it while it
     // is pinned would leave the row exactly where it was — the pinned closed row
     // is the one case with nothing to put here at all.
-    let destructive = match entry {
+    let last_action = match entry {
         repo_picker::RepoPickerEntry::Workspace(_) => None,
         repo_picker::RepoPickerEntry::Open(repo_id) => Some(ContextMenuItem::Entry {
             label: "Close repository".into(),
@@ -176,9 +170,9 @@ pub(super) fn model(host: &PopoverHost, entry: &repo_picker::RepoPickerEntry) ->
             action: Box::new(ContextMenuAction::ForgetRecentRepository { path: path.clone() }),
         }),
     };
-    if let Some(destructive) = destructive {
+    if let Some(action) = last_action {
         items.push(ContextMenuItem::Separator);
-        items.push(destructive);
+        items.push(action);
     }
 
     ContextMenuModel::new(items)

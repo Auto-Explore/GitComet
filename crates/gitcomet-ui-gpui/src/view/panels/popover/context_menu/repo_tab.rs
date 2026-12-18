@@ -4,16 +4,30 @@ use crate::kit::components::secondary_shortcut;
 
 const VALIDATING_REPO: &str = "Wait for the dropped repository to finish loading.";
 
-pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextMenuItem {
-    ContextMenuItem::Entry {
-        label: crate::menu_labels::REPOSITORY_SETTINGS.into(),
-        icon: Some("icons/cog.svg".into()),
-        shortcut: None,
-        disabled_reason: disabled.then_some(VALIDATING_REPO.into()),
-        action: Box::new(ContextMenuAction::OpenSettings(
-            SettingsDestination::Repository(path.to_owned()),
-        )),
-    }
+pub(super) fn location_and_settings(
+    path: &std::path::Path,
+    settings_disabled: bool,
+) -> [ContextMenuItem; 2] {
+    [
+        ContextMenuItem::Entry {
+            label: "Open repository location".into(),
+            icon: Some("icons/folder.svg".into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::OpenRepositoryLocation {
+                path: path.to_owned(),
+            }),
+        },
+        ContextMenuItem::Entry {
+            label: crate::menu_labels::REPOSITORY_SETTINGS.into(),
+            icon: Some("icons/cog.svg".into()),
+            shortcut: None,
+            disabled_reason: settings_disabled.then_some(VALIDATING_REPO.into()),
+            action: Box::new(ContextMenuAction::OpenSettings(
+                SettingsDestination::Repository(path.to_owned()),
+            )),
+        },
+    ]
 }
 
 pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
@@ -117,16 +131,7 @@ fn model_for_state_with_editor(
 
     if let Some(ref workdir) = workdir {
         items.push(ContextMenuItem::Separator);
-        items.push(settings_entry(workdir, move_disabled));
-        items.push(ContextMenuItem::Entry {
-            label: "Open repository location".into(),
-            icon: Some("icons/folder.svg".into()),
-            shortcut: None,
-            disabled_reason: None,
-            action: Box::new(ContextMenuAction::OpenRepositoryLocation {
-                path: workdir.clone(),
-            }),
-        });
+        items.extend(location_and_settings(workdir, move_disabled));
     }
 
     if editor_available && let Some(ref workdir) = workdir {
@@ -177,9 +182,6 @@ fn model_for_state_with_editor(
     }
 
     items.push(ContextMenuItem::Separator);
-    // Closing a tab is everyday and undone by reopening it: not the red its
-    // icon would give it.
-    let close_ix = items.len();
     items.extend_from_slice(&[
         ContextMenuItem::Entry {
             label: "Close".into(),
@@ -212,9 +214,7 @@ fn model_for_state_with_editor(
         },
     ]);
 
-    ContextMenuModel::new(items)
-        .with_shortcut_keycaps()
-        .with_entry_tone(close_ix, components::ContextMenuTone::Accent)
+    ContextMenuModel::new(items).with_shortcut_keycaps()
 }
 
 #[cfg(test)]
@@ -273,19 +273,21 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_tab_is_not_painted_as_destructive() {
+    fn closing_a_tab_has_a_neutral_icon() {
         let state = state_with_repo_tabs(RepoId(1), 3);
         let model = test_model(&state, RepoId(2), None);
-        let close_ix = model
-            .items
-            .iter()
-            .position(|item| matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == "Close"))
-            .expect("Close entry");
-        assert_eq!(
-            model.entry_tones.get(&close_ix),
-            Some(&components::ContextMenuTone::Accent)
-        );
-        assert_eq!(model.entry_tones.len(), 1);
+        let ContextMenuItem::Entry {
+            label,
+            icon,
+            action,
+            ..
+        } = entry_with_label(&model, "Close")
+        else {
+            panic!("expected Close entry");
+        };
+        let (_, tone) =
+            crate::view::menu_presentation::entry_presentation(label, icon.clone(), action, false);
+        assert_eq!(tone, components::ContextMenuTone::Neutral);
     }
 
     #[test]
@@ -348,6 +350,12 @@ mod tests {
         let workdir = PathBuf::from("/tmp/repo-tab-menu-2");
         let model = test_model(&state, RepoId(2), Some(workdir.clone()));
 
+        assert!(
+            model
+                .entry_labels()
+                .windows(2)
+                .any(|labels| { labels == ["Open repository location", "Repository Settings"] })
+        );
         let (disabled, action) = entry_action(&model, "Open repository location");
 
         assert!(!disabled);
@@ -545,6 +553,7 @@ mod tests {
                 std::slice::from_ref(&target),
                 None,
             );
+            assert!(!entry_action(&model, "Open repository location").0);
             assert_eq!(entry_action(&model, "Repository Settings").0, disabled);
             let moves = model.submenu("Move");
             assert_eq!(entry_action(moves, "Move to new window").0, disabled);

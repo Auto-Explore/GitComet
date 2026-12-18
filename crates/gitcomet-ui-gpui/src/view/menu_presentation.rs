@@ -6,7 +6,6 @@
 //! read "Delete" or "Push" is not coloured as if it were a command.
 
 use super::panels::{AppMenuAction, ContextMenuAction};
-use super::panes::ExplorerAction;
 use super::{AnnexPopoverKind, AnnexPrompt, PopoverKind, RepoPopoverKind};
 use gitcomet_core::large_files::LargeFileCommand;
 use gitcomet_ui_kit::components::{ContextMenuIconSlot, ContextMenuTone};
@@ -53,6 +52,10 @@ fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
 /// The host actions whose colour is not the one their icon implies.
 fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
     Some(match action {
+        ContextMenuAction::CloseRepo { .. } => ContextMenuTone::Neutral,
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::ResetPrompt { .. },
+        } => ContextMenuTone::Danger,
         // Rewrite published history or drop the last copy of a file: red,
         // though their icon is the warning.
         ContextMenuAction::OpenPopover {
@@ -84,12 +87,6 @@ fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
         } => ContextMenuTone::Success,
         // Creating a worktree reads like the green "Create branch" beside it.
         ContextMenuAction::OpenWorktreeAddPrompt { .. } => ContextMenuTone::Success,
-        // The explorer's Trash can be undone from the system bin, so it stays
-        // neutral beside the red "Delete permanently".
-        ContextMenuAction::Explorer {
-            action: ExplorerAction::Trash,
-            ..
-        } => ContextMenuTone::Neutral,
         _ => return None,
     })
 }

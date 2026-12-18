@@ -566,8 +566,9 @@ fn context_menu_entry<V: 'static>(
         );
 
     if let Some(expanded) = submenu {
+        let arrow_color = context_menu_icon_color(theme, disabled, ContextMenuTone::Neutral);
         row = row.aria_expanded(expanded).child(
-            crate::icons::svg_icon("icons/chevron_right.svg", icon_color, scaled_px(14.0))
+            crate::icons::svg_icon("icons/chevron_right.svg", arrow_color, scaled_px(14.0))
                 .flex_shrink_0(),
         );
     } else if let Some(shortcut) = shortcut {

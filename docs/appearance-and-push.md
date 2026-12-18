@@ -232,6 +232,10 @@ first four refs. The arrow on a branch or stash badge opens its actions.
 
 ## Repository tab context menu
 
+In both the tab menu and the repository picker, **Open repository location**
+appears just above **Repository Settings** and opens the checkout in your
+file manager.
+
 Right-click a repository tab and open **Move**. Choose **Move to new window**
 or select another workspace. GitComet lists the other workspaces in order of
 most recent use.
@@ -274,8 +278,10 @@ appear without any text lines. Empty or truncated results leave your
 clipboard unchanged.
 
 In the history, file history and reflog menus, choose **Reset** and then
-**Reset soft**, **Reset mixed** or **Reset hard**. Each opens the reset
-dialog for the commit you clicked. Check the target and mode before confirming.
+**Reset soft**, **Reset mixed** or **Reset hard**. The red icons indicate
+that each mode moves HEAD. Hard reset can also discard working tree changes.
+Each opens the reset dialog for the commit you clicked. Check the target
+and mode before confirming.
 
 Use Up and Down to navigate, Right to open and Left to go back. Enter or
 Space activates the selected row. Escape closes one submenu at a time,

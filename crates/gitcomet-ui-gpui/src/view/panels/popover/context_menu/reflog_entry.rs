@@ -34,6 +34,37 @@ mod tests {
     }
 
     #[test]
+    fn reset_and_each_mode_have_red_icons() {
+        let reset = super::super::reset_submenu(RepoId(1), "deadbeef");
+        let ContextMenuItem::Submenu { tone, menu, .. } = reset else {
+            panic!("expected Reset submenu");
+        };
+        assert_eq!(tone, components::ContextMenuTone::Danger);
+        for item in &menu.items {
+            let ContextMenuItem::Entry {
+                label,
+                icon,
+                action,
+                ..
+            } = item
+            else {
+                panic!("expected reset mode");
+            };
+            let (slot, tone) = crate::view::menu_presentation::entry_presentation(
+                label,
+                icon.clone(),
+                action,
+                false,
+            );
+            assert!(
+                matches!(slot, components::ContextMenuIconSlot::Icon(_)),
+                "{label}"
+            );
+            assert_eq!(tone, components::ContextMenuTone::Danger, "{label}");
+        }
+    }
+
+    #[test]
     fn each_entry_targets_the_reflog_entrys_commit() {
         let commit_id = CommitId("deadbeefcafe".into());
         let selector: SharedString = "HEAD@{2}".into();

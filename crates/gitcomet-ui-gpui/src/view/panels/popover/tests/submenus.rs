@@ -140,10 +140,14 @@ fn hovering_opens_reset_after_a_delay_and_clicking_hard_still_prompts(
     cx.run_until_parked();
     redraw(cx);
     let hard = cx.debug_bounds("context_menu_reset_hard").unwrap();
-    assert!(
-        cx.debug_bounds("context_menu_entry_icon_Reset hard")
-            .is_some()
-    );
+    for selector in [
+        "context_menu_entry_icon_Reset",
+        "context_menu_entry_icon_Reset soft",
+        "context_menu_entry_icon_Reset mixed",
+        "context_menu_entry_icon_Reset hard",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
     let viewport = cx.update(|window, _| window.viewport_size());
     assert!(hard.left() >= px(0.) && hard.bottom() <= viewport.height);
     assert!(hard.right() <= parent.left(), "{parent:?} {hard:?}");

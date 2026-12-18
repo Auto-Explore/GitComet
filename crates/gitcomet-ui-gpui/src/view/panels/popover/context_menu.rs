@@ -314,14 +314,14 @@ pub(super) fn context_menu_entry_debug_selector(label: &str) -> String {
 
 fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
     let entries = [
-        ("Reset soft", ResetMode::Soft),
-        ("Reset mixed", ResetMode::Mixed),
-        ("Reset hard", ResetMode::Hard),
+        ("Reset soft", "icons/refresh.svg", ResetMode::Soft),
+        ("Reset mixed", "icons/refresh.svg", ResetMode::Mixed),
+        ("Reset hard", "icons/warning.svg", ResetMode::Hard),
     ]
     .into_iter()
-    .map(|(label, mode)| ContextMenuItem::Entry {
+    .map(|(label, icon, mode)| ContextMenuItem::Entry {
         label: label.into(),
-        icon: (mode == ResetMode::Hard).then(|| "icons/warning.svg".into()),
+        icon: Some(icon.into()),
         shortcut: None,
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
@@ -333,11 +333,12 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
         }),
     })
     .collect();
-    ContextMenuItem::submenu(
-        "Reset",
-        "icons/refresh.svg",
-        ContextMenuModel::new(entries).with_entry_tone(2, components::ContextMenuTone::Danger),
-    )
+    ContextMenuItem::Submenu {
+        label: "Reset",
+        icon: "icons/refresh.svg",
+        tone: components::ContextMenuTone::Danger,
+        menu: Rc::new(ContextMenuModel::new(entries)),
+    }
 }
 
 #[derive(PartialEq)]
@@ -1660,9 +1661,12 @@ impl PopoverHost {
         let picker_root = self.picker_row_menu.is_some() && depth == 0;
         let disabled = !item.is_selectable();
         let (label, entry, default_tooltip) = match item {
-            ContextMenuItem::Submenu { label, icon, .. } => {
+            ContextMenuItem::Submenu {
+                label, icon, tone, ..
+            } => {
                 let entry = components::ContextMenuEntry::new(("context_menu_entry", ix), *label)
                     .icon(components::ContextMenuIconSlot::Icon((*icon).into()))
+                    .tone(*tone)
                     .submenu(self.submenus.expanded(depth, ix));
                 (*label, entry, None)
             }
@@ -1682,7 +1686,7 @@ impl PopoverHost {
                 let entry =
                     components::ContextMenuEntry::new(("context_menu_entry", ix), label.clone())
                         .icon(icon_slot)
-                        .tone(menu_model.entry_tones.get(&ix).copied().unwrap_or(tone))
+                        .tone(tone)
                         .shortcut(shortcut.clone())
                         .shortcut_keycaps(menu_model.shortcut_keycaps);
                 (label.as_ref(), entry, context_menu_entry_tooltip(action))

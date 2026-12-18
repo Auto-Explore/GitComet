@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::RepoId;
+use crate::view::panes::ExplorerAction;
 
 const REPO: RepoId = RepoId(1);
 
@@ -110,6 +111,11 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
                 path: "a.txt".into(),
                 action: ExplorerAction::Trash,
             },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/repo_tab_close.svg",
+            ContextMenuAction::CloseRepo { repo_id: REPO },
             ContextMenuTone::Neutral,
         ),
     ];
