@@ -263,6 +263,21 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     for part in [label, note, copy, actions] {
         assert!(row.top() <= part.top() && part.bottom() <= row.bottom());
     }
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(
+            app.read_from_clipboard().and_then(|item| item.text()),
+            Some(workdir.path().to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            view.read(app).toast_host.read(app).toasts_for_tests(app),
+            [(
+                components::ToastKind::Success,
+                "Repository path copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 /// A host opens URLs and files once the calling update has ended, off the

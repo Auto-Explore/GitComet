@@ -240,11 +240,19 @@ Right-click a repository tab and open **Move**. Choose **Move to new window**
 or select another workspace. GitComet lists the other workspaces in order of
 most recent use.
 
-## History context menu
+## Clipboard notifications
 
-Copy actions confirm what went to the clipboard. When you copy a commit,
-stash or recorded submodule SHA, the notification shows the first eight
-characters and the clipboard holds the full ID.
+Copy actions show a notification in the window where you used the menu,
+button or keyboard shortcut. The message identifies what you copied,
+such as a branch name, relative path or terminal selection. When you copy
+a commit, stash or recorded submodule SHA, the notification shows the first
+eight characters and the clipboard holds the full ID.
+
+In the Files sidebar, Copy and Cut report how many items you put on the
+clipboard. Pressing Escape to cancel a cut leaves the items available to
+paste as copies.
+
+## History context menu
 
 Right-click a history row or its badges to open the commit menu. Local branches,
 remote branches and tags appear in shaded groups above the commit actions.

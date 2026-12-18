@@ -146,7 +146,11 @@ Custom controls use [`gitcomet_control_tooltip`](../crates/gitcomet-ui-kit/src/t
 
 Use `TextInput::set_edit_disabled_reason` for temporary editing locks. The field and its editing commands share the reason. Selection and copying remain available where the field permits them. Use `set_read_only` for selectable display text that has no editing mode.
 
-For user-initiated copies, pass the originating window ID and a short description of the item to [`clipboard::copy_text`](../crates/gitcomet-ui-kit/src/clipboard.rs). The window subscribes with `on_clipboard_notification` and shows a confirmation such as “Error details copied to clipboard”. Keep the clipboard contents out of the description. Internal clipboard maintenance uses the silent write functions. The X11 bridge reports write errors. GPUI provides no separate acknowledgment from the operating system.
+For user-initiated copies, pass the originating window ID and a short description of the item to [`clipboard::copy_text`](../crates/gitcomet-ui-kit/src/clipboard.rs). Keep private clipboard contents out of the description. Use `copy_selected_text` for selections, `cut_text` for edits and `copy_files` for native file transfers. An absent selection does nothing. A selected blank diff line writes an empty string.
+
+An extension action in its host window can use `WindowHost::id()`. For a popped-out pane, use `window.window_handle().window_id()` from the action's callback. The host still identifies the window that opened the pane.
+
+Each window subscribes through `on_clipboard_notification` and shows a confirmation such as “Error details copied to clipboard”. Clipboard maintenance, including cancelling a file cut, uses the silent write functions. GPUI provides no separate acknowledgment for a text write. The X11 bridge reports write failures. For Windows file transfers, GitComet checks the clipboard's ownership token, operation and item count before confirming the transfer.
 
 ## Resizable side panels
 

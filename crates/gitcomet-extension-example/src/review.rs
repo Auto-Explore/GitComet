@@ -768,12 +768,17 @@ fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSection
     };
     let copy_path = {
         let path = workdir.to_string_lossy().into_owned();
+        let window_id = window.id();
         move || {
             let path = path.clone();
             HostedAction::new("Copy path", move |cx| {
-                cx.write_to_clipboard(gitcomet_ui_kit::gpui::ClipboardItem::new_string(
+                gitcomet_ui_kit::clipboard::copy_text(
+                    window_id,
                     path.clone(),
-                ))
+                    gitcomet_ui_kit::clipboard::CopySource::Extension,
+                    "Repository path",
+                    cx,
+                )
             })
         }
     };
