@@ -431,6 +431,13 @@ fn a_branch_type_is_one_line_under_a_header_until_the_window_is_narrow(
     let expected =
         editor.update(|window, _| crate::view::settings_window::layout::card_width(window, 100));
     assert_eq!(card.size.width, expected);
+    let pane = editor.debug_bounds("settings_window_scroll").unwrap();
+    assert_eq!(card.size.width, px(1040.), "the column stops growing");
+    assert_eq!(
+        card.left() - pane.left(),
+        pane.right() - card.right(),
+        "and is centred in its pane"
+    );
     assert!(editor.debug_bounds("git_flow_types_header_0").is_some());
     let method_bounds = editor.debug_bounds(method).unwrap();
     let worktree_bounds = editor.debug_bounds(worktree).unwrap();
