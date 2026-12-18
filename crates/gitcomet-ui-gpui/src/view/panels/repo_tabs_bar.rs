@@ -1774,11 +1774,9 @@ impl Render for RepoTabsBarView {
             workspace_color,
         );
 
-        let band = crate::theme::mix_rgba(
-            strip_bg,
-            theme.colors.foreground.primary,
-            if theme.is_dark { 0.065 } else { 0.055 },
-        );
+        let sidebar = theme.colors.sidebar;
+        let background = composite_over(theme.colors.surface.chrome, sidebar.background);
+        let band = composite_over(background, sidebar.tab_track);
         let names = repository_names::RepositoryNames::snapshot(cx);
         let state = self.state.clone();
         let entries = layout::project(&state, &names, &mut self.collapsed);

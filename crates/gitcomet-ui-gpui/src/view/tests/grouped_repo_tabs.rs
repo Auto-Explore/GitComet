@@ -138,6 +138,36 @@ fn publish_tabs(view: &Entity<GitCometView>, state: AppState, cx: &mut gpui::Vis
 }
 
 #[gpui::test]
+fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext) {
+    use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut theme = AppTheme::gitcomet_dark();
+    let mut sidebar = *theme.colors.sidebar;
+    sidebar.background.alpha = 0.5;
+    sidebar.tab_track = gpui::rgb(0x223344);
+    theme.colors.sidebar = Box::leak(Box::new(sidebar));
+    cx.update(|window, app| {
+        crate::theme::set_window_theme(app, window.window_handle().window_id(), theme);
+    });
+    publish_tabs(&view, interleaved(), cx);
+    for (selector, color) in [
+        ("repo_tab_group_1", sidebar.tab_track),
+        ("repo_tab_hover_box_3", sidebar.tab_track),
+        ("repo_tab_hover_box_1", theme.colors.surface.chrome),
+    ] {
+        assert!(
+            painted_fills_inside(cx, selector)
+                .iter()
+                .any(|fill| color_close(*fill, color)),
+            "{selector} should use {color:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     cx: &mut gpui::TestAppContext,
 ) {
