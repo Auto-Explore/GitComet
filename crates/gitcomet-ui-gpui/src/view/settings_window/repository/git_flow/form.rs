@@ -6,7 +6,7 @@ use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, Top
 use gitcomet_core::git_flow::settings::SettingsError;
 use gitcomet_state::store::repository_settings::GitFlowSettings;
 use gitcomet_ui_kit::focus_order;
-use gpui::{App, AppContext, Entity, FocusHandle, Subscription, Window};
+use gpui::{App, AppContext, Entity, FocusHandle, Focusable as _, Subscription, Window};
 use std::sync::Arc;
 
 /// The order of the "Finish by" list.
@@ -85,6 +85,23 @@ fn base_strategy(
         None => MergeStrategy::None,
         Some(_) if parent != original && stored == MergeStrategy::None => MergeStrategy::Merge,
         Some(_) => stored,
+    }
+}
+
+impl TopicRow {
+    /// Whether keyboard focus is in one of the row's fields or checkboxes.
+    fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        [
+            &self.id,
+            &self.prefix,
+            &self.start_point,
+            &self.parent,
+            &self.tag_prefix,
+        ]
+        .into_iter()
+        .any(|input| input.focus_handle(cx).is_focused(window))
+            || self.tag_focus.is_focused(window)
+            || self.worktree_focus.is_focused(window)
     }
 }
 
@@ -385,6 +402,15 @@ impl SettingsForm {
             cx,
         );
         self.mark_invalid_fields(cx);
+    }
+
+    /// The index of the type row the summary line describes: the one
+    /// holding focus, or else the first.
+    pub(in super::super) fn summarized_topic(&self, window: &Window, cx: &App) -> usize {
+        self.topics
+            .iter()
+            .position(|row| row.has_focus(window, cx))
+            .unwrap_or(0)
     }
 
     pub(super) fn dirty(&self, cx: &App) -> bool {

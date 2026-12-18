@@ -13,6 +13,7 @@ mod form;
 mod settings;
 mod setup;
 mod shared;
+mod summary;
 mod table;
 
 use form::SettingsForm;

@@ -3,7 +3,10 @@
 //! columns do not fit the width it is given, each entry stacks its fields
 //! under their labels.
 
-use super::{Button, control_height_md, settings_detail_container, settings_row_separator_color};
+use super::{
+    Button, SettingsNoteTone, control_height_md, settings_detail_container, settings_note,
+    settings_row_separator_color,
+};
 use crate::icons::svg_icon;
 use crate::text_input::TEXT_INPUT_FIELD_TEXT_INSET_PX;
 use crate::theme::AppTheme;
@@ -117,6 +120,7 @@ pub struct SettingsTable {
     scale: UiScale,
     rows: Vec<(SharedString, Vec<AnyElement>)>,
     footers: Vec<AnyElement>,
+    note: Option<SharedString>,
 }
 
 impl SettingsTable {
@@ -135,6 +139,7 @@ impl SettingsTable {
             columns,
             rows: Vec::new(),
             footers: Vec::new(),
+            note: None,
         }
     }
 
@@ -157,6 +162,13 @@ impl SettingsTable {
         self
     }
 
+    /// A line of explanation closing the table, lined up with the text of
+    /// its fields. Its debug selector is `{id}_note`.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
     pub fn render(self, theme: AppTheme) -> Stateful<Div> {
         let (layout, scale) = (self.layout, self.scale);
         let separator = settings_row_separator_color(theme);
@@ -172,8 +184,17 @@ impl SettingsTable {
             let ruled = index > 0 || layout == SettingsTableLayout::Columns;
             table = table.child(row.when(ruled, |row| row.border_t_1().border_color(separator)));
         }
+        let note = self.note.map(|note| {
+            let selector = format!("{}_note", self.id);
+            settings_note(note, SettingsNoteTone::Secondary, theme)
+                .debug_selector(move || selector.clone())
+                .px(scale.px(ROW_INSET_PX + TEXT_INPUT_FIELD_TEXT_INSET_PX))
+                .py_2()
+                .border_t_1()
+                .border_color(separator)
+        });
         let entries = table;
-        self.footers.into_iter().fold(entries, |table, footer| {
+        let table = self.footers.into_iter().fold(entries, |table, footer| {
             table.child(
                 div()
                     .w_full()
@@ -185,7 +206,8 @@ impl SettingsTable {
                     .border_color(separator)
                     .child(footer),
             )
-        })
+        });
+        table.children(note)
     }
 }
 
@@ -404,6 +426,7 @@ mod tests {
                         .debug_selector(move || format!("{id}_add"))
                         .child("Add"),
                 )
+                .note("What the entry does.")
                 .render(theme),
         )
     }
@@ -456,7 +479,12 @@ mod tests {
         let (name, target) = (bounds(cx, "wide_name"), bounds(cx, "wide_target"));
         assert_eq!(name.size.width, target.size.width);
         assert_eq!(name.top(), target.top(), "one line per entry");
-        assert!(bounds(cx, "wide_add").top() > name.bottom());
+        let add = bounds(cx, "wide_add");
+        assert!(add.top() > name.bottom());
+        assert!(
+            bounds(cx, "wide_note").top() >= add.bottom(),
+            "the note closes the table"
+        );
     }
 
     #[gpui::test]

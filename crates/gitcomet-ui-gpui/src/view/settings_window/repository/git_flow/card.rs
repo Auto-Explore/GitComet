@@ -197,6 +197,8 @@ impl RepositoryWindow {
         }
         let width = crate::view::settings_window::layout::card_width(window, percent);
         card.child(table::branches(form, width, theme, scale, cx))
-            .child(table::topics(form, width, theme, scale, cx))
+            .child(table::topics(
+                form, &config, width, window, theme, scale, cx,
+            ))
     }
 }

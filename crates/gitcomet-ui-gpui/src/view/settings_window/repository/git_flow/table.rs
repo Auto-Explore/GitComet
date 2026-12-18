@@ -1,12 +1,13 @@
 use super::super::RepositoryWindow;
 use super::form::{MERGE_METHODS, SettingsForm, base_group, merge_method_label, topic_group};
+use super::summary::topic_summary;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
 use crate::view::components::{
     self, ControlInteractionExt as _, SettingsTable, SettingsTableColumn, SettingsTableLayout,
 };
-use gitcomet_core::git_flow::config::MergeStrategy;
+use gitcomet_core::git_flow::config::{FlowConfig, MergeStrategy};
 use gpui::prelude::*;
 use gpui::{AnyElement, ClickEvent, FocusHandle, SharedString, div, px};
 use std::sync::Arc;
@@ -258,9 +259,22 @@ pub(super) fn branches(
     )
 }
 
+/// The sentence for the type row holding focus, or else for the first.
+fn summary(
+    form: &SettingsForm,
+    config: &FlowConfig,
+    window: &gpui::Window,
+    cx: &gpui::App,
+) -> Option<String> {
+    let row = form.summarized_topic(window, cx);
+    topic_summary(config.topics.get(row)?, &config.bases)
+}
+
 pub(super) fn topics(
     form: &SettingsForm,
+    config: &FlowConfig,
     card_width: gpui::Pixels,
+    window: &gpui::Window,
     theme: AppTheme,
     scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
@@ -361,6 +375,10 @@ pub(super) fn topics(
         cx,
         SettingsForm::add_topic,
     ));
+    let table = match summary(form, config, window, cx) {
+        Some(summary) => table.note(summary),
+        None => table,
+    };
     section(
         "git_flow_types_heading",
         "Branch types",

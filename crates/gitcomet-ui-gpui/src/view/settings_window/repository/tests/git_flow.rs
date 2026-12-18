@@ -450,6 +450,29 @@ fn a_branch_type_is_one_line_under_a_header_until_the_window_is_narrow(
 }
 
 #[gpui::test]
+fn the_summary_line_describes_the_type_row_holding_focus(cx: &mut gpui::TestAppContext) {
+    let (_dir, settings, target) = repository("main");
+    configure(&settings, &target, FlowPreset::Classic.config("main"));
+    let (handle, mut editor) = open_editor(settings, target, cx);
+    let summarized = |editor: &mut gpui::VisualTestContext| {
+        handle
+            .update(editor, |view, window, cx| {
+                view.git_flow.form().unwrap().summarized_topic(window, cx)
+            })
+            .unwrap()
+    };
+    assert!(editor.debug_bounds("git_flow_types_note").is_some());
+    assert_eq!(summarized(&mut editor), 0);
+
+    let key = handle
+        .read_with(cx, |view, _| view.git_flow.form().unwrap().topics[2].key)
+        .unwrap();
+    click(&mut editor, format!("git_flow_type_worktree_{key}").leak());
+    assert_eq!(summarized(&mut editor), 2);
+    assert!(editor.debug_bounds("git_flow_types_note").is_some());
+}
+
+#[gpui::test]
 fn the_narrow_editor_keeps_branch_controls_inside_the_content_pane(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, target) = repository("main");
     let (handle, mut editor) = open_editor(settings, target, cx);
