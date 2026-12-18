@@ -370,6 +370,13 @@ class LiveUiMeasurementTests(unittest.TestCase):
                          ["shift-f6", "secondary-f"])
         self.assertEqual(steps[first_input]["witness"], {"kind": "search_settled"})
 
+    def test_interactions_measure_both_page_and_index_readiness(self):
+        for scenario in ("history-scroll", "pane-resize", "diff-search"):
+            steps = live_ui.scenario(scenario, Path("."))["steps"]
+            self.assertEqual([step["do"] for step in steps[:3]], ["wait_ready", "wait_ready", "settle"])
+            self.assertFalse(steps[0].get("indexed"))
+            self.assertTrue(steps[1]["indexed"])
+
     def test_diff_navigation_requires_the_row_and_enough_hunks_for_every_repeat(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = live_ui.create_fixture(Path(directory) / "repo", 2, 1)

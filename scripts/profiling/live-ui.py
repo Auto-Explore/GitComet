@@ -294,9 +294,9 @@ def check_diff_navigation_fixture(repository):
 def scenario(name, repository, save_file=SAVE_FILE, secondary=None, cycles=100):
     """Scenario files for the in-app driver (view/scenario_driver.rs)."""
     ready = [{"do": "wait_ready", "timeout_ms": 180_000}]
-    if name.startswith("history-"):
-        # First-page readiness is separately recorded. Interactions with a
-        # massive timeline must wait for its published index and visible text.
+    if name.startswith("history-") or name in ("diff-search", "pane-resize"):
+        # Record first-page readiness separately. Otherwise the availability
+        # of indexed startup timing depends on which load finished first.
         ready.append({"do": "wait_ready", "timeout_ms": 180_000, "indexed": True})
     ready.append({"do": "settle", "ms": 3000})
     if name == "repo-picker":
