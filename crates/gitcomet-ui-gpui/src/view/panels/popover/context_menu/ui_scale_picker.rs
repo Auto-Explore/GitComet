@@ -23,7 +23,7 @@ fn model_for(zoomed: Option<u32>, default_percent: u32) -> ContextMenuModel {
                 label: crate::ui_scale::label(percent).into(),
                 icon: (percent == current).then_some("icons/check.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::SetUiScale {
                     percent: Some(percent),
                 }),
@@ -34,7 +34,8 @@ fn model_for(zoomed: Option<u32>, default_percent: u32) -> ContextMenuModel {
         label: format!("Use default ({})", crate::ui_scale::label(default_percent)).into(),
         icon: None,
         shortcut: None,
-        disabled: zoomed.is_none(),
+        disabled_reason: (zoomed.is_none())
+            .then_some("This window already uses the default zoom.".into()),
         action: Box::new(ContextMenuAction::SetUiScale { percent: None }),
     });
     ContextMenuModel::new(items)
@@ -65,14 +66,14 @@ mod tests {
         assert_eq!(checked(&following), ["125%"]);
         assert!(following.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, disabled: true, .. } if label.as_ref() == "Use default (125%)"
+            ContextMenuItem::Entry { label, disabled_reason: Some(_), .. } if label.as_ref() == "Use default (125%)"
         )));
 
         let zoomed = model_for(Some(150), 125);
         assert_eq!(checked(&zoomed), ["150%"]);
         assert!(zoomed.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == "Use default (125%)"
+            ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref() == "Use default (125%)"
         )));
     }
 }

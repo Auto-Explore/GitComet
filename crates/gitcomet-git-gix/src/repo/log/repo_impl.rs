@@ -132,19 +132,40 @@ impl GixRepo {
         &self,
         key: super::LogFileFollowCacheKey,
         commits: Arc<Vec<Commit>>,
-    ) {
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        use super::cache::{LOG_FILE_FOLLOW_CACHE_BYTES, LOG_FILE_FOLLOW_CACHE_ROWS};
+        cancellation.check_cancelled()?;
+        if commits.len() > LOG_FILE_FOLLOW_CACHE_ROWS {
+            return Ok(());
+        }
+        let estimated_bytes = LogFileFollowCacheEntry::estimate(&key, &commits, commits.capacity());
+        if estimated_bytes > LOG_FILE_FOLLOW_CACHE_BYTES {
+            return Ok(());
+        }
         let mut cache = self
             .history_cache
             .file_follow
             .lock()
             .expect("log file follow cache");
-        if let Some(index) = cache.iter().position(|entry| entry.key == key) {
-            cache.remove(index);
+        cancellation.check_cancelled()?;
+        cache.retain(|entry| entry.key != key);
+        let mut rows = commits.len() + cache.iter().map(|e| e.commits.len()).sum::<usize>();
+        let mut bytes = estimated_bytes + cache.iter().map(|e| e.estimated_bytes).sum::<usize>();
+        while cache.len() >= LOG_FILE_FOLLOW_CACHE_LIMIT
+            || rows > LOG_FILE_FOLLOW_CACHE_ROWS
+            || bytes > LOG_FILE_FOLLOW_CACHE_BYTES
+        {
+            let removed = cache.remove(0);
+            rows -= removed.commits.len();
+            bytes -= removed.estimated_bytes;
         }
-        if cache.len() >= super::LOG_FILE_FOLLOW_CACHE_LIMIT {
-            cache.remove(0);
-        }
-        cache.push(super::LogFileFollowCacheEntry { key, commits });
+        cache.push(LogFileFollowCacheEntry {
+            key,
+            commits,
+            estimated_bytes,
+        });
+        Ok(())
     }
 
     pub(super) fn take_log_paged_walk(
@@ -257,6 +278,14 @@ impl GixRepo {
     }
 
     pub(in super::super) fn staged_rename_source(&self, path: &Path) -> Option<PathBuf> {
+        self.staged_rename_source_cancellable(path, &CancellationToken::new())
+    }
+
+    fn staged_rename_source_cancellable(
+        &self,
+        path: &Path,
+        cancellation: &CancellationToken,
+    ) -> Option<PathBuf> {
         let repo = self.repo();
         let head = gix_head_id_or_none(&repo).ok()??;
         if let Some(source) = self.with_cached_staged_status(
@@ -284,8 +313,12 @@ impl GixRepo {
             "-z",
             "HEAD",
         ]);
-        let output =
-            crate::util::run_git_capture_bytes(cmd, "git diff --cached --name-status").ok()?;
+        let output = crate::util::run_git_capture_bytes_cancellable(
+            cmd,
+            "git diff --cached --name-status",
+            cancellation,
+        )
+        .ok()?;
         // `<status>\0<path>\0`, with a second path after a rename or copy.
         let mut fields = output.split(|byte| *byte == 0);
         while let Some(status) = fields.next() {
@@ -506,6 +539,7 @@ impl GixRepo {
         path: &Path,
         from: Option<gix::ObjectId>,
         max_count: Option<usize>,
+        cancellation: &CancellationToken,
     ) -> Result<Vec<Commit>> {
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("log")
@@ -521,7 +555,7 @@ impl GixRepo {
         cmd.args(from.map(|id| id.to_string()));
         push_literal_paths(&mut cmd, [path]);
 
-        run_git_parsed_stdout(cmd, "git log --follow", false, |stdout| {
+        run_git_parsed_stdout_cancellable(cmd, "git log --follow", false, cancellation, |stdout| {
             parse_git_log_pretty_records_from_reader(stdout).map(|page| page.commits)
         })
     }
@@ -1025,41 +1059,57 @@ impl GixRepo {
         path: &Path,
         limit: usize,
         cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
     ) -> Result<Arc<LogPage>> {
+        cancellation.check_cancelled()?;
         if limit == 0 {
             return Ok(Arc::new(empty_log_page()));
         }
-        let path = &self.head_name_of(path);
+        let source = self.staged_rename_source_cancellable(path, cancellation);
+        cancellation.check_cancelled()?;
+        let path = source.as_deref().unwrap_or(path);
 
         // Only the first page is bounded. `git log --follow` does not combine
-        // reliably with `--skip` across renames. Cursor pages cache the full
-        // follow result so repeated "load more" requests do not rescan history.
-        if cursor.is_none() {
-            // One past the limit tells the page whether more follow; a limit
-            // that cannot grow reads as "every commit" and drops the bound.
-            let commits = self.log_follow_commits(path, None, limit.checked_add(1))?;
-            return paginate_commits(commits.into_iter().map(Ok), limit, cursor).map(Arc::new);
-        }
+        // reliably with `--skip` across renames. A cursor needs a complete walk.
+        let check = |commit| {
+            cancellation.check_cancelled()?;
+            Ok(commit)
+        };
+        let Some(cursor) = cursor else {
+            // One past the limit tells the page whether more follow.
+            let commits =
+                self.log_follow_commits(path, None, limit.checked_add(1), cancellation)?;
+            return paginate_commits(commits.into_iter().map(check), limit, None).map(Arc::new);
+        };
 
-        let cache_key = self.log_file_follow_cache_key(path)?;
-        let commits = if let Some(commits) = self.cached_log_file_follow_commits(&cache_key) {
+        let key = self.log_file_follow_cache_key(path)?;
+        let commits = if let Some(commits) = self.cached_log_file_follow_commits(&key) {
             commits
         } else {
-            let commits = Arc::new(self.log_follow_commits(path, cache_key.head_oid, None)?);
-            self.store_log_file_follow_commits(cache_key, Arc::clone(&commits));
+            let commits =
+                Arc::new(self.log_follow_commits(path, key.head_oid, None, cancellation)?);
+            self.store_log_file_follow_commits(key, Arc::clone(&commits), cancellation)?;
             commits
         };
-        // Clone only the tail from the cursor on: the follow history can be
-        // tens of thousands of commits, and the cursor gate would discard every
-        // clone before `last_seen` anyway.
-        let start = cursor
-            .and_then(|cursor| {
-                commits
+        cancellation.check_cancelled()?;
+        // Oversized walks are not retained, so move their rows into the page.
+        // On a cache hit clone only from the cursor onwards.
+        let page = match Arc::try_unwrap(commits) {
+            Ok(owned) => paginate_commits(owned.into_iter().map(check), limit, Some(cursor)),
+            Err(shared) => {
+                let start = shared
                     .iter()
                     .position(|commit| commit.id == cursor.last_seen)
-            })
-            .unwrap_or(0);
-        paginate_commits(commits[start..].iter().cloned().map(Ok), limit, cursor).map(Arc::new)
+                    .unwrap_or(shared.len());
+                paginate_commits(
+                    shared[start..].iter().cloned().map(check),
+                    limit,
+                    Some(cursor),
+                )
+            }
+        }?;
+        cancellation.check_cancelled()?;
+        Ok(Arc::new(page))
     }
 
     pub(in super::super) fn stash_untracked_file_source(
@@ -1173,75 +1223,13 @@ impl GixRepo {
         ids: &[CommitId],
     ) -> Result<Vec<CommitId>> {
         let repo = self.repo();
-        let mut object_ids = Vec::with_capacity(ids.len());
-        let mut selected = FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
-        for (ix, id) in ids.iter().enumerate() {
-            let spec = id.as_ref();
-            let object_id = find_commit_by_id(&repo, id)?.id().detach();
-            if selected.insert(object_id, ix).is_some() {
-                return Err(Error::new(ErrorKind::Backend(format!(
-                    "duplicate commit in replay order: {spec}"
-                ))));
-            }
-            object_ids.push(object_id);
+        let shallow = shallow_snapshot(&repo)?;
+        let mut order = ReplayOrder::new(&shallow);
+        for id in ids {
+            order.cancellation.check_cancelled()?;
+            order.select(id.clone(), &find_commit_by_id(&repo, id)?)?;
         }
-
-        // Discover the nearest selected ancestors of every selected commit.
-        // Traversal stops at a selected node: that node's own edges carry the
-        // remaining transitive dependency, avoiding unnecessary history walks.
-        let mut children = vec![Vec::<usize>::new(); ids.len()];
-        let mut pending_parents = vec![0usize; ids.len()];
-        for (descendant_ix, &descendant) in object_ids.iter().enumerate() {
-            let commit = repo.find_commit(descendant).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!(
-                    "gix find commit {}: {e}",
-                    ids[descendant_ix]
-                )))
-            })?;
-            let mut stack = commit
-                .parent_ids()
-                .map(|parent| parent.detach())
-                .collect::<Vec<_>>();
-            let mut visited = FxHashSet::default();
-            let mut direct_selected_ancestors = FxHashSet::default();
-            while let Some(candidate) = stack.pop() {
-                if !visited.insert(candidate) {
-                    continue;
-                }
-                if let Some(&ancestor_ix) = selected.get(&candidate) {
-                    if ancestor_ix != descendant_ix && direct_selected_ancestors.insert(ancestor_ix)
-                    {
-                        children[ancestor_ix].push(descendant_ix);
-                        pending_parents[descendant_ix] += 1;
-                    }
-                    continue;
-                }
-                let ancestor = repo.find_commit(candidate).map_err(|e| {
-                    Error::new(ErrorKind::Backend(format!(
-                        "gix traverse ancestors of {}: {e}",
-                        ids[descendant_ix]
-                    )))
-                })?;
-                stack.extend(ancestor.parent_ids().map(|parent| parent.detach()));
-            }
-        }
-
-        // Kahn's algorithm with input position as the ready-queue tie-break.
-        let mut emitted = vec![false; ids.len()];
-        let mut ordered = Vec::with_capacity(ids.len());
-        while let Some(next) = (0..ids.len()).find(|&ix| !emitted[ix] && pending_parents[ix] == 0) {
-            emitted[next] = true;
-            ordered.push(ids[next].clone());
-            for &child in &children[next] {
-                pending_parents[child] -= 1;
-            }
-        }
-        if ordered.len() != ids.len() {
-            return Err(Error::new(ErrorKind::Backend(
-                "commit graph contains a cycle while ordering replay commits".to_string(),
-            )));
-        }
-        Ok(ordered)
+        order.finish(&repo)
     }
 
     pub(in super::super) fn recent_commit_messages_impl(
@@ -1323,7 +1311,7 @@ fn name_status_path(field: &str) -> Result<PathBuf> {
 /// Resolves a `CommitId` to its commit. A full id in the repository's format is
 /// looked up directly; anything else (a 40-digit id is an abbreviation in a
 /// SHA-256 repository) goes through the kind-aware `refs::resolve`.
-fn find_commit_by_id<'repo>(
+pub(in crate::repo) fn find_commit_by_id<'repo>(
     repo: &'repo gix::Repository,
     id: &CommitId,
 ) -> Result<gix::Commit<'repo>> {

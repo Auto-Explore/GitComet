@@ -374,7 +374,7 @@ pub(super) fn panel(
         .w(width.preferred_px(ui_scale));
     };
     search.update(cx, |input, cx| {
-        input.set_chromeless(false, cx);
+        input.set_chrome(components::TextInputChrome::Field, cx);
         input.set_leading_icon(Some("icons/cloud.svg"), cx);
     });
     let query = search.read(cx).text().trim().to_string();

@@ -34,15 +34,19 @@ pub(in crate::view::panels::popover) fn upstream_prompt_submission(
 }
 
 impl PopoverHost {
-    pub(in crate::view::panels::popover) fn can_submit_remote_add(
+    pub(in crate::view::panels::popover) fn remote_add_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        self.remote_name_input
-            .read_with(cx, |i, _| !i.text().trim().is_empty())
-            && self
-                .remote_url_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        if self.remote_name_input.read(cx).text().trim().is_empty() {
+            return Some("Enter a remote name.");
+        }
+        self.remote_url_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter the remote URL.")
     }
 
     pub(in crate::view::panels::popover) fn submit_remote_add(
@@ -56,7 +60,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if !self.can_submit_remote_add(cx) {
+        if self.remote_add_disabled_reason(cx).is_some() {
             return;
         }
         let name = self
@@ -103,31 +107,51 @@ impl PopoverHost {
         self.close_popover(cx);
     }
 
-    pub(in crate::view::panels::popover) fn can_submit_push_set_upstream(
+    pub(in crate::view::panels::popover) fn push_set_upstream_disabled_reason(
         &self,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let local_branch_exists = match self.popover.as_ref() {
-            Some(PopoverKind::PushSetUpstreamPrompt {
-                repo_id,
-                configure_only_for: Some(branch),
-                ..
-            }) => self
-                .state
-                .repos
-                .iter()
-                .find(|repo| repo.id == *repo_id)
-                .is_some_and(|repo| {
-                    super::super::upstream_picker::local_branch_exists(repo, branch)
-                }),
-            Some(PopoverKind::PushSetUpstreamPrompt { .. }) => true,
-            _ => false,
+        cx: &gpui::App,
+    ) -> Option<&'static str> {
+        let Some(PopoverKind::PushSetUpstreamPrompt {
+            repo_id,
+            configure_only_for,
+            ..
+        }) = &self.popover
+        else {
+            return Some(OPEN_REPO_REASON);
         };
-        local_branch_exists
-            && self.selected_push_upstream_remote().is_some()
-            && self
-                .push_upstream_branch_input
-                .read_with(cx, |i, _| !i.text().trim().is_empty())
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
+            return Some(OPEN_REPO_REASON);
+        };
+        if let Some(branch) = configure_only_for
+            && !super::super::upstream_picker::local_branch_exists(repo, branch)
+        {
+            return Some(match &repo.branches {
+                Loadable::Loading | Loadable::NotLoaded => "Wait for local branches to load.",
+                Loadable::Error(_) => "Local branches could not be loaded.",
+                Loadable::Ready(_) => "The local branch no longer exists.",
+            });
+        }
+        if configure_only_for.is_none()
+            && let Some(pending) = &self.pending_tag_push
+            && (self.active_repo_id() != Some(*repo_id)
+                || !pending.matches(repo, &self.state.large_file_settings))
+        {
+            return Some(super::super::tag_push::CHANGED);
+        }
+        if self.selected_push_upstream_remote().is_none() {
+            return Some(match &repo.remotes {
+                Loadable::Loading | Loadable::NotLoaded => "Wait for remotes to load.",
+                Loadable::Error(_) => "Remotes could not be loaded.",
+                Loadable::Ready(remotes) if remotes.is_empty() => "Add a remote first.",
+                Loadable::Ready(_) => "Select a remote.",
+            });
+        }
+        self.push_upstream_branch_input
+            .read(cx)
+            .text()
+            .trim()
+            .is_empty()
+            .then_some("Enter a remote branch name.")
     }
 
     pub(in crate::view::panels::popover) fn selected_push_upstream_remote(&self) -> Option<String> {
@@ -138,6 +162,10 @@ impl PopoverHost {
             return None;
         };
         let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
+        if let Some(pending) = &self.pending_tag_push {
+            // A tag confirmation cannot silently fall back to another remote.
+            return pending.accepts_remote(repo, remote).then(|| remote.clone());
+        }
         push_set_upstream_prompt::selected_remote(repo, remote)
     }
 
@@ -152,14 +180,14 @@ impl PopoverHost {
         else {
             return;
         };
-        let is_configured = self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == *repo_id)
-            .map(push_set_upstream_prompt::remote_names)
-            .is_some_and(|names| names.contains(&selected));
-        if is_configured {
+        if let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id)
+            && let Some(configured) = super::super::tag_push::remote(repo, &selected)
+        {
+            if let Some(pending) = &mut self.pending_tag_push {
+                pending.selected_url = configured.url.clone();
+                pending.original.expected_destinations =
+                    repo.push_destinations.get(&selected).copied();
+            }
             *remote = selected;
         }
         self.sync_tag_push_previews(cx);
@@ -175,7 +203,7 @@ impl PopoverHost {
         let Some(kind @ PopoverKind::PushSetUpstreamPrompt { .. }) = self.popover.clone() else {
             return;
         };
-        if !self.can_submit_push_set_upstream(cx) {
+        if self.push_set_upstream_disabled_reason(cx).is_some() {
             return;
         }
         let Some(remote) = self.selected_push_upstream_remote() else {
@@ -184,23 +212,37 @@ impl PopoverHost {
         let branch = self
             .push_upstream_branch_input
             .read_with(cx, |i, _| i.text().trim().to_string());
-        let message = if let Some(mode) = self.push_upstream_tag_mode {
+        let message = if let Some(pending) = &self.pending_tag_push {
             let PopoverKind::PushSetUpstreamPrompt { repo_id, .. } = &kind else {
                 return;
             };
-            let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
+            let Some(live) = self.store.snapshot() else {
                 return;
             };
-            let Some(mut request) = tag_push::request(repo, mode, &self.state.large_file_settings)
-            else {
+            let Some(repo) = live.repos.iter().find(|repo| repo.id == *repo_id) else {
                 return;
             };
+            if live.active_repo != Some(*repo_id)
+                || !pending.matches(repo, &live.large_file_settings)
+                || !pending.accepts_remote(repo, &remote)
+            {
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    super::super::tag_push::CHANGED.into(),
+                    cx,
+                );
+                return;
+            }
+            let mut request = pending.original.clone();
             request.remote = remote;
             request.branch = branch;
             request.set_upstream = true;
             Msg::PushWithTags {
                 repo_id: *repo_id,
-                request,
+                push: gitcomet_state::msg::TagPushCommand {
+                    opening: repo.lifetime_id(),
+                    request,
+                },
             }
         } else {
             let Some(message) = upstream_prompt_submission(&kind, remote, branch) else {

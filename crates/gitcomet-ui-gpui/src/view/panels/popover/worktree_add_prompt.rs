@@ -9,9 +9,28 @@ use std::path::{Path, PathBuf};
 /// the branch is checked out at the path already, which the dialog offers to open.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum WorktreeAddBlocked {
-    Incomplete,
+    RepositoryClosed,
+    CheckoutRequired,
+    BranchNameRequired,
+    FolderRequired,
+    FolderInUse,
     Refused(String),
     CheckedOut(PathBuf),
+}
+
+impl WorktreeAddBlocked {
+    fn disabled_reason(&self) -> Option<SharedString> {
+        let reason = match self {
+            Self::RepositoryClosed => OPEN_REPO_REASON,
+            Self::CheckoutRequired => "Select a branch to check out.",
+            Self::BranchNameRequired => "Enter a new branch name.",
+            Self::FolderRequired => "Choose a folder for the worktree.",
+            Self::FolderInUse => "Choose a folder that is not already a worktree.",
+            Self::Refused(reason) => return Some(reason.clone().into()),
+            Self::CheckedOut(_) => return None,
+        };
+        Some(reason.into())
+    }
 }
 
 pub(super) struct WorktreeAddFields<'a> {
@@ -139,6 +158,46 @@ fn preferred_remote_default<'a>(
         .or_else(|| remotes.iter().find_map(default_of))
 }
 
+fn suggested_worktree_folder(workdir: &Path, source: &WorktreeSource, new_branch: &str) -> PathBuf {
+    let branch = match new_branch.trim() {
+        "" => match source {
+            WorktreeSource::Revision(reference) => branch_picker::source_label(reference),
+            WorktreeSource::Remote(upstream) => &upstream.branch,
+        },
+        name => name,
+    };
+    let Some(base) = workdir.file_name().filter(|_| !branch.is_empty()) else {
+        return workdir.to_owned();
+    };
+    let base = base.to_string_lossy();
+    let separator = if base.ends_with('-') { "" } else { "-" };
+    let suffix = branch.replace(['/', '\\'], "-");
+    workdir.with_file_name(format!("{base}{separator}{suffix}"))
+}
+
+impl PopoverHost {
+    pub(super) fn update_worktree_folder(&mut self, repo_id: RepoId, cx: &mut gpui::Context<Self>) {
+        let current = self.worktree_path_input.read(cx).text_snapshot();
+        if self.worktree_suggested_path.as_ref() != Some(&current) {
+            return;
+        }
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            return;
+        };
+        let name = if self.worktree_add_create_branch {
+            self.worktree_new_branch_input.read(cx).text()
+        } else {
+            ""
+        };
+        let folder =
+            suggested_worktree_folder(&repo.spec.workdir, &self.worktree_ref_source_target, name);
+        self.worktree_suggested_path = Some(self.worktree_path_input.update(cx, |input, cx| {
+            input.set_text(folder.display().to_string(), cx);
+            input.text_snapshot()
+        }));
+    }
+}
+
 /// The `git worktree add` the fields describe. A refusal shows as soon as it is
 /// known, even before the folder is filled in.
 pub(super) fn worktree_add_request(
@@ -148,42 +207,29 @@ pub(super) fn worktree_add_request(
 ) -> Result<(PathBuf, WorktreeCheckout), WorktreeAddBlocked> {
     let folder = fields.folder.trim();
     let path = PathBuf::from(folder);
-    // The folder starts as the current worktree's path; it needs a new one.
-    let new_folder = (!folder.is_empty() && !is_listed_worktree(repo, &path)).then_some(&path);
     let source = fields.source.revision(repo)?;
     let checkout = if fields.create_branch {
-        new_branch_checkout(repo, new_folder, source, fields)?
+        new_branch_checkout(repo, source, fields)?
     } else {
         existing_checkout(repo, open_repos, source)?
     };
-    match new_folder {
-        Some(path) => Ok((path.clone(), checkout)),
-        None => Err(WorktreeAddBlocked::Incomplete),
+    if folder.is_empty() {
+        return Err(WorktreeAddBlocked::FolderRequired);
     }
+    if is_listed_worktree(repo, &path) {
+        return Err(WorktreeAddBlocked::FolderInUse);
+    }
+    Ok((path, checkout))
 }
 
 /// Compared lexically: a filesystem check here would run on every render.
 fn is_listed_worktree(repo: &RepoState, path: &Path) -> bool {
-    let path = lexically_normalized(&repo.spec.workdir.join(path));
+    let path = gitcomet_core::domain::fold_dot_components(&repo.spec.workdir.join(path));
     path == repo.spec.workdir
         || repo
             .worktrees
             .ready()
             .is_some_and(|worktrees| worktrees.iter().any(|worktree| worktree.path == path))
-}
-
-fn lexically_normalized(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component),
-        }
-    }
-    normalized
 }
 
 /// Unticked with a source that is no local branch, git starts the worktree on a
@@ -209,7 +255,7 @@ fn existing_checkout(
     // worktree. Only a new branch takes its starting point as a revision.
     let source = source.strip_prefix("refs/heads/").unwrap_or(source);
     if source.is_empty() {
-        return Err(WorktreeAddBlocked::Incomplete);
+        return Err(WorktreeAddBlocked::CheckoutRequired);
     }
     if let Some(at) = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos)
         .checked_out_at(repo, source)
@@ -222,22 +268,14 @@ fn existing_checkout(
 }
 
 /// A new branch named like the remote branch it starts from tracks that branch.
-/// An empty name takes the new folder's name, once there is a new folder.
 fn new_branch_checkout(
     repo: &RepoState,
-    new_folder: Option<&PathBuf>,
     source: &str,
     fields: &WorktreeAddFields<'_>,
 ) -> Result<WorktreeCheckout, WorktreeAddBlocked> {
-    let name = match fields.new_branch.trim() {
-        "" => new_folder
-            .and_then(|folder| folder.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        typed => typed.to_string(),
-    };
+    let name = fields.new_branch.trim().to_owned();
     if name.is_empty() {
-        return Err(WorktreeAddBlocked::Incomplete);
+        return Err(WorktreeAddBlocked::BranchNameRequired);
     }
     if !gitcomet_core::branch_name::is_valid_branch_name(&name) {
         return Err(WorktreeAddBlocked::Refused(format!(
@@ -281,6 +319,70 @@ fn new_branch_checkout(
     })
 }
 
+fn browse_folder(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    window: &mut Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) {
+    cx.stop_propagation();
+    let view = cx.weak_entity();
+    let generation = this.menu_generation;
+    let workdir = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .map(|repo| repo.spec.workdir.clone());
+    let directory = crate::view::path_prompt::existing_folder(
+        this.worktree_path_input.read(cx).text(),
+        workdir.as_deref(),
+    );
+    let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Select worktree folder".into()),
+        directory,
+    });
+
+    window
+        .spawn(cx, async move |cx| {
+            let result = rx.await;
+            let paths = match result {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) => return,
+                Ok(Err(_)) | Err(_) => return,
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| {
+                if this.menu_generation != generation {
+                    return;
+                }
+                this.worktree_suggested_path = None;
+                this.worktree_path_input.update(cx, |input, cx| {
+                    input.set_text(path.display().to_string(), cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+}
+
+fn submit_button(theme: AppTheme, blocked: Option<&WorktreeAddBlocked>) -> components::Button {
+    match blocked {
+        Some(WorktreeAddBlocked::CheckedOut(_)) => {
+            components::Button::new("worktree_add_open", "Open worktree")
+                .separated_end_slot(super::hotkey_hint(theme, "worktree_add_open_hint", "Enter"))
+        }
+        _ => components::Button::new("worktree_add_go", "Add")
+            .disabled_reason(blocked.and_then(WorktreeAddBlocked::disabled_reason))
+            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_go_hint", "Enter")),
+    }
+}
+
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
@@ -289,7 +391,7 @@ pub(super) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let blocked = this.worktree_add_request(repo_id, cx).err();
-    let can_submit = blocked.is_none();
+    let submit = submit_button(theme, blocked.as_ref());
     let (refused, checked_out_at) = match blocked {
         Some(WorktreeAddBlocked::Refused(reason)) => (Some(reason), None),
         Some(WorktreeAddBlocked::CheckedOut(at)) => (None, Some(at)),
@@ -303,13 +405,6 @@ pub(super) fn panel(
         )
     });
     // Unticked, a branch that is checked out already opens where it is.
-    let submit = match checked_out {
-        Some(_) => components::Button::new("worktree_add_open", "Open worktree")
-            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_open_hint", "Enter")),
-        None => components::Button::new("worktree_add_go", "Add")
-            .disabled(!can_submit)
-            .separated_end_slot(super::hotkey_hint(theme, "worktree_add_go_hint", "Enter")),
-    };
     let create_branch = this.worktree_add_create_branch;
     let detached = this
         .state
@@ -326,11 +421,6 @@ pub(super) fn panel(
         let is_focused = search
             .read_with(cx, |input, _| input.focus_handle())
             .is_focused(window);
-        search.update(cx, |input, cx| {
-            input.set_chromeless(is_focused, cx);
-            input.set_leading_icon(is_focused.then_some("icons/git_branch.svg"), cx);
-        });
-
         if is_focused {
             let query = search.read(cx).text().trim().to_string();
             let built = branch_picker::ref_rows_cached(
@@ -359,12 +449,15 @@ pub(super) fn panel(
                         let Some(name) = names.get(ix).cloned() else {
                             return;
                         };
-                        let repo_id = this.active_repo_id().unwrap_or(RepoId(0));
                         this.handle_inline_branch_picker_select(name, repo_id, window, cx);
                     },
                 ),
             )
         } else {
+            search.update(cx, |input, cx| {
+                input.set_chrome(components::TextInputChrome::Field, cx);
+                input.set_leading_icon(None, cx);
+            });
             div().px_2().pb_1().w_full().min_w(px(0.0)).child(search)
         }
     } else {
@@ -382,6 +475,59 @@ pub(super) fn panel(
         .w(scaled_px(640.0))
         .child(popover_title(theme, "Add worktree"))
         .child(super::popover_rule(theme))
+        .child(
+            div().px_1().py_1().child(
+                checkbox_row(
+                    "worktree_add_create_branch",
+                    "worktree_add_create_branch",
+                    "Create new branch",
+                    create_branch,
+                    &this.worktree_add_create_branch_focus_handle,
+                    theme,
+                    cx,
+                )
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _e: &ClickEvent, _w, cx| {
+                        this.worktree_add_create_branch = !this.worktree_add_create_branch;
+                        this.update_worktree_folder(repo_id, cx);
+                        cx.notify();
+                    }),
+                ),
+            ),
+        )
+        .when(create_branch, |panel| {
+            panel.child(input_label(theme, "New branch name")).child(
+                div()
+                    .debug_selector(|| "worktree_add_new_branch".to_string())
+                    .px_2()
+                    .pb_1()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .child(this.worktree_new_branch_input.clone()),
+            )
+        })
+        .child(input_label(
+            theme,
+            if create_branch {
+                "Start from"
+            } else {
+                "Checkout branch"
+            },
+        ))
+        .child(ref_row)
+        .when(detached, |panel| {
+            panel.child(
+                div()
+                    .debug_selector(|| "worktree_add_detached".to_string())
+                    .px_2()
+                    .pb_1()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child("Not a local branch: the worktree starts on a detached HEAD."),
+            )
+        })
         .child(input_label(theme, "Worktree folder"))
         .child(
             div()
@@ -403,101 +549,10 @@ pub(super) fn panel(
                         .focus_handle(this.worktree_browse_focus_handle.clone())
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, move |this, _e, window, cx| {
-                            cx.stop_propagation();
-                            let view = cx.weak_entity();
-                            // A relative folder counts from the worktree, as git reads it.
-                            let workdir = this
-                                .state
-                                .repos
-                                .iter()
-                                .find(|repo| repo.id == repo_id)
-                                .map(|repo| repo.spec.workdir.clone());
-                            let directory = crate::view::path_prompt::existing_folder(
-                                this.worktree_path_input.read(cx).text(),
-                                workdir.as_deref(),
-                            );
-                            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                                files: false,
-                                directories: true,
-                                multiple: false,
-                                prompt: Some("Select worktree folder".into()),
-                                directory,
-                            });
-
-                            window
-                                .spawn(cx, async move |cx| {
-                                    let result = rx.await;
-                                    let paths = match result {
-                                        Ok(Ok(Some(paths))) => paths,
-                                        Ok(Ok(None)) => return,
-                                        Ok(Err(_)) | Err(_) => return,
-                                    };
-                                    let Some(path) = paths.into_iter().next() else {
-                                        return;
-                                    };
-                                    let _ = view.update(cx, |this, cx| {
-                                        this.worktree_path_input.update(cx, |input, cx| {
-                                            input.set_text(path.display().to_string(), cx);
-                                        });
-                                        cx.notify();
-                                    });
-                                })
-                                .detach();
+                            browse_folder(this, repo_id, window, cx);
                         }),
                 ),
         )
-        .child(
-            div().px_1().py_1().child(
-                checkbox_row(
-                    "worktree_add_create_branch",
-                    "worktree_add_create_branch",
-                    "Create new branch",
-                    create_branch,
-                    &this.worktree_add_create_branch_focus_handle,
-                    theme,
-                    cx,
-                )
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                        this.worktree_add_create_branch = !this.worktree_add_create_branch;
-                        cx.notify();
-                    }),
-                ),
-            ),
-        )
-        .child(input_label(
-            theme,
-            if create_branch {
-                "Start from"
-            } else {
-                "Checkout branch"
-            },
-        ))
-        .child(ref_row)
-        .when(detached, |panel| {
-            panel.child(
-                div()
-                    .debug_selector(|| "worktree_add_detached".to_string())
-                    .px_2()
-                    .pb_1()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child("Not a local branch: the worktree starts on a detached HEAD."),
-            )
-        })
-        .when(create_branch, |panel| {
-            panel.child(input_label(theme, "New branch name")).child(
-                div()
-                    .debug_selector(|| "worktree_add_new_branch".to_string())
-                    .px_2()
-                    .pb_1()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .child(this.worktree_new_branch_input.clone()),
-            )
-        })
         .when_some(checked_out, |panel, notice| {
             panel.child(
                 div()
@@ -580,6 +635,29 @@ mod tests {
         repo.branches = Loadable::Ready(Arc::new(branches));
         repo.remotes = Loadable::Ready(Arc::new(remotes));
         repo
+    }
+
+    #[test]
+    fn suggested_folders_are_siblings_with_a_single_branch_component() {
+        let local = WorktreeSource::local("feature/login");
+        let remote = WorktreeSource::remote("origin", "feature/login");
+        for checkout in ["/code/Comet", "/code/Comet-"] {
+            for source in [&local, &remote] {
+                assert_eq!(
+                    suggested_worktree_folder(Path::new(checkout), source, " "),
+                    Path::new("/code/Comet-feature-login")
+                );
+                assert_eq!(
+                    suggested_worktree_folder(Path::new(checkout), source, " fix/ä/session "),
+                    Path::new("/code/Comet-fix-ä-session")
+                );
+            }
+        }
+        let no_source = WorktreeSource::Revision(String::new());
+        assert_eq!(
+            suggested_worktree_folder(Path::new("/code/Comet"), &no_source, ""),
+            Path::new("/code/Comet")
+        );
     }
 
     #[test]
@@ -755,7 +833,7 @@ mod tests {
     #[test]
     fn a_checked_out_branch_can_start_a_new_branch() {
         assert_eq!(
-            request("/tmp/ws/next", "main", true, ""),
+            request("/tmp/ws/next", "main", true, "next"),
             Ok((
                 PathBuf::from("/tmp/ws/next"),
                 WorktreeCheckout::NewBranch {
@@ -798,16 +876,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_branch_name_takes_the_folder_name() {
+    fn a_new_branch_requires_a_name_even_with_a_manual_folder() {
         assert_eq!(
-            request("/tmp/ws/shiny", "", true, "  "),
-            Ok((
-                PathBuf::from("/tmp/ws/shiny"),
-                WorktreeCheckout::NewBranch {
-                    name: "shiny".to_string(),
-                    start: None,
-                }
-            ))
+            request("/tmp/ws/shiny", "main", true, "  "),
+            Err(WorktreeAddBlocked::BranchNameRequired)
         );
     }
 
@@ -820,11 +892,11 @@ mod tests {
             ))
         );
         assert_eq!(
-            request("/tmp/ws/free", "main", true, ""),
+            request("/tmp/ws/other", "main", true, " free "),
             Err(WorktreeAddBlocked::Refused(
                 "Branch 'free' already exists".to_string()
             )),
-            "the folder-name fallback is checked too"
+            "a different folder cannot mask an existing branch"
         );
     }
 
@@ -860,11 +932,11 @@ mod tests {
     #[test]
     fn an_invalid_branch_name_is_refused() {
         assert_eq!(
-            request("/tmp/ws/my feature", "main", true, ""),
+            request("/tmp/ws/other", "main", true, "my feature"),
             Err(WorktreeAddBlocked::Refused(
                 "'my feature' is not a valid branch name".to_string()
             )),
-            "the folder-name fallback is checked too"
+            "a valid folder cannot mask an invalid branch"
         );
         assert_eq!(
             request("/tmp/ws/x", "main", true, "a..b"),
@@ -912,7 +984,7 @@ mod tests {
         for folder in [".", "../main", "./sub/.."] {
             assert_eq!(
                 request(folder, "free", false, ""),
-                Err(WorktreeAddBlocked::Incomplete),
+                Err(WorktreeAddBlocked::FolderInUse),
                 "{folder} names the current worktree"
             );
         }
@@ -946,32 +1018,32 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_worktree_folder_blocks_add_without_a_reason() {
+    fn an_existing_worktree_folder_blocks_add() {
         assert_eq!(
             request("/tmp/ws/main", "free", false, ""),
-            Err(WorktreeAddBlocked::Incomplete),
-            "the prefilled current worktree path still needs a new folder"
+            Err(WorktreeAddBlocked::FolderInUse),
+            "the current worktree cannot be the destination"
         );
         assert_eq!(
             request("/tmp/ws/main/", "main", true, "fresh"),
-            Err(WorktreeAddBlocked::Incomplete)
+            Err(WorktreeAddBlocked::FolderInUse)
         );
         assert_eq!(
             request("/tmp/ws/main", "main", true, ""),
-            Err(WorktreeAddBlocked::Incomplete),
-            "the current folder's name is no branch name to refuse yet"
+            Err(WorktreeAddBlocked::BranchNameRequired),
+            "a blank branch is incomplete even if the current folder names a branch"
         );
     }
 
     #[test]
-    fn missing_fields_block_without_a_reason() {
+    fn missing_fields_explain_what_is_required() {
         assert_eq!(
             request("  ", "main", true, "x"),
-            Err(WorktreeAddBlocked::Incomplete)
+            Err(WorktreeAddBlocked::FolderRequired)
         );
         assert_eq!(
             request("/tmp/ws/z", "", false, ""),
-            Err(WorktreeAddBlocked::Incomplete)
+            Err(WorktreeAddBlocked::CheckoutRequired)
         );
     }
 }

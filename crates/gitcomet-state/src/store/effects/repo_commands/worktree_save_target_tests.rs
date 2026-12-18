@@ -24,6 +24,22 @@ fn markdown_checkbox_saves_accept_the_read_baseline_and_reject_intervening_edits
 }
 
 #[test]
+fn retrying_a_stage_checks_the_saved_bytes_without_replacing_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("conflict.txt");
+    let mut filesystem = gitcomet_core::filesystem::Filesystem::default();
+    let resolved = b"resolved\n";
+    std::fs::write(&path, resolved).unwrap();
+    super::guarded_worktree_save(&mut filesystem, &path, resolved, Some(resolved)).unwrap();
+    assert_eq!(filesystem.revision(), 0);
+    std::fs::write(&path, b"external\n").unwrap();
+    assert!(
+        super::guarded_worktree_save(&mut filesystem, &path, resolved, Some(resolved)).is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"external\n");
+}
+
+#[test]
 fn merge_save_preserves_external_edits_and_does_not_recreate_a_moved_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("conflict.txt");

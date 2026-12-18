@@ -205,6 +205,20 @@ pub(super) struct Preview {
     renderer: Entity<DiffRenderer>,
 }
 
+/// At most one preview waits behind a running read. Repeated navigation
+/// replaces that request before it can reach the store worker.
+#[derive(Default)]
+pub(super) struct PreviewQueue {
+    running: Option<CancellationToken>,
+    next: Option<PreviewRequest>,
+}
+
+struct PreviewRequest {
+    path: PathBuf,
+    area: DiffArea,
+    cached: Option<Patch>,
+}
+
 impl PopoverHost {
     pub(super) fn stash_diff_preferences(&self, cx: &gpui::App) -> DiffPreferences {
         let mut diff = self
@@ -250,7 +264,7 @@ impl PopoverHost {
         })
     }
 
-    pub(super) fn open_stash_file(
+    pub(in super::super) fn open_stash_file(
         &mut self,
         path: PathBuf,
         area: DiffArea,
@@ -287,34 +301,66 @@ impl PopoverHost {
             return;
         }
         draft.active = Some((path.clone(), area));
-        let file = draft.snapshot.files[&path].clone();
         draft.preview_cancel = CancellationToken::new().with_parent(state.cancellation.clone());
-        let cancellation = draft.preview_cancel.clone();
         draft.preview = Loadable::Loading;
-        let repo = self.store.repository(state.repo_id, state.lifetime);
+        draft.preview_queue.next = Some(PreviewRequest { path, area, cached });
+        self.load_stash_preview(window, cx);
+    }
+
+    fn load_stash_preview(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let Some(state) = self.stash_prompt.as_mut() else {
+            return;
+        };
+        let Loadable::Ready(draft) = &mut state.draft else {
+            return;
+        };
+        if draft.preview_queue.running.is_some() {
+            return;
+        }
+        let Some(PreviewRequest { path, area, cached }) = draft.preview_queue.next.take() else {
+            return;
+        };
+        let file = draft.snapshot.files[&path].clone();
+        let cancellation = draft.preview_cancel.clone();
+        draft.preview_queue.running = Some(cancellation.clone());
+        let request = self.store.repository_read(state.repo_id, state.lifetime);
         cx.spawn_in(window, async move |host, cx| {
-            let token = cancellation.clone();
-            let result = crate::ui_runtime::background_compute(move || {
-                let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
-                Source::load(repo.as_ref(), path, area, &file, cached, &token)
-            })
-            .await;
-            let _ = host.update_in(cx, |host, _, cx| {
-                if cancellation.is_cancelled() {
-                    return;
-                }
-                let tooltip = host.tooltip_host.clone();
-                let mut preferences = host
-                    .root_view
-                    .upgrade()
-                    .map(|view| view.read(cx).ui_model.read(cx).preferences.clone())
-                    .unwrap_or_default();
+            let result = request
+                .run(cancellation.clone(), move |repo, token| {
+                    let repo = repo.ok_or_else(|| "Repository unavailable.".to_string())?;
+                    Source::load(repo, path, area, &file, cached, token)
+                })
+                .await;
+            let _ = host.update_in(cx, |host, window, cx| {
                 let Some(state) = host.stash_prompt.as_mut() else {
                     return;
                 };
                 let Loadable::Ready(draft) = &mut state.draft else {
                     return;
                 };
+                // Refresh replaces the prompt token, but the same draft's
+                // queue still owns this read. Release its slot even when
+                // cancelled. A reopened prompt owns a different queue.
+                if !draft
+                    .preview_queue
+                    .running
+                    .as_ref()
+                    .is_some_and(|active| active.same_request(&cancellation))
+                {
+                    return;
+                }
+                draft.preview_queue.running = None;
+                if cancellation.is_cancelled() {
+                    host.load_stash_preview(window, cx);
+                    return;
+                }
+                let Some(result) = result else { return };
+                let tooltip = host.tooltip_host.clone();
+                let mut preferences = host
+                    .root_view
+                    .upgrade()
+                    .map(|view| view.read(cx).ui_model.read(cx).preferences.clone())
+                    .unwrap_or_default();
                 preferences.diff = draft.diff_preferences.clone();
                 draft.preview = match result {
                     Ok(source) => Loadable::Ready(Preview::new(
@@ -480,6 +526,7 @@ impl Preview {
 impl Draft {
     pub(super) fn clear_preview(&mut self, cx: &gpui::App) {
         self.preview_cancel.cancel();
+        self.preview_queue.next = None;
         if let Some(preview) = self.preview.ready() {
             let pane = preview.renderer.read(cx);
             self.engine_override = pane.diff_engine_override;

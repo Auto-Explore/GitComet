@@ -159,7 +159,11 @@ pub struct AppState {
     pub repository_open_failures:
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
     pub repos: Vec<RepoState>,
+    /// Advances when tabs enter, leave or change order. Backend bindings
+    /// can change separately, without changing the user-visible tab list.
+    pub repo_tabs_rev: u64,
     pub active_repo: Option<RepoId>,
+    pub repo_tab_mode: super::RepoTabMode,
     pub diff_selection_mode: DiffSelectionMode,
     /// The latest window acknowledgement and its position in the visit journal.
     pub nav_ack: Option<NavRequestId>,
@@ -232,6 +236,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn bump_repo_tabs_rev(&mut self) {
+        self.repo_tabs_rev = self.repo_tabs_rev.wrapping_add(1);
+    }
+
     pub fn navigation_publication_cancelled(&self) -> bool {
         self.nav_publication
             .as_ref()

@@ -10,6 +10,23 @@ use crate::kit::window_chrome::{cursor_style_for_resize_edge, resize_edge};
 #[cfg(test)]
 use tooltip::clear_visible_tooltip_text_for_test;
 
+impl GitCometView {
+    fn popover_and_toast_layers(&self, cx: &gpui::App) -> [AnyElement; 2] {
+        let popover = stable_overlay_view(self.popover_host.clone()).into_any_element();
+        let toasts = stable_cached_overlay_view(self.toast_host.clone())
+            .when(
+                self.view_mode == GitCometViewMode::FocusedMergetool,
+                |layer| layer.bottom(ui_scale::scaler(self.ui_scale_percent)(80.0)),
+            )
+            .into_any_element();
+        if self.popover_host.read(cx).has_anchored_overlay() {
+            [toasts, popover]
+        } else {
+            [popover, toasts]
+        }
+    }
+}
+
 impl Render for GitCometView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         self.process_native_transfers(window, cx);
@@ -55,9 +72,6 @@ impl Render for GitCometView {
             self.action_bar.update(cx, |_bar, cx| cx.notify());
         }
         self.clamp_pane_widths_to_window();
-        if self.last_window_size != self.ui_window_size_last_seen {
-            self.ui_window_size_last_seen = self.last_window_size;
-        }
         let ui_scale_percent = self.ui_scale_percent;
 
         if self
@@ -388,13 +402,13 @@ impl Render for GitCometView {
 
             let is_validating = prompt.status == AuthPromptStatus::Validating
                 || self.auth_prompt_submitted_generation == Some(prompt.generation);
-            self.auth_prompt_username_input.update(cx, |input, cx| {
-                input.set_read_only(is_validating, cx);
-            });
+            let lock = is_validating.then_some("Wait for authentication to finish.");
+            self.auth_prompt_username_input
+                .update(cx, |input, cx| input.set_edit_disabled_reason(lock, cx));
             let is_host_verification = prompt.kind == AuthPromptKind::HostVerification;
             self.auth_prompt_secret_input.update(cx, |input, cx| {
                 input.set_masked(!is_host_verification, cx);
-                input.set_read_only(is_validating, cx);
+                input.set_edit_disabled_reason(lock, cx);
             });
             if is_new_prompt && !is_validating {
                 let first_input = match prompt.kind {
@@ -466,7 +480,7 @@ impl Render for GitCometView {
                 },
             )
             .style(components::ButtonStyle::Filled)
-            .disabled(is_validating)
+            .disabled_reason(lock)
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.try_auth_prompt_submit(cx);
             });
@@ -731,19 +745,7 @@ impl Render for GitCometView {
 
         let framed_content = div().relative().size_full().child(body);
 
-        let frame_overlay = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
-            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
-            .child(self.command_palette.clone())
-            .child(self.document_picker.clone())
-            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
-            .child(stable_overlay_view(self.popover_host.clone()))
-            .child(stable_cached_overlay_view(self.toast_host.clone()))
-            .child(stable_overlay_view(self.tooltip_host.clone()));
+        let frame_overlay = self.frame_overlay(cx);
 
         root = root.child(crate::kit::window_chrome::window_frame(
             theme,
@@ -783,6 +785,21 @@ enum PaneDivider {
 }
 
 impl GitCometView {
+    fn frame_overlay(&self, cx: &gpui::App) -> gpui::Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
+            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
+            .child(self.command_palette.clone())
+            .child(self.document_picker.clone())
+            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
+            .children(self.popover_and_toast_layers(cx))
+            .child(stable_overlay_view(self.tooltip_host.clone()))
+    }
+
     pub(super) fn with_mouse_navigation<E: gpui::InteractiveElement>(
         element: E,
         root: WeakEntity<Self>,
@@ -918,7 +935,7 @@ impl GitCometView {
                 .is_some(),
         };
         if finished {
-            self.schedule_ui_settings_persist(cx);
+            self.schedule_layout_persist(cx);
             cx.notify();
         }
     }

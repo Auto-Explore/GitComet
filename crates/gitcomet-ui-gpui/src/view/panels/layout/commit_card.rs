@@ -191,6 +191,9 @@ fn card_text_width(
         .width
 }
 
+const PREVIOUS_COMMIT_REASON: &str =
+    "This card still shows the previous selection. Wait for the selected commit to load.";
+
 impl DetailsPaneView {
     /// A short SHA whose body runs the chip's click and whose chevron opens
     /// the commit menu under the whole chip. While the card still shows the
@@ -248,7 +251,11 @@ impl DetailsPaneView {
                     }
                 }),
             )
-            .gitcomet_tooltip(theme, chip.tooltip());
+            .gitcomet_control_tooltip(
+                theme,
+                (!body_enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
+                Some((chip.tooltip(), Vec::new())),
+            );
 
         let menu = ChipMenu {
             invoker: menu_id,
@@ -335,7 +342,11 @@ impl DetailsPaneView {
                     }
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip.into());
+            .gitcomet_control_tooltip(
+                theme,
+                (!enabled).then(|| PREVIOUS_COMMIT_REASON.into()),
+                Some((tooltip.into(), Vec::new())),
+            );
 
         div()
             .flex_none()

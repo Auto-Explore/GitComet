@@ -9,6 +9,67 @@ fn side_size_label(size: Option<usize>) -> SharedString {
     }
 }
 
+fn side_information(
+    theme: AppTheme,
+    ui_scale_percent: u32,
+    [base_size, ours_size, theirs_size]: [Option<usize>; 3],
+    file: &gitcomet_state::model::ConflictFile,
+) -> gpui::Div {
+    let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+    let side_row = |label: &'static str, size: Option<usize>, has_text: bool| -> gpui::Div {
+        let size_label = side_size_label(size);
+        let kind_label: SharedString = if has_text {
+            "text (valid UTF-8)".into()
+        } else if size.is_some() {
+            "binary (non-UTF8)".into()
+        } else {
+            "not present".into()
+        };
+
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .child(
+                div()
+                    .text_size(theme.ui_text(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.colors.foreground.primary)
+                    .w(scaled_px(80.0))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_size(theme.ui_text(14.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(size_label),
+            )
+            .child(
+                div()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(if has_text {
+                        theme.colors.foreground.secondary
+                    } else if size.is_some() {
+                        theme.colors.status.warning.foreground
+                    } else {
+                        theme.colors.foreground.secondary
+                    })
+                    .child(kind_label),
+            )
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .child(side_row("Base", base_size, file.base.is_some()))
+        .child(side_row("Ours", ours_size, file.ours.is_some()))
+        .child(side_row("Theirs", theirs_size, file.theirs.is_some()))
+}
+
 impl DiffRenderer {
     /// Render the binary/non-UTF8 conflict resolver panel.
     ///
@@ -16,69 +77,45 @@ impl DiffRenderer {
     /// "Use Ours" / "Use Theirs" actions for binary-safe side checkout.
     pub(super) fn render_binary_conflict_resolver(
         &mut self,
-        theme: AppTheme,
+        frame: ConflictFrame,
         repo_id: RepoId,
         path: std::path::PathBuf,
         file: &gitcomet_state::model::ConflictFile,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let theme = frame.theme;
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let [base_size, ours_size, theirs_size] = self.conflict_resolver.binary_side_sizes;
-
-        let side_row = |label: &'static str, size: Option<usize>, has_text: bool| -> gpui::Div {
-            let size_label = side_size_label(size);
-            let kind_label: SharedString = if has_text {
-                "text (valid UTF-8)".into()
-            } else if size.is_some() {
-                "binary (non-UTF8)".into()
-            } else {
-                "not present".into()
-            };
-
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_1()
-                .child(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.colors.foreground.primary)
-                        .w(scaled_px(80.0))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(size_label),
-                )
-                .child(
-                    div()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(if has_text {
-                            theme.colors.foreground.secondary
-                        } else if size.is_some() {
-                            theme.colors.status.warning.foreground
-                        } else {
-                            theme.colors.foreground.secondary
-                        })
-                        .child(kind_label),
-                )
+        let [base_size, ours_size, theirs_size] = [
+            (&file.base_bytes, &file.base),
+            (&file.ours_bytes, &file.ours),
+            (&file.theirs_bytes, &file.theirs),
+        ]
+        .map(|(bytes, text)| {
+            bytes
+                .as_ref()
+                .map(|b| b.len())
+                .or_else(|| text.as_ref().map(|t| t.len()))
+        });
+        let (heading, description) = if file.current_is_unreadable() {
+            (
+                "Choose a file version",
+                "This working tree entry cannot be edited as text. Choose a version from Git.",
+            )
+        } else {
+            (
+                "Binary file conflict",
+                "This file contains binary or non-UTF8 data and cannot be merged as text.",
+            )
         };
 
-        let info_section = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .child(side_row("Base", base_size, file.base.is_some()))
-            .child(side_row("Ours", ours_size, file.ours.is_some()))
-            .child(side_row("Theirs", theirs_size, file.theirs.is_some()));
+        let info_section = side_information(
+            theme,
+            ui_scale_percent,
+            [base_size, ours_size, theirs_size],
+            file,
+        );
 
         let base_path = path.clone();
         let ours_path = path.clone();
@@ -87,9 +124,9 @@ impl DiffRenderer {
 
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
 
-        let has_base = file.base_bytes.is_some();
-        let has_ours = file.ours_bytes.is_some();
-        let has_theirs = file.theirs_bytes.is_some();
+        let has_base = base_size.is_some();
+        let has_ours = ours_size.is_some();
+        let has_theirs = theirs_size.is_some();
         let has_image_preview = crate::view::diff_utils::image_format_for_path(&path).is_some();
         let clamp_preview_size = preview_path_uses_scale_down(&path);
 
@@ -108,7 +145,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_base)
+                .disabled_when(!has_base, "No base version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(
@@ -135,7 +172,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_ours)
+                .disabled_when(!has_ours, "No local version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(
@@ -163,7 +200,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_theirs)
+                .disabled_when(!has_theirs, "No incoming version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(
@@ -343,70 +380,36 @@ impl DiffRenderer {
                 )
         });
 
-        let title: SharedString =
-            format!("Resolve conflict: {}", self.cached_path_display(&path)).into();
-
-        div()
-            .id("binary_conflict_resolver_panel")
-            .flex()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .px_2()
-            .py_2()
-            .gap_2()
-            // Header
-            .child(
-                div().flex().items_center().gap_2().child(
+        frame.render("binary_conflict_resolver_panel", action_section, |panel| {
+            panel
+                .items_center()
+                .justify_center()
+                .gap_4()
+                // Icon/label
+                .child(
+                    div()
+                        .text_size(theme.ui_text(18.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.colors.status.warning.foreground)
+                        .child(heading),
+                )
+                .child(
                     div()
                         .text_size(theme.ui_text(14.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(title),
-                ),
-            )
-            // Content panel
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_1()
-                    .border_color(theme.colors.stroke.default)
-                    .rounded(px(theme.radii.row))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_4()
-                    .bg(theme.colors.surface.canvas)
-                    // Icon/label
-                    .child(
-                        div()
-                            .text_size(theme.ui_text(18.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.colors.status.warning.foreground)
-                            .child("Binary file conflict"),
-                    )
-                    .child(div().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
-                        "This file contains binary or non-UTF8 data and cannot be merged as text.",
-                    ))
-                    .when_some(image_preview, |d, preview| d.child(preview))
-                    // Side info
-                    .child(
-                        div()
-                            .border_1()
-                            .border_color(theme.colors.stroke.default)
-                            .rounded(px(theme.radii.row))
-                            .bg(theme.colors.surface.raised)
-                            .child(info_section),
-                    )
-                    // Action buttons
-                    .child(action_section),
-            )
-            .into_any_element()
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(description),
+                )
+                .when_some(image_preview, |d, preview| d.child(preview))
+                // Side info
+                .child(
+                    div()
+                        .border_1()
+                        .border_color(theme.colors.stroke.default)
+                        .rounded(px(theme.radii.row))
+                        .bg(theme.colors.surface.raised)
+                        .child(info_section),
+                )
+        })
     }
 }
 

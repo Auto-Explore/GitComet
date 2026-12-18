@@ -1,5 +1,5 @@
 use super::{DiffStreamView, StreamList, StreamSection};
-use crate::clipboard::{CopySource, write_text};
+use crate::clipboard::{CopySource, copy_text};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::ui_scale::UiScale;
 use crate::view::panes::diff::services::{DiffCommand, DiffPopoverAnchor};
@@ -334,7 +334,7 @@ impl DiffStreamView {
             .on_activate(
                 false,
                 ControlActivation::Nested,
-                cx.listener(move |this, _, _, cx| this.copy_filename(ix, cx)),
+                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
             )
             .gitcomet_tooltip(theme, "Copy filename".into());
         div()
@@ -348,22 +348,17 @@ impl DiffStreamView {
             .child(copy)
     }
 
-    pub(super) fn copy_filename(&self, ix: usize, cx: &mut App) {
+    pub(super) fn copy_filename(&self, ix: usize, window: &Window, cx: &mut App) {
         let Some(section) = self.sections.get(ix) else {
             return;
         };
         let path = &section.entry.key;
         let filename = path.file_name().unwrap_or(path.as_os_str());
-        write_text(
-            cx,
+        copy_text(
+            window.window_handle().window_id(),
             filename.to_string_lossy().into_owned(),
             CopySource::FileName,
-        );
-        self.environment.services.commands.defer(
-            DiffCommand::Toast(
-                components::ToastKind::Success,
-                "Filename copied to clipboard".into(),
-            ),
+            "Filename",
             cx,
         );
     }
@@ -467,25 +462,21 @@ impl DiffStreamView {
         }
         if let Some(action) = tools.button {
             let name = format!("{id}_{}_{ix}", action.key());
-            let (button, tooltip, shortcuts) = if action == Action::Blame {
+            let button = if action == Action::Blame {
                 let bg = with_alpha(
                     theme.colors.accent.foreground,
                     if theme.is_dark { 0.26 } else { 0.20 },
                 );
                 section.renderer()?.read(cx).blame_button(name, theme, bg)
             } else {
-                (
-                    components::Button::new(name, action.label()).borderless(),
-                    "Load all remote images in this file".into(),
-                    vec![],
-                )
+                components::Button::new(name, action.label())
+                    .borderless()
+                    .tooltip("Load all remote images in this file")
             };
             let button = button.on_click(theme, cx, move |this, _, _, cx| {
                 this.choose(view, action, cx);
             });
-            controls = controls.child(
-                heading_button(button, scale).gitcomet_tooltip_keyed(theme, tooltip, shortcuts),
-            );
+            controls = controls.child(heading_button(button, scale));
         }
         Some(controls.into_any_element())
     }
@@ -533,10 +524,13 @@ impl DiffStreamView {
                 && section
                     .renderer()
                     .is_some_and(|r| r.read(cx).displays_converted_payload());
-            items.push(
-                make_item(action, section.display.annotate && action == Action::Blame)
-                    .disabled(disabled),
-            );
+            let item = make_item(action, section.display.annotate && action == Action::Blame);
+            items.push(if disabled {
+                item.disabled(true)
+                    .with_tooltip(crate::view::DiffRenderer::CONVERTED_BLAME_REASON)
+            } else {
+                item
+            });
         }
         self.environment.services.commands.defer(
             DiffCommand::OpenHostedMenu {

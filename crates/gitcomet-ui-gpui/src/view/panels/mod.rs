@@ -10,9 +10,7 @@ pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum AppMenuAction {
     CommandPalette,
-    /// Reveal the open file in the sidebar's file explorer. Like every other
-    /// variant here, whether it can run is carried by the menu item's own
-    /// `disabled` flag rather than duplicated in the payload.
+    /// Reveal the open file in the sidebar's file explorer.
     LocateFileInExplorer,
     /// Open the active repository's remote in the browser, or its picker.
     OpenRemoteInBrowser,
@@ -75,6 +73,69 @@ impl CommitMenuRefs {
             Self::All => true,
             Self::Only(only) => only == target,
             Self::Hidden => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum ShaKind {
+    Commit,
+    Stash,
+    Recorded,
+}
+
+impl ShaKind {
+    pub(in crate::view) fn label(self) -> &'static str {
+        match self {
+            Self::Commit => "Copy commit SHA",
+            Self::Stash => "Copy stash SHA",
+            Self::Recorded => "Copy recorded SHA",
+        }
+    }
+
+    pub(in crate::view) fn action(self, commit_id: CommitId) -> ContextMenuAction {
+        ContextMenuAction::CopyCommitSha {
+            kind: self,
+            commit_id,
+        }
+    }
+
+    pub(in crate::view) fn copy(self, id: &CommitId, window: gpui::WindowId, cx: &mut App) {
+        let short = crate::view::caches::short_commit_sha(id.as_ref());
+        let subject = match self {
+            Self::Commit => format!("Commit {short}"),
+            Self::Stash => format!("Stash SHA {short}"),
+            Self::Recorded => format!("Recorded SHA {short}"),
+        };
+        crate::clipboard::copy_text(
+            window,
+            id.as_ref().to_owned(),
+            crate::clipboard::CopySource::CommitSha,
+            &subject,
+            cx,
+        );
+    }
+}
+
+impl ContextMenuAction {
+    pub(in crate::view) fn copy_text(subject: &'static str, text: String) -> Self {
+        Self::CopyText { subject, text }
+    }
+}
+
+/// How a paused Git Flow finish goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum GitFlowResume {
+    Continue,
+    /// Every local step is done; push again.
+    RetryPush,
+}
+
+impl GitFlowResume {
+    pub(in crate::view) fn message(self, repo_id: RepoId) -> gitcomet_state::msg::GitFlowMsg {
+        match self {
+            Self::Continue => gitcomet_state::msg::GitFlowMsg::Continue { repo_id },
+            Self::RetryPush => gitcomet_state::msg::GitFlowMsg::RetryPush { repo_id },
         }
     }
 }
@@ -334,6 +395,11 @@ pub(in crate::view) enum ContextMenuAction {
     ExportPatch {
         repo_id: RepoId,
         commit_id: CommitId,
+        multiple: bool,
+    },
+    CopyCommitChanges {
+        repo_id: RepoId,
+        commit_id: CommitId,
     },
     MarkForComparison {
         repo_id: RepoId,
@@ -411,6 +477,11 @@ pub(in crate::view) enum ContextMenuAction {
     },
     /// The message itself: the store filters the history as asked.
     HistoryFilter(gitcomet_state::history_filter::HistoryFilterMsg),
+    /// Continue a paused Git Flow finish or retry its push.
+    GitFlow {
+        repo_id: RepoId,
+        resume: GitFlowResume,
+    },
     SetCommitFileSort {
         list: crate::view::rows::FileListId,
         sort: crate::view::rows::CommitFileSort,
@@ -561,15 +632,8 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         reference: String,
     },
-    ApplyStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    PopStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    DropStashConfirm {
+    Stash {
+        purpose: StashPickerPurpose,
         repo_id: RepoId,
         stash: StashTarget,
     },
@@ -644,15 +708,8 @@ pub(in crate::view) enum ContextMenuAction {
     },
     ConflictResolverOutputPaste,
     CopyText {
+        subject: &'static str,
         text: String,
-    },
-    /// Copy a link's destination, and say so.
-    ///
-    /// Separate from [`ContextMenuAction::CopyText`] because a link's address
-    /// is never on screen — the document shows its text — so the reader has no
-    /// way to tell the copy happened without being told.
-    CopyLinkAddress {
-        url: String,
     },
     /// Open the details pane's editor for the message of the commit it shows.
     EditCommitMessage {
@@ -661,6 +718,7 @@ pub(in crate::view) enum ContextMenuAction {
     },
     /// Copy a commit's full SHA and confirm it with a toast.
     CopyCommitSha {
+        kind: ShaKind,
         commit_id: CommitId,
     },
     /// Approve one repository-controlled remote image in the current Markdown
@@ -728,11 +786,17 @@ enum ContextMenuItem {
     /// Muted helper text placed directly under the menu's header.
     Description(components::ContextMenuText),
     Label(components::ContextMenuText),
+    Submenu {
+        label: &'static str,
+        icon: &'static str,
+        tone: components::ContextMenuTone,
+        menu: std::rc::Rc<ContextMenuModel>,
+    },
     Entry {
         label: SharedString,
         icon: Option<SharedString>,
         shortcut: Option<SharedString>,
-        disabled: bool,
+        disabled_reason: Option<SharedString>,
         action: Box<ContextMenuAction>,
     },
     /// A caption plus a segmented control, for settings whose options are
@@ -743,6 +807,51 @@ enum ContextMenuItem {
         label: SharedString,
         segments: Vec<ContextMenuSegment>,
     },
+}
+
+impl ContextMenuItem {
+    fn submenu(label: &'static str, icon: &'static str, menu: ContextMenuModel) -> Self {
+        Self::Submenu {
+            label,
+            icon,
+            tone: components::ContextMenuTone::Neutral,
+            menu: std::rc::Rc::new(menu),
+        }
+    }
+
+    fn is_selectable(&self) -> bool {
+        match self {
+            Self::Entry {
+                disabled_reason, ..
+            } => disabled_reason.is_none(),
+            Self::Submenu { menu, .. } => menu.first_selectable().is_some(),
+            _ => false,
+        }
+    }
+
+    fn disabled_reason(&self) -> Option<&SharedString> {
+        match self {
+            Self::Entry {
+                disabled_reason, ..
+            } => disabled_reason.as_ref(),
+            Self::Submenu { menu, .. } if menu.first_selectable().is_none() => {
+                menu.items.iter().find_map(Self::disabled_reason)
+            }
+            _ => None,
+        }
+    }
+
+    fn clear_shortcuts(&mut self) {
+        match self {
+            Self::Entry { shortcut, .. } => *shortcut = None,
+            Self::Submenu { menu, .. } => {
+                for item in &mut std::rc::Rc::make_mut(menu).items {
+                    item.clear_shortcuts();
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// One option inside a [`ContextMenuItem::Segmented`] row.
@@ -767,9 +876,6 @@ struct ContextMenuModel {
     /// Stable debug selectors for menus whose entries predate the shared context-menu
     /// renderer. Sparse so ordinary menus continue deriving selectors from labels.
     entry_debug_selectors: FxHashMap<usize, SharedString>,
-    /// Colour per entry index for the rare entry that should not take the
-    /// colour its icon and action imply (`menu_presentation`). Sparse.
-    entry_tones: FxHashMap<usize, components::ContextMenuTone>,
     /// Item ranges painted as one tinted block: an inline submenu's header
     /// plus the rows it expands to. Sparse and ordered.
     groups: Vec<std::ops::Range<usize>>,
@@ -799,9 +905,22 @@ impl ContextMenuModel {
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry { label, .. } => Some(label.as_ref()),
+                ContextMenuItem::Submenu { label, .. } => Some(*label),
                 _ => None,
             })
             .collect()
+    }
+
+    fn submenu(&self, name: &str) -> &Self {
+        self.items
+            .iter()
+            .find_map(|item| match item {
+                ContextMenuItem::Submenu { label, menu, .. } if *label == name => {
+                    Some(menu.as_ref())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected {name} submenu"))
     }
 }
 
@@ -812,7 +931,6 @@ impl ContextMenuModel {
             entry_tooltips: FxHashMap::default(),
             entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
-            entry_tones: FxHashMap::default(),
             groups: Vec::new(),
             extension_slot: None,
         }
@@ -821,27 +939,31 @@ impl ContextMenuModel {
     /// Ends the menu with "Hide <title>", under a separator when the menu
     /// has other entries.
     fn with_hide_section(mut self, section_key: SharedString, title: &str) -> Self {
-        if self
-            .items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { .. }))
-        {
+        if self.items.iter().any(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { .. } | ContextMenuItem::Submenu { .. }
+            )
+        }) {
             self.items.push(ContextMenuItem::Separator);
         }
         self.items.push(ContextMenuItem::Entry {
             label: crate::view::panes::hidden_sections::hide_section_label(title),
             icon: Some("icons/eye_off.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::HideSidebarSection { section_key }),
         });
         self
     }
 
     fn has_icons(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
+        self.items.iter().any(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { icon: Some(_), .. } | ContextMenuItem::Submenu { .. }
+            )
+        })
     }
 
     fn with_extension_slot(mut self, index: usize) -> Self {
@@ -887,6 +1009,13 @@ impl ContextMenuModel {
         self
     }
 
+    fn tooltip(&self, index: usize) -> Option<&SharedString> {
+        self.items
+            .get(index)?
+            .disabled_reason()
+            .or_else(|| self.entry_tooltips.get(&index))
+    }
+
     fn with_entry_tooltips(mut self, entry_tooltips: FxHashMap<usize, SharedString>) -> Self {
         self.entry_tooltips = entry_tooltips;
         self
@@ -905,16 +1034,10 @@ impl ContextMenuModel {
         self
     }
 
-    fn with_entry_tone(mut self, ix: usize, tone: components::ContextMenuTone) -> Self {
-        self.entry_tones.insert(ix, tone);
-        self
-    }
-
     fn is_selectable(&self, ix: usize) -> bool {
-        matches!(
-            self.items.get(ix),
-            Some(ContextMenuItem::Entry { disabled, .. }) if !*disabled
-        )
+        self.items
+            .get(ix)
+            .is_some_and(ContextMenuItem::is_selectable)
     }
 
     fn first_selectable(&self) -> Option<usize> {

@@ -295,7 +295,7 @@ impl DiffRenderer {
             conflict: (
                 self.conflict_resolver.conflict_rev,
                 self.conflict_resolver.source_hash,
-                self.conflict_resolver.resolver_pending_recompute_seq,
+                self.conflict_edits.preview.generation,
                 self.conflict_resolver.view_mode,
                 self.conflict_resolver.hide_resolved,
             ),

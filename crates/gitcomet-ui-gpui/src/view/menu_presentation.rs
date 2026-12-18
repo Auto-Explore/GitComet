@@ -6,7 +6,6 @@
 //! read "Delete" or "Push" is not coloured as if it were a command.
 
 use super::panels::{AppMenuAction, ContextMenuAction};
-use super::panes::ExplorerAction;
 use super::{AnnexPopoverKind, AnnexPrompt, PopoverKind, RepoPopoverKind};
 use gitcomet_core::large_files::LargeFileCommand;
 use gitcomet_ui_kit::components::{ContextMenuIconSlot, ContextMenuTone};
@@ -23,13 +22,11 @@ pub(super) fn entry_presentation(
         .and_then(context_menu_icon_path)
         .map(SharedString::from);
     let tone = if is_extension_entry(action) {
-        if path.is_none() {
-            path = icon
-                .as_ref()
-                .and_then(|_| extension_label_icon(label))
-                .map(SharedString::from);
+        let tone = extension_label_tone(label, path.as_deref());
+        if path.is_none() && (icon.is_some() || tone == ContextMenuTone::Danger) {
+            path = extension_label_icon(label).map(SharedString::from);
         }
-        extension_label_tone(label, path.as_deref())
+        tone
     } else {
         action_tone(action).unwrap_or_else(|| icon_tone(path.as_deref()))
     };
@@ -41,9 +38,6 @@ pub(super) fn entry_presentation(
     (slot, tone)
 }
 
-/// The colour an icon implies: the bin is destructive, an upward arrow
-/// publishes, a downward arrow brings changes in, and so on. Every other icon,
-/// and no icon, is the accent.
 fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
     match icon_path {
         Some("icons/trash.svg" | "icons/repo_tab_close.svg") => ContextMenuTone::Danger,
@@ -51,13 +45,20 @@ fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
             ContextMenuTone::Warning
         }
         Some("icons/arrow_up.svg" | "icons/plus.svg") => ContextMenuTone::Success,
-        _ => ContextMenuTone::Accent,
+        _ => ContextMenuTone::Neutral,
     }
 }
 
 /// The host actions whose colour is not the one their icon implies.
 fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
     Some(match action {
+        ContextMenuAction::CloseRepo { .. }
+        | ContextMenuAction::OpenPopover {
+            kind: PopoverKind::CloseRepoGroupConfirm(_),
+        } => ContextMenuTone::Neutral,
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::ResetPrompt { .. },
+        } => ContextMenuTone::Danger,
         // Rewrite published history or drop the last copy of a file: red,
         // though their icon is the warning.
         ContextMenuAction::OpenPopover {
@@ -73,14 +74,12 @@ fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
                     ..
                 },
         } => ContextMenuTone::Danger,
-        // Discarding cannot be undone from the index or the editor, but the
-        // icons are the ordinary refresh and undo.
         ContextMenuAction::DiscardWorktreeChangesSelectionOrPath { .. }
         | ContextMenuAction::ApplyWorktreePatch { reverse: true, .. }
         | ContextMenuAction::DiscardFileEdits { .. }
         | ContextMenuAction::OpenPopover {
             kind: PopoverKind::DiscardFolderChangesConfirm { .. },
-        } => ContextMenuTone::Warning,
+        } => ContextMenuTone::Danger,
         // Publishing, though the icons name what is published.
         ContextMenuAction::PushWithTags { .. }
         | ContextMenuAction::RunLargeFileCommand {
@@ -89,12 +88,6 @@ fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
         } => ContextMenuTone::Success,
         // Creating a worktree reads like the green "Create branch" beside it.
         ContextMenuAction::OpenWorktreeAddPrompt { .. } => ContextMenuTone::Success,
-        // The explorer's Trash can be undone from the system bin, so it stays
-        // neutral beside the red "Delete permanently".
-        ContextMenuAction::Explorer {
-            action: ExplorerAction::Trash,
-            ..
-        } => ContextMenuTone::Accent,
         _ => return None,
     })
 }
@@ -124,11 +117,15 @@ fn is_extension_entry(action: &ContextMenuAction) -> bool {
 
 // The extension API has no way yet to give a menu entry its colour, so an
 // extension's entries are still coloured from their English labels, as every
-// entry was before. These two go once the API can carry a tone, which belongs
-// with making extension labels translatable.
+// entry was before.
+
+fn is_extension_discard(label: &str) -> bool {
+    label.starts_with("Discard ") || label.trim_end_matches(['.', '…']) == "Discard"
+}
 
 fn extension_label_tone(label: &str, icon_path: Option<&str>) -> ContextMenuTone {
     if label.starts_with("Force push")
+        || is_extension_discard(label)
         || label.contains("Delete")
         || label.contains("Drop")
         || label.contains("Remove")
@@ -151,6 +148,12 @@ fn extension_label_tone(label: &str, icon_path: Option<&str>) -> ContextMenuTone
 }
 
 fn extension_label_icon(label: &str) -> Option<&'static str> {
+    if label.starts_with("Force push") {
+        return Some("icons/warning.svg");
+    }
+    if is_extension_discard(label) {
+        return Some("icons/refresh.svg");
+    }
     if label.starts_with("Pull") {
         return Some("icons/arrow_down.svg");
     }

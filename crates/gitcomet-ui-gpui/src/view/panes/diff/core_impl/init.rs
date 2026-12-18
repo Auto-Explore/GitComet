@@ -92,7 +92,7 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Resolve file contents…".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
@@ -110,70 +110,17 @@ impl DiffRenderer {
             input
         });
 
-        let conflict_resolver_subscription =
-            cx.observe(&conflict_resolver_input, |this, input, cx| {
-                let _perf_scope = crate::view::perf::span(
-                    crate::view::perf::ViewPerfSpan::ResolvedOutputEditObserve,
-                );
-                let (output_snapshot, edit_deltas) = input.update(cx, |input, _| {
-                    (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
-                });
-                let outline_edit_delta = (edit_deltas.len() == 1)
-                    .then(|| edit_deltas.first().cloned())
-                    .flatten();
-                // Fold the tree forward before anything else looks at the
-                // buffer, so the very next frame paints from a tree that
-                // already describes what was just typed.
-                let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
-                this.apply_conflict_resolved_output_edit_deltas(
-                    edit_deltas,
-                    &output_snapshot.rope(),
-                );
-                if !this.conflict_resolved_output_is_streamed() {
-                    this.refresh_conflict_resolved_output_syntax(&output_snapshot, syntax_edit, cx);
-                }
-                let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
-                let output_modified = resolved_output_snapshot_is_modified(
-                    this.conflict_resolved_output_saved_snapshot.as_ref(),
-                    &output_snapshot,
-                );
-                if this.conflict_resolved_output_modified != output_modified {
-                    this.conflict_resolved_output_modified = output_modified;
-                    cx.notify();
-                }
-                let outline_delta = resolved_outline_delta_for_snapshot_transition(
-                    &this.conflict_resolved_preview_text,
-                    &output_snapshot,
-                    outline_edit_delta,
-                );
-
-                let path = this.conflict_resolver.path.clone();
-                let needs_update = this.conflict_resolved_preview_path.as_ref() != path.as_ref()
-                    || this.conflict_resolved_preview_source_revision != Some(source_revision);
-                if !needs_update {
-                    return;
-                }
-
-                this.conflict_resolved_preview_path = path.clone();
-                this.conflict_resolved_preview_source_revision = Some(source_revision);
-                this.schedule_conflict_resolved_outline_recompute(
-                    path,
-                    source_revision,
-                    outline_delta,
-                    cx,
-                );
-                // The Save gates derive effective resolutions from the live
-                // editor text, so the containing toolbar must re-render for
-                // every edit even while session state remains deferred.
-                cx.notify();
-            });
+        let conflict_resolver_subscription = cx.observe(
+            &conflict_resolver_input,
+            Self::on_conflict_resolver_input_changed,
+        );
 
         let file_editor_scroll = ScrollHandle::new();
         let file_editor_input = cx.new(|cx| {
             let mut input = components::TextInput::new(
                 components::TextInputOptions {
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     tab: components::TextInputTab::Insert,
                     ..Default::default()
                 },
@@ -205,7 +152,7 @@ impl DiffRenderer {
                 components::TextInputOptions {
                     placeholder: "Search diff".into(),
                     multiline: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 cx,
@@ -285,10 +232,7 @@ impl DiffRenderer {
             notify_fingerprint: initial_fingerprint,
             active_context_menu_invoker: None,
             last_window_size: size(px(0.0), px(0.0)),
-            layout_sidebar_render_width: px(280.0),
-            layout_details_render_width: px(420.0),
-            layout_sidebar_collapsed: false,
-            layout_details_collapsed: false,
+            layout_side_panes_width: px(280.0) + px(420.0),
             reveal_whitespace_chars: preferences.diff.reveal_whitespace_chars,
             mergetool_auto_advance: preferences.merge_tool.auto_advance,
             mergetool_collapse_unchanged: preferences.merge_tool.collapse_unchanged,
@@ -388,7 +332,7 @@ impl DiffRenderer {
             diff_search_horizontal_reveal: None,
             diff_text_pair_match: None,
             diff_text_occurrences: FxHashMap::default(),
-            diff_text_pending_syntax_click: None,
+            syntax_clicks: Default::default(),
             conflict_text_hitboxes: FxHashMap::default(),
             diff_text_layout_cache_epoch: 0,
             diff_text_layout_cache: FxHashMap::default(),
@@ -417,10 +361,7 @@ impl DiffRenderer {
             file_diff_cache_repo_id: None,
             file_diff_cache_rev: 0,
             file_diff_cache_content_signature: None,
-            file_diff_cache_comparison: DiffComparison {
-                whitespace: diff_whitespace_mode,
-                case: diff_case_mode,
-            },
+            file_diff_cache_comparison: preferences.diff.comparison(),
             file_diff_cache_target: None,
             file_diff_cache_error: None,
             file_diff_cache_path: None,
@@ -567,7 +508,7 @@ impl DiffRenderer {
                 .editor_row_height(ui_scale::current(cx).percent),
             file_editor_blame: None,
             file_editor_blame_width: px(0.0),
-            file_editor_wrap_row_starts: Vec::new(),
+            file_editor_wrap: Default::default(),
             auto_save_file_edits,
             open_next_file_after_last_change: preferences.staging.open_next_file_after_last_change,
             conflict_resolver_input,
@@ -593,14 +534,7 @@ impl DiffRenderer {
             conflict_three_way_query_segments_cache: FxHashMap::default(),
             conflict_three_way_prepared_syntax_documents: ThreeWaySides::default(),
             conflict_three_way_syntax_inflight: ThreeWaySides::default(),
-            conflict_resolved_preview_path: None,
-            conflict_resolved_preview_source_revision: None,
-            conflict_resolved_output_saved_snapshot: None,
-            conflict_resolved_output_modified: false,
-            conflict_resolved_output_projection: None,
-            conflict_resolved_output_block_map: conflict_resolver::ResolvedOutputBlockMap::default(
-            ),
-            conflict_resolved_preview_text: TextModelSnapshot::default(),
+            conflict_edits: Default::default(),
             conflict_resolved_preview_syntax_language: None,
             conflict_resolved_preview_line_count: 0,
             conflict_resolved_output_live_syntax: None,

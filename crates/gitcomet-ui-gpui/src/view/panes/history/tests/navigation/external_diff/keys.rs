@@ -55,6 +55,29 @@ fn open_files(
 }
 
 #[gpui::test]
+fn detached_diff_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let mut external = open_files(&fixture, cx);
+    let stream = |app: &gpui::App| {
+        fixture
+            .root
+            .read(app)
+            .ui_model
+            .read(app)
+            .preferences
+            .diff
+            .stream
+    };
+    let before = external.update(|_, app| stream(app));
+    crate::view::test_support::assert_diff_menu_over_copy_notice(
+        &mut external,
+        &fixture.diff,
+        "context_menu_scroll_through_all_files",
+    );
+    assert_ne!(before, external.update(|_, app| stream(app)));
+}
+
+#[gpui::test]
 fn a_detached_hunk_menu_cannot_follow_the_selection_to_another_file(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let select = |cx: &mut gpui::VisualTestContext, file: &str| {
@@ -153,7 +176,10 @@ fn change_and_search_keys_use_their_own_window(cx: &mut gpui::TestAppContext) {
     let anchor =
         |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
     let changes = external.update(|_, app| diff.read(app).diff_nav_entries());
-    let [first, second]: [usize; 2] = changes.try_into().expect("two visible change blocks");
+    let [first, second]: [usize; 2] = changes
+        .as_ref()
+        .try_into()
+        .expect("two visible change blocks");
 
     external.simulate_keystrokes("f3 f2");
     assert_eq!(anchor(&mut external), Some(first));

@@ -4,7 +4,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
-use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice, FileList};
+use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice};
 use gpui::Focusable;
 
 /// The search input's line height; it grows to three lines as newlines are
@@ -615,11 +615,9 @@ impl DiffRenderer {
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && !self.bound_diff_state(repo).content_preview
-            && let Some(diff_target) = self.file_action_target(cx).cloned()
-            && let DiffTarget::WorkingTree { path, area, .. } = &diff_target
+            && let Some(DiffTarget::WorkingTree { path, area, .. }) =
+                self.file_action_target(cx).cloned()
         {
-            let path = path.clone();
-            let area = *area;
             match key {
                 "s" if area == DiffArea::Unstaged && !mods.shift => {
                     handled = self.toggle_stage_shown_file(window, cx);
@@ -652,10 +650,12 @@ impl DiffRenderer {
                     handled = true;
                 }
                 "c" if mods.shift => {
-                    crate::clipboard::write_text(
-                        cx,
+                    crate::clipboard::copy_text(
+                        window.window_handle().window_id(),
                         path.display().to_string(),
                         crate::clipboard::CopySource::FilePathShortcut,
+                        "Relative path",
+                        cx,
                     );
                     handled = true;
                 }
@@ -806,7 +806,7 @@ impl DiffRenderer {
                 && key == "c"
                 && self.diff_text_has_selection()
             {
-                self.copy_selected_diff_text_to_clipboard(cx);
+                self.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
                 handled = true;
             }
 
@@ -986,7 +986,7 @@ impl DiffRenderer {
             && key == "c"
             && self.diff_text_has_selection()
         {
-            self.copy_selected_diff_text_to_clipboard(cx);
+            self.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             handled = true;
         }
 
@@ -1192,12 +1192,15 @@ impl DiffRenderer {
 
     /// The "Blame" toggle button, shared by the diff toolbar and the file
     /// content view so annotations can be toggled in either.
+    pub(in crate::view) const CONVERTED_BLAME_REASON: &str =
+        "Blame needs the original lines stored by Git. This view shows converted content.";
+
     pub(in crate::view) fn blame_button(
         &self,
         id: impl Into<SharedString>,
         theme: AppTheme,
         selected_bg: gpui::Rgba,
-    ) -> (components::Button, SharedString, Vec<SharedString>) {
+    ) -> components::Button {
         use gitcomet_state::model::Loadable;
         // Reflect blame load status on the toggle so a failed or slow blame is not
         // a silently blank annotation column: the column is only drawn from `blame`
@@ -1215,10 +1218,7 @@ impl DiffRenderer {
         let unavailable = self.displays_converted_payload();
         let mut shortcuts: Vec<SharedString> = Vec::new();
         let (tooltip, errored): (SharedString, bool) = match blame_status {
-            _ if unavailable => (
-                "No blame: the lines shown are not the lines Git stores".into(),
-                false,
-            ),
+            _ if unavailable => (Self::CONVERTED_BLAME_REASON.into(), false),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
             Some(Loadable::Error(message)) => (
                 format!("Blame failed: {message}\nToggle off and on to retry").into(),
@@ -1237,12 +1237,12 @@ impl DiffRenderer {
         } else {
             selected_bg
         };
-        let button = components::Button::new(id, "Blame")
+        components::Button::new(id, "Blame")
             .borderless()
-            .disabled(unavailable)
+            .disabled_when(unavailable, tooltip.clone())
+            .tooltip_keyed(tooltip, shortcuts)
             .selected(self.annotate_enabled && !unavailable)
-            .selected_bg(selected_bg);
-        (button, tooltip, shortcuts)
+            .selected_bg(selected_bg)
     }
 
     fn diff_annotate_toggle_button(
@@ -1251,8 +1251,7 @@ impl DiffRenderer {
         selected_bg: gpui::Rgba,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        let (button, tooltip, shortcuts) = self.blame_button("diff_annotate", theme, selected_bg);
-        button
+        self.blame_button("diff_annotate", theme, selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
                 let next = !this.annotate_enabled;
                 if !this.store.policy.allow_annotate {
@@ -1268,7 +1267,34 @@ impl DiffRenderer {
                 cx.notify();
             })
             .debug_selector(|| "diff_annotate".to_string())
-            .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
+    }
+
+    fn file_edit_disabled_reason(&self, cx: &gpui::App) -> Option<&'static str> {
+        if self.editable_path_for_current_target(cx).is_some() {
+            return None;
+        }
+        if let Some(reason) = self.inline_diff_read_only_reason() {
+            return Some(reason);
+        }
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let target = self.rendered_diff_target();
+        if target
+            .and_then(DiffTarget::file_path)
+            .is_some_and(|path| self.preview_is_picture(path))
+        {
+            return Some("This editor only supports text files.");
+        }
+        if matches!(target, Some(DiffTarget::CommitRange { .. })) {
+            return Some("Open a working-tree file to edit it outside this comparison.");
+        }
+        if matches!(target, Some(DiffTarget::WorkingTree { .. }))
+            && self.one_sided_change_side() == Some(gitcomet_core::domain::DiffPreviewTextSide::Old)
+        {
+            return Some("This side shows a deleted file.");
+        }
+        Some("This view has no working-tree file to edit.")
     }
 
     /// The "Edit" toggle, shared by the diff toolbar and the file content view.
@@ -1284,42 +1310,27 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let dirty = editing && self.file_editor_is_dirty();
-        let disabled = self.editable_path_for_current_target(cx).is_none();
-        let tooltip: SharedString = if self.active_repo().is_some_and(RepoState::is_bare) {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()
-        } else if disabled
-            && self
-                .rendered_diff_target()
-                .and_then(DiffTarget::file_path)
-                .is_some_and(|path| self.preview_is_picture(path))
-        {
-            "This file is not text; editing is not supported".into()
-        } else if disabled {
-            "This view has no working-tree file to edit".into()
-        } else if dirty {
-            format!(
+        let button = components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
+            .borderless()
+            .disabled_reason(self.file_edit_disabled_reason(cx));
+        let button = if dirty {
+            button.tooltip(format!(
                 "Unsaved changes — {} saves",
                 crate::kit::components::secondary_shortcut("S")
+            ))
+        } else {
+            button.tooltip_keyed(
+                "Edit the working-tree file",
+                vec![crate::kit::components::alt_shortcut("E").into()],
             )
-            .into()
-        } else {
-            "Edit the working-tree file".into()
         };
-        let shortcuts: Vec<SharedString> = if disabled || dirty {
-            Vec::new()
-        } else {
-            vec![crate::kit::components::alt_shortcut("E").into()]
-        };
-
-        components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
-            .borderless()
-            .disabled(disabled)
-            .selected(editing)
-            .selected_bg(selected_bg)
-            .on_click(theme, cx, move |this, _e, window, cx| {
+        button.selected(editing).selected_bg(selected_bg).on_click(
+            theme,
+            cx,
+            move |this, _e, window, cx| {
                 this.toggle_file_editor(window, cx);
-            })
-            .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
+            },
+        )
     }
 
     /// The header's Diff mode menu: Full or Collapsed, and the stream's toggle.
@@ -1492,10 +1503,7 @@ impl DiffRenderer {
         // The action-bar button is disabled in these states, but the keyboard
         // shortcut can still arrive. A no-op save must not unexpectedly act as
         // an editor-close shortcut.
-        if self.file_editor_loading()
-            || !self.file_editor_is_dirty()
-            || self.file_editor_key().is_none()
-        {
+        if self.file_editor_save_disabled_reason().is_some() {
             return;
         }
         // Nothing was written (the text cannot be encoded): stay with the edits.
@@ -1700,6 +1708,7 @@ impl DiffRenderer {
             &self.diff_search_bar,
             stream_search.unwrap_or_else(|| self.diff_search_status()),
         )
+        .wide_label(stream_search.is_some())
         .floating()
         .input(
             div()
@@ -2148,12 +2157,8 @@ impl DiffRenderer {
             }
 
             if !is_image_diff_view && !is_diagram_preview_view {
-                let nav_entries = self.diff_nav_entries();
                 // The stream steps on into the next file.
-                let can_nav_prev =
-                    stream.is_some() || self.diff_nav_prev_target_ix(&nav_entries).is_some();
-                let can_nav_next =
-                    stream.is_some() || self.diff_nav_next_target_ix(&nav_entries).is_some();
+                let (can_nav_prev, can_nav_next) = self.change_arrow_states(stream.is_some());
 
                 // The same arrows as the bottom bar's, stepping changes.
                 let prev_hunk_btn = components::nav_arrow_button(
@@ -2161,34 +2166,32 @@ impl DiffRenderer {
                     "icons/arrow_up.svg",
                     theme,
                     scale,
-                    can_nav_prev,
+                    (!can_nav_prev).then_some("There is no previous change in this file."),
+                )
+                .tooltip_keyed(
+                    "Previous change",
+                    crate::view::shortcut_labels::previous_change_shortcuts(),
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
                     this.navigate_prev_diff_change(cx);
                     cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Previous change".into(),
-                    crate::view::shortcut_labels::previous_change_shortcuts(),
-                );
+                });
 
                 let next_hunk_btn = components::nav_arrow_button(
                     "diff_next_hunk",
                     "icons/arrow_down.svg",
                     theme,
                     scale,
-                    can_nav_next,
+                    (!can_nav_next).then_some("There is no next change in this file."),
+                )
+                .tooltip_keyed(
+                    "Next change",
+                    crate::view::shortcut_labels::next_change_shortcuts(),
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
                     this.navigate_next_diff_change(cx);
                     cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Next change".into(),
-                    crate::view::shortcut_labels::next_change_shortcuts(),
-                );
+                });
 
                 change_navigation = Some(
                     div()
@@ -2237,7 +2240,7 @@ impl DiffRenderer {
                 } else {
                     preview_mode
                 },
-                is_file_editor,
+                is_file_editor.then_some(crate::view::rendered_preview::EDITING_REASON),
                 theme,
                 cx,
                 move |this, mode, window, cx| {
@@ -2582,17 +2585,8 @@ impl DiffRenderer {
                                     .into_any_element(),
                             )
                         } else {
-                            // Word wrap turns one line into several rows, so the
-                            // projection has to be built before the list is
-                            // asked how long it is.
-                            self.ensure_diff_wrap_visible_rows(window, cx);
-                            let row_count = self
-                                .worktree_preview_visible_len()
-                                .unwrap_or(line_count)
-                                .max(1);
-                            self.file_scroll.preview_list =
-                                self.list_built_now(row_count, window, cx);
-                            self.apply_held_list_place(FileList::Preview, row_count);
+                            let row_count =
+                                self.layout_worktree_preview_rows(line_count, window, cx);
                             let wrapped = self.worktree_preview_wrap_active();
                             let list = uniform_list(
                                 "worktree_preview_list",

@@ -157,6 +157,9 @@ pub(super) fn resolve_mergetool_with_config(
     let had_explicit_algorithm = args.diff_algorithm.is_some();
 
     let mut config = resolve_mergetool_with_env(args, env)?;
+    if config.gui {
+        return Ok(config);
+    }
     let repo_root = resolve_mergetool_repo_root(&config);
     let repo_values = repo_root
         .as_deref()

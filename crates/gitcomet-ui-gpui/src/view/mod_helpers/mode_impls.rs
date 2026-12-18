@@ -128,6 +128,22 @@ impl StashSeed {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupClose {
+    pub(in crate::view) key: std::sync::Arc<std::path::Path>,
+    pub(in crate::view) name: SharedString,
+    pub(in crate::view) tabs: Vec<RepoGroupCloseTab>,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(in crate::view) struct RepoGroupCloseTab {
+    pub(in crate::view) is_submodule: bool,
+    pub(in crate::view) id: RepoId,
+    pub(in crate::view) lifetime: gitcomet_state::model::RepoLifetime,
+    pub(in crate::view) workdir: std::path::PathBuf,
+    pub(in crate::view) label: SharedString,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -286,6 +302,12 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    TrashFilesConfirm {
+        repo_id: RepoId,
+        lifetime: u64,
+        area: DiffArea,
+        paths: gitcomet_state::msg::RepoPathList,
+    },
     DiscardChangesConfirm {
         repo_id: RepoId,
         area: DiffArea,
@@ -352,6 +374,8 @@ pub(crate) enum PopoverKind {
     RepoTabMenu {
         repo_id: RepoId,
     },
+    RepoTabGroupMenu(Arc<RepoGroupClose>),
+    CloseRepoGroupConfirm(Arc<RepoGroupClose>),
     AppMenu,
     AddRepoMenu,
     TerminalShutdownConfirm(TerminalShutdownPrompt),
@@ -468,7 +492,6 @@ pub(crate) enum PopoverKind {
         area: DiffArea,
         path: std::path::PathBuf,
     },
-    /// Opened by a conflicted row's "Resolve…" button: only the resolve actions.
     StatusConflictMenu {
         repo_id: RepoId,
         area: DiffArea,
@@ -603,6 +626,45 @@ pub(crate) enum RepoPopoverKind {
     Worktree(WorktreePopoverKind),
     Submodule(SubmodulePopoverKind),
     Annex(AnnexPopoverKind),
+    GitFlow(GitFlowPopoverKind),
+}
+
+/// Git Flow's dialogs and the badge's menu.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum GitFlowPopoverKind {
+    /// Opens on a branch type with a start point and the name typed so far.
+    Start {
+        type_id: String,
+        start_point: String,
+        name: String,
+    },
+    Finish {
+        branch: String,
+    },
+    /// Update a topic branch from its parent.
+    Update {
+        branch: String,
+    },
+    /// Integrate a base branch into its parent.
+    Integrate {
+        branch: String,
+    },
+    /// Abort the paused command, or discard its unreadable record.
+    AbortConfirm,
+    /// Undo the last finish in this worktree.
+    UndoConfirm,
+    NextActionMenu,
+}
+
+impl GitFlowPopoverKind {
+    /// The Start dialog on `topic`'s start point with `name` typed.
+    pub(crate) fn start(topic: &gitcomet_core::git_flow::config::TopicType, name: String) -> Self {
+        Self::Start {
+            type_id: topic.id.clone(),
+            start_point: topic.start_point.clone(),
+            name,
+        }
+    }
 }
 
 /// The git-annex sidebar section's menus and its one text prompt.
@@ -686,12 +748,9 @@ pub(crate) enum WorktreeSource {
     Remote(gitcomet_core::domain::Upstream),
 }
 
-/// What the Add-worktree dialog opens with when another surface starts it. The
-/// folder always starts as the current worktree's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorktreeAddPrefill {
     pub(crate) source: WorktreeSource,
-    pub(crate) create_branch: bool,
     pub(crate) new_branch: String,
     /// Open the worktree in a tab once git has created it.
     pub(crate) open_after: bool,
@@ -739,6 +798,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Annex(kind),
+        }
+    }
+
+    pub(crate) fn git_flow(repo_id: RepoId, kind: GitFlowPopoverKind) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::GitFlow(kind),
         }
     }
 }
@@ -977,11 +1043,6 @@ pub(crate) fn focused_mergetool_target_path(
         return relative.to_path_buf();
     }
 
-    let normalized_conflicted = canonicalize_path(conflicted_file_path.to_path_buf());
-    if let Ok(relative) = normalized_conflicted.strip_prefix(repo_path) {
-        return relative.to_path_buf();
-    }
-
     conflicted_file_path.to_path_buf()
 }
 
@@ -1048,10 +1109,10 @@ pub(in crate::view) enum TerminalShutdownAction {
     CloseRepo {
         repo_id: RepoId,
     },
-    /// Several tabs at once (close others / to the right).
     CloseRepos {
         repo_ids: Vec<RepoId>,
         activate_after: Option<RepoId>,
+        approved_group: Option<std::sync::Arc<RepoGroupClose>>,
     },
     MoveRepo {
         repo_id: RepoId,

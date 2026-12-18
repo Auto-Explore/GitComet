@@ -274,11 +274,11 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
                 InitializeRepository.name().to_string(),
             ),
             (
-                "Switch Repository…".to_string(),
+                "Switch Repository".to_string(),
                 SwitchRepository.name().to_string(),
             ),
             (
-                "Open Workspace…".to_string(),
+                "Open Workspace".to_string(),
                 OpenWorkspace.name().to_string(),
             ),
             (
@@ -2216,6 +2216,10 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
         ("secondary-r", "reload-repository"),
         ("f5", "reload-repository"),
         ("secondary-shift-f", "fetch-all"),
+        #[cfg(target_os = "macos")]
+        ("cmd-alt-f", "git-flow-next-action"),
+        #[cfg(not(target_os = "macos"))]
+        ("shift-alt-f", "git-flow-next-action"),
         #[cfg(target_os = "macos")]
         ("cmd-alt-t", "open-external-terminal"),
         ("secondary-b", "toggle-sidebar"),

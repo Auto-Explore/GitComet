@@ -18,12 +18,10 @@ use super::*;
 use crate::kit::rope::Rope;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
-use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit};
+use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
-use crate::view::documents::editor::{
-    EditorViewport, file_editor_gutter_width, file_editor_line_for_visual_row,
-    rebuild_wrap_row_starts,
-};
+use crate::view::documents::editor::EditorViewport;
+use crate::view::documents::gutter;
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -558,6 +556,25 @@ impl DiffRenderer {
         )
     }
 
+    pub(in crate::view) fn file_editor_save_disabled_reason(&self) -> Option<&'static str> {
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let Some(active) = self.editor_documents.active() else {
+            return Some("Open a file in the editor first.");
+        };
+        if self.editor_documents.paused() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.file_editor_loading() {
+            return Some("Wait for the file to load.");
+        }
+        if active.read().saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        (!self.file_editor_dirty()).then_some("There are no edits to save.")
+    }
+
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {
         self.file_editor_dirty()
     }
@@ -761,9 +778,9 @@ impl DiffRenderer {
                             .file_editor_input
                             .read_with(cx, |input, _| input.text() == text.as_ref());
                         if unchanged {
-                            let read_only = this.file_editor_format_read_only();
+                            let reason = this.file_editor_read_only_reason();
                             let fingerprint = this.file_editor_input.update(cx, |input, cx| {
-                                input.set_read_only(read_only, cx);
+                                input.set_edit_disabled_reason(reason, cx);
                                 file_editor_text_fingerprint(&input.text_snapshot())
                             });
                             document.seat_text(fingerprint, None, cx);
@@ -865,9 +882,10 @@ impl DiffRenderer {
     /// Keep the buffer's format and editability together on reads, restores,
     /// and encoding changes.
     /// Text read in a format it cannot be written back in is view-only.
-    fn file_editor_format_read_only(&self) -> bool {
+    fn file_editor_read_only_reason(&self) -> Option<&'static str> {
         self.file_editor_text_format()
             .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
     /// Seat freshly read text in the input and establish its disk baseline.
@@ -896,11 +914,11 @@ impl DiffRenderer {
         // file on Windows) grows mixed endings, showing up as a diff on lines
         // nobody touched. The resolved-output buffer does the same.
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
-        let read_only = self.file_editor_format_read_only();
+        let reason = self.file_editor_read_only_reason();
         // A place handed over by the preview decides the scroll, not the caret.
         let keeps_view = self.editor_holds_place();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
-            input.set_read_only(read_only, cx);
+            input.set_edit_disabled_reason(reason, cx);
             input.set_line_ending(line_ending);
             input.set_text(text, cx);
             match cursor {
@@ -1170,14 +1188,17 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<gitcomet_core::filesystem::OperationId> {
         let mut completed = Vec::new();
+        let mut pending = None;
+        let mut handled_document = false;
         for result in &state.filesystem.completed {
-            let Some(document) = self.editor_documents.pending().into_iter().find(|buffer| {
-                buffer
-                    .read()
-                    .saving()
-                    .as_ref()
-                    .is_some_and(|save| save.operation == result.id)
-            }) else {
+            if self.finish_focused_save(result, cx) {
+                completed.push(result.id);
+                continue;
+            }
+            let Some(document) = pending
+                .get_or_insert_with(|| self.editor_documents.pending())
+                .remove(&result.id)
+            else {
                 continue;
             };
             let key = document.read().identity().clone();
@@ -1191,23 +1212,9 @@ impl DiffRenderer {
                     cx,
                 );
             }
-            let outcome = if result.succeeded() {
-                Ok(result.saved_version.clone())
-            } else {
-                Err(result
-                    .items
-                    .iter()
-                    .filter_map(|item| match &item.outcome {
-                        gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                            Some(message.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into())
-            };
+            let outcome = save_outcome(result);
             document.finish_save(result.id, outcome.clone(), cx);
+            handled_document = true;
             completed.push(result.id);
             match outcome {
                 Ok(_) => {
@@ -1239,6 +1246,8 @@ impl DiffRenderer {
                     );
                 }
             }
+        }
+        if handled_document {
             self.editor_documents.release_inactive_clean();
             self.prune_orphaned_file_editor_stash(cx);
             cx.notify();
@@ -1324,7 +1333,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.editor_documents.pending().is_empty() || self.editor_documents.paused() {
+        if self.editor_documents.has_pending() || self.editor_documents.paused() {
             return;
         }
         self.stash_current_file_editor_buffer(cx);
@@ -1985,11 +1994,11 @@ impl DiffRenderer {
                 .child(components::empty_state(theme, "Edit", message))
                 .when(self.file_editor_dirty(), |d| d.child(div().flex().gap_2()
                     .child(components::Button::new("editor_keep_buffer", "Return to buffer").on_click(theme, cx, |this, _, _, cx| { if let Some(document) = this.editor_documents.active() { document.dismiss_error(cx); } cx.notify(); }))
-                    .child(components::Button::new("editor_reload_disk", "Reload disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_reload_disk", "Reload disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Discard this buffer and reload?", None, &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Reload")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| this.discard_file_editor_buffer(cx)); } }).detach();
                     }))
-                    .child(components::Button::new("editor_replace_disk", "Replace disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_replace_disk", "Replace disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Replace the current disk contents?", Some("This replaces the version saved by another editor."), &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Replace")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| {
                             this.stash_current_file_editor_buffer(cx);
@@ -2060,24 +2069,17 @@ impl DiffRenderer {
         };
         self.file_editor_blame = blame_ctx;
         self.file_editor_blame_width = blame_width;
-        let gutter_width = file_editor_gutter_width(
+        let gutter_width = gutter::width(
             line_count,
             show_line_numbers,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         ) + blame_width;
         self.file_editor_gutter_row_height = row_height;
 
-        // A wrapped line owns several rows in the buffer and must own the same
-        // several in the gutter, with its number on the first — the shape the
-        // read-only text view already uses. The projection is a prefix sum over
-        // the buffer's own per-line row counts, so the two cannot drift; it is
-        // rebuilt each frame into a retained buffer rather than cached, because
-        // the element rebuilds its y-offsets from the same array just as often.
-        let gutter_rows = rebuild_wrap_row_starts(
-            &mut self.file_editor_wrap_row_starts,
-            line_count,
-            self.file_editor_input.read(cx).wrap_row_counts(),
-        );
+        // Share the buffer's measured rows. Only the first visual row of
+        // each logical line carries a number.
+        self.file_editor_wrap = self.file_editor_input.read(cx).wrap_projection(line_count);
+        let gutter_rows = self.file_editor_wrap.total_rows();
 
         let annotate_handle = (blame_width > px(0.0))
             .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
@@ -2130,12 +2132,9 @@ impl DiffRenderer {
         });
         let entity = cx.entity();
 
-        let wrap_row_starts = std::mem::take(&mut this.file_editor_wrap_row_starts);
-
-        let elements = range
+        range
             .map(|visual_ix| {
-                let (ix, is_continuation) =
-                    file_editor_line_for_visual_row(&wrap_row_starts, visual_ix);
+                let (ix, is_continuation) = this.file_editor_wrap.line_for_visual_row(visual_ix);
 
                 let blame_line =
                     file_editor_blame_line_for_editor_line(ix, first_dirty_line, blame_line_delta);
@@ -2187,10 +2186,7 @@ impl DiffRenderer {
                     })
                     .into_any_element()
             })
-            .collect();
-
-        this.file_editor_wrap_row_starts = wrap_row_starts;
-        elements
+            .collect()
     }
 }
 

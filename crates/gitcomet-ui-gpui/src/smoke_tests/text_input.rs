@@ -87,6 +87,22 @@ fn text_input_supports_basic_clipboard_and_word_shortcuts(cx: &mut gpui::TestApp
     cx.simulate_keystrokes("ctrl-x");
     let text = cx.update(|_window, app| view.read(app).input.read(app).text().to_string());
     assert_eq!(text, "");
+    cx.simulate_keystrokes("ctrl-c ctrl-x");
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).clipboard_notices,
+            [
+                (
+                    components::ToastKind::Success,
+                    "Selected text copied to clipboard".to_owned()
+                ),
+                (
+                    components::ToastKind::Success,
+                    "Selected text cut to clipboard".to_owned()
+                ),
+            ]
+        );
+    });
 
     cx.write_to_clipboard(ClipboardItem::new_string("abc".to_string()));
     cx.simulate_keystrokes("ctrl-v");
@@ -528,6 +544,15 @@ fn text_input_right_click_context_menu_supports_copy(cx: &mut gpui::TestAppConte
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some("hello world".into())
     );
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).clipboard_notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[gpui::test]

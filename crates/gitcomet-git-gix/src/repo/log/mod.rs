@@ -9,8 +9,8 @@ use super::history::gix_head_id_or_none;
 use super::{GixRepo, ShallowSnapshot, bstr_to_arc_str, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
     bytes_to_text_preserving_utf8, parse_git_log_pretty_records_from_reader,
-    path_buf_from_git_bytes, run_git_capture, run_git_parsed_stdout, unix_seconds_to_system_time,
-    unix_seconds_to_system_time_or_epoch,
+    path_buf_from_git_bytes, run_git_capture, run_git_parsed_stdout_cancellable,
+    unix_seconds_to_system_time, unix_seconds_to_system_time_or_epoch,
 };
 use gitcomet_core::domain::{
     Commit, CommitDetails, CommitFileChange, CommitId, CommitParentIds, HistoryFocus,
@@ -34,6 +34,7 @@ mod extend;
 mod index;
 mod read_ahead;
 mod reflog;
+mod replay;
 mod repo_impl;
 mod snapshot;
 mod topology;
@@ -44,6 +45,8 @@ pub(super) use decode::*;
 pub(super) use extend::extend_history_index;
 pub(super) use index::HistoryQuery;
 pub(super) use reflog::*;
+pub(super) use replay::ReplayOrder;
+pub(super) use repo_impl::find_commit_by_id;
 pub(super) use topology::TopologyCache;
 pub(super) use walk::*;
 

@@ -27,6 +27,7 @@ impl Msg {
         use RepositoryRequirement::{Repository, WorkingTree};
         match self {
             Self::Navigation(message) => message.repo_id().map(|id| (id, Repository)),
+            Self::RepoTabs(message) => message.repo_id().map(|id| (id, Repository)),
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }
@@ -111,7 +112,6 @@ impl Msg {
             | Self::DismissRewordCommit { repo_id, .. }
             | Self::SetCommitSignatureTargets { repo_id, .. }
             | Self::SetActiveRepo { repo_id, .. }
-            | Self::ReorderRepoTabs { repo_id, .. }
             | Self::ReloadRepo { repo_id, .. }
             | Self::PreviewDisableBareMode { repo_id, .. }
             | Self::DisableBareMode { repo_id, .. }
@@ -144,7 +144,7 @@ impl Msg {
             | Self::LoadReflog { repo_id, .. }
             | Self::LoadRecentCommitMessages { repo_id, .. }
             | Self::LoadHoverCommitMessage { repo_id, .. }
-            | Self::LoadFileHistory { repo_id, .. }
+            | Self::FileHistory { repo_id, .. }
             | Self::LoadWorktrees { repo_id, .. }
             | Self::LoadWorktreeDirty { repo_id, .. }
             | Self::SelectWorktreeUncommitted { repo_id, .. }
@@ -308,10 +308,10 @@ impl Msg {
             | Self::DismissForceRemoveWorktreePrompt { .. }
             | Self::CloneRepo { .. }
             | Self::AbortCloneRepo { .. }
-            | Self::ConfirmSubmoduleTrustPrompt
-            | Self::CancelSubmoduleTrustPrompt
+            | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
             | Self::Internal(..) => None,
+            Self::GitFlow(message) => Some(message.repository_requirement()),
         }
     }
 }

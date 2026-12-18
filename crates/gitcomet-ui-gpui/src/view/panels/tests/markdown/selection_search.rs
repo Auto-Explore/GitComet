@@ -138,7 +138,7 @@ fn full_markdown_copy_and_search_respect_closed_disclosures(cx: &mut gpui::TestA
         let pane = view.read(app).diff_renderer.clone();
         pane.update(app, |pane, cx| {
             pane.select_all_diff_text(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             let copied = cx
                 .read_from_clipboard()
                 .and_then(|item| item.text())
@@ -467,10 +467,10 @@ fn interactive_markdown_preview_text_multi_clicks_select_word_then_line(
     });
 
     simulate_counted_click(cx, click, 2);
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(
@@ -479,10 +479,10 @@ fn interactive_markdown_preview_text_multi_clicks_select_word_then_line(
     );
 
     simulate_counted_click(cx, click, 3);
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(

@@ -2638,7 +2638,8 @@ impl DiffRenderer {
         // A wrapped line owns several rows; land on the first of them and let the
         // input's own caret autoscroll close the gap once the selection lands.
         let visual_row = self
-            .file_editor_wrap_row_starts
+            .file_editor_wrap
+            .line_starts()
             .get(line_ix)
             .copied()
             .unwrap_or(line_ix);

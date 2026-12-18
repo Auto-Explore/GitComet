@@ -11,6 +11,11 @@ pub(super) trait PickerNavRows: 'static {
         self.len() == 0
     }
 
+    // Keep Enter aligned with the highlighted row after a search shrinks the list.
+    fn selected(&self, index: Option<usize>) -> Option<Self::Item> {
+        self.get(index?.min(self.len().checked_sub(1)?))
+    }
+
     #[cfg(test)]
     fn to_vec(&self) -> Vec<Self::Item> {
         (0..self.len())
@@ -28,29 +33,6 @@ impl<T: Clone + 'static> PickerNavRows for Rc<CachedRows<T>> {
 
     fn get(&self, index: usize) -> Option<T> {
         self.filtered_payload(index).cloned()
-    }
-}
-
-pub(super) enum RowsOrMenu<T, Action> {
-    Rows(Rc<CachedRows<T>>, fn(T) -> Action),
-    Menu(Vec<Action>),
-}
-
-impl<T: Clone + 'static, Action: Clone + 'static> PickerNavRows for RowsOrMenu<T, Action> {
-    type Item = Action;
-
-    fn len(&self) -> usize {
-        match self {
-            Self::Rows(rows, _) => rows.len(),
-            Self::Menu(actions) => actions.len(),
-        }
-    }
-
-    fn get(&self, index: usize) -> Option<Action> {
-        match self {
-            Self::Rows(rows, action) => rows.get(index).map(action),
-            Self::Menu(actions) => actions.get(index).cloned(),
-        }
     }
 }
 

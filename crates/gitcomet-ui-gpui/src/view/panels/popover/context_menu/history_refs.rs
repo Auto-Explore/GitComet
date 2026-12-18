@@ -37,7 +37,6 @@ pub(super) fn model(
     if let Some(ContextMenuItem::Label(summary)) = commit.items.get(1) {
         model.items.push(ContextMenuItem::Label(summary.clone()));
     }
-    model.items.push(ContextMenuItem::Separator);
 
     let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
         return model;
@@ -95,7 +94,7 @@ pub(super) fn model(
                 .into(),
             ),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ToggleHistoryRefGroup {
                 target: target.clone(),
             }),
@@ -108,9 +107,9 @@ pub(super) fn model(
             append_actions(&mut model, actions, true);
         }
         model.groups.push(index..model.items.len());
-        if expanded {
-            model.items.push(ContextMenuItem::Separator);
-        }
+    }
+    if model.groups.is_empty() {
+        model.items.push(ContextMenuItem::Separator);
     }
     // Until tags load, a picked tag has no group yet; say why.
     let tags_wanted = matches!(
@@ -122,8 +121,6 @@ pub(super) fn model(
             Loadable::Error(error) => format!("Tags unavailable: {error}").into(),
             _ => "Loading tags…".into(),
         }));
-    }
-    if model.items.len() > 3 {
         model.items.push(ContextMenuItem::Separator);
     }
     append_actions(&mut model, commit, false);
@@ -135,11 +132,16 @@ fn append_actions(model: &mut ContextMenuModel, source: ContextMenuModel, clear_
     let first = source
         .items
         .iter()
-        .position(|item| matches!(item, ContextMenuItem::Entry { .. }))
+        .position(|item| {
+            matches!(
+                item,
+                ContextMenuItem::Entry { .. } | ContextMenuItem::Submenu { .. }
+            )
+        })
         .unwrap_or(source.items.len());
     for (old_index, mut item) in source.items.into_iter().enumerate().skip(first) {
-        if clear_shortcuts && let ContextMenuItem::Entry { shortcut, .. } = &mut item {
-            *shortcut = None;
+        if clear_shortcuts {
+            item.clear_shortcuts();
         }
         let index = model.items.len();
         if let Some(tooltip) = source.entry_tooltips.get(&old_index) {

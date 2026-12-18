@@ -5,7 +5,6 @@ use super::{Button, ButtonStyle};
 use crate::click::PointerClickExt as _;
 use crate::icons::svg_icon;
 use crate::theme::AppTheme;
-use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
@@ -80,7 +79,7 @@ pub struct ListLayoutButton {
     id: SharedString,
     layout: ListLayout,
     open: bool,
-    disabled: bool,
+    disabled_reason: Option<SharedString>,
 }
 
 impl ListLayoutButton {
@@ -89,7 +88,7 @@ impl ListLayoutButton {
             id: id.into(),
             layout,
             open: false,
-            disabled: false,
+            disabled_reason: None,
         }
     }
 
@@ -98,8 +97,8 @@ impl ListLayoutButton {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
         self
     }
 
@@ -111,9 +110,11 @@ impl ListLayoutButton {
         cycle: impl Fn(&mut V, &mut Context<V>) + 'static,
         menu: impl Fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>) + 'static,
     ) -> Stateful<Div> {
+        let disabled = self.disabled_reason.is_some();
         list_layout_button(self.id, self.layout, theme, scale)
             .open(self.open)
-            .disabled(self.disabled)
+            .disabled_reason(self.disabled_reason)
+            .tooltip(self.layout.tooltip())
             .on_click(theme, cx, move |view, event, _, cx| {
                 if event.standard_click() {
                     cycle(view, cx);
@@ -123,12 +124,11 @@ impl ListLayoutButton {
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    if !self.disabled {
+                    if !disabled {
                         menu(view, event.position, window, cx);
                     }
                 }),
             )
-            .gitcomet_tooltip(theme, self.layout.tooltip())
     }
 }
 
@@ -190,7 +190,7 @@ mod tests {
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             ListLayoutButton::new("layout", self.layout)
-                .disabled(self.disabled)
+                .disabled_reason(self.disabled.then_some("There are no files to show."))
                 .render(
                     self.theme,
                     UiScale::from_percent(100),

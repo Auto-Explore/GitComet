@@ -3,6 +3,40 @@ use super::*;
 use gitcomet_core::domain::FileSource;
 use gitcomet_core::permalink;
 
+fn file_permalink(repo: &RepoState, source: &FileSource, path: &std::path::Path) -> Option<String> {
+    let remotes = match &repo.remotes {
+        Loadable::Ready(remotes) => remotes,
+        _ => return None,
+    };
+    // The browsed source decides the permalink reference: the commit
+    // or branch being browsed, or the current branch for the working
+    // directory.
+    let (reference, is_branch) = match source {
+        FileSource::Commit(commit_id) => (commit_id.as_ref().to_string(), false),
+        FileSource::Branch(name) => (name.clone(), true),
+        FileSource::WorkingDirectory => match &repo.head_branch {
+            Loadable::Ready(head) if !head.is_empty() && head != "HEAD" => (head.clone(), true),
+            _ => return None,
+        },
+    };
+    // A branch permalink is a `blob/<branch>` link that only resolves
+    // while the branch exists on the permalink's remote. For a
+    // local-only branch (never pushed) it would point at a nonexistent
+    // source, so don't offer the action in that case.
+    if is_branch
+        && let Loadable::Ready(remote_branches) = &repo.remote_branches
+        && !permalink::branch_exists_on_permalink_remote(remotes, remote_branches, &reference)
+    {
+        return None;
+    }
+    permalink::file_permalink(
+        remotes,
+        &repo.ssh_config,
+        &reference,
+        &path.display().to_string(),
+    )
+}
+
 /// Context menu for a file row in the sidebar file browser. The browsed source
 /// (working directory / commit) is read from state so the menu offers the right
 /// actions for each.
@@ -12,58 +46,12 @@ pub(super) fn model(
     path: &std::path::Path,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
-    let source = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let source = repo
         .map(|repo| repo.file_browser.source.clone())
         .unwrap_or_default();
+    let file_permalink = repo.and_then(|repo| file_permalink(repo, &source, path));
 
-    let file_permalink = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| {
-            let remotes = match &repo.remotes {
-                Loadable::Ready(remotes) => remotes,
-                _ => return None,
-            };
-            // The browsed source decides the permalink reference: the commit
-            // or branch being browsed, or the current branch for the working
-            // directory.
-            let (reference, is_branch) = match &source {
-                FileSource::Commit(commit_id) => (commit_id.as_ref().to_string(), false),
-                FileSource::Branch(name) => (name.clone(), true),
-                FileSource::WorkingDirectory => match &repo.head_branch {
-                    Loadable::Ready(head) if !head.is_empty() && head != "HEAD" => {
-                        (head.clone(), true)
-                    }
-                    _ => return None,
-                },
-            };
-            // A branch permalink is a `blob/<branch>` link that only resolves
-            // while the branch exists on the permalink's remote. For a
-            // local-only branch (never pushed) it would point at a nonexistent
-            // source, so don't offer the action in that case.
-            if is_branch
-                && let Loadable::Ready(remote_branches) = &repo.remote_branches
-                && !permalink::branch_exists_on_permalink_remote(
-                    remotes,
-                    remote_branches,
-                    &reference,
-                )
-            {
-                return None;
-            }
-            permalink::file_permalink(
-                remotes,
-                &repo.ssh_config,
-                &reference,
-                &path.display().to_string(),
-            )
-        });
     let ops = super::explorer_operations::ExplorerOps::new(this, repo_id, path, &source);
     let mut items = Vec::new();
     push_group(&mut items, |items| {
@@ -71,7 +59,7 @@ pub(super) fn model(
             label: "Open".into(),
             icon: Some("icons/file.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenFileContent {
                 repo_id,
                 source: source.clone(),
@@ -86,8 +74,11 @@ pub(super) fn model(
             // The editor always opens the workspace copy, so browsing a commit is
             // no obstacle — but a branch listing has no path on disk at all, and a
             // picture has no text to edit.
-            disabled: matches!(source, FileSource::Branch(_))
-                || crate::view::should_bypass_text_file_preview_for_path(path),
+            disabled_reason: if matches!(source, FileSource::Branch(_)) {
+                Some("Switch to the working tree to edit this file.".into())
+            } else {
+                super::edit_file_disabled_reason(path)
+            },
             action: Box::new(ContextMenuAction::EditFile {
                 repo_id,
                 path: path.to_path_buf(),
@@ -107,7 +98,7 @@ pub(super) fn model(
                 label: "Discard unsaved edits".into(),
                 icon: Some("icons/undo.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::DiscardFileEdits {
                     repo_id,
                     path: path.to_path_buf(),
@@ -128,7 +119,7 @@ pub(super) fn model(
                 label: "Open file".into(),
                 icon: Some("icons/open_external.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::OpenFile {
                     repo_id,
                     path: path.to_path_buf(),
@@ -138,7 +129,7 @@ pub(super) fn model(
                 label: "Open file location".into(),
                 icon: Some("icons/folder.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::OpenFileLocation {
                     repo_id,
                     path: path.to_path_buf(),
@@ -150,7 +141,7 @@ pub(super) fn model(
             label: "File history".into(),
             icon: Some("icons/refresh.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenFileHistory {
                 repo_id,
                 path: path.to_path_buf(),
@@ -163,8 +154,8 @@ pub(super) fn model(
                 label: "Copy file permalink".into(),
                 icon: Some("icons/copy.svg".into()),
                 shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+                disabled_reason: None,
+                action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
             });
         }
     });

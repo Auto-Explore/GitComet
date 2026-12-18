@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 struct NativeTransfers {
     clipboard: std::collections::BTreeSet<u64>,
-    preparing: BTreeMap<u64, Cancellation>,
+    preparing: Registrations,
     ready: BTreeMap<u64, (OutboundReceipt, bool)>,
 }
 impl gpui::Global for NativeTransfers {}
@@ -17,13 +17,13 @@ pub(super) fn active(cx: &gpui::App) -> bool {
         return true;
     }
     cx.try_global::<NativeTransfers>().is_some_and(|t| {
-        !t.preparing.is_empty() || t.ready.keys().any(|id| !t.clipboard.contains(id))
+        !t.preparing.borrow().is_empty() || t.ready.keys().any(|id| !t.clipboard.contains(id))
     })
 }
 
 pub(super) fn cancel_preparing(cx: &mut gpui::App) {
     cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-        for cancellation in transfers.preparing.values() {
+        for cancellation in transfers.preparing.borrow().values() {
             cancellation.cancel();
         }
     });
@@ -50,21 +50,58 @@ pub(super) fn mark_handled(paths: &[std::path::PathBuf], cx: &mut gpui::App) -> 
     })
 }
 
-impl GitCometView {
-    #[cfg(target_os = "windows")]
-    pub(in crate::view) fn prepare_native_cut(
-        &mut self,
-        paths: Vec<std::path::PathBuf>,
-        cx: &mut gpui::Context<Self>,
-    ) {
+type Registrations = std::rc::Rc<std::cell::RefCell<BTreeMap<u64, Cancellation>>>;
+
+/// Own the registration from submission, even if a drag task is dropped
+/// before it is first polled or while the background read is still running.
+struct Preparation {
+    id: OperationId,
+    registrations: Registrations,
+}
+
+impl Preparation {
+    fn start(cx: &mut gpui::App) -> (Self, Cancellation) {
         let id = OperationId::allocate();
         let cancellation = Cancellation::default();
-        let clipboard_before = crate::clipboard::snapshot(cx);
-        cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-            transfers.preparing.insert(id.0, cancellation.clone());
-        });
+        let registrations = cx.default_global::<NativeTransfers>().preparing.clone();
+        registrations
+            .borrow_mut()
+            .insert(id.0, cancellation.clone());
+        (Self { id, registrations }, cancellation)
+    }
+
+    fn finish(
+        self,
+        result: std::io::Result<OutboundReceipt>,
+    ) -> Option<std::io::Result<OutboundReceipt>> {
+        // Cancellation can arrive after the worker finishes, before the UI
+        // gets to publish its receipt or report an error.
+        self.registrations
+            .borrow_mut()
+            .remove(&self.id.0)
+            .filter(|handle| !handle.is_cancelled())
+            .map(|_| result)
+    }
+}
+
+impl Drop for Preparation {
+    fn drop(&mut self) {
+        if let Some(handle) = self.registrations.borrow_mut().remove(&self.id.0) {
+            handle.cancel();
+        }
+    }
+}
+
+impl GitCometView {
+    fn prepare_outbound(
+        &self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl Future<Output = Option<std::io::Result<OutboundReceipt>>> + use<> {
+        let (preparation, cancellation) = Preparation::start(cx);
+        let id = preparation.id;
         let filesystem = self.store.filesystem();
-        cx.spawn(async move |view, cx| {
+        async move {
             let result = crate::ui_runtime::background_compute(move || {
                 filesystem
                     .lock()
@@ -72,29 +109,40 @@ impl GitCometView {
                     .prepare_outbound(id, paths, &cancellation)
             })
             .await;
-            let pending = cx.update(|cx| {
-                cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                    transfers.preparing.remove(&id.0)
-                })
-            });
-            if pending.is_none_or(|c| c.is_cancelled()) {
+            preparation.finish(result)
+        }
+    }
+
+    #[cfg(any(test, target_os = "windows"))]
+    pub(in crate::view) fn prepare_native_cut(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let clipboard_before = crate::clipboard::snapshot(cx);
+        let preparation = self.prepare_outbound(paths, cx);
+        cx.spawn(async move |view, cx| {
+            let Some(result) = preparation.await else {
                 return;
-            }
+            };
             let _ = view.update(cx, |this, cx| {
-                if crate::clipboard::snapshot(cx) != clipboard_before {
+                if !clipboard_before.is_current(cx) {
                     return;
                 }
                 match result {
                     Ok(receipt) => {
-                        crate::clipboard::write_files_owned(
-                            cx,
+                        if !crate::clipboard::copy_files(
+                            this.window_handle.window_id(),
                             receipt.paths.clone(),
                             gpui::FileTransferOperation::Move,
-                            id.0,
-                        );
+                            Some(receipt.id.0),
+                            cx,
+                        ) {
+                            return;
+                        }
                         cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                            transfers.clipboard.insert(id.0);
-                            transfers.ready.insert(id.0, (receipt, false));
+                            transfers.clipboard.insert(receipt.id.0);
+                            transfers.ready.insert(receipt.id.0, (receipt, false));
                         });
                     }
                     Err(error) => {
@@ -112,28 +160,9 @@ impl GitCometView {
         intent: gpui::FileTransferOperation,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Option<gpui::ExternalDragPayload>> {
-        let id = OperationId::allocate();
-        let cancellation = Cancellation::default();
-        cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-            transfers.preparing.insert(id.0, cancellation.clone());
-        });
-        let filesystem = self.store.filesystem();
+        let preparation = self.prepare_outbound(paths, cx);
         cx.spawn(async move |view, cx| {
-            let result = crate::ui_runtime::background_compute(move || {
-                filesystem
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .prepare_outbound(id, paths, &cancellation)
-            })
-            .await;
-            let pending = cx.update(|cx| {
-                cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                    transfers.preparing.remove(&id.0)
-                })
-            });
-            if pending.is_none_or(|c| c.is_cancelled()) {
-                return None;
-            }
+            let result = preparation.await?;
             view.update(cx, |this, cx| match result {
                 Ok(receipt) => {
                     let payload = gpui::FileDragPaths::new(
@@ -143,9 +172,9 @@ impl GitCometView {
                             .cloned()
                             .zip(receipt.directories.iter().copied()),
                     )
-                    .with_transfer(intent, id.0);
+                    .with_transfer(intent, receipt.id.0);
                     cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
-                        transfers.ready.insert(id.0, (receipt, false));
+                        transfers.ready.insert(receipt.id.0, (receipt, false));
                     });
                     Some(gpui::ExternalDragPayload::Files(payload))
                 }
@@ -192,3 +221,6 @@ impl GitCometView {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

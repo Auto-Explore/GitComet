@@ -1,6 +1,114 @@
 use super::shaping::*;
 use super::*;
 
+/// The visual rows of one text input at a particular measurement generation.
+/// Gutters keep a cheap snapshot, including the provisional heights used
+/// while off-screen lines are being measured.
+#[derive(Clone, Debug, Default)]
+pub struct WrapProjection {
+    generation: u64,
+    starts: Arc<[usize]>,
+    total: usize,
+}
+
+impl WrapProjection {
+    /// Before the first measurement each logical line gets a single row.
+    pub fn unwrapped(lines: usize) -> Self {
+        Self {
+            total: lines,
+            ..Self::default()
+        }
+    }
+
+    fn from_counts(counts: &[usize], generation: u64) -> Self {
+        let mut total = 0usize;
+        let starts = counts
+            .iter()
+            .map(|&rows| {
+                let start = total;
+                total = total.saturating_add(rows.max(1));
+                start
+            })
+            .collect();
+        Self {
+            generation,
+            starts,
+            total,
+        }
+    }
+
+    /// Scoped to the owning input. Zero denotes the unwrapped fallback.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn total_rows(&self) -> usize {
+        self.total
+    }
+
+    /// First visual row of each logical line. Empty for a one-to-one fallback.
+    pub fn line_starts(&self) -> &[usize] {
+        &self.starts
+    }
+
+    /// Logical line and whether this row continues an earlier one.
+    pub fn line_for_visual_row(&self, row: usize) -> (usize, bool) {
+        if self.starts.is_empty() {
+            return (row, false);
+        }
+        let line = self
+            .starts
+            .partition_point(|&start| start <= row)
+            .saturating_sub(1);
+        (line, self.starts[line] != row)
+    }
+}
+
+/// Pixel offsets use the same accumulation order as painting, including
+/// fractional line heights. A height change alone keeps the row projection.
+#[derive(Default)]
+pub(super) struct WrapGeometry {
+    generation: u64,
+    projection: std::cell::OnceCell<WrapProjection>,
+    offsets: Option<(Pixels, Arc<[Pixels]>)>,
+}
+
+impl super::state::WrapState {
+    pub(super) fn invalidate_geometry(&mut self) {
+        self.geometry.projection.take();
+        self.geometry.offsets = None;
+        self.geometry.generation = self.geometry.generation.wrapping_add(1);
+    }
+
+    pub(super) fn projection(&self) -> &WrapProjection {
+        self.geometry.projection.get_or_init(|| {
+            WrapProjection::from_counts(
+                &self.row_counts,
+                self.geometry.generation.wrapping_add(1).max(1),
+            )
+        })
+    }
+
+    pub(super) fn offsets(&mut self, line_height: Pixels) -> Arc<[Pixels]> {
+        if let Some((height, offsets)) = &self.geometry.offsets
+            && *height == line_height
+        {
+            return offsets.clone();
+        }
+        let mut y = Pixels::ZERO;
+        let offsets: Arc<[Pixels]> = self
+            .row_counts
+            .iter()
+            .map(|&count| {
+                let start = y;
+                y += line_height * count.max(1) as f32;
+                start
+            })
+            .collect();
+        self.geometry.offsets = Some((line_height, offsets.clone()));
+        offsets
+    }
+}
+
 #[cfg(feature = "benchmarks")]
 #[inline]
 pub fn benchmark_text_input_wrap_rows_for_line(text: &str, wrap_columns: usize) -> usize {
@@ -123,13 +231,8 @@ pub(super) fn provider_prefetch_byte_range_for_visible_window<S: LineStartLookup
     byte_range_for_line_range(line_starts, text_len, line_range)
 }
 
-pub(super) fn wrapped_line_index_for_y(
-    y_offsets: &[Pixels],
-    row_counts: &[usize],
-    _line_height: Pixels,
-    local_y: Pixels,
-) -> usize {
-    let line_count = y_offsets.len().min(row_counts.len());
+pub(super) fn wrapped_line_index_for_y(y_offsets: &[Pixels], local_y: Pixels) -> usize {
+    let line_count = y_offsets.len();
     if line_count == 0 {
         return 0;
     }
@@ -141,13 +244,12 @@ pub(super) fn wrapped_line_index_for_y(
 
 pub(super) fn visible_wrapped_line_range(
     y_offsets: &[Pixels],
-    row_counts: &[usize],
     line_height: Pixels,
     visible_top: Pixels,
     visible_bottom: Pixels,
     guard_rows: usize,
 ) -> Range<usize> {
-    let line_count = y_offsets.len().min(row_counts.len());
+    let line_count = y_offsets.len();
     if line_count == 0 {
         return 0..0;
     }
@@ -160,10 +262,7 @@ pub(super) fn visible_wrapped_line_range(
     let guard = safe_line_height * guard_rows as f32;
     let top = (visible_top - guard).max(Pixels::ZERO);
     let bottom = (visible_bottom + guard).max(top);
-    let y_offsets = &y_offsets[..line_count];
-    let row_counts = &row_counts[..line_count];
-    let start = wrapped_line_index_for_y(y_offsets, row_counts, safe_line_height, top)
-        .min(line_count.saturating_sub(1));
+    let start = wrapped_line_index_for_y(y_offsets, top).min(line_count.saturating_sub(1));
     let mut end = y_offsets.partition_point(|&y| y <= bottom).min(line_count);
     if end <= start {
         end = (start + 1).min(line_count);
@@ -171,6 +270,7 @@ pub(super) fn visible_wrapped_line_range(
     start..end
 }
 
+#[cfg(test)]
 pub(super) fn total_wrap_rows(row_counts: &[usize]) -> usize {
     row_counts
         .iter()
@@ -264,11 +364,9 @@ pub(super) fn estimate_wrap_rows_budgeted(
     rows: &mut [usize],
     current: &[bool],
     budget: Duration,
-) {
+) -> bool {
     let line_count = line_starts.len().min(rows.len());
-    if line_count == 0 {
-        return;
-    }
+    let mut changed = false;
 
     let start = Instant::now();
     for (line_ix, row_slot) in rows.iter_mut().take(line_count).enumerate() {
@@ -280,9 +378,12 @@ pub(super) fn estimate_wrap_rows_budgeted(
         }
         if !current.get(line_ix).copied().unwrap_or(false) {
             let line_text = line_text_for_index(text, line_starts, line_ix);
-            *row_slot = estimate_wrap_rows_for_line(line_text, wrap_columns, tab_stop);
+            let estimate = estimate_wrap_rows_for_line(line_text, wrap_columns, tab_stop);
+            changed |= *row_slot != estimate;
+            *row_slot = estimate;
         }
     }
+    changed
 }
 
 #[inline]

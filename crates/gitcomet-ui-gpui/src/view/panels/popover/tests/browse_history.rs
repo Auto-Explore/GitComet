@@ -73,7 +73,7 @@ fn browse_history_menu_exposes_full_commit_message_tooltip(cx: &mut gpui::TestAp
             .expect("expected an entry for the browsed commit");
 
         assert_eq!(
-            model.entry_tooltips.get(&entry_ix).map(|t| t.as_ref()),
+            model.tooltip(entry_ix).map(|t| t.as_ref()),
             Some("Fix the thing"),
             "browse-history entry should expose the full commit message as a tooltip"
         );

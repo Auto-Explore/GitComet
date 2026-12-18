@@ -23,8 +23,6 @@ fn scope_button_id(scope: GitignoreScope) -> &'static str {
 
 /// The File | Folder | Extension pill.
 ///
-/// Built inline rather than from a shared component because none exists — this
-/// mirrors the conflict resolver's Text/Preview toggle.
 fn scope_picker(
     theme: AppTheme,
     scopes: &[GitignoreScope],
@@ -32,30 +30,22 @@ fn scope_picker(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let scaled_px = super::popover_scaled_px_fn(cx);
-    let mut pill = div()
-        .id("add_to_gitignore_scope")
-        .flex()
-        .items_center()
-        .rounded(px(theme.radii.row))
-        .border_1()
-        .border_color(theme.colors.stroke.default)
-        .overflow_hidden()
-        .p(px(1.0));
-
-    for (ix, scope) in scopes.iter().copied().enumerate() {
-        if ix > 0 {
-            pill = pill.child(div().h_full().w(px(1.0)).bg(theme.colors.stroke.default));
-        }
-        pill = pill.child(
-            components::Button::new(scope_button_id(scope), scope_label(scope))
-                .borderless()
-                .selected(scope == selected)
-                .on_click(theme, cx, move |this, _e, _w, cx| {
-                    this.set_add_to_gitignore_scope(scope, cx);
-                }),
-        );
-    }
-
+    let segments: Vec<_> = scopes
+        .iter()
+        .copied()
+        .map(|scope| {
+            super::segment_button(
+                scope_button_id(scope),
+                scope_label(scope),
+                scope == selected,
+                theme,
+            )
+            .on_click(theme, cx, move |this, _e, _w, cx| {
+                this.set_add_to_gitignore_scope(scope, cx);
+            })
+        })
+        .collect();
+    let pill = super::segmented_row("add_to_gitignore_scope", theme, segments);
     div()
         .px_2()
         .py_1()
@@ -174,7 +164,7 @@ pub(super) fn panel(
         ),
         components::Button::new("add_to_gitignore_go", "Add")
             .style(components::ButtonStyle::Filled)
-            .disabled(!can_submit)
+            .disabled_when(!can_submit, "Enter at least one ignore pattern.")
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.submit_add_to_gitignore(repo_id, area, path.clone(), cx);
             }),

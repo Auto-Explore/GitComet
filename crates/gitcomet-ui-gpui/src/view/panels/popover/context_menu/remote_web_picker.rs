@@ -37,7 +37,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
             label: format!("{} — {}", page.remote, page.display_address()).into(),
             icon: Some("icons/cloud.svg".into()),
             shortcut: (n < 9).then(|| (n + 1).to_string().into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenWebUrl { url: page.url }),
         });
     }

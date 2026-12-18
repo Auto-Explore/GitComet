@@ -2798,6 +2798,21 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
     assert_eq!(std::fs::read(source).unwrap(), b"saved desktop contents");
 }
 
+fn assert_file_clipboard_notice(view: &Entity<GitCometView>, app: &gpui::App, expected: &str) {
+    let notices = view
+        .read(app)
+        .toast_host
+        .read(app)
+        .toasts_for_tests(app)
+        .into_iter()
+        .filter(|(_, message)| message.contains("clipboard"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        notices,
+        [(components::ToastKind::Success, expected.to_owned())]
+    );
+}
+
 #[gpui::test]
 fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
     cx: &mut gpui::TestAppContext,
@@ -2938,8 +2953,12 @@ fn explorer_selection_keyboard_cut_and_document_navigation_are_focus_scoped(
             assert_eq!(files.paths.len(), 3);
         })
     });
+    cx.update(|_, app| {
+        assert_file_clipboard_notice(&view, app, "3 items cut to clipboard");
+    });
     cx.simulate_keystrokes("escape");
     cx.update(|_, app| {
+        assert_file_clipboard_notice(&view, app, "3 items cut to clipboard");
         view.update(app, |_, cx| {
             assert_eq!(
                 crate::clipboard::read_files(cx).unwrap().intent,
@@ -3228,6 +3247,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
             view.update(app, |_, cx| crate::clipboard::read_files(cx).unwrap().paths),
             vec![directory.path().join("source.txt")]
         );
+        assert_file_clipboard_notice(&view, app, "1 item copied to clipboard");
     });
     // Paste immediately after the chevron click, before the model can publish
     // its new focus. Keyboard routing must honor the click we just handled.

@@ -1,4 +1,4 @@
-use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect, StatusEffect};
+use crate::msg::{ControlEffect, GitFlowEffect, PersistenceEffect, ReferenceEffect, StatusEffect};
 use crate::msg::{Effect, InternalMsg, Msg};
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -91,10 +91,10 @@ pub(super) fn msg_name(msg: &Msg) -> &'static str {
 
 pub(super) fn msg_repo_id(msg: &Msg) -> Option<RepoId> {
     match msg {
+        Msg::RepoTabs(message) => message.repo_id(),
         Msg::CloseRepo { repo_id }
         | Msg::MoveRepoOut { repo_id }
         | Msg::SetActiveRepo { repo_id, .. }
-        | Msg::ReorderRepoTabs { repo_id, .. }
         | Msg::ReloadRepo { repo_id }
         | Msg::RepoActivated { repo_id }
         | Msg::RepoExternallyChanged { repo_id, .. } => Some(*repo_id),
@@ -132,6 +132,7 @@ pub(super) fn effect_name(effect: &Effect) -> &'static str {
         Effect::Control(work) => work.into(),
         Effect::Status(work) => work.into(),
         Effect::References(work) => work.into(),
+        Effect::GitFlow(work) => work.into(),
         Effect::RepoCommand(work) => work.into(),
         effect => effect.into(),
     }
@@ -160,6 +161,7 @@ pub(super) fn effect_repo_id(effect: &Effect) -> Option<RepoId> {
         | Effect::References(ReferenceEffect::LoadRefMetadata { repo_id })
         | Effect::LoadSubmodules { repo_id }
         | Effect::LoadLargeFileSupport { repo_id }
+        | Effect::GitFlow(GitFlowEffect::Load { repo_id })
         | Effect::LoadLfsLocks { repo_id }
         | Effect::LoadAnnexWhereis { repo_id, .. }
         | Effect::LoadAnnexUnused { repo_id }
@@ -194,6 +196,7 @@ mod tests {
                 Effect::Persistence(PersistenceEffect::PersistSession {
                     repo_id: Some(RepoId(7)),
                     action: "save session",
+                    recent: Vec::new(),
                 }),
                 "PersistSession",
             ),
@@ -252,7 +255,10 @@ mod tests {
             internal_msg_name(&InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(7),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(Vec::new()),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: Vec::new(),
+                    ..Default::default()
+                }),
             }),
             "WorktreeDirtyLoaded"
         );

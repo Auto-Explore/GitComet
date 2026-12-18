@@ -11,7 +11,9 @@ use crate::view::file_list_controller::{
     group_label, group_of, layout_for, mode_for, with_line_stats,
 };
 use crate::view::panels::layout::status_view::{status_section_header, status_section_title};
-use crate::view::{ChangeTrackingView, DetailsPaneView, StatusSection, rows};
+use crate::view::{
+    ChangeTrackingView, DetailsPaneView, GitCometTooltipExt as _, StatusSection, rows,
+};
 use gitcomet_core::domain::{CommitFileChange, FileStatusKind};
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashFile, StashSnapshot};
@@ -356,6 +358,12 @@ impl Section {
             .items_center()
             .gap_2()
             .when(total > 0, |row| row.cursor_pointer())
+            .when(total == 0, |row| {
+                row.gitcomet_disabled_tooltip(
+                    theme,
+                    format!("There are no {name} files to select."),
+                )
+            })
             .child(checkbox_mark(mark, theme, cx))
             .child(status_section_title(theme, title))
             .child(
@@ -484,6 +492,7 @@ impl Draft {
             engine_override: None,
             preview: Loadable::NotLoaded,
             preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
+            preview_queue: Default::default(),
         };
         draft.set_sections(host.change_tracking_view, &host.details_pane, repo_id, cx);
         draft
@@ -584,7 +593,7 @@ impl Draft {
         } else {
             CheckState::Mixed
         };
-        let hint = if self.checking && count > 0 && !self.selection.ready() {
+        let hint = if self.checking && count > 0 && self.selection.disabled_reason().is_some() {
             Some("Checking changes…")
         } else if !narrow
             && self.active.is_none()

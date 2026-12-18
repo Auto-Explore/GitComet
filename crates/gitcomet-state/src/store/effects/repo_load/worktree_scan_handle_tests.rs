@@ -84,7 +84,10 @@ fn closed_lease_cannot_acquire_another_owners_cached_handle() {
     let initial = worktree_scan_handle(&handles, &backend, &live.worktree_cache(), &path).unwrap();
     drop(closed);
 
-    assert!(worktree_scan_handle(&handles, &backend, &closed_lease, &path).is_none());
+    assert!(
+        matches!(worktree_scan_handle(&handles, &backend, &closed_lease, &path),
+        Err(error) if matches!(error.kind(), ErrorKind::Cancelled))
+    );
     let retained = worktree_scan_handle(&handles, &backend, &live.worktree_cache(), &path).unwrap();
     assert!(Arc::ptr_eq(&initial, &retained));
     assert_eq!(backend.opens(), 1);

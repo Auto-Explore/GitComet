@@ -315,7 +315,7 @@ fn truncated_read_only_select_all_returns_full_source_text(cx: &mut gpui::TestAp
             TextInputOptions {
                 multiline: false,
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 soft_wrap: false,
                 ..Default::default()
             },
@@ -407,6 +407,20 @@ fn platform_composition_after_undo_discards_redo(cx: &mut gpui::TestAppContext) 
             assert_eq!(input.marked_text_range(window, cx), Some(0..1));
             input.undo(&Undo, window, cx);
             assert_eq!(input.text(), "alpha");
+        });
+    });
+}
+
+#[gpui::test]
+fn cut_removes_only_the_selection_inside_a_composition(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text("aold!", cx);
+            input.replace_and_mark_text_in_range(Some(1..4), "😀猫", Some(2..3), window, cx);
+            input.cut(&Cut, window, cx);
+            assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("猫"));
+            assert_eq!(input.text(), "a😀!");
         });
     });
 }

@@ -333,6 +333,10 @@ fn a_failed_file_listing_shows_the_error_not_an_empty_comparison(cx: &mut gpui::
     // And it must not claim a count it never got.
     assert!(cx.debug_bounds("range_files_label_pending").is_some());
     assert!(cx.debug_bounds("range_files_label_count").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_sort_button").as_deref(),
+        Some("The comparison files could not be loaded.")
+    );
 }
 
 /// While the listing loads there is no count to state, so the section header
@@ -351,6 +355,10 @@ fn a_loading_file_listing_does_not_claim_a_count(cx: &mut gpui::TestAppContext) 
     );
     assert!(cx.debug_bounds("range_files_label_count").is_none());
     assert!(cx.debug_bounds("range_files_empty").is_none());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_layout_button").as_deref(),
+        Some("Wait for the comparison files to load.")
+    );
 }
 
 /// A genuinely empty comparison still reads as empty, and does state its count.
@@ -361,6 +369,10 @@ fn an_empty_comparison_reads_as_empty(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("range_files_empty").is_some());
     assert!(cx.debug_bounds("range_files_error").is_none());
     assert!(cx.debug_bounds("range_files_label_count").is_some());
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "range_file_filter_tab_4").as_deref(),
+        Some("This comparison has no changed files.")
+    );
 }
 
 /// A selected worktree row shows *that* worktree's changed files, not this
@@ -399,7 +411,7 @@ mod worktree_uncommitted {
             unstaged,
             line_stats: Default::default(),
         };
-        draw_worktree_summary(cx, repo_id, summary, selected)
+        draw_worktree_summary(cx, repo_id, summary, selected, false)
     }
 
     /// The same, for summaries the counts-and-files relationship does not hold
@@ -409,6 +421,7 @@ mod worktree_uncommitted {
         repo_id: RepoId,
         summary: WorktreeDirtySummary,
         selected: bool,
+        stale: bool,
     ) -> &mut gpui::VisualTestContext {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -430,6 +443,10 @@ mod worktree_uncommitted {
                     }));
                 repo.history_state.log_rev = 1;
                 repo.worktree_dirty = Loadable::Ready(Arc::new(vec![summary.clone()]));
+                if stale {
+                    repo.worktree_status_unknown =
+                        Arc::new([worktree_path.clone()].into_iter().collect());
+                }
                 if selected {
                     repo.history_state.worktree_selection = Some(worktree_path.clone());
                 }
@@ -712,6 +729,20 @@ mod worktree_uncommitted {
         }
     }
 
+    #[gpui::test]
+    fn edit_explains_how_to_open_a_linked_worktree(cx: &mut gpui::TestAppContext) {
+        let (_view, cx) =
+            draw_sorted_worktree_inline_diff(cx, RepoId(98), 2, crate::view::FileListLayout::Flat);
+        cx.simulate_resize(gpui::size(px(1600.0), px(900.0)));
+        crate::view::test_support::redraw(cx);
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, "diff_edit").as_deref(),
+            Some(
+                "This preview is read-only. Open the linked worktree in its own tab to make changes."
+            )
+        );
+    }
+
     /// Rows draw c, b, a under a reversed sort, so next-file from c.rs is b.rs.
     /// Walking source order instead either dead-ends or opens a file the user
     /// never saw next to the one on screen.
@@ -919,6 +950,31 @@ mod worktree_uncommitted {
     }
 
     #[gpui::test]
+    fn stale_worktree_details_identify_cached_files(cx: &mut gpui::TestAppContext) {
+        let cx = draw_worktree_summary(
+            cx,
+            RepoId(93),
+            WorktreeDirtySummary {
+                path: "/tmp/linked-worktree".into(),
+                head: Some(CommitId(sha(0).into())),
+                branch: Some("side".into()),
+                detached: false,
+                added: 0,
+                modified: 1,
+                deleted: 0,
+                staged: Vec::new(),
+                unstaged: vec![file("edited.rs", FileStatusKind::Modified)],
+                line_stats: Default::default(),
+            },
+            true,
+            true,
+        );
+        assert!(cx.debug_bounds("worktree_status_stale").is_some());
+        assert!(cx.debug_bounds("worktree_file_93_0").is_some());
+        assert!(cx.debug_bounds("worktree_files_loading").is_none());
+    }
+
+    #[gpui::test]
     fn a_selected_worktree_row_takes_over_the_details_pane(cx: &mut gpui::TestAppContext) {
         let cx = draw_worktree(
             cx,
@@ -1010,6 +1066,7 @@ mod worktree_uncommitted {
                 line_stats: Default::default(),
             },
             true,
+            false,
         );
 
         assert!(

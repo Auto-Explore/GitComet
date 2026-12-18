@@ -23,6 +23,14 @@ const COMPARISON_CARDS_MAX_BODY_FRACTION: f32 = 0.5;
 /// claiming the whole pane when the pane is shorter than the card cap allows.
 pub(super) const RANGE_FILES_SECTION_MIN_HEIGHT_PX: f32 = 70.0;
 
+/// What the files section has to say for itself, kept separate from the
+/// count so a failed load can't read as an empty comparison.
+enum RangeFilesState {
+    Loading,
+    Failed(String),
+    Loaded(usize),
+}
+
 impl DetailsPaneView {
     /// Whether the pane compares commits (a range, or a multi-selection): the
     /// one view that shows loaded history rows.
@@ -566,14 +574,6 @@ impl DetailsPaneView {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
 
-        /// What the files section has to say for itself, kept separate from the
-        /// count so a failed load can't read as an empty comparison.
-        enum RangeFilesState {
-            Loading,
-            Failed(String),
-            Loaded(usize),
-        }
-
         let (card_count, working_tree, range, files_state) = {
             let Some(repo) = self.active_repo() else {
                 return div().into_any_element();
@@ -669,24 +669,21 @@ impl DetailsPaneView {
                 Some((plan.row_len(), projection.counts))
             })
             .unwrap_or((0, Default::default()));
-        let range_controls = self.file_list_controls(
-            crate::view::rows::FileListId::RangeFiles,
-            repo_id,
-            "range_file",
-            range_counts.all == 0,
-            cx,
-        );
-        let range_filters_width = self
-            .range_filter_bounds_ref
-            .borrow()
-            .as_ref()
-            .map(|b| b.size.width)
-            .unwrap_or(Pixels::MAX);
+        let file_list = crate::view::rows::FileListId::RangeFiles;
+        let unavailable = (range_counts.all == 0).then_some(match &files_state {
+            RangeFilesState::Loading => "Wait for the comparison files to load.",
+            RangeFilesState::Failed(_) => "The comparison files could not be loaded.",
+            RangeFilesState::Loaded(_) => "This comparison has no changed files.",
+        });
+        let range_controls =
+            self.file_list_controls(file_list, repo_id, "range_file", unavailable, cx);
+        let range_filters_width = Self::filter_width(&self.range_filter_bounds_ref);
         let range_filters = self.commit_file_filter_tabs(
-            crate::view::rows::FileListId::RangeFiles,
+            file_list,
             "range_file",
             range_filters_width,
             range_counts,
+            unavailable,
             cx,
         );
 
@@ -717,16 +714,8 @@ impl DetailsPaneView {
                 ("range_files_container", repo_id.0),
                 ("range_files_scrollbar", repo_id.0),
                 &self.range_files_scroll,
-                Some(
-                    self.review_file_focus(crate::view::rows::FileListId::RangeFiles)
-                        .clone(),
-                ),
-                self.changed_file_list(
-                    repo_id,
-                    crate::view::rows::FileListId::RangeFiles,
-                    range_row_count,
-                    cx,
-                ),
+                Some(self.review_file_focus(file_list).clone()),
+                self.changed_file_list(repo_id, file_list, range_row_count, cx),
             )
             .into_any_element(),
         };
@@ -819,15 +808,12 @@ impl DetailsPaneView {
                                     .child(range_filters)
                             })
                             .child(
-                                self.review_file_container(
-                                    crate::view::rows::FileListId::RangeFiles,
-                                    cx,
-                                )
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .child(files_body),
+                                self.review_file_container(file_list, None, cx)
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .child(files_body),
                             ),
                     ),
             )

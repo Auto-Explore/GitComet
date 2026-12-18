@@ -67,7 +67,10 @@ fn loaded(paths: &[&str], result: Result<Vec<WorktreeDirtySummary>>) -> Msg {
     Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
         repo_id: RepoId(1),
         scope: WorktreeDirtyScope::Paths(paths.iter().map(PathBuf::from).collect()),
-        result,
+        result: result.map(|dirty| crate::model::WorktreeDirtyScan {
+            dirty,
+            ..Default::default()
+        }),
     })
 }
 
@@ -137,14 +140,12 @@ fn targeted_updates_preserve_other_rows_and_their_selected_files() {
     assert!(state.repos[0].history_state.worktree_selection.is_none());
 }
 
-#[test]
-fn another_checkout_update_does_not_reload_the_open_diff() {
-    let mut state = state();
+fn open_diff(state: &mut AppState) {
     let entries = crate::model::worktree_inline_diff_entries(
         &state.repos[0].worktree_dirty.ready().unwrap()[1],
     );
     dispatch(
-        &mut state,
+        state,
         Msg::OpenInlineSubmoduleDiff {
             repo_id: RepoId(1),
             origin: crate::model::ForeignDiffOrigin::Worktree {
@@ -157,6 +158,192 @@ fn another_checkout_update_does_not_reload_the_open_diff() {
             selected_ix: 0,
         },
     );
+}
+
+fn unavailable(scope: WorktreeDirtyScope) -> Msg {
+    Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
+        repo_id: RepoId(1),
+        scope,
+        result: Ok(crate::model::WorktreeDirtyScan {
+            dirty: Vec::new(),
+            unknown: [PathBuf::from("/wt/b")].into_iter().collect(),
+        }),
+    })
+}
+
+#[test]
+fn unavailable_checkout_preserves_the_selected_diff_and_retries_once_per_outage() {
+    for scope in [
+        WorktreeDirtyScope::All,
+        WorktreeDirtyScope::Paths(vec!["/wt/b".into()]),
+    ] {
+        let mut state = state();
+        open_diff(&mut state);
+        let before = state.repos[0]
+            .diff_state
+            .inline_submodule_diff
+            .clone()
+            .unwrap();
+        let effects = dispatch(&mut state, unavailable(scope.clone()));
+        let repo = &state.repos[0];
+        let path = Path::new("/wt/b");
+        assert_eq!(repo.history_state.worktree_selection.as_deref(), Some(path));
+        let current = repo.diff_state.inline_submodule_diff.as_ref().unwrap();
+        assert_eq!(before.diff_rev, current.diff_rev);
+        assert!(Arc::ptr_eq(&before.entries, &current.entries));
+        let summaries = repo.worktree_dirty.ready().unwrap();
+        assert!(summaries.contains(&summary("/wt/b", 2)));
+        assert_eq!(
+            summaries.len(),
+            if scope == WorktreeDirtyScope::All {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(repo.worktree_status_unknown.contains(path));
+        assert_eq!(scan(&effects).1.as_deref(), Some(path));
+        assert!(
+            dispatch(&mut state, unavailable(scope)).is_empty(),
+            "no busy retry loop"
+        );
+        assert!(state.notifications.is_empty());
+        dispatch(&mut state, loaded(&["/wt/a"], Ok(Vec::new())));
+        assert!(state.repos[0].worktree_status_unknown.contains(path));
+        dispatch(
+            &mut state,
+            loaded(&["/wt/b"], Ok(vec![summary("/wt/b", 3)])),
+        );
+        assert!(!state.repos[0].worktree_status_unknown.contains(path));
+        assert_eq!(
+            state.repos[0].worktree_dirty.ready().unwrap()[0].modified,
+            3
+        );
+        assert!(state.repos[0].diff_state.inline_submodule_diff.is_some());
+        dispatch(&mut state, loaded(&["/wt/b"], Ok(Vec::new())));
+        assert!(state.repos[0].history_state.worktree_selection.is_none());
+        assert!(state.repos[0].diff_state.inline_submodule_diff.is_none());
+    }
+}
+
+#[test]
+fn whole_scan_failure_and_cancellation_leave_selected_diff_untouched_until_confirmed_removal() {
+    let mut state = state();
+    open_diff(&mut state);
+    let path = Path::new("/wt/b");
+    let before = state.repos[0]
+        .diff_state
+        .inline_submodule_diff
+        .as_ref()
+        .unwrap()
+        .diff_rev;
+    for kind in [
+        ErrorKind::Cancelled,
+        ErrorKind::Backend("list failed".into()),
+    ] {
+        let cancelled = matches!(kind, ErrorKind::Cancelled);
+        dispatch(&mut state, loaded(&["/wt/b"], Err(Error::new(kind))));
+        assert_eq!(
+            state.repos[0].worktree_status_unknown.contains(path),
+            !cancelled
+        );
+        assert_eq!(
+            state.repos[0]
+                .diff_state
+                .inline_submodule_diff
+                .as_ref()
+                .unwrap()
+                .diff_rev,
+            before
+        );
+    }
+    dispatch(
+        &mut state,
+        Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
+            repo_id: RepoId(1),
+            scope: WorktreeDirtyScope::All,
+            result: Ok(Default::default()),
+        }),
+    );
+    assert!(state.repos[0].worktree_status_unknown.is_empty());
+    assert!(state.repos[0].history_state.worktree_selection.is_none());
+    assert!(state.repos[0].diff_state.inline_submodule_diff.is_none());
+}
+
+#[test]
+fn worktree_removal_rechecks_stale_status_even_for_an_already_open_force_prompt() {
+    for force in [false, true] {
+        let mut state = state();
+        let repo_id = RepoId(1);
+        let path = PathBuf::from("/wt/b");
+        let request = || {
+            if force {
+                Msg::ForceRemoveWorktree {
+                    repo_id,
+                    path: path.clone(),
+                    delete_branch: None,
+                }
+            } else {
+                Msg::RemoveWorktree {
+                    repo_id,
+                    path: path.clone(),
+                    delete_branch: None,
+                }
+            }
+        };
+        dispatch(&mut state, unavailable(WorktreeDirtyScope::All));
+        let blocked = dispatch(&mut state, request());
+        assert!(!blocked.iter().any(|e| matches!(e, Effect::RepoCommand(_))));
+        assert!(state.repos[0].worktree_removals_in_flight.is_empty());
+        assert!(!state.notifications.is_empty());
+        dispatch(
+            &mut state,
+            loaded(&["/wt/b"], Ok(vec![summary("/wt/b", 3)])),
+        );
+        let allowed = dispatch(&mut state, request());
+        assert!(matches!(allowed.as_slice(), [Effect::RepoCommand(_)]));
+    }
+}
+
+#[test]
+fn a_missing_registration_never_schedules_a_forced_checkout_removal() {
+    let mut state = state();
+    let path = PathBuf::from("/wt/b");
+    dispatch(&mut state, unavailable(WorktreeDirtyScope::All));
+    let repo = &mut state.repos[0];
+    repo.set_worktrees(Loadable::Ready(vec![gitcomet_core::domain::Worktree {
+        path: path.clone(),
+        bare: false,
+        head: None,
+        branch: None,
+        detached: true,
+        last_activity: None,
+        missing: true,
+    }]));
+    assert!(!repo.worktree_status_is_stale(&path));
+    let effects = dispatch(
+        &mut state,
+        Msg::ForceRemoveWorktree {
+            repo_id: RepoId(1),
+            path,
+            delete_branch: None,
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(
+            crate::msg::RepoCommandEffect::RemoveWorktree {
+                removal: crate::msg::WorktreeRemoval::UnregisterMissing,
+                ..
+            }
+        )]
+    ));
+}
+
+#[test]
+fn another_checkout_update_does_not_reload_the_open_diff() {
+    let mut state = state();
+    open_diff(&mut state);
     let previous = state.repos[0]
         .diff_state
         .inline_submodule_diff
@@ -253,7 +440,10 @@ fn queued_full_refresh_takes_precedence_over_targeted_refreshes() {
             Msg::Internal(InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(1),
                 scope: WorktreeDirtyScope::All,
-                result: Ok(vec![summary("/wt/a", 1)]),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: vec![summary("/wt/a", 1)],
+                    ..Default::default()
+                }),
             }),
         );
         assert_eq!(

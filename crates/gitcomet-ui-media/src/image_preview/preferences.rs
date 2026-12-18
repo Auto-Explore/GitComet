@@ -30,8 +30,9 @@ impl SamplingChoice {
         }
     }
 
-    pub fn disabled(self, prefs: Preferences) -> bool {
-        matches!(self, Self::Filter(_)) && prefs.mode == ImageSamplingMode::Pixels
+    pub fn disabled_reason(self, prefs: Preferences) -> Option<&'static str> {
+        (matches!(self, Self::Filter(_)) && prefs.mode == ImageSamplingMode::Pixels)
+            .then_some("Switch from pixel mode to smooth scaling to choose a filter.")
     }
 
     pub fn selected(self, prefs: Preferences) -> bool {
@@ -42,7 +43,7 @@ impl SamplingChoice {
     }
 
     pub fn apply(self, prefs: Preferences) -> Preferences {
-        if self.disabled(prefs) {
+        if self.disabled_reason(prefs).is_some() {
             return prefs;
         }
         match self {

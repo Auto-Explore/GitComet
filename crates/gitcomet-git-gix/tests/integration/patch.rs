@@ -239,3 +239,165 @@ fn export_patch_overwrites_an_existing_patch_file() {
             .contains("Subject: [PATCH] base")
     );
 }
+
+fn patch_repository() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init", "-b", "main"]);
+    run_git(repo, &["config", "user.email", "author@example.com"]);
+    run_git(repo, &["config", "user.name", "Patch Author"]);
+    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    run_git(repo, &["config", "core.autocrlf", "false"]);
+    dir
+}
+
+fn commit_file(repo: &std::path::Path, name: &str, bytes: &[u8]) -> CommitId {
+    fs::write(repo.join(name), bytes).unwrap();
+    run_git(repo, &["add", "--", name]);
+    run_git(repo, &["commit", "-m", name]);
+    CommitId(git_stdout(repo, &["rev-parse", "HEAD"]).into())
+}
+
+#[test]
+fn export_patch_series_applies_exactly_the_selected_commits_in_ancestry_order() {
+    let dir = patch_repository();
+    let repo = dir.path();
+    let first = commit_file(repo, "root.txt", b"first\n");
+    let skipped = commit_file(repo, "unselected.txt", b"not included\n");
+    run_git(repo, &["config", "user.name", "Second Author"]);
+    let binary = commit_file(repo, "image.bin", &[0, 1, 0xff, 3]);
+    let legacy = commit_file(repo, "legacy.txt", b"caf\xe9\n");
+    run_git(repo, &["config", "format.coverLetter", "true"]);
+    run_git(repo, &["config", "format.useAutoBase", "true"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let dest = repo.join("series.patch");
+    fs::write(&dest, "previous contents").unwrap();
+    let ids = [legacy.clone(), first.clone(), binary.clone()];
+    opened.export_patch_series_with_output(&ids, &dest).unwrap();
+    let patch = fs::read(&dest).unwrap();
+    let headers = String::from_utf8_lossy(&patch)
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("From ")?
+                .split_once(' ')
+                .map(|(sha, _)| sha.to_owned())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(headers, [first.as_ref(), binary.as_ref(), legacy.as_ref()]);
+    assert!(!String::from_utf8_lossy(&patch).contains(skipped.as_ref()));
+    let target = patch_repository();
+    let dest_repo = GixBackend.open(target.path()).unwrap();
+    dest_repo.apply_patch_with_output(&dest).unwrap();
+    assert_eq!(
+        git_stdout(target.path(), &["log", "--reverse", "--pretty=%an %s"]),
+        "Patch Author root.txt\nSecond Author image.bin\nSecond Author legacy.txt"
+    );
+    assert!(!target.path().join("unselected.txt").exists());
+    assert_eq!(
+        fs::read(target.path().join("image.bin")).unwrap(),
+        [0, 1, 0xff, 3]
+    );
+    assert_eq!(
+        fs::read(target.path().join("legacy.txt")).unwrap(),
+        b"caf\xe9\n"
+    );
+}
+
+#[test]
+fn export_patch_rejects_merges_empty_and_invalid_commits_without_replacing_the_destination() {
+    let dir = patch_repository();
+    let repo = dir.path();
+    let root = commit_file(repo, "base", b"root\n");
+    run_git(repo, &["checkout", "-b", "topic"]);
+    commit_file(repo, "other", b"topic\n");
+    run_git(repo, &["checkout", "main"]);
+    commit_file(repo, "main", b"main\n");
+    run_git(repo, &["merge", "--no-ff", "-m", "merge", "topic"]);
+    let merge = CommitId(git_stdout(repo, &["rev-parse", "HEAD"]).into());
+    run_git(repo, &["commit", "--allow-empty", "-m", "empty"]);
+    let empty = CommitId(git_stdout(repo, &["rev-parse", "HEAD"]).into());
+    let opened = GixBackend.open(repo).unwrap();
+    let dest = repo.join("saved.patch");
+    fs::write(&dest, "original").unwrap();
+    for invalid in [merge, empty, CommitId("missing".into())] {
+        assert!(opened.export_patch_with_output(&invalid, &dest).is_err());
+        assert!(
+            opened
+                .export_patch_series_with_output(&[root.clone(), invalid], &dest)
+                .is_err()
+        );
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+    }
+    assert!(
+        opened
+            .export_patch_series_with_output(&[root.clone(), root], &dest)
+            .is_err()
+    );
+    assert!(opened.export_patch_series_with_output(&[], &dest).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"original");
+}
+
+#[test]
+fn export_patch_series_stops_at_shallow_history_but_requires_each_base() {
+    let source = patch_repository();
+    commit_file(source.path(), "root", b"root\n");
+    let boundary = commit_file(source.path(), "boundary", b"base\n");
+    let first = commit_file(source.path(), "first", b"first\n");
+    let last = commit_file(source.path(), "last", b"last\n");
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(
+        repo,
+        &[
+            "clone",
+            "--no-local",
+            "--depth=3",
+            source.path().to_str().unwrap(),
+            ".",
+        ],
+    );
+    let opened = GixBackend.open(repo).unwrap();
+    let dest = repo.join("series.patch");
+    opened
+        .export_patch_series_with_output(&[last, first.clone()], &dest)
+        .unwrap();
+    let patch = fs::read(&dest).unwrap();
+    assert!(String::from_utf8_lossy(&patch).starts_with(&format!("From {first} ")));
+    assert!(opened.export_patch_with_output(&boundary, &dest).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), patch);
+}
+
+#[test]
+fn export_includes_gitlink_changes_even_when_the_worktree_ignores_submodules() {
+    use gitcomet_core::domain::DiffTarget;
+    use gitcomet_core::services::CancellationToken;
+
+    let dir = patch_repository();
+    let repo = dir.path();
+    let base = commit_file(repo, "root", b"root\n");
+    run_git(repo, &["config", "diff.ignoreSubmodules", "all"]);
+    run_git(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{base},vendor/lib"),
+        ],
+    );
+    run_git(repo, &["commit", "-m", "add submodule"]);
+    let id = CommitId(git_stdout(repo, &["rev-parse", "HEAD"]).into());
+    let opened = GixBackend.open(repo).unwrap();
+    let dest = repo.join("submodule.patch");
+    opened.export_patch_with_output(&id, &dest).unwrap();
+    let patch = fs::read_to_string(dest).unwrap();
+    assert!(patch.contains(&format!("+Subproject commit {base}")));
+    let target = DiffTarget::commit_range(base.clone(), Some(id), None);
+    let diff = opened
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    assert_eq!(
+        gitcomet_core::diff::changed_lines_text(&diff).unwrap(),
+        format!("vendor/lib\n@@ -0,0 +1 @@\n+Subproject commit {base}\n")
+    );
+}

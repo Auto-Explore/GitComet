@@ -28,6 +28,7 @@ impl SettingsWindowView {
             return;
         }
         self.commit_workspace_name(cx);
+        self.tab_group_editor = None;
         self.selected_workspace = Some(id);
         self.load_workspace_repositories(cx);
         self.load_workspace_name_draft(cx);
@@ -59,6 +60,7 @@ impl SettingsWindowView {
             return;
         }
         self.selected_workspace = workspaces.first().map(|workspace| workspace.id);
+        self.tab_group_editor = None;
         self.workspace_delete_confirm = None;
         self.load_workspace_name_draft(cx);
     }
@@ -203,12 +205,11 @@ impl SettingsWindowView {
                             .text_size(theme.ui_text(12.0))
                             .text_color(theme.colors.foreground.secondary)
                             .child(format!(
-                                "Each window is a workspace. Open a new one with New Workspace \
-                                 or New Window ({new_window_shortcut}); it is saved once a \
-                                 repository is open in it. Give a workspace a name, a title-bar \
-                                 colour or its own theme and it is kept even after its last \
-                                 repository closes. Reopen saved ones with Open Workspace \
-                                 ({open_workspace_shortcut})."
+                                "Each window is a workspace. Use New Workspace or New Window \
+                                 ({new_window_shortcut}) to start one. Opening a repository saves \
+                                 the workspace. To keep it after the last repository closes, name the \
+                                 workspace or a tab group, choose a title bar color or set a theme. \
+                                 Reopen it with Open Workspace ({open_workspace_shortcut})."
                             )),
                     )
                     .child(new_workspace_button),
@@ -311,7 +312,8 @@ impl SettingsWindowView {
             );
         }
 
-        card.child(self.repository_list(selected, theme, cx))
+        card.children(self.tab_group_list(selected, theme, cx))
+            .child(self.repository_list(selected, theme, cx))
             .child(self.workspace_delete_zone(selected, theme, cx))
     }
 
@@ -385,9 +387,10 @@ impl SettingsWindowView {
                 // Enter also saves; the button makes that discoverable.
                 components::Button::new("settings_window_workspace_name_save", "Save")
                     .style(components::ButtonStyle::Filled)
-                    .disabled(
+                    .disabled_when(
                         self.workspace_name_draft.trim()
                             == selected.custom_name.as_deref().unwrap_or(""),
+                        "The workspace name has not changed.",
                     )
                     .on_click(theme, cx, |this, _e, _window, cx| {
                         this.commit_workspace_name(cx);
@@ -413,6 +416,7 @@ impl SettingsWindowView {
             .child(components::settings_subsection_heading(
                 "workspace_repositories",
                 format!("Repositories ({})", paths.len()),
+                None,
                 theme,
                 scale,
             ));
@@ -429,11 +433,14 @@ impl SettingsWindowView {
         let row_style =
             InteractiveRowStyle::new(theme, components::settings_dropdown_background(theme)).flat();
         for (index, path) in paths.iter().enumerate() {
-            let unavailable = names.unavailable(path);
             let name = names
                 .alias(path)
                 .unwrap_or_else(|| path_display::repo_path_name(path));
             let full = path_display::home_relative_display(path);
+            let reason: Option<SharedString> = names.unavailable(path).then(|| {
+                format!("The repository could not be opened at this path.\n{full}").into()
+            });
+            let unavailable = reason.is_some();
             let key = session::path_storage_key(path);
             let id: SharedString = format!("workspace_repository_settings_{key}").into();
             let workdir = path.clone();
@@ -450,14 +457,10 @@ impl SettingsWindowView {
                     theme.disabled_color_if(unavailable, theme.colors.foreground.secondary),
                     scale.px(16.),
                 ))
-                .gitcomet_tooltip(
+                .gitcomet_control_tooltip(
                     theme,
-                    if unavailable {
-                        "Repository unavailable"
-                    } else {
-                        "Repository Settings"
-                    }
-                    .into(),
+                    reason.clone(),
+                    Some(("Repository Settings".into(), Vec::new())),
                 );
             let info = div()
                 .min_w(px(0.))
@@ -482,7 +485,7 @@ impl SettingsWindowView {
                         .truncate()
                         .text_ellipsis_start()
                         .child(full.clone())
-                        .gitcomet_tooltip(theme, full),
+                        .gitcomet_control_tooltip(theme, reason.clone(), Some((full, Vec::new()))),
                 )
                 .when(unavailable, |info| {
                     info.child(
@@ -517,15 +520,16 @@ impl SettingsWindowView {
                             cx.defer(move |cx| repository::open(path, origin, cx));
                         },
                     )
-                    .child(components::repository_initials_box(
-                        theme,
-                        scale,
-                        components::repository_initials(names.custom_name(path).unwrap_or(&name))
-                            .into(),
-                        false,
-                    ))
+                    .child(
+                        components::RepositoryBadge::for_name(
+                            names.custom_name(path).unwrap_or(&name),
+                            names.is_submodule(path),
+                        )
+                        .render(theme, scale, false, None),
+                    )
                     .child(info)
-                    .child(cog),
+                    .child(cog)
+                    .gitcomet_control_tooltip(theme, reason, None),
             );
         }
         section.child(list).child(

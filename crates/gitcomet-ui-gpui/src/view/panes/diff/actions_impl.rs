@@ -1,261 +1,15 @@
 use super::helpers::*;
 use super::*;
 
-/// What a left-click on a row should leave selected.
-///
-/// Clicking a hunk or file header is a deliberate "act on this whole region"
-/// gesture, so it still selects the region it spans. Clicking a single line is
-/// not: it is how you put the caret somewhere to read, and washing the whole row
-/// for it both drowns the matching-delimiter highlight and says a range is
-/// selected when the user only pointed at something.
-///
-/// The anchor is still set either way, so shift-click still extends from the
-/// last place clicked and keyboard focus still has a row. Right-click sets its
-/// own selection when the clicked row is not already inside one
-/// (`diff_text.rs`), so the stage/discard actions still show their target.
-fn row_click_selection_range(
-    kind: DiffClickKind,
-    clicked_visible_ix: usize,
-    end: usize,
-) -> Option<(usize, usize)> {
-    match kind {
-        DiffClickKind::Line => None,
-        DiffClickKind::HunkHeader | DiffClickKind::FileHeader => Some((clicked_visible_ix, end)),
-    }
-}
-
 impl DiffRenderer {
-    pub(in crate::view) fn handle_patch_row_click(
-        &mut self,
-        clicked_visible_ix: usize,
-        kind: DiffClickKind,
-        shift: bool,
-    ) {
-        if !self.store.policy.select_lines {
-            return;
-        }
-        // A mouse selection replaces the block navigation outlined, and the
-        // lines the last right-click menu acted on.
-        self.diff_focused_change_block = None;
-        self.diff_editor_menu_column = None;
-        self.diff_stage_advance = None;
-        if self.select_hosted_row(clicked_visible_ix, shift) {
-            return;
-        }
-        if self.is_file_diff_view_active() {
-            self.handle_file_diff_row_click(clicked_visible_ix, shift);
-            return;
-        }
-        match self.diff_view {
-            DiffViewMode::Inline => self.handle_diff_row_click(clicked_visible_ix, kind, shift),
-            DiffViewMode::Split => self.handle_split_row_click(clicked_visible_ix, kind, shift),
-        }
-    }
-
-    pub(super) fn handle_split_row_click(
-        &mut self,
-        clicked_visible_ix: usize,
-        kind: DiffClickKind,
-        shift: bool,
-    ) {
-        if !self.store.policy.select_lines {
-            return;
-        }
-        let list_len = self.diff_visible_len();
-        if list_len == 0 {
-            self.diff_selection_anchor = None;
-            self.diff_selection_range = None;
-            return;
-        }
-
-        let clicked_visible_ix = clicked_visible_ix.min(list_len - 1);
-
-        if self.is_collapsed_diff_projection_active()
-            && matches!(kind, DiffClickKind::HunkHeader | DiffClickKind::FileHeader)
-        {
-            return;
-        }
-
-        if shift && let Some(anchor) = self.diff_selection_anchor {
-            let a = anchor.min(clicked_visible_ix);
-            let b = anchor.max(clicked_visible_ix);
-            self.diff_selection_range = Some((a, b));
-            return;
-        }
-
-        let end = match kind {
-            DiffClickKind::Line => clicked_visible_ix,
-            DiffClickKind::HunkHeader => self
-                .split_next_boundary_visible_ix(clicked_visible_ix, |row| {
-                    matches!(
-                        row,
-                        PatchSplitRow::Raw {
-                            click_kind: DiffClickKind::HunkHeader | DiffClickKind::FileHeader,
-                            ..
-                        }
-                    )
-                })
-                .unwrap_or(list_len - 1),
-            DiffClickKind::FileHeader => self
-                .split_next_boundary_visible_ix(clicked_visible_ix, |row| {
-                    matches!(
-                        row,
-                        PatchSplitRow::Raw {
-                            click_kind: DiffClickKind::FileHeader,
-                            ..
-                        }
-                    )
-                })
-                .unwrap_or(list_len - 1),
-        };
-
-        self.diff_selection_anchor = Some(clicked_visible_ix);
-        self.diff_selection_range = row_click_selection_range(kind, clicked_visible_ix, end);
-    }
-
-    pub(super) fn handle_diff_row_click(
-        &mut self,
-        clicked_visible_ix: usize,
-        kind: DiffClickKind,
-        shift: bool,
-    ) {
-        if !self.store.policy.select_lines {
-            return;
-        }
-        let list_len = self.diff_visible_len();
-        if list_len == 0 {
-            self.diff_selection_anchor = None;
-            self.diff_selection_range = None;
-            return;
-        }
-
-        let clicked_visible_ix = clicked_visible_ix.min(list_len - 1);
-
-        if self.is_collapsed_diff_projection_active()
-            && matches!(kind, DiffClickKind::HunkHeader | DiffClickKind::FileHeader)
-        {
-            return;
-        }
-
-        if shift && let Some(anchor) = self.diff_selection_anchor {
-            let a = anchor.min(clicked_visible_ix);
-            let b = anchor.max(clicked_visible_ix);
-            self.diff_selection_range = Some((a, b));
-            return;
-        }
-
-        let end = match kind {
-            DiffClickKind::Line => clicked_visible_ix,
-            DiffClickKind::HunkHeader => self
-                .diff_next_boundary_visible_ix(clicked_visible_ix, |src_ix| {
-                    self.patch_diff_row(src_ix).is_some_and(|line| {
-                        matches!(line.kind, gitcomet_core::domain::DiffLineKind::Hunk)
-                            || (matches!(line.kind, gitcomet_core::domain::DiffLineKind::Header)
-                                && line.text.starts_with("diff --git "))
-                    })
-                })
-                .unwrap_or(list_len - 1),
-            DiffClickKind::FileHeader => self
-                .diff_next_boundary_visible_ix(clicked_visible_ix, |src_ix| {
-                    self.patch_diff_row(src_ix).is_some_and(|line| {
-                        matches!(line.kind, gitcomet_core::domain::DiffLineKind::Header)
-                            && line.text.starts_with("diff --git ")
-                    })
-                })
-                .unwrap_or(list_len - 1),
-        };
-
-        self.diff_selection_anchor = Some(clicked_visible_ix);
-        self.diff_selection_range = row_click_selection_range(kind, clicked_visible_ix, end);
-    }
-
-    pub(super) fn handle_file_diff_row_click(&mut self, clicked_visible_ix: usize, shift: bool) {
-        if !self.store.policy.select_lines {
-            return;
-        }
-        let list_len = self.diff_visible_len();
-        if list_len == 0 {
-            self.diff_selection_anchor = None;
-            self.diff_selection_range = None;
-            return;
-        }
-
-        let clicked_visible_ix = clicked_visible_ix.min(list_len - 1);
-        if shift && let Some(anchor) = self.diff_selection_anchor {
-            let a = anchor.min(clicked_visible_ix);
-            let b = anchor.max(clicked_visible_ix);
-            self.diff_selection_range = Some((a, b));
-            return;
-        }
-
-        self.diff_selection_anchor = Some(clicked_visible_ix);
-        // A file diff has no hunk or file headers to click, so every row here is
-        // a line -- and a plain line click anchors without selecting a range, as
-        // [`row_click_selection_range`]'s `Line` arm says. Written out rather
-        // than called, because passing a constant kind to a helper reads as a
-        // decision being made per click when there is nothing to decide.
-        self.diff_selection_range = None;
-    }
-
-    /// Full mode change blocks, as source-visible rows.
-    fn file_change_blocks(&self) -> Vec<std::ops::Range<usize>> {
-        let provider_blocks = match self.diff_view {
-            DiffViewMode::Inline => self
-                .file_diff_inline_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
-            DiffViewMode::Split => self
-                .file_diff_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
-        };
-        let blocks = provider_blocks.unwrap_or_else(|| {
-            diff_navigation::change_block_ranges(self.file_diff_row_len(), |row_ix| {
-                self.file_diff_row_is_change(row_ix)
-            })
-        });
-        blocks
-            .into_iter()
-            .filter_map(|rows| {
-                let start = self.diff_source_visible_ix_for_mapped_ix(rows.start)?;
-                let last = self.diff_source_visible_ix_for_mapped_ix(rows.end - 1)?;
-                Some(start..last + 1)
-            })
-            .collect()
-    }
-
-    /// Change blocks of the text diff, as source-visible rows.
-    fn diff_change_blocks(&self) -> std::borrow::Cow<'_, [std::ops::Range<usize>]> {
-        if self.is_file_diff_view_active() {
-            self.file_change_blocks().into()
-        } else if self.is_collapsed_diff_projection_active() {
-            self.collapsed_change_blocks().into()
-        } else {
-            // The toolbar asks on every frame. Walking a split patch pulls
-            // every row through the paged provider, even for a one-row scroll.
-            self.patch_line_kinds
-                .changes
-                .get_or_init(|| self.patch_change_blocks())
-                .as_slice()
-                .into()
-        }
-    }
-
-    fn is_rendered_markdown_diff_active(&self) -> bool {
+    pub(super) fn is_rendered_markdown_diff_active(&self) -> bool {
         self.is_markdown_preview_active() && !self.is_file_preview_active()
     }
 
     /// Remembers the block navigation landed on at visual row `target`, for
     /// the accent bar that marks it.
     pub(in crate::view::panes::diff) fn focus_change_block_at(&mut self, target: usize) {
-        let rows = if self.is_rendered_markdown_diff_active() {
-            None
-        } else {
-            self.diff_change_blocks()
-                .iter()
-                .find(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start) == target)
-                .cloned()
-        };
+        let rows = self.change_at(target);
         self.diff_focused_change_block = rows.map(|rows| DiffFocusedChangeBlock {
             anchor: target,
             sides: self.diff_block_change_sides(rows.clone()),
@@ -302,48 +56,6 @@ impl DiffRenderer {
                 .is_some_and(|row| row < row_ix)
         });
         (ix..rows.len()).find(|&ix| rows[ix].row_ix().is_some())
-    }
-
-    fn markdown_preview_change_visible_indices(&self) -> Vec<usize> {
-        let Loadable::Ready(preview) = &self.diff_markdown.preview else {
-            return Vec::new();
-        };
-
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                diff_navigation::change_block_entries(preview.inline.rows.len(), |visible_ix| {
-                    preview.inline.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    })
-                })
-                .into_iter()
-                .collect()
-            }
-            DiffViewMode::Split => {
-                let visible_len = preview.old.rows.len().max(preview.new.rows.len());
-                diff_navigation::change_block_entries(visible_len, |visible_ix| {
-                    preview.old.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    }) || preview.new.rows.get(visible_ix).is_some_and(|row| {
-                        row.change_hint != crate::view::markdown_preview::MarkdownChangeHint::None
-                    })
-                })
-                .into_iter()
-                .collect()
-            }
-        }
-    }
-
-    /// Change-navigation stops as visual indices: the first row of each
-    /// change block, whatever the content mode.
-    pub(in crate::view) fn diff_nav_entries(&self) -> Vec<usize> {
-        if self.is_rendered_markdown_diff_active() {
-            return self.markdown_preview_change_visible_indices();
-        }
-        self.diff_change_blocks()
-            .iter()
-            .map(|rows| self.diff_visual_ix_for_source_visible_ix(rows.start))
-            .collect()
     }
 
     fn diff_row_focus_visible_range(&self) -> Option<(usize, usize)> {
@@ -484,7 +196,7 @@ impl DiffRenderer {
         self.diff_jump(entries, false);
     }
 
-    fn diff_jump(&mut self, entries: Vec<usize>, previous: bool) {
+    fn diff_jump(&mut self, entries: std::rc::Rc<[usize]>, previous: bool) {
         self.diff_stage_advance = None;
         if entries.is_empty() {
             return;
@@ -514,7 +226,7 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
-    fn diff_content_revs(&self) -> (u64, u64) {
+    pub(super) fn diff_content_revs(&self) -> (u64, u64) {
         (
             self.rendered_patch_diff_rev(),
             self.rendered_file_diff_rev(),
@@ -524,11 +236,7 @@ impl DiffRenderer {
     /// S staged lines from `first_row` (a visual row) on: once the diff
     /// reloads, outline the block that then sits where they were.
     pub(in crate::view) fn arm_stage_advance(&mut self, first_row: usize) {
-        let blocks_above = self
-            .diff_change_blocks()
-            .iter()
-            .filter(|rows| self.diff_visual_ix_for_source_visible_ix(rows.end - 1) < first_row)
-            .count();
+        let blocks_above = self.changes_before(first_row);
         self.diff_stage_advance = Some(DiffStageAdvance {
             blocks_above,
             revs: self.diff_content_revs(),
@@ -541,10 +249,16 @@ impl DiffRenderer {
             return;
         };
         let revs = self.diff_content_revs();
-        let rows_built = self.diff_cache_rev == revs.0
-            && (!self.lists_file_diff_rows()
-                || (self.file_diff_cache_rev == revs.1 && self.file_diff_cache_inflight.is_none()));
-        if revs == advance.revs || self.diff_actions_busy() || !rows_built {
+        // The patch can arrive first and clear diff_reload_in_flight. Advancing
+        // on the retained file rows would lose the outline at the provider swap.
+        let rows_ready = if self.lists_file_diff_rows() {
+            revs.1 != advance.revs.1
+                && self.file_diff_cache_rev == revs.1
+                && self.file_diff_cache_inflight.is_none()
+        } else {
+            revs.0 != advance.revs.0
+        };
+        if self.diff_cache_rev != revs.0 || self.diff_actions_busy() || !rows_ready {
             return;
         }
         self.diff_stage_advance = None;

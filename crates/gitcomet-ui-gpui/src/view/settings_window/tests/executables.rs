@@ -104,6 +104,8 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
     drag(cx, "settings_window_cpu_value");
     cx.simulate_keystrokes("secondary-c");
     assert_eq!(clipboard_text(cx).as_deref(), Some("Recorded CPU 9000"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_some());
 
     // Rows in the graphics sections carry an index suffix.
     drag(cx, "settings_window_rendering_1_value");
@@ -113,6 +115,9 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
         !rendering.is_empty() && rendering != "Recorded CPU 9000",
         "{rendering:?}"
     );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_none());
+    assert!(cx.debug_bounds("toast_close_2").is_some());
 }
 
 #[gpui::test]
@@ -148,6 +153,17 @@ fn environment_copy_button_sits_compact_in_the_card_header(cx: &mut gpui::TestAp
     });
     let copied = clipboard_text(cx).expect("environment details copied");
     assert!(copied.starts_with(&format!("{summary}\n\nResponsiveness across open windows")));
+    assert!(cx.debug_bounds("toast_close_1").is_some());
+    assert!(cx.debug_bounds("toast_close_2").is_none());
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).toast_host.read(app).toasts_for_tests(app),
+            [(
+                components::ToastKind::Success,
+                "Environment details copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[test]
@@ -502,43 +518,6 @@ fn external_editor_setting_seeds_from_pending_override_and_can_clear(
         });
 }
 
-#[test]
-fn external_editor_preference_persist_queue_skips_stale_custom_draft_writes() {
-    let session_file = unique_session_file("external-editor-draft-sequence");
-    let queue = PreferenceWriter::default();
-    let stale_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor"),
-        arguments: Some("--reuse".to_string()),
-    });
-    let latest_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor-final"),
-        arguments: Some("--reuse-window {path}".to_string()),
-    });
-
-    let stale_sequence = queue.next();
-    let latest_sequence = queue.next();
-
-    assert!(
-        queue
-            .persist(latest_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(latest_setting.clone()),
-                &session_file
-            ))
-            .expect("persist latest custom editor draft")
-    );
-    assert!(
-        !queue
-            .persist(stale_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(stale_setting),
-                &session_file
-            ))
-            .expect("skip stale custom editor draft")
-    );
-
-    let loaded = gitcomet_state::session::load_from_path(&session_file);
-    assert_eq!(loaded.external_code_editor, latest_setting);
-}
-
 #[gpui::test]
 fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
@@ -559,12 +538,14 @@ fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::
     });
 
     cx.update(|_window, app| {
-        let _ = settings_window.update(app, |settings, _window, _cx| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
             settings.external_editor_setting = Some(ExternalCodeEditorSetting::Custom {
                 executable: PathBuf::from("/tmp/editor-before-theme-change"),
                 arguments: Some("--reuse-window {path}".to_string()),
             });
-            let persisted = settings.preference_settings();
+            settings.set_diff_word_wrap(!settings.diff_word_wrap, cx);
+            let persisted = last_queued(cx);
+            assert!(persisted.windows_renderer.is_none());
             assert_eq!(persisted.external_code_editor, None);
         });
     });

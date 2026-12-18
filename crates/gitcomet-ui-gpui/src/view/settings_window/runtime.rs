@@ -54,10 +54,12 @@ impl SettingsWindowView {
         crate::environment::refresh_current(window, cx);
         self.runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
         let summary = crate::environment::summary_for_copy(window, cx);
-        crate::clipboard::write_text(
-            cx,
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
             summary,
             crate::clipboard::CopySource::EnvironmentDetails,
+            "Environment details",
+            cx,
         );
         cx.notify();
     }
@@ -104,8 +106,7 @@ impl SettingsWindowView {
         self.large_file_tools_cancellation.cancel();
         self.large_file_tools_probe = None;
         self.runtime_info.large_file_tools = Some(Default::default());
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::GitRuntime(runtime), cx);
+        self.save_and_broadcast(PreferenceChange::GitRuntime(runtime), cx);
         cx.notify();
     }
 

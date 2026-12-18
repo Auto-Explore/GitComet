@@ -7,6 +7,7 @@
 use crate::icons::svg_icon;
 use crate::interaction::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::theme::{AppTheme, mix_rgba, with_alpha};
+use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, Rgba, SharedString, Stateful, div, px};
@@ -63,6 +64,7 @@ pub fn settings_option_row(
     label: impl Into<SharedString>,
     detail: impl Into<SettingsOptionDetail>,
     selected: bool,
+    disabled_reason: Option<SharedString>,
     theme: AppTheme,
     ui_scale: impl Into<UiScale>,
 ) -> Stateful<Div> {
@@ -71,6 +73,7 @@ pub fn settings_option_row(
         label.into(),
         detail.into(),
         OptionMark::Choice(selected),
+        disabled_reason,
         theme,
         ui_scale.into(),
     )
@@ -91,6 +94,7 @@ pub fn settings_checkbox_row(
         label.into(),
         SettingsOptionDetail::SecondLine(detail.into()),
         OptionMark::Checkbox(checked),
+        None,
         theme,
         scale,
     )
@@ -117,17 +121,13 @@ fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiSc
                 scale.px(14.0),
             ))
         }),
-        OptionMark::Checkbox(checked) => slot
-            .debug_selector(selector(id, "box"))
-            .rounded(scale.px(theme.radii.control * 0.5))
-            .border_1()
-            .border_color(theme.colors.foreground.secondary)
-            .when(checked, |d| {
-                d.border_color(accent.solid).bg(accent.solid).child(
-                    svg_icon("icons/check.svg", accent.on_solid, scale.px(12.0))
-                        .debug_selector(selector(id, "check")),
-                )
-            }),
+        OptionMark::Checkbox(checked) => super::checkbox_mark(
+            id,
+            checked.into(),
+            InteractionState::default(),
+            theme,
+            scale,
+        ),
     }
 }
 
@@ -136,9 +136,11 @@ fn option_row(
     label: SharedString,
     detail: SettingsOptionDetail,
     mark: OptionMark,
+    disabled_reason: Option<SharedString>,
     theme: AppTheme,
     scale: UiScale,
 ) -> Stateful<Div> {
+    let disabled = disabled_reason.is_some();
     let selected = matches!(mark, OptionMark::Choice(true));
     let marker = option_mark(&id, mark, theme, scale);
     let selected_bg = with_alpha(
@@ -173,9 +175,12 @@ fn option_row(
         .gap_2()
         .control_interaction(
             InteractionStyle::new(theme).selection_outline(false),
-            InteractionState::default().selected(selected, selected_bg),
+            InteractionState::default()
+                .selected(selected, selected_bg)
+                .disabled(disabled),
         )
         // Center the mark on the label, even with a second line.
+        .gitcomet_control_tooltip(theme, disabled_reason, None)
         .child(marker.mt((line_height - scale.px(16.0)) * 0.5))
         .child(
             div()
@@ -189,7 +194,9 @@ fn option_row(
                         .min_w(px(0.0))
                         .text_size(theme.ui_text(14.0))
                         .line_height(theme.ui_text(20.0))
-                        .text_color(theme.colors.foreground.primary)
+                        .text_color(
+                            theme.disabled_color_if(disabled, theme.colors.foreground.primary),
+                        )
                         .truncate()
                         .child(label),
                 )
@@ -200,7 +207,10 @@ fn option_row(
                             .when(!stacked, |d| d.flex_1())
                             .text_size(theme.ui_text(12.0))
                             .line_height(theme.ui_text(16.0))
-                            .text_color(theme.colors.foreground.secondary)
+                            .text_color(
+                                theme
+                                    .disabled_color_if(disabled, theme.colors.foreground.secondary),
+                            )
                             .when(!wrap, |d| d.truncate())
                             .child(detail),
                     )
@@ -337,6 +347,7 @@ pub fn settings_card_with_action(
 pub fn settings_subsection_heading(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
+    hint: Option<SharedString>,
     theme: AppTheme,
     ui_scale: UiScale,
 ) -> Stateful<Div> {
@@ -346,13 +357,57 @@ pub fn settings_subsection_heading(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .min_w(px(0.0))
         .px_2()
         .pt(ui_scale.px(24.0))
         .pb_2()
-        .text_size(theme.ui_text(14.0))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme.colors.foreground.primary)
-        .child(title.into())
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme.ui_text(14.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.foreground.primary)
+                .child(title.into()),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(theme.ui_text(13.0))
+                .text_color(theme.colors.foreground.secondary)
+                .truncate()
+                .child(hint)
+        }))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsNoteTone {
+    Secondary,
+    Primary,
+    Warning,
+    Danger,
+}
+
+/// A line of explanation among a page's rows: a status, a hint, a problem.
+pub fn settings_note(
+    text: impl Into<SharedString>,
+    tone: SettingsNoteTone,
+    theme: AppTheme,
+) -> Div {
+    let color = match tone {
+        SettingsNoteTone::Secondary => theme.colors.foreground.secondary,
+        SettingsNoteTone::Primary => theme.colors.foreground.primary,
+        SettingsNoteTone::Warning => theme.colors.status.warning.foreground,
+        SettingsNoteTone::Danger => theme.colors.status.danger.foreground,
+    };
+    div()
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(13.0))
+        .text_color(color)
+        .child(text.into())
 }
 
 /// A bordered container for option lists and details below a row.
@@ -448,11 +503,11 @@ pub fn settings_toggle_row(
     )
 }
 
-/// A switch the user cannot change: dimmed and inert.
 pub fn settings_disabled_toggle_row(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     enabled: bool,
+    reason: impl Into<SharedString>,
     theme: AppTheme,
     ui_scale: UiScale,
 ) -> Stateful<Div> {
@@ -464,6 +519,7 @@ pub fn settings_disabled_toggle_row(
         theme,
         ui_scale,
     )
+    .gitcomet_disabled_tooltip(theme, reason)
 }
 
 fn toggle_row(
@@ -661,6 +717,7 @@ mod option_row_tests {
 
     struct Options {
         theme: AppTheme,
+        locked: bool,
     }
 
     impl gpui::Render for Options {
@@ -677,6 +734,8 @@ mod option_row_tests {
                     "On",
                     Some("Detail".into()),
                     true,
+                    self.locked
+                        .then_some("Wait for the setting to save.".into()),
                     self.theme,
                     scale,
                 ))
@@ -685,17 +744,45 @@ mod option_row_tests {
                     "Off",
                     None,
                     false,
+                    None,
                     self.theme,
                     scale,
                 ))
         }
     }
 
-    /// Only the selected row is filled; both span their list.
+    #[gpui::test]
+    fn option_unlocking_clears_the_reason_under_a_stationary_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let theme = AppTheme::gitcomet_dark();
+        let (view, cx) = cx.add_window_view(|_, _| Options {
+            theme,
+            locked: true,
+        });
+        crate::test_support::redraw(cx);
+        assert_eq!(
+            crate::test_support::hover_tooltip(cx, "option_on").as_deref(),
+            Some("Wait for the setting to save.")
+        );
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.locked = false;
+                cx.notify();
+            });
+        });
+        crate::tooltip::clear_visible_tooltip_text_for_test();
+        crate::test_support::redraw(cx);
+        assert_eq!(crate::tooltip::tooltip_text_for_test(), None);
+    }
+
     #[gpui::test]
     fn the_selected_option_row_alone_is_filled(cx: &mut gpui::TestAppContext) {
         let theme = AppTheme::gitcomet_dark();
-        let (_view, cx) = cx.add_window_view(|_, _| Options { theme });
+        let (_view, cx) = cx.add_window_view(|_, _| Options {
+            theme,
+            locked: false,
+        });
         crate::test_support::redraw(cx);
         let selected = with_alpha(theme.colors.accent.foreground, 0.16);
         let fill_of = |cx: &mut gpui::VisualTestContext, selector| {
@@ -738,6 +825,7 @@ mod toggle_row_tests {
                     "disabled_on",
                     "On",
                     true,
+                    "This setting is managed by the environment.",
                     theme,
                     scale,
                 ))
@@ -746,6 +834,7 @@ mod toggle_row_tests {
                     "disabled_off",
                     "Off",
                     false,
+                    "This setting is managed by the environment.",
                     theme,
                     scale,
                 ))
@@ -757,6 +846,12 @@ mod toggle_row_tests {
         let theme = AppTheme::gitcomet_dark();
         let (_view, cx) = cx.add_window_view(|_, _| Toggles { theme });
         redraw(cx);
+        for id in ["disabled_on", "disabled_off"] {
+            assert_eq!(
+                crate::test_support::hover_tooltip(cx, id).as_deref(),
+                Some("This setting is managed by the environment.")
+            );
+        }
         let fill = |cx: &mut gpui::VisualTestContext, selector| {
             painted_control_quads(cx, selector)
                 .first()
@@ -782,7 +877,14 @@ mod toggle_row_tests {
         let theme = AppTheme::gitcomet_dark();
         let scale = UiScale::from_percent(100);
         let mut live = settings_toggle_row("live", "Live", true, theme, scale);
-        let mut disabled = settings_disabled_toggle_row("disabled", "On", true, theme, scale);
+        let mut disabled = settings_disabled_toggle_row(
+            "disabled",
+            "On",
+            true,
+            "This setting is fixed.",
+            theme,
+            scale,
+        );
         let text = |row: &mut Stateful<Div>| row.style().text.color.map(|c| c.into_color());
 
         assert_eq!(disabled.style().opacity, None);

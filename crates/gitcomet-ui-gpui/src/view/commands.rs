@@ -42,6 +42,16 @@ commands! {
     RenameBranch => "rename-branch",
     Rebase => "rebase",
     PruneMergedBranches => "prune-merged-branches",
+    SetUpGitFlow => "set-up-git-flow",
+    GitFlowSettings => "git-flow-settings",
+    StartGitFlowBranch => "start-git-flow-branch",
+    GitFlowNextAction => "git-flow-next-action",
+    FinishGitFlowBranch => "finish-git-flow-branch",
+    UpdateGitFlowBranch => "update-git-flow-branch",
+    IntegrateGitFlowBranch => "integrate-git-flow-branch",
+    ContinueGitFlow => "continue-git-flow",
+    AbortGitFlow => "abort-git-flow",
+    UndoGitFlowFinish => "undo-git-flow-finish",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -157,11 +167,22 @@ impl Command {
             | Self::LfsDownloadAll
             | Self::AnnexAdjustUnlocked
             | Self::AnnexLeaveAdjusted
-            | Self::AnnexWebapp => WorkingTree,
+            | Self::AnnexWebapp
+            | Self::SetUpGitFlow
+            | Self::GitFlowSettings
+            | Self::StartGitFlowBranch
+            | Self::FinishGitFlowBranch
+            | Self::UpdateGitFlowBranch
+            | Self::IntegrateGitFlowBranch
+            | Self::ContinueGitFlow
+            | Self::AbortGitFlow
+            | Self::UndoGitFlowFinish => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch
             | Self::PruneMergedBranches
+            // The badge's menu opens in a bare repository; its entries say why they are off.
+            | Self::GitFlowNextAction
             // Bare git-annex repositories pull through git-annex; `Needs::Pull` decides.
             | Self::Pull
             | Self::Push

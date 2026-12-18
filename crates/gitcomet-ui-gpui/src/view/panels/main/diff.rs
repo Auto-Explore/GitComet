@@ -182,7 +182,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Filled)
-                .disabled(tool_missing)
+                .disabled_when(tool_missing, "Install Git LFS to download this content.")
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::RunLargeFileCommand {
                         repo_id,
@@ -208,7 +208,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Filled)
-                .disabled(annex_missing_tool)
+                .disabled_when(annex_missing_tool, "Install git-annex to get this content.")
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::RunLargeFileCommand {
                         repo_id,
@@ -234,7 +234,10 @@ impl DiffRenderer {
             buttons = buttons.child(
                 components::Button::new("large_file_card_annex_whereis", "Where is it?")
                     .style(components::ButtonStyle::Outlined)
-                    .disabled(annex_missing_tool)
+                    .disabled_when(
+                        annex_missing_tool,
+                        "Install git-annex to locate this content.",
+                    )
                     .on_click(theme, cx, move |this, _e, _w, _cx| {
                         this.store.dispatch(Msg::LoadAnnexWhereis {
                             repo_id,

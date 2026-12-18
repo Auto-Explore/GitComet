@@ -872,7 +872,31 @@ impl SidebarPaneView {
         };
         components::Button::new("collapsed_popover_locator", "")
             .borderless()
-            .disabled(!available)
+            .disabled_when(
+                !available,
+                match &section {
+                    CollapsedSidebarSection::Files => "Open a file to locate it here.",
+                    CollapsedSidebarSection::Local => {
+                        "There is no current local branch in this list."
+                    }
+                    CollapsedSidebarSection::Remote => {
+                        "The current branch has no visible upstream in this list."
+                    }
+                    CollapsedSidebarSection::Worktrees => {
+                        "There is no active worktree in this list."
+                    }
+                    CollapsedSidebarSection::Submodules => {
+                        "There is no active submodule in this list."
+                    }
+                    CollapsedSidebarSection::Stashes => "There is no current stash in this list.",
+                    CollapsedSidebarSection::Tags
+                    | CollapsedSidebarSection::Annex
+                    | CollapsedSidebarSection::Contributed(_) => {
+                        "This section does not support locating a current item."
+                    }
+                },
+            )
+            .tooltip("Show current item")
             .start_slot(icons::svg_icon(
                 "icons/locate.svg",
                 theme.colors.foreground.secondary,
@@ -883,15 +907,6 @@ impl SidebarPaneView {
             })
             .w(components::control_height(scale))
             .h(components::control_height(scale))
-            .gitcomet_tooltip(
-                theme,
-                if available {
-                    "Show current item"
-                } else {
-                    "No current item to show"
-                }
-                .into(),
-            )
             .into_any_element()
     }
 
@@ -1175,7 +1190,7 @@ mod tests {
         cx.simulate_keystrokes("secondary-f");
         test_support::redraw(cx);
         test_support::redraw(cx);
-        assert!(cx.debug_bounds("file_search_match_case").is_none());
+        assert!(cx.debug_bounds("file_search_match_case").is_some());
         cx.simulate_keystrokes("f i l e _ 0 0 0 0 0 3");
         test_support::redraw(cx);
         for id in [
@@ -1467,13 +1482,12 @@ mod tests {
                 let slot = cx.debug_bounds("branch_filter_more_slot").unwrap();
                 assert_eq!(cx.debug_bounds("branch_filter_more"), Some(slot));
                 assert!(slot.bottom() <= bar.bottom());
-                for id in ["branch_filter_more", "branch_filter_close"] {
-                    let bounds = cx.debug_bounds(id).unwrap();
-                    assert!(
-                        bounds.left() >= bar.left() && bounds.right() <= bar.right(),
-                        "{id} at {density:?}/{percent}: {bounds:?}, {bar:?}"
-                    );
-                }
+                assert!(
+                    slot.left() >= bar.left() && slot.right() <= bar.right(),
+                    "⋮ at {density:?}/{percent}: {slot:?}, {bar:?}"
+                );
+                // The close lives in the "⋮" menu too.
+                assert!(cx.debug_bounds("branch_filter_close").is_none());
                 let matcher = cx.update(|_, app| {
                     pane.update(app, |pane, _| {
                         pane.branch_sidebar_presentation_cached().unwrap().search
@@ -1634,6 +1648,33 @@ mod tests {
         });
     }
 
+    /// A narrow bar moves its ✕ into the "⋮" menu; a wide one keeps it in
+    /// the row.
+    #[gpui::test]
+    fn a_narrow_sidebar_search_closes_from_its_menu(cx: &mut gpui::TestAppContext) {
+        let (pane, view, cx) = mount_sidebar(cx, super::super::long_list_tests::branch_fixture(2));
+        let set_width = |cx: &mut gpui::VisualTestContext, width: f32| {
+            cx.update(|_, app| {
+                view.update(app, |view, cx| {
+                    test_support::set_sidebar_width_for_test(view, px(width), cx)
+                })
+            });
+            test_support::redraw(cx);
+            test_support::redraw(cx);
+        };
+        click(cx, "sidebar_search_toggle");
+        set_width(cx, 500.0);
+        assert!(cx.debug_bounds("branch_filter_more").is_none());
+        assert!(cx.debug_bounds("branch_filter_close").is_some());
+
+        set_width(cx, 260.0);
+        assert!(cx.debug_bounds("branch_filter_close").is_none());
+        click(cx, "branch_filter_more");
+        click(cx, "context_menu_entry_icon_Close search");
+        assert!(cx.debug_bounds("sidebar_branches_search").is_none());
+        cx.update(|_, app| assert!(!pane.read(app).branch_search_open));
+    }
+
     #[gpui::test]
     fn invalid_sidebar_regex_leaves_room_to_edit_the_query(cx: &mut gpui::TestAppContext) {
         gitcomet_ui_kit::test_support::use_real_text_backend(cx);
@@ -1669,14 +1710,18 @@ mod tests {
                 test_support::redraw(cx);
                 let input = cx.debug_bounds("branch_filter_input_slot").unwrap();
                 let label = cx.debug_bounds("branch_filter_match_label").unwrap();
-                let close = cx.debug_bounds("branch_filter_close").unwrap();
+                // The row ends in ✕, or in ⋮ where the close moved into it.
+                let last = cx
+                    .debug_bounds("branch_filter_close")
+                    .or_else(|| cx.debug_bounds("branch_filter_more"))
+                    .unwrap();
                 let bar = cx.debug_bounds("branch_filter_slot").unwrap();
                 assert!(
                     input.size.width >= px(size as f32 * 2.5),
                     "unreadable input {input:?} at {size}/{width}"
                 );
-                assert!(input.right() <= label.left() && label.right() <= close.left());
-                assert!(close.right() <= bar.right());
+                assert!(input.right() <= label.left() && label.right() <= last.left());
+                assert!(last.right() <= bar.right());
             }
         }
         cx.simulate_keystrokes("backspace");
@@ -1721,15 +1766,17 @@ mod tests {
                 .iter()
                 .any(|(fill, _)| { *fill == with_alpha(gpui::rgb(0xeff1f5), 0.08).into() })
         );
-        assert!(cx.debug_bounds("branch_filter_key_hint").is_some());
-        assert!(cx.debug_bounds("branch_filter_match_case").is_none());
+        // The toggles show before anything is typed, as in every other bar.
+        let hint = cx.debug_bounds("branch_filter_key_hint").unwrap();
+        let options = cx.debug_bounds("branch_filter_match_case").unwrap();
+        assert!(hint.right() <= options.left());
         assert!(cx.debug_bounds("branch_filter_match_label").is_none());
 
         cx.simulate_keystrokes("t o p i c");
         test_support::redraw(cx);
         assert!(cx.debug_bounds("branch_filter_key_hint").is_none());
         let count = cx.debug_bounds("branch_filter_match_label").unwrap();
-        let options = cx.debug_bounds("branch_filter_match_case").unwrap();
+        assert_eq!(cx.debug_bounds("branch_filter_match_case"), Some(options));
         assert!(count.right() <= options.left());
         assert_eq!(cx.debug_bounds("branch_filter_slot"), Some(field));
     }

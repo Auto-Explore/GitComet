@@ -68,7 +68,7 @@ impl Fixture {
 
     fn button(&self) -> Button {
         let mut button = Button::new("subject", "Action")
-            .disabled(self.state.disabled)
+            .disabled_when(self.state.disabled, "Open a repository first.")
             .selected(self.state.selected.is_some())
             .open(self.state.open)
             .busy(self.state.busy);
@@ -166,7 +166,7 @@ impl Render for Fixture {
                 "subject",
                 crate::components::ContextMenuText::new("Menu action"),
             )
-            .disabled(self.state.disabled)
+            .disabled_reason(self.state.disabled.then_some("Open a repository first."))
             .on_select(theme, 100, cx, |this, _, _, _| this.clicks += 1)
             .debug_selector(|| "subject".to_string())
             .w(px(100.0))
@@ -225,7 +225,7 @@ impl Render for Fixture {
                 self.button(),
                 Button::new("menu", "v")
                     .open(self.menu_open)
-                    .disabled(self.menu_disabled),
+                    .disabled_when(self.menu_disabled, "There are no other actions."),
                 theme,
                 cx,
                 |this, _, _, _| this.clicks += 1,

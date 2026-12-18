@@ -19,7 +19,7 @@ pub(super) fn panel(
     // The menu entry that opens this popover is gated the same way, but the
     // popover can outlive that check (an operation may start while it is
     // open); git would refuse the rebase, so hold the button too.
-    let history_rewrite_busy = repo.is_some_and(|r| r.history_rewrite_busy());
+    let disabled_reason = repo.and_then(history_rewrite_disabled_reason);
 
     let label = branch_picker::source_label(&onto);
     ConfirmDialog::new("Rebase", DIALOG_380_WIDTH)
@@ -32,7 +32,7 @@ pub(super) fn panel(
             theme,
             dialog_cancel_button("rebase_onto_cancel", "rebase_onto_cancel_hint", theme, cx),
             components::Button::new("rebase_onto_go", "Rebase")
-                .disabled(history_rewrite_busy)
+                .disabled_reason(disabled_reason)
                 .focus_handle(this.rebase_onto_submit_focus_handle.clone())
                 .separated_end_slot(super::hotkey_hint(theme, "rebase_onto_go_hint", "Enter"))
                 .style(components::ButtonStyle::Filled)

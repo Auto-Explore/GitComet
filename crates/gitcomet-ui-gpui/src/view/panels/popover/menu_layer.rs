@@ -11,7 +11,8 @@ pub(super) struct ContextMenuLayout {
     pub(super) request: MenuRequest,
     /// The usable window: the visible surface less the popover margin.
     pub(super) limits: Bounds<Pixels>,
-    /// The tallest the scrolling content may be inside the surface chrome.
+    pub(super) content_min_w: Pixels,
+    pub(super) content_max_w: Pixels,
     pub(super) content_max_h: Pixels,
 }
 
@@ -61,9 +62,17 @@ impl PopoverHost {
             .height_cap(&request, limits);
         // The surface's `p_1` padding and 1px border on both sides.
         let chrome = window.rem_size() * 0.25 * 2.0 + px(2.0);
+        let width = popover_width_spec(kind).unwrap_or(DEFAULT_CONTEXT_MENU_WIDTH);
+        let available = (limits.size.width - chrome).max(px(0.0));
+        let content_min_w = width
+            .min_px(ui_scale)
+            .max(components::context_menu_min_width(ui_scale) - chrome)
+            .min(available);
         ContextMenuLayout {
             request,
             limits,
+            content_min_w,
+            content_max_w: width.max_px(ui_scale).max(content_min_w).min(available),
             content_max_h: (outer_max_h - chrome).max(px(0.0)),
         }
     }

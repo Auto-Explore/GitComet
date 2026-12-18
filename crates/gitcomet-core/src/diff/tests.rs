@@ -74,26 +74,30 @@ index 1111111..2222222 100644
 
 #[test]
 fn parse_hunk_header_variants() {
-    let range = |start, count| crate::domain::UnifiedHunkRange { start, count };
     let starts_and_counts = |text: &str| {
-        parse_unified_hunk_header(text.as_bytes())
-            .map(|header| (header.parents.to_vec(), header.result))
+        let coords = |range: UnifiedHunkRange<'_>| (range.start, range.count);
+        parse_unified_hunk_header(text.as_bytes()).map(|header| {
+            (
+                header.parents.into_iter().map(coords).collect::<Vec<_>>(),
+                coords(header.result),
+            )
+        })
     };
     assert_eq!(
         starts_and_counts("@@ -1 +2 @@"),
-        Some((vec![range(1, 1)], range(2, 1)))
+        Some((vec![(1, 1)], (2, 1)))
     );
     assert_eq!(
         starts_and_counts("@@ -1,0 +2,10 @@"),
-        Some((vec![range(1, 0)], range(2, 10)))
+        Some((vec![(1, 0)], (2, 10)))
     );
     assert_eq!(
         starts_and_counts("@@ -42,7 +100,8 @@ fn x"),
-        Some((vec![range(42, 7)], range(100, 8)))
+        Some((vec![(42, 7)], (100, 8)))
     );
     assert_eq!(
         starts_and_counts("@@@ -1,2 -3,4 +5,6 @@@"),
-        Some((vec![range(1, 2), range(3, 4)], range(5, 6)))
+        Some((vec![(1, 2), (3, 4)], (5, 6)))
     );
     for malformed in [
         "@@ -1 @@",
@@ -101,9 +105,46 @@ fn parse_hunk_header_variants() {
         "@@ -1 +2",
         "@@@ -1 +2 @@@",
         "@ -1 +1 @",
+        "@@ -1 +2 @@@",
+        "@@ -1,2,3 +4 @@",
+        "@@ -1 +2 extra @@",
+        "@@ -1 ++2 @@",
+        "@@ -+1 +2 @@",
+        "@@ -1,+2 +3 @@",
+        "@@ -1 +4294967296 @@",
     ] {
         assert_eq!(starts_and_counts(malformed), None, "{malformed:?}");
     }
+}
+
+#[test]
+fn hunk_labels_borrow_their_spelling_and_allow_non_utf8_headings() {
+    let raw = b"@@ -01,0 +02 @@ title\xff\n";
+    let header = parse_unified_hunk_header(raw).unwrap();
+    let [old, new] = header.two_way().unwrap();
+    assert_eq!(old.label, "-01,0");
+    assert_eq!(old.label.as_ptr(), raw[3..].as_ptr());
+    assert_eq!(new.label, "+02");
+    assert_eq!(header.heading, b" title\xff\n");
+    assert_eq!(two_way_hunk_ranges(raw), Some([1..1, 1..2]));
+    assert_eq!(two_way_hunk_ranges(b"@@ -0 +1 @@"), None);
+    let combined = parse_unified_hunk_header(b"@@@@ -1 -2 -3 +4 @@@@").unwrap();
+    assert_eq!(combined.parents.len(), 3);
+    assert!(combined.two_way().is_none());
+}
+
+#[test]
+fn line_numbers_stop_at_u32_max_without_wrapping() {
+    let diff = Diff::from_unified(
+        DiffTarget::working_tree("file".into(), DiffArea::Unstaged),
+        "@@ -4294967295,2 +4294967295,2 @@\n first\n next\n",
+    );
+    let rows = annotate_unified(&diff);
+    assert_eq!(
+        (rows[1].old_line, rows[1].new_line),
+        (Some(u32::MAX), Some(u32::MAX))
+    );
+    assert_eq!((rows[2].old_line, rows[2].new_line), (None, None));
 }
 
 fn file_path_of(section: &str) -> Option<String> {
@@ -392,5 +433,89 @@ fn file_path_rejects_malformed_headers() {
         "diff --git a/one.txt b/two.txt",
     ] {
         assert_eq!(unified_diff_file_path([text]), None, "{text:?}");
+    }
+}
+
+fn changed_text(text: &str) -> Result<String, &'static str> {
+    let target = DiffTarget::working_tree("unused".into(), DiffArea::Unstaged);
+    changed_lines_text(&Diff::from_unified(target, text))
+}
+
+#[test]
+fn changed_lines_skip_context_and_split_changes_into_precise_ranges() {
+    let text = concat!(
+        "diff --git a/src/main.rs b/src/main.rs\n",
+        "index 1111111..2222222 100644\n",
+        "--- a/src/main.rs\n+++ b/src/main.rs\n",
+        "@@ -8,6 +8,7 @@ hidden function name\n",
+        " unchanged\n",
+        "-let old = 1;\n",
+        "+let new = 2;\n",
+        "+run(new);\n",
+        " unchanged\n",
+        "-obsolete\n",
+        " retained\n",
+        "+last addition\n",
+        " tail\n",
+        "diff --git a/new file b/new file\n",
+        "new file mode 100644\n--- /dev/null\n+++ b/new file\t\n",
+        "@@ -0,0 +1,2 @@\n",
+        "+one\n+++ x\n\\ No newline at end of file\n",
+    );
+    assert_eq!(
+        changed_text(text).unwrap(),
+        concat!(
+            "src/main.rs\n",
+            "@@ -9 +9,2 @@\n-let old = 1;\n+let new = 2;\n+run(new);\n",
+            "@@ -11 +11,0 @@\n-obsolete\n",
+            "@@ -12,0 +13 @@\n+last addition\n",
+            "\nnew file\n",
+            "@@ -0,0 +1,2 @@\n+one\n+++ x\n\\ No newline at end of file\n",
+        )
+    );
+}
+
+#[test]
+fn changed_lines_keep_removed_files_renames_modes_and_binary_changes() {
+    let text = concat!(
+        "diff --git a/obsolete b/obsolete\n",
+        "deleted file mode 100644\n--- a/obsolete\n+++ /dev/null\n",
+        "@@ -1 +0,0 @@\n--- comment\n",
+        "diff --git a/before name b/after name\n",
+        "similarity index 100%\nrename from before name\nrename to after name\n",
+        "diff --git a/tool b/tool\nold mode 100644\nnew mode 100755\n",
+        "diff --git a/asset.bin b/asset.bin\n",
+        "Binary files a/asset.bin and b/asset.bin differ\n",
+        "diff --git a/new.bin b/new.bin\nnew file mode 100644\n",
+        "Binary files /dev/null and b/new.bin differ\n",
+        "diff --git a/old.bin b/old.bin\ndeleted file mode 100644\n",
+        "Binary files a/old.bin and /dev/null differ\n",
+        "diff --git a/empty b/empty\nnew file mode 100644\n",
+    );
+    assert_eq!(
+        changed_text(text).unwrap(),
+        concat!(
+            "obsolete\n@@ -1 +0,0 @@\n--- comment\n",
+            "\nafter name\nRenamed from before name\n",
+            "\ntool\nold mode 100644\nnew mode 100755\n",
+            "\nasset.bin\nBinary file changed\n",
+            "\nnew.bin\nBinary file added\n",
+            "\nold.bin\nBinary file deleted\n",
+            "\nempty\nAdded empty file\n",
+        )
+    );
+}
+
+#[test]
+fn changed_lines_reject_empty_malformed_and_truncated_diffs() {
+    for text in [
+        "",
+        "unexpected output\n",
+        "diff --git a/test b/test\n@@ -0,0 +1 @@\n+before\0after\n",
+        "diff --git a/test b/test\n@@ incomplete\n+line\n",
+        "diff --git a/test b/test\n@@ -1 +1,2 @@\n-old\n+new\n",
+        "diff --git a/test b/test\n@@ -1 +1 @@\n-old\n+new\n... diff truncated at the 2-line display limit\n",
+    ] {
+        assert!(changed_text(text).is_err(), "{text}");
     }
 }

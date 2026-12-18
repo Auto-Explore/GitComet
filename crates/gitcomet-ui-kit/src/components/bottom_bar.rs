@@ -32,9 +32,9 @@ pub fn nav_arrow_button(
     icon: &'static str,
     theme: AppTheme,
     scale: UiScale,
-    enabled: bool,
+    disabled_reason: Option<&'static str>,
 ) -> Button {
-    let color = if enabled {
+    let color = if disabled_reason.is_none() {
         theme.colors.foreground.primary
     } else {
         theme.colors.foreground.disabled
@@ -44,7 +44,7 @@ pub fn nav_arrow_button(
     Button::new(id, "")
         .borderless()
         .start_slot(svg_icon(icon, color, scale.px(14.0)).debug_selector(move || icon_selector))
-        .disabled(!enabled)
+        .disabled_reason(disabled_reason)
 }
 
 /// A labelled bar button: an optional icon, the label, and the shortcut
@@ -55,7 +55,7 @@ pub struct BarButton {
     icon: Option<SharedString>,
     shortcut: Option<SharedString>,
     primary: bool,
-    enabled: bool,
+    disabled_reason: Option<SharedString>,
 }
 
 impl BarButton {
@@ -66,7 +66,7 @@ impl BarButton {
             icon: None,
             shortcut: None,
             primary: false,
-            enabled: true,
+            disabled_reason: None,
         }
     }
 
@@ -86,21 +86,21 @@ impl BarButton {
         self
     }
 
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
+    pub fn disabled_reason(mut self, reason: Option<SharedString>) -> Self {
+        self.disabled_reason = reason;
         self
     }
 
     /// The button, ready for `on_click` and a tooltip.
     pub fn into_button(self, theme: AppTheme, scale: UiScale) -> Button {
-        let text = if !self.enabled {
+        let text = if self.disabled_reason.is_some() {
             theme.colors.foreground.disabled
         } else if self.primary {
             theme.colors.accent.foreground
         } else {
             theme.colors.foreground.secondary
         };
-        let button = Button::new(self.id, self.label).disabled(!self.enabled);
+        let button = Button::new(self.id, self.label).disabled_reason(self.disabled_reason);
         let mut button = if self.primary {
             button.style(ButtonStyle::Filled)
         } else {

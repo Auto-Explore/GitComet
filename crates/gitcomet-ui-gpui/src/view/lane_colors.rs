@@ -166,6 +166,15 @@ enum Checkout {
     Branch(String),
 }
 
+impl Checkout {
+    fn from_head(branch: Option<&str>, head: Option<&CommitId>) -> Option<Self> {
+        match branch {
+            Some(name) if name != "HEAD" => Some(Self::Branch(name.to_owned())),
+            _ => head.map(|id| Self::Detached(id.0.clone())),
+        }
+    }
+}
+
 /// The same worktree list can arrive in a different order with new activity
 /// times. Only the set of checked out refs affects colour assignment.
 fn checkouts(repo: &RepoState) -> BTreeSet<Checkout> {
@@ -174,12 +183,11 @@ fn checkouts(repo: &RepoState) -> BTreeSet<Checkout> {
         .into_iter()
         .flat_map(|trees| trees.iter())
         .filter(|tree| !tree.bare && !tree.missing)
-        .filter_map(|tree| match &tree.branch {
-            Some(name) if !tree.detached && name != "HEAD" => Some(Checkout::Branch(name.clone())),
-            _ => tree
-                .head
-                .as_ref()
-                .map(|id| Checkout::Detached(id.0.clone())),
+        .filter_map(|tree| {
+            Checkout::from_head(
+                tree.branch.as_deref().filter(|_| !tree.detached),
+                tree.head.as_ref(),
+            )
         })
         .collect()
 }
@@ -337,6 +345,14 @@ impl BranchLaneColors {
                     tree.head.as_ref(),
                 )
             })
+    }
+
+    pub(in crate::view) fn for_open_worktrees<'a>(
+        tabs: impl Iterator<Item = (Option<gpui::SharedString>, Option<&'a CommitId>)>,
+    ) -> Self {
+        let checkouts =
+            tabs.filter_map(|(branch, head)| Checkout::from_head(branch.as_deref(), head));
+        Self::from_refs(&[], &[], checkouts.collect())
     }
 
     pub(in crate::view) fn for_repo(repo: &RepoState) -> Self {

@@ -102,7 +102,7 @@ impl Media {
                     items = items.child(
                         ContextMenuEntry::new(label, label)
                             .selected(choice.selected(current))
-                            .disabled(choice.disabled(current))
+                            .disabled_reason(choice.disabled_reason(current))
                             .on_select(theme, scale, cx, move |this, _, _, cx| {
                                 let prefs = choice.apply(Preferences::current(cx));
                                 cx.set_global(prefs);

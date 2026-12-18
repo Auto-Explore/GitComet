@@ -177,45 +177,6 @@ async fn an_svg_opened_from_the_explorer_can_show_its_code_and_be_edited(
     let _ = std::fs::remove_dir_all(&workdir);
 }
 
-#[test]
-fn a_wrapped_line_owns_its_gutter_rows_and_numbers_only_the_first() {
-    use crate::view::documents::editor::{
-        file_editor_line_for_visual_row, rebuild_wrap_row_starts,
-    };
-
-    // Line 0 wraps to 3 rows, line 1 to 1, line 2 to 2 — so the gutter rows are
-    // [0,0,0, 1, 2,2] and the number goes on the first row of each block.
-    let mut starts = Vec::new();
-    assert_eq!(rebuild_wrap_row_starts(&mut starts, 3, &[3, 1, 2]), 6);
-    assert_eq!(starts, [0usize, 3, 4]);
-    let expected = [
-        (0, false),
-        (0, true),
-        (0, true),
-        (1, false),
-        (2, false),
-        (2, true),
-    ];
-    for (visual_ix, want) in expected.iter().enumerate() {
-        assert_eq!(
-            file_editor_line_for_visual_row(&starts, visual_ix),
-            *want,
-            "gutter row {visual_ix}"
-        );
-    }
-
-    assert_eq!(rebuild_wrap_row_starts(&mut starts, 4, &[3, 1, 2]), 4);
-    assert!(starts.is_empty());
-
-    // No wrap: the two row spaces coincide, and nothing is a continuation.
-    for visual_ix in 0..4 {
-        assert_eq!(
-            file_editor_line_for_visual_row(&starts, visual_ix),
-            (visual_ix, false)
-        );
-    }
-}
-
 #[gpui::test]
 async fn the_gutter_projects_through_wrap_so_numbers_track_their_lines(
     cx: &mut gpui::TestAppContext,
@@ -260,11 +221,11 @@ async fn the_gutter_projects_through_wrap_so_numbers_track_their_lines(
 
     cx.update(|_window, app| {
         let pane = diff_renderer.read(app);
-        let starts = &pane.file_editor_wrap_row_starts;
+        let starts = pane.file_editor_wrap.line_starts();
         if starts.is_empty() {
             // The headless text system reports every glyph identically, so the
             // wrap pass may legitimately decide nothing wraps here. The mapping
-            // itself is pinned by the unit test above; what matters here is that
+            // itself is covered in the text input tests; what matters here is that
             // the gutter never claims more lines than the buffer has.
             return;
         }

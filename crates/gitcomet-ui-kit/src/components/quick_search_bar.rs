@@ -21,8 +21,8 @@ use crate::tooltip::GitCometTooltipExt as _;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, anchored, canvas, deferred,
-    div, point, px,
+    AnyElement, Bounds, Context, Div, Pixels, SharedString, Window, canvas, deferred, div, point,
+    px,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -119,6 +119,23 @@ pub enum QuickSearchStatus {
 }
 
 impl QuickSearchStatus {
+    fn navigation_blocker(self) -> &'static str {
+        match self {
+            Self::Empty => "Enter a search term first.",
+            Self::InvalidRegex => "Fix the regular expression first.",
+            Self::Searching => "Wait for search results.",
+            Self::Failed => "The search failed. Try another query.",
+            Self::NoMatches => "No matches were found.",
+            Self::Position {
+                complete: false, ..
+            }
+            | Self::Stream {
+                complete: false, ..
+            } => "Wait for search results.",
+            Self::Position { .. } | Self::Stream { .. } => "There are no matches to navigate to.",
+        }
+    }
+
     pub fn label(self) -> SharedString {
         match self {
             Self::Empty | Self::NoMatches => "No matches".into(),
@@ -168,11 +185,6 @@ impl QuickSearchStatus {
             Self::NoMatches => "None".into(),
             _ => self.label(),
         }
-    }
-
-    /// Whether the label names files too, and so needs the wider slot.
-    fn names_files(self) -> bool {
-        matches!(self, Self::Stream { .. })
     }
 
     /// Whether the label reads as an error.
@@ -388,7 +400,7 @@ impl QuickSearchState {
 }
 
 struct Navigation<V> {
-    can_step: bool,
+    disabled_reason: Option<&'static str>,
     on_step: StepCallback<V>,
 }
 
@@ -432,6 +444,7 @@ pub struct QuickSearchBar<V: 'static> {
     navigation: Option<Navigation<V>>,
     on_close: Option<BarCallback<V>>,
     placement: Placement,
+    wide_label: bool,
 }
 
 impl<V: 'static> QuickSearchBar<V> {
@@ -450,6 +463,7 @@ impl<V: 'static> QuickSearchBar<V> {
             navigation: None,
             on_close: None,
             placement: Placement::Docked,
+            wide_label: false,
         }
     }
 
@@ -501,9 +515,17 @@ impl<V: 'static> QuickSearchBar<V> {
         on_step: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         self.navigation = Some(Navigation {
-            can_step,
+            disabled_reason: (!can_step).then_some(self.status.navigation_blocker()),
             on_step: Rc::new(on_step),
         });
+        self
+    }
+
+    /// Reserves the wide match label slot for a host whose status can name
+    /// files ([`QuickSearchStatus::Stream`]). The host sets it for every
+    /// status, so the bar keeps one width while results arrive.
+    pub fn wide_label(mut self, wide: bool) -> Self {
+        self.wide_label = wide;
         self
     }
 
@@ -521,7 +543,7 @@ impl<V: 'static> QuickSearchBar<V> {
             toggles: self.options.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
-            wide_label: self.status.names_files(),
+            wide_label: self.wide_label,
         }
     }
 
@@ -675,7 +697,11 @@ impl<V: 'static> QuickSearchBar<V> {
             } else {
                 status.brief_label()
             });
-        let Some(nav) = self.navigation.as_ref().filter(|nav| nav.can_step) else {
+        let Some(nav) = self
+            .navigation
+            .as_ref()
+            .filter(|nav| nav.disabled_reason.is_none())
+        else {
             return label.into_any_element();
         };
         let on_step = Rc::clone(&nav.on_step);
@@ -712,30 +738,28 @@ impl<V: 'static> QuickSearchBar<V> {
             on_newline,
             navigation,
             on_close,
+            wide_label,
             ..
         } = self;
         let has_options = options
             .as_ref()
             .is_some_and(|(toggles, _)| *toggles != SearchToggles::default());
-        let idle =
-            sidebar && status == QuickSearchStatus::Empty && !has_options && !state.menu_open();
         let layout = BarLayout::new(prefix, theme, ui_scale, sidebar);
         let w = &layout.widths;
-        let mut bar = layout
-            .input_row(tier, input, status, idle)
-            .children(match_label);
-        if !idle && tier.shows_toggles() {
+        let mut bar = layout.input_row(tier, input, status).children(match_label);
+        if tier.shows_toggles() {
             bar = layout.append_options(bar, on_newline.clone(), options.clone(), cx);
         }
         if tier.shows_navigation()
             && let Some(nav) = navigation.as_ref()
         {
-            bar = layout.append_navigation(bar, nav, status, cx);
+            bar = layout.append_navigation(bar, nav, status, wide_label, cx);
         }
 
-        let has_menu = !idle
-            && !tier.shows_toggles()
+        let has_menu = !tier.shows_toggles()
             && (options.is_some() || on_newline.is_some() || navigation.is_some());
+        // A narrow sidebar bar keeps its close in the "⋮" menu too.
+        let close_in_menu = sidebar && has_menu;
         let mut menu = None;
         if has_menu {
             let open = state.menu_open();
@@ -789,6 +813,7 @@ impl<V: 'static> QuickSearchBar<V> {
                         options,
                         on_newline,
                         navigation,
+                        on_close: on_close.clone().filter(|_| close_in_menu),
                     },
                     anchor,
                     theme,
@@ -798,7 +823,7 @@ impl<V: 'static> QuickSearchBar<V> {
             }
         }
 
-        if let Some(on_close) = on_close {
+        if !close_in_menu && let Some(on_close) = on_close {
             let (close_tip, close_keys) = close_tooltip();
             bar = bar.child(
                 layout
@@ -886,7 +911,6 @@ impl BarLayout {
         tier: QuickSearchTier,
         input: Vec<AnyElement>,
         status: QuickSearchStatus,
-        idle: bool,
     ) -> Div {
         let theme = self.theme;
         let sidebar = self.sidebar;
@@ -966,7 +990,7 @@ impl BarLayout {
                 .children(input),
         );
 
-        if idle && tier != QuickSearchTier::Minimal {
+        if sidebar && status == QuickSearchStatus::Empty && tier != QuickSearchTier::Minimal {
             bar = bar.child(
                 div()
                     .debug_selector(self.selector("key_hint"))
@@ -1058,6 +1082,7 @@ impl BarLayout {
         mut bar: Div,
         nav: &Navigation<V>,
         status: QuickSearchStatus,
+        wide_label: bool,
         cx: &mut Context<V>,
     ) -> Div {
         let theme = self.theme;
@@ -1066,7 +1091,7 @@ impl BarLayout {
         bar = bar.child(
             div()
                 .flex_none()
-                .w(ui_scale.px(label_px(status.names_files())))
+                .w(ui_scale.px(label_px(wide_label)))
                 .h(w.row)
                 .flex()
                 .items_center()
@@ -1082,14 +1107,14 @@ impl BarLayout {
             let on_step = Rc::clone(&nav.on_step);
             bar = bar.child(
                 self.icon_button(step.suffix, step.icon, theme.colors.foreground.primary)
-                    .disabled(!nav.can_step)
+                    .disabled_reason(nav.disabled_reason)
+                    .tooltip_keyed(step.label, vec![step.key.into()])
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         on_step(this, step.forward, window, cx);
                     })
                     .flex_none()
                     .w(w.icon_button)
-                    .h(w.row)
-                    .gitcomet_tooltip_keyed(theme, step.label.into(), vec![step.key.into()]),
+                    .h(w.row),
             );
         }
         bar
@@ -1148,6 +1173,7 @@ struct MenuParts<V: 'static> {
     options: Option<(SearchToggles, OptionsCallback<V>)>,
     on_newline: Option<BarCallback<V>>,
     navigation: Option<Navigation<V>>,
+    on_close: Option<BarCallback<V>>,
 }
 
 /// The "⋮" menu: what the narrow bar hid, under the button that opened it.
@@ -1164,6 +1190,7 @@ fn render_menu<V: 'static>(
         options,
         on_newline,
         navigation,
+        on_close,
     } = parts;
     let id = |suffix: &str| -> SharedString { format!("{prefix}_menu_{suffix}").into() };
     let mut items: Vec<AnyElement> = Vec::new();
@@ -1184,6 +1211,7 @@ fn render_menu<V: 'static>(
                         (toggle.flip)(&mut next);
                         on_toggle(this, next, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .gitcomet_tooltip(theme, toggle.tooltip.into())
                     .into_any_element(),
             );
@@ -1199,6 +1227,7 @@ fn render_menu<V: 'static>(
                     close.menu.set(None);
                     on_newline(this, window, cx);
                 })
+                .role(gpui::Role::MenuItem)
                 .gitcomet_tooltip(
                     theme,
                     "Insert a newline: search across several lines".into(),
@@ -1213,40 +1242,53 @@ fn render_menu<V: 'static>(
                 ContextMenuEntry::new(id(step.suffix), step.label)
                     .icon(ContextMenuIconSlot::Icon(step.icon.into()))
                     .shortcut(Some(step.key.into()))
-                    .disabled(!nav.can_step)
+                    .disabled_reason(nav.disabled_reason)
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
                         on_step(this, step.forward, window, cx);
                     })
+                    .role(gpui::Role::MenuItem)
                     .into_any_element(),
             );
         }
     }
+    if let Some(on_close) = on_close {
+        let close = Rc::clone(&state);
+        let (label, keys) = close_tooltip();
+        items.push(super::context_menu_separator(theme, ui_scale).into_any_element());
+        items.push(
+            ContextMenuEntry::new(id("close"), label)
+                .icon(ContextMenuIconSlot::Icon("icons/generic_close.svg".into()))
+                .shortcut(keys.into_iter().next())
+                .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
+                    close.menu.set(None);
+                    on_close(this, window, cx);
+                })
+                .into_any_element(),
+        );
+    }
 
     let dismiss = Rc::clone(&state);
+    let menu = super::context_menu_surface(theme, ui_scale)
+        .id(SharedString::from(format!("{prefix}_menu")))
+        .role(gpui::Role::Menu)
+        .debug_selector({
+            let prefix = prefix.clone();
+            move || format!("{prefix}_menu")
+        })
+        .p(ui_scale.px(4.0))
+        .flex()
+        .flex_col()
+        .occlude()
+        .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
+            if dismiss.dismiss_menu() {
+                cx.notify();
+            }
+        }))
+        .children(items);
     deferred(
-        anchored()
+        super::anchored_context_menu(menu, ui_scale, None)
             .position(point(anchor.right(), anchor.bottom() + ui_scale.px(4.0)))
-            .anchor(gpui::Anchor::TopRight)
-            .snap_to_window_with_margin(ui_scale.px(8.0))
-            .child(
-                super::popover_surface(theme)
-                    .id(SharedString::from(format!("{prefix}_menu")))
-                    .debug_selector({
-                        let prefix = prefix.clone();
-                        move || format!("{prefix}_menu")
-                    })
-                    .min_w(ui_scale.px(200.0))
-                    .p(ui_scale.px(4.0))
-                    .flex()
-                    .flex_col()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(move |_this, _e, _window, cx| {
-                        if dismiss.dismiss_menu() {
-                            cx.notify();
-                        }
-                    }))
-                    .children(items),
-            ),
+            .anchor(gpui::Anchor::TopRight),
     )
     .priority(1)
     .into_any_element()
@@ -1255,6 +1297,42 @@ fn render_menu<V: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct OverflowMenu;
+
+    impl gpui::Render for OverflowMenu {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            render_menu(
+                MenuParts {
+                    prefix: "search".into(),
+                    state: QuickSearchState::new(),
+                    options: Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
+                    on_newline: None,
+                    navigation: None,
+                    on_close: None,
+                },
+                Bounds::new(point(px(300.), px(20.)), gpui::size(px(28.), px(28.))),
+                AppTheme::gitcomet_dark(),
+                UiScale::from_percent(150),
+                cx,
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn quick_search_menu_fits_the_window_when_zoomed_and_resized(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| OverflowMenu);
+        for width in [800., 360.] {
+            cx.simulate_resize(gpui::size(px(width), px(650.)));
+            crate::test_support::refresh_and_draw(cx);
+            let menu = cx.debug_bounds("search_menu").unwrap();
+            assert!(menu.size.width >= px(420_f32.min(width - 24.)), "{menu:?}");
+            assert!(
+                menu.left() >= px(12.) && menu.right() <= px(width - 12.),
+                "{menu:?}"
+            );
+        }
+    }
 
     struct Search {
         wide: Rc<QuickSearchState>,

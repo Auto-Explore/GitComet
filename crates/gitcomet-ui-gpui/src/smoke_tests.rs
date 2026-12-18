@@ -24,11 +24,19 @@ use std::time::{Duration, Instant};
 struct SmokeView {
     theme: AppTheme,
     input: gpui::Entity<components::TextInput>,
+    clipboard_notices: Vec<(components::ToastKind, String)>,
 }
 
 impl SmokeView {
     fn new(window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> Self {
         window.activate();
+        crate::clipboard::on_clipboard_notification(
+            window.window_handle().window_id(),
+            cx,
+            |view, kind, message, _| {
+                view.clipboard_notices.push((kind, message));
+            },
+        );
         let input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
@@ -42,6 +50,7 @@ impl SmokeView {
         Self {
             theme: AppTheme::gitcomet_dark(),
             input,
+            clipboard_notices: Vec::new(),
         }
     }
 }

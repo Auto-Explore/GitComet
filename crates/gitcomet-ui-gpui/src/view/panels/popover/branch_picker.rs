@@ -412,7 +412,7 @@ pub(super) fn ref_picker_prompt(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> components::PickerPrompt {
     search.update(cx, |input, cx| {
-        input.set_chromeless(true, cx);
+        input.set_chrome(components::TextInputChrome::None, cx);
         input.set_leading_icon(Some("icons/git_branch.svg"), cx);
     });
     components::PickerPrompt::new(search, scroll)

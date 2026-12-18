@@ -4,6 +4,7 @@
 )]
 
 use super::home::HomeView;
+use super::panels::popover::git_flow::availability as git_flow_availability;
 use super::panes::main::MainPaneContent;
 use super::repository_views::MainSlot;
 use super::*;
@@ -29,7 +30,7 @@ impl GitCometView {
             }
         });
         let side_panel_subscription = cx.observe(side_panels, |this, _, cx| {
-            this.schedule_ui_settings_persist(cx);
+            this.schedule_layout_persist(cx);
             cx.notify();
         });
         [
@@ -247,8 +248,32 @@ impl GitCometView {
     /// the action bar and menus use, so a command is greyed out exactly when
     /// its button or menu entry would be.
     pub(super) fn command_palette_context(&self, cx: &App) -> command_palette::PaletteContext {
+        self.command_context(None, cx)
+    }
+
+    /// The palette needs all facts. Individual commands only need their
+    /// declared precondition, plus the shared repository and bare-mode gates.
+    pub(super) fn command_context(
+        &self,
+        need: Option<command_palette::Needs>,
+        cx: &App,
+    ) -> command_palette::PaletteContext {
+        use command_palette::Needs;
         let repo = self.active_repo();
-        let host = self.popover_host.read(cx);
+        let wanted = |check| need.is_none_or(|needed| needed == check);
+        let actions = repo
+            .filter(|_| {
+                matches!(
+                    need,
+                    None | Some(Needs::Pull | Needs::Push | Needs::PushWithTags(_))
+                )
+            })
+            .map(|repo| BranchActions::new(repo, &self.state.large_file_settings));
+        let tags = match (&actions, need) {
+            (Some(actions), None | Some(Needs::PushWithTags(_))) => actions.tag_push_unavailable(),
+            (None, _) if repo.is_none() => Some("No repository is open"),
+            _ => None,
+        };
         let annex = repo.and_then(|repo| match &repo.large_file_support {
             gitcomet_state::model::Loadable::Ready(support) => Some(&support.annex),
             _ => None,
@@ -256,21 +281,25 @@ impl GitCometView {
         command_palette::PaletteContext {
             has_active_repo: repo.is_some(),
             is_bare: repo.is_some_and(RepoState::is_bare),
-            pull_unavailable: repo
-                .and_then(|repo| pull_unavailable_reason(repo, &self.state.large_file_settings)),
-            push_unavailable: repo.and_then(|repo| {
-                push_request(repo, &self.state.large_file_settings).unavailable_reason()
-            }),
-            external_editor: self.effective_external_editor().is_some(),
+            pull_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Pull))
+                .and_then(BranchActions::pull_unavailable),
+            push_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Push))
+                .and_then(|actions| actions.push().unavailable_reason()),
+            external_editor: wanted(Needs::ExternalEditor)
+                && self.effective_external_editor().is_some(),
             merging: repo.is_some_and(merge_in_progress),
             sequencer: repo.is_some_and(|repo| {
                 active_sequencer_state(repo) != gitcomet_core::services::SequencerState::None
             }),
             sequencer_busy: repo.is_some_and(|repo| repo.sequencer_actions_in_flight > 0),
             unresolved_conflicts: repo.is_some_and(|repo| repo.has_unstaged_conflicts),
-            push_with_tags_unavailable: gitcomet_core::tag_push::TagPushMode::ALL
-                .map(|mode| host.push_with_tags_unavailable(mode)),
+            push_with_tags_unavailable: [tags; 2],
             remote_web_page_unavailable: repo
+                .filter(|_| wanted(Needs::RemoteWebPage))
                 .and_then(|repo| remote_web_request(repo).unavailable_reason()),
             git_lfs_missing: self.state.large_file_tools.git_lfs.is_not_found(),
             repo_uses_lfs: repo.is_some_and(|repo| {
@@ -283,9 +312,35 @@ impl GitCometView {
             repo_uses_annex: annex.is_some_and(|annex| annex.in_use()),
             annex_initialized: annex.is_some_and(|annex| annex.initialized()),
             annex_adjusted: repo.is_some_and(|repo| repo.annex_adjusted_branch().is_some()),
-            update_check: !super::manual_update_check_unavailable(
-                super::extension_host::provides_update_check(cx),
-            ),
+            update_check_unavailable: if wanted(Needs::UpdateCheck) {
+                super::manual_update_check_disabled_reason(
+                    super::extension_host::provides_update_check(cx),
+                )
+            } else {
+                None
+            },
+            has_commits: wanted(Needs::FirstCommit)
+                && repo.is_some_and(git_flow_availability::has_commits),
+            uses_git_flow: wanted(Needs::GitFlow)
+                && repo.is_some_and(|repo| git_flow_availability::flow_config(repo).is_some()),
+            git_flow_finish_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowFinish))
+                .and_then(git_flow_availability::finish_unavailable),
+            git_flow_update_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowUpdate))
+                .and_then(git_flow_availability::update_unavailable),
+            git_flow_integrate_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowIntegrate))
+                .and_then(git_flow_availability::integrate_unavailable),
+            git_flow_continue_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowContinue))
+                .and_then(git_flow_availability::continue_unavailable),
+            git_flow_abort_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowAbort))
+                .and_then(git_flow_availability::abort_unavailable),
+            git_flow_undo_unavailable: repo
+                .filter(|_| wanted(Needs::GitFlowUndo))
+                .and_then(git_flow_availability::undo_unavailable),
         }
     }
 
@@ -421,16 +476,7 @@ impl GitCometView {
 
     /// Copies the full SHA and says so, since nothing on screen changes.
     pub(super) fn copy_commit_sha(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        let message = format!(
-            "Commit {} copied to clipboard",
-            crate::view::caches::short_commit_sha(commit_id.as_ref())
-        );
-        crate::clipboard::write_text(
-            cx,
-            commit_id.as_ref().to_owned(),
-            crate::clipboard::CopySource::CommitSha,
-        );
-        self.push_toast(components::ToastKind::Success, message, cx);
+        super::panels::ShaKind::Commit.copy(&commit_id, self.window_handle.window_id(), cx);
     }
 
     pub(crate) fn toggle_reveal_commit(
@@ -630,7 +676,12 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(&store, config, cx);
+        let bootstrap = super::window_bootstrap::PreparedWindowBootstrap::new(
+            &store,
+            config,
+            crate::session_writes::load_for_window(cx),
+            cx,
+        );
         Self::new_with_bootstrap(store, events, bootstrap, window, cx)
     }
 
@@ -850,7 +901,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|_cx| ToastHost::new(weak_view.clone()));
+        let toast_host = cx.new(|cx| ToastHost::for_window(Some(weak_view.clone()), window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));
@@ -1133,10 +1184,7 @@ impl GitCometView {
             home.set_workspace_id(workspace_id);
             home
         });
-        let home_subscription = cx.subscribe(&home, |this, _, event, cx| match event {
-            super::home::HomeEvent::OpenWorkspace(id) => this.open_workspace_from_home(*id, cx),
-            super::home::HomeEvent::OpenRepository(path) => this.open_repo_path(path.clone(), cx),
-        });
+        let home_subscription = cx.subscribe(&home, Self::handle_home_event);
 
         let open_repo_input_subscription = cx.observe(&open_repo_input, |this, input, cx| {
             let enter_pressed = input.update(cx, |input, _| input.take_enter_pressed());
@@ -1291,8 +1339,7 @@ impl GitCometView {
             startup_repo_bootstrap_pending,
             splash_backdrop_image: splash::load_splash_backdrop_image(initial_theme.is_dark),
             last_window_size: size(px(0.0), px(0.0)),
-            ui_window_size_last_seen: size(px(0.0), px(0.0)),
-            ui_settings_persist_seq: 0,
+            ui_persistence: Default::default(),
             workspace_persist_seq: 0,
             #[cfg(test)]
             ui_settings_persist_requests_for_test: 0,
@@ -1426,6 +1473,7 @@ impl GitCometView {
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
 
+        view.remember_restored_layout(window.viewport_size(), cx);
         view.sync_workspace_and_registry(cx);
         if view.repository_views.is_some() && view.active_repo().is_some() {
             view.sync_extension_navigation(cx);
@@ -1808,7 +1856,7 @@ impl GitCometView {
         };
         self.animate_side_pane_render_width_to(SidePane::Sidebar, target, cx);
         // Persist so the sidebar reopens in the same state next launch.
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
         cx.notify();
     }
 
@@ -2196,6 +2244,19 @@ impl GitCometView {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
         }
+    }
+
+    /// A command's success toast, with the buttons it offers.
+    pub(super) fn push_command_success(
+        &mut self,
+        repo_id: RepoId,
+        entry: &gitcomet_state::model::CommandLogEntry,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let actions = ToastAction::for_success(repo_id, entry);
+        let summary = entry.summary.clone();
+        self.toast_host
+            .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
     }
 
     /// Refreshes the active repository unless this window refreshed it within
@@ -2629,7 +2690,7 @@ impl GitCometView {
     ) {
         self.main_pane
             .update(cx, |pane, cx| pane.set_diff_placement(placement, cx));
-        self.schedule_ui_settings_persist(cx);
+        self.schedule_layout_persist(cx);
     }
 
     pub(in crate::view) fn select_adjacent_commit(

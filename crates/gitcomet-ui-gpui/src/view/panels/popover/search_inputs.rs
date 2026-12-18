@@ -1,6 +1,4 @@
-use super::picker_nav::{
-    PickerNavKeys, PickerNavOutcome, PickerNavRows, RowsOrMenu, handle_picker_nav,
-};
+use super::picker_nav::{PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav};
 use super::*;
 
 impl PopoverHost {
@@ -189,12 +187,12 @@ impl PopoverHost {
                     return;
                 }
                 PickerNavOutcome::Enter => {
-                    let payload = components::PickerPrompt::clamp_selection(
-                        *selected_index(this),
-                        list.len(),
-                    )
-                    .and_then(|sel| list.get(sel));
-                    on_enter(this, payload, query, window, cx);
+                    let selected = *selected_index(this);
+                    if this.picker_row_menu.is_some() && selected.is_none_or(|ix| ix >= list.len())
+                    {
+                        return;
+                    }
+                    on_enter(this, list.selected(selected), query, window, cx);
                 }
                 PickerNavOutcome::Idle => {}
             }
@@ -419,7 +417,7 @@ impl PopoverHost {
             cx,
         );
         input.update(cx, |input, cx| {
-            input.set_chromeless(false, cx);
+            input.set_chrome(components::TextInputChrome::Field, cx);
             input.set_leading_icon(None, cx);
         });
         if self._branch_picker_search_input_subscription.is_none() {
@@ -434,8 +432,8 @@ impl PopoverHost {
                     // edit to the filter dismisses it — the rows underneath are
                     // about to be re-filtered out from under its highlight.
                     picker_row_menu::close_on_query_change(this, query, cx);
-                    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                        return Some(branch_picker::NavRows::RowMenu(actions.len()));
+                    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+                        return Some(branch_picker::NavRows::RowMenu(nav_len));
                     }
                     // The checkout picker renders sectioned, multi-part rows, so
                     // its nav order must come from the picker's own layout over
@@ -640,18 +638,8 @@ impl PopoverHost {
                         // A menu floating over a row takes the arrow keys, and an
                         // edit to the filter dismisses it.
                         picker_row_menu::close_on_query_change(this, query, cx);
-                        if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-                            return Some(RowsOrMenu::Menu(
-                                (0..actions.len())
-                                    .map(worktree_badge_picker::WorktreeBadgeRow::RowAction)
-                                    .collect(),
-                            ));
-                        }
                         let repo_id = worktree_badge_picker_state(this)?;
-                        Some(RowsOrMenu::Rows(
-                            worktree_badge_picker::cached(this, repo_id, query),
-                            std::convert::identity,
-                        ))
+                        Some(worktree_badge_picker::nav_targets(this, repo_id, query, cx))
                     },
                     |this, cx| {
                         // Escape backs out of the menu before it closes the picker.

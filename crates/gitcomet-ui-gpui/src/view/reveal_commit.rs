@@ -128,7 +128,7 @@ impl RevealCommitView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Paste a commit SHA, or type a branch, tag, or revision…".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 cx,

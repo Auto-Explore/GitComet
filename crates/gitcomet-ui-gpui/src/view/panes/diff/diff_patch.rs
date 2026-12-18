@@ -170,9 +170,9 @@ impl DiffRenderer {
         }
         .unwrap_or_default();
         blocks
-            .into_iter()
+            .iter()
             .find(|block| block.contains(&row))
-            .map(|block| self.structural_source_lines(block, None))
+            .map(|block| self.structural_source_lines(block.clone(), None))
     }
 
     fn open_structural_menu(
@@ -188,13 +188,15 @@ impl DiffRenderer {
             "Difftastic · whole source lines".into(),
         )];
         if let Some(copy) = copy {
+            let window_id = window.window_handle().window_id();
             items.push(HostedMenuItem::action(HostedAction::new(
                 "Copy",
                 move |cx| {
-                    gitcomet_ui_kit::clipboard::write_text(
-                        cx,
-                        copy.clone(),
+                    gitcomet_ui_kit::clipboard::copy_selected_text(
+                        window_id,
+                        Some(copy.clone()),
                         gitcomet_ui_kit::clipboard::CopySource::DiffContextMenu,
+                        cx,
                     )
                 },
             )));
@@ -207,7 +209,6 @@ impl DiffRenderer {
             };
             for (label, selection) in scopes {
                 for &operation in operations {
-                    let allowed = self.patch_operation_allowed(operation);
                     let weak = cx.entity().downgrade();
                     let selection = selection.clone();
                     let origin = self.patch_origin(operation);
@@ -225,7 +226,10 @@ impl DiffRenderer {
                             }
                         },
                     ));
-                    items.push(item.disabled(!allowed));
+                    items.push(match self.patch_operation_disabled_reason(operation) {
+                        Some(reason) => item.disabled(true).with_tooltip(reason),
+                        None => item,
+                    });
                 }
             }
         }
@@ -240,10 +244,12 @@ impl DiffRenderer {
         );
     }
 
-    fn patch_operation_allowed(&self, operation: PatchOperation) -> bool {
+    fn patch_operation_disabled_reason(&self, operation: PatchOperation) -> Option<&'static str> {
         match operation {
-            PatchOperation::Stage | PatchOperation::Unstage => self.store.policy.allow_stage,
-            PatchOperation::Discard => self.store.policy.allow_edit,
+            PatchOperation::Stage | PatchOperation::Unstage => {
+                self.store.index_patch_disabled_reason()
+            }
+            PatchOperation::Discard => self.store.worktree_patch_disabled_reason(),
         }
     }
 
@@ -252,7 +258,9 @@ impl DiffRenderer {
             && self.file_diff_cache_seq == origin.cache_seq
             && self.store.binding.map(|binding| binding.view) == origin.view
             && self.patch_generation() == Some(origin.generation)
-            && self.patch_operation_allowed(origin.operation)
+            && self
+                .patch_operation_disabled_reason(origin.operation)
+                .is_none()
             && self.active_repo().is_some_and(|repo| {
                 let diff = self.bound_diff_state(repo);
                 repo.id == origin.repo_id
@@ -313,29 +321,31 @@ impl DiffRenderer {
             self.toast_stale_patch(cx);
             return;
         }
-        let store = self.store.clone();
+        let request = self.store.repository_read(origin.repo_id, origin.lifetime);
         let cancellation = self.patch_cancellation.clone();
         let old = self.file_diff_old_text.clone();
         let new = self.file_diff_new_text.clone();
         cx.spawn(async move |weak, cx| {
             let prepare_origin = origin.clone();
-            let result = crate::ui_runtime::background_compute(move || {
-                let repo = store
-                    .repository(prepare_origin.repo_id, prepare_origin.lifetime)
-                    .ok_or_else(|| {
+            let Some(result) = request
+                .run(cancellation, move |repo, cancellation| {
+                    let repo = repo.ok_or_else(|| {
                         "The repository was closed. Open a new comparison.".to_owned()
                     })?;
-                repo.prepare_diff_patch(
-                    &prepare_origin.target,
-                    prepare_origin.operation,
-                    &selection,
-                    &old,
-                    &new,
-                    &cancellation,
-                )
-                .map_err(|error| error.to_string())
-            })
-            .await;
+                    repo.prepare_diff_patch(
+                        &prepare_origin.target,
+                        prepare_origin.operation,
+                        &selection,
+                        &old,
+                        &new,
+                        cancellation,
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await
+            else {
+                return;
+            };
             let _ = weak.update(cx, |this, cx| {
                 this.apply_structural_patch(origin, result, cx)
             });

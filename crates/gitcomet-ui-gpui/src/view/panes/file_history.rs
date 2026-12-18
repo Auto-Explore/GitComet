@@ -6,6 +6,8 @@ use crate::view::panels::popover::picker_nav::{
     PickerNavKeys, PickerNavOutcome, handle_picker_nav,
 };
 use crate::view::panels::popover::rows_cache::{self, CachedRows, RowsCache};
+use gitcomet_core::services::CancellationToken;
+use gitcomet_state::msg::FileHistoryAction;
 use std::rc::Rc;
 
 #[cfg(test)]
@@ -152,11 +154,18 @@ pub(in crate::view) struct FileHistoryPaneView {
     /// Paths that the tab's own requests resolved to (renames), per commit.
     resolved: FxHashSet<(CommitId, std::path::PathBuf)>,
     last_target: Option<(Option<DiffTarget>, bool)>,
+    opening: Option<(RepoId, CancellationToken)>,
     load_sent: bool,
     initial_done: bool,
     #[cfg(test)]
     sent: Vec<String>,
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl Drop for FileHistoryPaneView {
+    fn drop(&mut self) {
+        self.stop_loading();
+    }
 }
 
 impl FileHistoryPaneView {
@@ -216,6 +225,7 @@ impl FileHistoryPaneView {
             latest_arrived: false,
             resolved: FxHashSet::default(),
             last_target: None,
+            opening: None,
             load_sent: false,
             initial_done: false,
             #[cfg(test)]
@@ -256,18 +266,16 @@ impl FileHistoryPaneView {
         self.state.repos.iter().find(|repo| repo.id == repo_id)
     }
 
-    /// The loaded page, but only when it belongs to the tab's file: the state
-    /// holds one history slot per repository.
+    fn current_history(&self) -> Option<&Loadable<Arc<gitcomet_core::domain::LogPage>>> {
+        let (repo_id, path) = self.target.as_ref()?;
+        let (owner, opening) = self.opening.as_ref()?;
+        let history = &self.repo(*repo_id)?.history_state;
+        (owner == repo_id && history.matches_file_history_opening(path, opening))
+            .then_some(&history.file_history)
+    }
+
     fn history(&self) -> &Loadable<Arc<gitcomet_core::domain::LogPage>> {
-        let Some((repo_id, path)) = &self.target else {
-            return &Loadable::Loading;
-        };
-        match self.repo(*repo_id) {
-            Some(repo) if repo.history_state.file_history_path.as_ref() == Some(path) => {
-                &repo.history_state.file_history
-            }
-            _ => &Loadable::Loading,
-        }
+        self.current_history().unwrap_or(&Loadable::Loading)
     }
 
     pub(in crate::view) fn open(
@@ -297,18 +305,42 @@ impl FileHistoryPaneView {
             input.clear_transient_key_presses();
             input.set_text("", cx);
         });
-        self.send(Msg::LoadFileHistory {
-            repo_id,
-            path,
-            limit: FILE_HISTORY_PAGE_LIMIT,
-        });
-        self.load_sent = true;
+        self.start_loading(repo_id, path);
         let focus_handle = self.search_input.read(cx).focus_handle();
         window.focus(&focus_handle, cx);
         cx.notify();
     }
 
+    fn start_loading(&mut self, repo_id: RepoId, path: std::path::PathBuf) {
+        self.stop_loading();
+        let opening = CancellationToken::new();
+        self.opening = Some((repo_id, opening.clone()));
+        self.send(Msg::FileHistory {
+            repo_id,
+            action: FileHistoryAction::Open {
+                path,
+                limit: FILE_HISTORY_PAGE_LIMIT,
+                opening,
+            },
+        });
+        self.load_sent = true;
+    }
+
+    fn stop_loading(&mut self) {
+        if let Some((repo_id, opening)) = self.opening.take() {
+            // Interrupt an active walk even while the store worker is busy.
+            opening.cancel();
+            self.send(Msg::FileHistory {
+                repo_id,
+                action: FileHistoryAction::Close { opening },
+            });
+        }
+        self.load_sent = false;
+        self.rows_cache.clear();
+    }
+
     pub(in crate::view) fn close(&mut self, cx: &mut gpui::Context<Self>) {
+        self.stop_loading();
         self.target = None;
         cx.notify();
     }
@@ -330,22 +362,24 @@ impl FileHistoryPaneView {
         let Some(repo) = self.repo(repo_id) else {
             return;
         };
-        let loaded = repo.history_state.file_history_path.as_ref() == Some(&path);
+        // Do not acknowledge this Open with an earlier Ready for the
+        // same path. The earlier Close can still be queued behind it.
+        if self.current_history().is_none() {
+            if (!self.load_sent && repo.history_state.file_history_path.is_none())
+                || self
+                    .opening
+                    .as_ref()
+                    .is_some_and(|(_, token)| token.is_cancelled())
+            {
+                self.start_loading(repo_id, path);
+            }
+            return;
+        }
         let current = (
             repo.diff_state.diff_target.clone(),
             repo.diff_state.content_preview,
         );
-        if loaded {
-            self.load_sent = false;
-        } else if !self.load_sent {
-            // A reload cleared the slot; the selection stays.
-            self.send(Msg::LoadFileHistory {
-                repo_id,
-                path: path.clone(),
-                limit: FILE_HISTORY_PAGE_LIMIT,
-            });
-            self.load_sent = true;
-        }
+        self.load_sent = false;
         self.start_selection(cx);
         if self.last_target.as_ref() == Some(&current) {
             return;
@@ -608,17 +642,11 @@ impl FileHistoryPaneView {
             commit_id,
             path,
         };
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverAt(kind.into(), anchor),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     fn set_list_height(&mut self, body: Pixels, cx: &mut gpui::Context<Self>) {

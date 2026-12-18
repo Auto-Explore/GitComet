@@ -29,6 +29,60 @@ fn indexed_history_skipped_rows_and_warm_windows_materialize_no_paint() {
 }
 
 #[test]
+fn padded_history_replays_author_context_without_painting_or_copying_it() {
+    use gitcomet_core::history_index::HISTORY_BLOCK_SIZE as BLOCK;
+
+    let cancellation = CancellationToken::new();
+    for width in [1, 32, 5261] {
+        let fixture = IndexedHistoryFixture::new(20_000, width, 20);
+        let graph = &fixture.graph;
+        let boundary = 40 * BLOCK;
+        for blocks in [1, 2] {
+            let display = boundary - BLOCK..boundary + (blocks - 1) * BLOCK;
+            let context = display.start - BLOCK..display.end + BLOCK;
+            let inside = BLOCK..BLOCK + display.len();
+            // The fully painted reference includes the joins and merge edges
+            // that interrupt a run even outside the window.
+            let reference = graph.window(context.clone(), &cancellation).unwrap();
+            let _capture = history_perf::capture();
+            let measured = graph
+                .window_with_context(display.clone(), context.clone(), &cancellation)
+                .unwrap();
+            assert_eq!(history_perf::count(Work::PaintRow), display.len() as u64);
+            assert_eq!(&reference.rows[inside.clone()], measured.rows.as_ref());
+            assert_eq!(&reference.labels[inside], measured.labels.as_ref());
+            assert!(
+                reference
+                    .rows
+                    .iter()
+                    .map(history_graph::GraphRow::author_lane)
+                    .eq(measured.author_lanes.iter().copied())
+            );
+            let transitions = history_perf::count(Work::GraphTransition);
+            let selected = graph
+                .selected_lane(boundary - 1, None, display.start, &cancellation)
+                .unwrap();
+            assert!(selected.is_some());
+            let warm = graph
+                .window_with_context(display.clone(), context, &cancellation)
+                .unwrap();
+            assert!(Arc::ptr_eq(&warm.rows, &measured.rows));
+            assert!(Arc::ptr_eq(&warm.labels, &measured.labels));
+            assert!(Arc::ptr_eq(&warm.author_lanes, &measured.author_lanes));
+            assert_eq!(history_perf::count(Work::GraphTransition), transitions);
+            assert_eq!(history_perf::count(Work::PaintRow), display.len() as u64);
+            // The compressed run information must fit even in the overhead
+            // of the removed inline-only rows on a single-lane history.
+            let removed = reference.rows.len() - measured.rows.len();
+            assert!(
+                std::mem::size_of_val(measured.author_lanes.as_ref())
+                    < removed * std::mem::size_of::<history_graph::GraphRow>()
+            );
+        }
+    }
+}
+
+#[test]
 #[ignore = "production index/graph phase and window latency benchmark"]
 fn indexed_history_wide_graph_phase_benchmark() {
     use std::time::Instant;

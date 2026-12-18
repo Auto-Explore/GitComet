@@ -1,4 +1,5 @@
 use gitcomet_state::session::{self, UiSettings, Workspace};
+use gitcomet_state::store::{AppStore, UiSettingsWrites};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,48 @@ fn live() -> bool {
 
 fn when_live(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     if live() { write() } else { Ok(()) }
+}
+
+#[derive(Default)]
+pub(crate) struct WindowSettings(UiSettingsWrites);
+
+impl gpui::Global for WindowSettings {}
+
+impl WindowSettings {
+    pub(crate) fn enqueue(&mut self, settings: UiSettings) {
+        if live() {
+            self.0.enqueue(settings);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SettingsDraft {
+    writer: gitcomet_state::store::UiSettingsDraft,
+    revision: u64,
+}
+
+impl SettingsDraft {
+    pub(crate) fn enqueue(
+        &mut self,
+        settings: UiSettings,
+    ) -> Option<smol::channel::Receiver<io::Result<()>>> {
+        self.revision = self.revision.wrapping_add(1);
+        if live() {
+            self.writer.enqueue(settings)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+pub(crate) fn load_for_window(cx: &gpui::App) -> session::UiSession {
+    cx.try_global::<WindowSettings>()
+        .map_or_else(session::load, |writes| writes.0.load())
 }
 
 pub(crate) fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
@@ -34,8 +77,10 @@ pub(crate) fn remove_pinned_repo(workdir: &Path) -> io::Result<()> {
     when_live(|| session::remove_pinned_repo(workdir))
 }
 
-pub(crate) fn remove_recent_repo(workdir: &Path) -> io::Result<()> {
-    when_live(|| session::remove_recent_repo(workdir))
+pub(crate) fn remove_recent_repo(store: &AppStore, workdir: &Path) {
+    if live() {
+        store.forget_recent_repo(workdir);
+    }
 }
 
 pub(crate) fn enqueue_recent_document(path: PathBuf, remove: bool) {
@@ -67,7 +112,15 @@ mod tests {
     const UNPINNED_REPO: &str = "/tmp/gitcomet-unpinned-repo";
     const PINNED_REPO: &str = "/tmp/gitcomet-pinned-repo";
 
-    fn write_everything() {
+    fn write_everything(store: &AppStore) {
+        let _ = SettingsDraft::default().enqueue(UiSettings {
+            external_merge_command: Some(Some("merge".into())),
+            ..UiSettings::default()
+        });
+        WindowSettings::default().enqueue(UiSettings {
+            diff_word_wrap: Some(true),
+            ..UiSettings::default()
+        });
         persist_ui_settings(UiSettings {
             italic_comments: Some(true),
             ..UiSettings::default()
@@ -76,7 +129,7 @@ mod tests {
         persist_font_fallback_families(vec!["Fallback Sans".to_string()]).unwrap();
         persist_mergetool_window_size(900, 700).unwrap();
         persist_workspaces(&[]).unwrap();
-        remove_recent_repo(Path::new(RECENT_REPO)).unwrap();
+        remove_recent_repo(store, Path::new(RECENT_REPO));
         remove_pinned_repo(Path::new(UNPINNED_REPO)).unwrap();
         persist_pinned_repo(Path::new(PINNED_REPO)).unwrap();
         persist_survey_prompt_opened("survey").unwrap();
@@ -194,15 +247,21 @@ mod tests {
         session::persist_pinned_repo_to_path(Path::new(UNPINNED_REPO), &session_file).unwrap();
         let seeded = std::fs::read(&session_file).unwrap();
 
-        write_everything();
+        let (store, _events) =
+            AppStore::new_test(std::sync::Arc::new(crate::view::test_support::TestBackend));
+        write_everything(&store);
+        AppStore::flush_session_updates();
         assert_eq!(
             std::fs::read(&session_file).unwrap(),
             seeded,
             "a test runtime must not write the session file"
         );
 
-        with_override(UiRuntime::live(), write_everything);
+        with_override(UiRuntime::live(), || write_everything(&store));
+        AppStore::flush_session_updates();
         let loaded = session::load_from_path(&session_file);
+        assert_eq!(loaded.external_merge_command.as_deref(), Some("merge"));
+        assert_eq!(loaded.diff_word_wrap, Some(true));
         assert_eq!(loaded.italic_comments, Some(true));
         assert_eq!(loaded.font_fallback_families, vec!["Fallback Sans"]);
         assert_eq!(loaded.mergetool_window_width, Some(900));

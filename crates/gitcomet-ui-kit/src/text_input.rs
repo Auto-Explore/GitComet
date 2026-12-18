@@ -6,11 +6,11 @@ use crate::text_truncation::{
 use crate::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, CursorStyle, Div, Element, ElementId, ElementInputHandler, Entity,
+    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, IsZero, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Rgba, ScrollHandle,
-    SharedString, Style, TextAlign, TextRun, UTF16Selection, Window, actions, anchored, deferred,
-    div, point, px, relative, size,
+    SharedString, Style, TextAlign, TextRun, UTF16Selection, Window, actions, deferred, div, point,
+    px, relative, size,
 };
 use rustc_hash::FxHashMap;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -71,6 +71,12 @@ actions!(
 /// Height of single-line boxed inputs: a touch taller than the shared control
 /// height so the caret keeps a few pixels of air above and below.
 const SINGLE_LINE_INPUT_HEIGHT_PX: f32 = CONTROL_HEIGHT_PX + 4.0;
+
+/// The height of a single-line field, for a control that sits beside one.
+pub fn single_line_field_height(scale: crate::ui_scale::UiScale) -> gpui::Pixels {
+    scale.row_height(SINGLE_LINE_INPUT_HEIGHT_PX, 32.0)
+}
+
 const MAX_UNDO_STEPS: usize = 100;
 const TEXT_INPUT_GUARD_ROWS: usize = 2;
 const TEXT_INPUT_PROVIDER_PREFETCH_GUARD_ROWS: usize = 24;
@@ -113,9 +119,10 @@ mod wrap;
 pub use editing::utf8_edit_delta_between_texts;
 pub use selection::{past_within_line, scrolled_since};
 pub use state::{
-    HighlightProvider, HighlightProviderResult, TextInput, TextInputChanged, TextInputOptions,
-    TextInputTab,
+    HighlightProvider, HighlightProviderResult, TEXT_INPUT_FIELD_TEXT_INSET_PX, TextInput,
+    TextInputChanged, TextInputChrome, TextInputOptions, TextInputTab,
 };
+pub use wrap::WrapProjection;
 
 #[cfg(feature = "benchmarks")]
 pub use highlight::{

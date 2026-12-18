@@ -3,7 +3,9 @@
 
 use super::dialog_size::DialogSize;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::kit::interaction as controls;
+use crate::view::panels::GitFlowResume;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
 /// Selectable text fields, kept across renders so a selection survives.
@@ -36,7 +38,7 @@ fn text(
                 let mut input = components::TextInput::new(
                     components::TextInputOptions {
                         read_only: true,
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         multiline,
                         soft_wrap: multiline,
                         ..Default::default()
@@ -284,32 +286,25 @@ fn detail(
         body,
     );
 
-    let available = notice
-        .actions
-        .iter()
-        .map(|action| this.diff_renderer.read(cx).error_action_available(action))
-        .collect::<Vec<_>>();
     let mut actions = div().w_full().flex_none().flex().items_center().gap_2();
-    for (ix, (action, available)) in notice.actions.iter().zip(available).enumerate() {
+    for (ix, action) in notice.actions.iter().enumerate() {
+        let disabled_reason = this
+            .diff_renderer
+            .read(cx)
+            .error_action_disabled_reason(action);
         let action_for_click = action.clone();
-        let mut button =
+        let button =
             components::Button::new(format!("error_details_action_{id}_{ix}"), action.label())
                 .style(if ix == 0 {
                     components::ButtonStyle::Filled
                 } else {
                     components::ButtonStyle::Outlined
                 })
-                .disabled(!available)
+                .disabled_reason(disabled_reason)
                 .on_click(theme, cx, move |this, _e, window, cx| {
                     run_action(this, id, action_for_click.clone(), window, cx);
                 })
                 .debug_selector(move || format!("error_details_action_{ix}"));
-        if !available {
-            button = button.gitcomet_tooltip(
-                theme,
-                "Open the file in the editor again to use this".into(),
-            );
-        }
         actions = actions.child(button);
     }
     let copy = notice.details_for_copy();
@@ -317,12 +312,8 @@ fn detail(
         .child(
             components::Button::new(format!("error_details_copy_{id}"), "Copy details")
                 .style(components::ButtonStyle::Outlined)
-                .on_click(theme, cx, move |_this, _e, _window, cx| {
-                    crate::clipboard::write_text(
-                        cx,
-                        copy.clone(),
-                        crate::clipboard::CopySource::ErrorDetails,
-                    );
+                .on_click(theme, cx, move |this, _e, _window, cx| {
+                    this.copy_text(copy.clone(), CopySource::ErrorDetails, "Error details", cx);
                 })
                 .debug_selector(|| "error_details_copy".to_string()),
         )
@@ -436,6 +427,14 @@ fn run_action(
         ErrorAction::Hosted(action) => {
             this.close_popover_and_restore_focus(window, cx);
             action.invoke(cx);
+        }
+        ErrorAction::RetryGitFlowPush { repo_id } => {
+            this.store
+                .dispatch(Msg::GitFlow(GitFlowResume::RetryPush.message(repo_id)));
+            dismiss(this, Some(toast_id), window, cx);
+            if this.popover.is_some() {
+                this.close_popover_and_restore_focus(window, cx);
+            }
         }
         ErrorAction::SaveEditorAs { format, .. } => {
             let saved = this

@@ -527,7 +527,7 @@ impl GitCometView {
         direction: RepoTabDirection,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let repo_ids: Vec<RepoId> = self.state.repos.iter().map(|repo| repo.id).collect();
+        let repo_ids = self.state.repo_tab_order();
         let Some(next_repo_id) = adjacent_repo_tab_id(&repo_ids, self.state.active_repo, direction)
         else {
             return false;

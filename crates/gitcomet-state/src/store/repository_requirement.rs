@@ -6,9 +6,7 @@ pub(super) fn check(
     repository: &dyn GitRepository,
     requirement: RepositoryRequirement,
 ) -> Result<(), Error> {
-    if repository.repository_mode()? == RepositoryMode::Bare
-        && requirement == RepositoryRequirement::WorkingTree
-    {
+    if repository.repository_mode()? == RepositoryMode::Bare && requirement.needs_working_tree() {
         return Err(Error::new(ErrorKind::BareUnsupported));
     }
     Ok(())

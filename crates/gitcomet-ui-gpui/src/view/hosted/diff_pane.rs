@@ -191,13 +191,7 @@ impl DiffPaneView {
         self.renderer
             .as_ref()
             .map(|pane| pane.read(cx).diff_comparison())
-            .unwrap_or_else(|| {
-                let diff = &self.environment.preferences.read(cx).diff;
-                DiffComparison {
-                    whitespace: diff.whitespace_mode,
-                    case: diff.case_mode,
-                }
-            })
+            .unwrap_or_else(|| self.environment.preferences.read(cx).diff.comparison())
     }
 
     fn binding(&self) -> Option<crate::view::pane_store::DiffBinding> {

@@ -6,6 +6,7 @@ use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictSession, ConflictStageParts, canonicalize_stage_parts,
 };
 use gitcomet_core::domain::*;
+use gitcomet_core::filesystem::{DiskVersion, OperationId};
 use gitcomet_core::services::BlameLine;
 use gitcomet_core::text_format::{TextAttributes, TextEncoding, TextOverride};
 use std::path::PathBuf;
@@ -429,12 +430,25 @@ pub struct InlineSubmoduleDiffState {
     pub diff_file_image: Loadable<Option<Shared<FileDiffImage>>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Conflict reads are numbered in start order within one repository lifetime.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConflictLoadRequestId(pub(crate) u64);
+
+/// An automatic refresh can supersede an explicit read, or arrive before
+/// the editor observes that read. Only a matching disk version can carry its
+/// successful receipt across a later refresh.
+#[derive(Clone, Debug)]
+pub(crate) enum ResolutionReload {
+    Pending(OperationId),
+    Loaded(OperationId, Option<DiskVersion>),
+    Resolved(OperationId),
+    Failed(OperationId),
+}
 
 #[derive(Clone, Debug)]
 pub struct ConflictState {
     load_request: ConflictLoadRequestId,
+    pub(crate) resolution_reload: Option<ResolutionReload>,
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
@@ -448,7 +462,43 @@ pub struct ConflictState {
 }
 
 impl ConflictState {
-    pub(crate) fn load_request(&self) -> ConflictLoadRequestId {
+    /// Completed reload of the displayed content. A failed read can release
+    /// the editor's pending request, but cannot authorize a later discard.
+    pub fn confirmed_reload(&self) -> Option<OperationId> {
+        match (&self.resolution_reload, &self.conflict_file) {
+            (Some(ResolutionReload::Loaded(id, version)), Loadable::Ready(Some(file)))
+                if file.disk_version.as_ref().ok() == Some(version) =>
+            {
+                Some(*id)
+            }
+            (Some(ResolutionReload::Resolved(id)), Loadable::NotLoaded) => Some(*id),
+            (Some(ResolutionReload::Failed(id)), Loadable::Error(_) | Loadable::Ready(None)) => {
+                Some(*id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish_resolution_reload(&mut self, file: Option<&ConflictFile>) {
+        let version = file.and_then(|file| file.disk_version.as_ref().ok());
+        match &self.resolution_reload {
+            Some(ResolutionReload::Pending(id)) => {
+                self.resolution_reload = Some(match version {
+                    Some(version) => ResolutionReload::Loaded(*id, version.clone()),
+                    None => ResolutionReload::Failed(*id),
+                });
+            }
+            Some(ResolutionReload::Loaded(_, previous)) if Some(previous) != version => {
+                self.resolution_reload = None;
+            }
+            Some(ResolutionReload::Failed(_)) if version.is_some() => {
+                self.resolution_reload = None;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn load_request(&self) -> ConflictLoadRequestId {
         self.load_request
     }
 
@@ -465,6 +515,7 @@ impl Default for ConflictState {
     fn default() -> Self {
         Self {
             load_request: ConflictLoadRequestId::default(),
+            resolution_reload: None,
             conflict_file_path: None,
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
@@ -479,6 +530,7 @@ impl Default for ConflictState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConflictFile {
     pub path: RepoPath,
+    pub disk_version: Result<Option<gitcomet_core::filesystem::DiskVersion>, Arc<str>>,
     pub base_bytes: Option<Arc<[u8]>>,
     pub ours_bytes: Option<Arc<[u8]>>,
     pub theirs_bytes: Option<Arc<[u8]>>,
@@ -495,6 +547,7 @@ impl ConflictFile {
     pub fn empty(path: impl Into<RepoPath>) -> Self {
         Self {
             path: path.into(),
+            disk_version: Ok(None),
             base_bytes: None,
             ours_bytes: None,
             theirs_bytes: None,
@@ -522,6 +575,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -550,6 +604,7 @@ impl ConflictFile {
 
         Self {
             path: path.into(),
+            disk_version: Err("The worktree file has not been checked.".into()),
             base_bytes,
             ours_bytes,
             theirs_bytes,
@@ -559,6 +614,26 @@ impl ConflictFile {
             theirs,
             current,
         }
+    }
+
+    pub fn current_is_unreadable(&self) -> bool {
+        self.disk_version.is_err() && self.current.is_none() && self.current_bytes.is_none()
+    }
+
+    pub fn capture_disk_version(&mut self, workdir: &std::path::Path) {
+        let contents = self
+            .current_bytes
+            .as_deref()
+            .or_else(|| self.current.as_deref().map(str::as_bytes));
+        self.disk_version = contents
+            .map(|bytes| {
+                let relative = gitcomet_core::path_utils::validated_repo_relative_path(&self.path)?;
+                let path =
+                    gitcomet_core::path_utils::symlink_free_write_target(workdir, &relative)?;
+                gitcomet_core::filesystem::DiskVersion::from_loaded_bytes(&path, bytes)
+            })
+            .transpose()
+            .map_err(|error| error.to_string().into());
     }
 }
 
@@ -573,6 +648,12 @@ pub enum ConflictFileLoadMode {
     #[default]
     CurrentOnly,
     Full,
+    /// Request a full reload without restoring previous choices. The reducer
+    /// validates the open repository and converts this request to Full.
+    ReloadFromDisk {
+        lifetime: u64,
+        id: gitcomet_core::filesystem::OperationId,
+    },
 }
 
 impl RepoState {
@@ -609,6 +690,9 @@ impl RepoState {
     ) -> ConflictLoadRequestId {
         self.conflict_state.load_request =
             ConflictLoadRequestId(self.conflict_state.load_request.0.wrapping_add(1));
+        if !same_path || mode != ConflictFileLoadMode::Full {
+            self.conflict_state.resolution_reload = None;
+        }
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
         if !same_path {

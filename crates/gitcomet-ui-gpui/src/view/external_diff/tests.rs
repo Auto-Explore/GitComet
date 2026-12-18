@@ -12,14 +12,20 @@ use std::path::Path;
 fn only_kdiff3_can_report_differences_with_exit_one() {
     use gitcomet_core::domain::ExternalDiffFiles;
     use gitcomet_core::services::CancellationToken;
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::symlink;
 
-    let dir = tempfile::tempdir().unwrap();
     let run = |program: &str, body: &str| {
+        let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join(program);
-        fs::write(&executable, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let tool = DifftoolCommand::parse(&format!(r#""{}" $1 $2"#, executable.display())).unwrap();
+        // A concurrent fork can inherit a freshly written script's writable
+        // descriptor and make exec fail with ETXTBSY. Give the shell the tool's name.
+        symlink("/bin/sh", &executable).unwrap();
+        let tool = DifftoolCommand::parse(&format!(
+            "{} -c {} -- $1 $2",
+            shlex::try_quote(executable.to_str().unwrap()).unwrap(),
+            shlex::try_quote(body).unwrap(),
+        ))
+        .unwrap();
         super::run_diff(
             &tool,
             ExternalDiffFiles {

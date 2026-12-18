@@ -2,7 +2,7 @@
 
 use super::split_button::filled_action_frame_border;
 use super::{BarButton, ButtonStyle, filled_action_frame, keystrokes_display};
-use crate::{theme::AppTheme, tooltip::GitCometTooltipExt, ui_scale::UiScale};
+use crate::{theme::AppTheme, ui_scale::UiScale};
 use gpui::prelude::*;
 use gpui::{AnyElement, App, SharedString, div, px};
 use std::rc::Rc;
@@ -33,6 +33,7 @@ pub struct ActionButton<C> {
     /// GPUI keystroke syntax, for display. The owner registers the binding.
     pub shortcut: Option<SharedString>,
     pub tooltip: Option<SharedString>,
+    pub disabled_tooltip: Option<SharedString>,
     pub style: ActionButtonStyle,
     pub enabled: bool,
     pub available: Option<ActionAvailability<C>>,
@@ -51,6 +52,7 @@ impl<C> ActionButton<C> {
             icon: None,
             shortcut: None,
             tooltip: None,
+            disabled_tooltip: None,
             style: ActionButtonStyle::Default,
             enabled: true,
             available: None,
@@ -80,6 +82,17 @@ impl<C> ActionButton<C> {
 
     pub fn framed(mut self) -> Self {
         self.style = ActionButtonStyle::Framed;
+        self
+    }
+
+    pub fn with_disabled_tooltip(mut self, reason: impl Into<SharedString>) -> Self {
+        self.disabled_tooltip = Some(reason.into());
+        self
+    }
+
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.enabled = reason.is_none();
+        self.disabled_tooltip = reason.map(Into::into);
         self
     }
 
@@ -118,7 +131,12 @@ impl<C: Clone + 'static> ActionButton<C> {
         let frame_selector = format!("{id}_frame");
         let mut button = BarButton::new(id, self.label.clone())
             .primary(self.style != ActionButtonStyle::Default)
-            .enabled(enabled);
+            .disabled_reason((!enabled).then(|| {
+                self.disabled_tooltip
+                    .clone()
+                    .filter(|reason| !reason.trim().is_empty())
+                    .unwrap_or_else(|| "The extension disabled this action.".into())
+            }));
         if let Some(icon) = &self.icon {
             button = button.icon(icon.clone());
         }
@@ -133,16 +151,15 @@ impl<C: Clone + 'static> ActionButton<C> {
             button
         };
         let button = button
+            .tooltip_keyed(
+                self.tooltip.clone().unwrap_or_else(|| self.label.clone()),
+                shortcut.into_iter().map(SharedString::from).collect(),
+            )
             .on_click_handler(theme, scale, move |_, _, cx| {
                 let run = Rc::clone(&run);
                 let context = context.clone();
                 cx.defer(move |cx| run(context, cx));
             })
-            .gitcomet_tooltip_keyed(
-                theme,
-                self.tooltip.clone().unwrap_or_else(|| self.label.clone()),
-                shortcut.into_iter().map(SharedString::from).collect(),
-            )
             .into_any_element();
         if self.style == ActionButtonStyle::Framed {
             // The frame dims with the button, or a disabled action still reads as live.
@@ -175,6 +192,7 @@ impl<C> std::fmt::Debug for ActionButton<C> {
             .field("icon", &self.icon)
             .field("shortcut", &self.shortcut)
             .field("tooltip", &self.tooltip)
+            .field("disabled_tooltip", &self.disabled_tooltip)
             .field("style", &self.style)
             .field("enabled", &self.enabled)
             .finish_non_exhaustive()
@@ -199,6 +217,7 @@ mod tests {
                 ActionButton::new("save", "Save", move |(), _| runs.set(runs.get() + 1))
                     .framed()
                     .enabled(enabled)
+                    .with_disabled_tooltip("There are no edits to save.")
             };
             let scale = UiScale::from_percent(100);
             div()
@@ -220,6 +239,20 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(runs.get(), expected, "clicked {id}");
         }
+    }
+
+    #[gpui::test]
+    fn disabled_framed_action_replaces_its_normal_tooltip(cx: &mut TestAppContext) {
+        use crate::test_support::hover_tooltip;
+
+        let (_view, cx) =
+            cx.add_window_view(|_, _| FramedPair(AppTheme::gitcomet_light(), Default::default()));
+        redraw(cx);
+        assert_eq!(
+            hover_tooltip(cx, "off").as_deref(),
+            Some("There are no edits to save.")
+        );
+        assert_eq!(hover_tooltip(cx, "on").as_deref(), Some("Save"));
     }
 
     #[gpui::test]

@@ -669,10 +669,10 @@ fn zoom_is_per_window_and_the_default_moves_only_unzoomed_windows(cx: &mut gpui:
     assert_eq!(scales(cx), (125, 110), "the zoomed window keeps its zoom");
     assert_eq!(window_scale(cx, second_window), 110);
     settings
-        .update(cx, |settings, _, _| {
+        .update(cx, |settings, _, cx| {
             assert_eq!(settings.default_ui_scale_percent, 110);
             assert_eq!(settings.ui_scale_percent, 110);
-            assert_eq!(settings.preference_settings().ui_scale_percent, Some(110));
+            assert_eq!(last_queued(cx).ui_scale_percent, Some(110));
         })
         .unwrap();
 
@@ -758,6 +758,7 @@ fn appearance_page_owns_themes_fonts_scale_and_density_in_search() {
         "ui scale",
         "window controls",
         "close button",
+        "group worktree tabs",
         "tabs",
     ] {
         assert!(

@@ -106,8 +106,8 @@ impl IndexedFileDiffSource {
 #[derive(Debug)]
 pub(super) struct Presentation {
     diff: StructuralDiff,
-    pub(super) split_blocks: Vec<Range<usize>>,
-    pub(super) inline_blocks: Vec<Range<usize>>,
+    pub(super) split_blocks: Arc<[Range<usize>]>,
+    pub(super) inline_blocks: Arc<[Range<usize>]>,
 }
 
 impl Presentation {
@@ -175,7 +175,7 @@ impl StreamedFileDiffSource {
             .map(|block| inline_bounds[block.start]..inline_bounds[block.end])
             .collect();
         self.structural = Some(Presentation {
-            split_blocks: diff.blocks.clone(),
+            split_blocks: diff.blocks.as_slice().into(),
             inline_blocks,
             diff,
         });

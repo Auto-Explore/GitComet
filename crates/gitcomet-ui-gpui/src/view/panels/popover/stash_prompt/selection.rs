@@ -151,13 +151,17 @@ impl Selection {
         self.errors.remove(path);
     }
 
-    pub fn ready(&self) -> bool {
-        !self.files.is_empty()
-            && self.errors.is_empty()
-            && !self
-                .files
-                .values()
-                .any(|entry| matches!(entry, Choice::Side(_)))
+    pub fn disabled_reason(&self) -> Option<&'static str> {
+        if self.files.is_empty() {
+            return Some("Select changes to stash.");
+        }
+        if !self.errors.is_empty() {
+            return Some("Some selected changes could not be read. Refresh or deselect them.");
+        }
+        self.files
+            .values()
+            .any(|entry| matches!(entry, Choice::Side(_)))
+            .then_some("Wait for the selected changes to load.")
     }
 
     pub fn selected(&self) -> Option<BTreeMap<PathBuf, StashSelection>> {
@@ -356,24 +360,27 @@ impl PopoverHost {
             return;
         }
         draft.checking = true;
-        let repo = self.store.repository(state.repo_id, state.lifetime);
+        let request = self.store.repository_read(state.repo_id, state.lifetime);
         let snapshot = Arc::clone(&draft.snapshot);
         let cancellation = state.cancellation.clone();
         cx.spawn(async move |host, cx| {
-            let token = cancellation.clone();
-            let results = crate::ui_runtime::background_compute(move || {
-                let mut results = Vec::with_capacity(pending.len());
-                for (path, area) in pending {
-                    if token.is_cancelled() {
-                        break;
+            let Some(results) = request
+                .run(cancellation.clone(), move |repo, token| {
+                    let mut results = Vec::with_capacity(pending.len());
+                    for (path, area) in pending {
+                        if token.is_cancelled() {
+                            break;
+                        }
+                        let file = &snapshot.files[&path];
+                        let result = Choice::resolve_side(repo, &path, file, area, token);
+                        results.push((path, area, result));
                     }
-                    let file = &snapshot.files[&path];
-                    let result = Choice::resolve_side(repo.as_deref(), &path, file, area, &token);
-                    results.push((path, area, result));
-                }
-                results
-            })
-            .await;
+                    results
+                })
+                .await
+            else {
+                return;
+            };
             let _ = host.update(cx, |host, cx| {
                 if cancellation.is_cancelled() {
                     return;

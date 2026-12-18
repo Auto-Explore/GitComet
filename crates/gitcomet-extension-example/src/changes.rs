@@ -258,7 +258,8 @@ impl ChangesView {
                 })
                 .with_icon("icons/pencil.svg")
                 .with_tooltip("Add a note under the selected lines")
-                .enabled_when(Option::is_some),
+                .enabled_when(Option::is_some)
+                .with_disabled_tooltip("Select lines in the diff to add a note."),
             )
             .with_item(
                 DiffBarItem::new("discuss", "Discuss", move |range, cx| {
@@ -267,7 +268,8 @@ impl ChangesView {
                     }
                 })
                 .with_tooltip("Discuss the selected lines under them")
-                .enabled_when(Option::is_some),
+                .enabled_when(Option::is_some)
+                .with_disabled_tooltip("Select lines in the diff to discuss them."),
             );
         match self.position(cx) {
             Some((index, count)) => bar.with_position(index, count),

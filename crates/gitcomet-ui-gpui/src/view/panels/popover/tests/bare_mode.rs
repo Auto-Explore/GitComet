@@ -28,7 +28,7 @@ fn entry(action: ContextMenuAction, disabled: bool) -> ContextMenuItem {
         label: "Action".into(),
         icon: None,
         shortcut: None,
-        disabled,
+        disabled_reason: disabled.then_some("Wait for the running Git operation to finish".into()),
         action: Box::new(action),
     }
 }
@@ -74,45 +74,60 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                 let mut guarded_entries = 0;
                 for (ix, item) in model.items.iter().enumerate() {
                     if let ContextMenuItem::Entry {
-                        action, disabled, ..
+                        action,
+                        disabled_reason,
+                        ..
                     } = item
-                        && matches!(
-                            action.as_ref(),
-                            ContextMenuAction::ApplyStash { .. }
-                                | ContextMenuAction::PopStash { .. }
-                                | ContextMenuAction::DropStashConfirm { .. }
-                        )
+                        && matches!(action.as_ref(), ContextMenuAction::Stash { .. })
                     {
                         guarded_entries += 1;
-                        assert!(*disabled);
+                        assert!(disabled_reason.is_some());
                         assert_eq!(
-                            model.entry_tooltips.get(&ix).map(|text| text.as_ref()),
+                            model.tooltip(ix).map(|text| text.as_ref()),
                             Some("Requires a working tree; this repository is bare.")
                         );
                     }
                 }
                 assert_eq!(guarded_entries, 3);
+                let reflog = host
+                    .context_menu_model(
+                        &PopoverKind::ReflogEntryMenu {
+                            repo_id: RepoId(1),
+                            target: CommitId("deadbeef".into()),
+                            selector: "HEAD@{1}".into(),
+                        },
+                        cx,
+                    )
+                    .unwrap();
+                let reset = reflog.submenu("Reset");
+                assert_eq!(reset.selectable_indices().collect::<Vec<_>>(), [0]);
+                for ix in [1, 2] {
+                    assert_eq!(
+                        reset.tooltip(ix).unwrap().as_ref(),
+                        "Requires a working tree; this repository is bare."
+                    );
+                }
+
                 let supported = ContextMenuAction::OpenWorktreeAddPrompt {
                     repo_id: RepoId(1),
                     prefill: WorktreeAddPrefill {
                         source: WorktreeSource::Revision("HEAD".into()),
-                        create_branch: false,
                         new_branch: String::new(),
                         open_after: false,
                     },
                 };
                 assert_eq!(host.bare_action_reason(&supported), None);
-                let mut model = ContextMenuModel::new(vec![entry(supported, true)]);
-                model
-                    .entry_tooltips
-                    .insert(0, "Wait for the running Git operation to finish".into());
+                let model = ContextMenuModel::new(vec![entry(supported, true)]);
                 let model = host.gate_bare_menu(model);
                 assert!(matches!(
                     &model.items[0],
-                    ContextMenuItem::Entry { disabled: true, .. }
+                    ContextMenuItem::Entry {
+                        disabled_reason: Some(_),
+                        ..
+                    }
                 ));
                 assert_eq!(
-                    model.entry_tooltips.get(&0).map(|text| text.as_ref()),
+                    model.tooltip(0).map(|text| text.as_ref()),
                     Some("Wait for the running Git operation to finish")
                 );
             });
@@ -383,12 +398,14 @@ fn bare_large_file_menu_matrix_keeps_force_and_all_versions_semantics(
                     let model =
                         host.gate_bare_menu(ContextMenuModel::new(vec![entry(action, false)]));
                     let ContextMenuItem::Entry {
-                        disabled, label, ..
+                        disabled_reason,
+                        label,
+                        ..
                     } = &model.items[0]
                     else {
                         panic!("action entry")
                     };
-                    assert_eq!(!*disabled, allowed, "{command:?}");
+                    assert_eq!(disabled_reason.is_none(), allowed, "{command:?}");
                     assert_eq!(
                         label.as_ref(),
                         if all_versions {
@@ -399,7 +416,7 @@ fn bare_large_file_menu_matrix_keeps_force_and_all_versions_semantics(
                         "{command:?}"
                     );
                     assert_eq!(
-                        model.entry_tooltips.get(&0).map(|text| text.as_ref()),
+                        model.tooltip(0).map(|text| text.as_ref()),
                         (!allowed).then_some("Requires a working tree; this repository is bare."),
                         "{command:?}"
                     );

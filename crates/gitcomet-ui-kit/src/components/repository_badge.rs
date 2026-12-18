@@ -1,4 +1,4 @@
-use crate::theme::{AppTheme, with_alpha};
+use crate::theme::{AppTheme, composite_over, readable_chip_foreground, with_alpha};
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Pixels, SharedString, TextRun, Window, div, point, px};
@@ -7,6 +7,8 @@ use palette::IntoColor;
 pub const REPOSITORY_BADGE_SIZE_PX: f32 = 18.0;
 const REPOSITORY_BADGE_FONT_SIZE_PX: f32 = 8.5;
 const REPOSITORY_BADGE_RADIUS_PX: f32 = 4.0;
+const SUBMODULE_FILL_DIAMETER_PX: f32 = 14.0;
+const SUBMODULE_TEXT_SIZE_PX: f32 = 11.0;
 const REPOSITORY_BEHIND_PADDING_X_PX: f32 = 3.0;
 
 /// Prefer word/camel-case boundaries (`GitComet`, `git-comet` -> `GC`), then
@@ -84,31 +86,118 @@ pub fn repository_initials_box_with_color(
     active: bool,
     color: Option<gpui::Rgba>,
 ) -> Div {
-    let scale = scale.into();
-    let foreground = color.unwrap_or_else(|| {
-        if active {
-            theme.colors.accent.foreground
+    RepositoryBadge::Repository(initials).render(theme, scale, active, color)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RepositoryBadge {
+    Repository(SharedString),
+    Submodule(SharedString),
+}
+
+struct BadgeColors {
+    outline: gpui::Rgba,
+    fill: gpui::Rgba,
+    initials: gpui::Rgba,
+}
+
+impl RepositoryBadge {
+    pub fn for_name(name: &str, submodule: bool) -> Self {
+        let initials = repository_initials(name).into();
+        if submodule {
+            Self::Submodule(initials)
         } else {
-            with_alpha(
-                theme.colors.foreground.primary,
-                if theme.is_dark { 0.72 } else { 0.62 },
-            )
+            Self::Repository(initials)
         }
-    });
-    let opacity = match (active, theme.is_dark) {
-        (true, true) => 0.28,
-        (true, false) => 0.18,
-        (false, true) => 0.16,
-        (false, false) => 0.11,
-    };
-    let background = with_alpha(foreground, opacity);
-    repository_mark_box(
-        scale,
-        initials,
-        foreground,
-        background,
-        scale.px(REPOSITORY_BADGE_SIZE_PX),
-    )
+    }
+
+    fn colors(&self, theme: AppTheme, active: bool, color: Option<gpui::Rgba>) -> BadgeColors {
+        let foreground = color.unwrap_or_else(|| {
+            if active {
+                theme.colors.accent.foreground
+            } else {
+                with_alpha(
+                    theme.colors.foreground.primary,
+                    if theme.is_dark { 0.72 } else { 0.62 },
+                )
+            }
+        });
+        let opacity = match (active, theme.is_dark) {
+            (true, true) => 0.28,
+            (true, false) => 0.18,
+            (false, true) => 0.16,
+            (false, false) => 0.11,
+        };
+        let fill = with_alpha(foreground, opacity);
+        let initials = if active && color.is_some() && matches!(self, Self::Submodule(_)) {
+            let face = composite_over(theme.colors.surface.chrome, fill);
+            readable_chip_foreground(theme, face, composite_over(face, foreground))
+        } else {
+            foreground
+        };
+        BadgeColors {
+            outline: foreground,
+            fill,
+            initials,
+        }
+    }
+
+    pub fn render(
+        self,
+        theme: AppTheme,
+        scale: impl Into<UiScale>,
+        active: bool,
+        color: Option<gpui::Rgba>,
+    ) -> Div {
+        let scale = scale.into();
+        let colors = self.colors(theme, active, color);
+        match self {
+            Self::Submodule(initials) => submodule_hexagon(scale, initials, colors),
+            Self::Repository(initials) => repository_mark_box(
+                scale,
+                initials,
+                colors.initials,
+                colors.fill,
+                scale.px(REPOSITORY_BADGE_SIZE_PX),
+            ),
+        }
+    }
+}
+
+fn submodule_hexagon(scale: UiScale, initials: SharedString, colors: BadgeColors) -> Div {
+    let size = scale.px(REPOSITORY_BADGE_SIZE_PX);
+    let label = initials.clone();
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    super::avatar::paint_fitted_initials(
+                        &initials,
+                        bounds,
+                        scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
+                        scale.size(SUBMODULE_TEXT_SIZE_PX, SUBMODULE_TEXT_SIZE_PX),
+                        colors.initials.into_color(),
+                        window,
+                    )
+                },
+            )
+            .size(scale.px(SUBMODULE_FILL_DIAMETER_PX))
+            .rounded_full()
+            .bg(colors.fill),
+        )
+        .child(
+            crate::icons::svg_icon(crate::icons::SUBMODULE_ICON_PATH, colors.outline, size)
+                .absolute()
+                .inset_0()
+                .debug_selector(move || format!("submodule_badge_{label}")),
+        )
 }
 
 /// Width of [`repository_behind_box`] for `text`: the mark's square, widened
@@ -228,6 +317,40 @@ fn repository_mark_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::contrast_ratio;
+
+    #[test]
+    fn active_submodule_initials_stay_readable_without_recoloring_the_lane() {
+        let badge = RepositoryBadge::for_name("Wide-Widgets", true);
+        let square = RepositoryBadge::for_name("Wide-Widgets", false);
+        for (key, _) in crate::theme::bundled_theme_keys() {
+            let theme = AppTheme::from_key(&key).expect("bundled theme");
+            assert_eq!(
+                badge.colors(theme, true, None).initials,
+                theme.colors.accent.foreground
+            );
+            for &lane in theme.graph_lane_palette.as_slice() {
+                let colors = badge.colors(theme, true, Some(lane));
+                let face = composite_over(theme.colors.surface.chrome, colors.fill);
+                let ink = composite_over(face, colors.initials);
+                assert_eq!(colors.outline, lane);
+                assert_eq!(
+                    colors.fill,
+                    with_alpha(lane, if theme.is_dark { 0.28 } else { 0.18 })
+                );
+                assert!(
+                    contrast_ratio(ink, face) >= 4.5,
+                    "{key}: ink {ink:?}, face {face:?}"
+                );
+                let lane_ink = composite_over(face, lane);
+                if contrast_ratio(lane_ink, face) >= 4.5 {
+                    assert_eq!(ink, lane_ink);
+                }
+                assert_eq!(badge.colors(theme, false, Some(lane)).initials, lane);
+                assert_eq!(square.colors(theme, true, Some(lane)).initials, lane);
+            }
+        }
+    }
 
     #[test]
     fn repository_initials_use_name_boundaries_then_fill_from_the_name() {

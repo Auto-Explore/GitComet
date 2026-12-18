@@ -189,7 +189,10 @@ fn whole_file_diagram_previews_use_decoded_utf16_and_legacy_text(cx: &mut gpui::
                     .clone()
                     .update(app, |pane, cx| {
                         pane.select_all_diff_text(window, cx);
-                        pane.copy_selected_diff_text_to_clipboard(cx);
+                        pane.copy_selected_diff_text_to_clipboard(
+                            window.window_handle().window_id(),
+                            cx,
+                        );
                     });
             });
             assert_eq!(
@@ -343,14 +346,14 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             ConflictPayload::Absent,
             ConflictPayload::Absent,
         );
-        let file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
+        let mut file = gitcomet_state::model::ConflictFile::from_shared_conflict_session(
             Path::new(FILE),
             &session,
         );
         assert_eq!(file.base_bytes.as_deref(), Some(original));
         // Ours changed the file and theirs deleted it, so the index holds
         // the original as the base.
-        let workdir = tempfile::tempdir().unwrap();
+        let workdir = crate::test_support::canonical_tempdir();
         let root = workdir.path();
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["config", "user.name", "GitComet"]);
@@ -373,6 +376,9 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             .unwrap();
         assert!(!merged.status.success(), "the merge conflicts");
         let mut repo = opening_repo_state(repo_id, workdir.path());
+        repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+        std::fs::remove_file(workdir.path().join(FILE)).unwrap();
+        file.capture_disk_version(root);
         set_test_file_status_with_conflict(
             &mut repo,
             FILE,
@@ -389,7 +395,6 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
             })
         });
         cx.run_until_parked();
-        let _ = std::fs::remove_file(workdir.path().join(FILE));
         cx.update(|_, app| {
             view.read(app)
                 .diff_renderer
@@ -404,6 +409,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
                     );
                 });
         });
+        wait_for_conflict_save(cx, &view);
         assert_eq!(std::fs::read(workdir.path().join(FILE)).unwrap(), original);
     }
 }

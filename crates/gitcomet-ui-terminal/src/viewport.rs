@@ -687,19 +687,22 @@ impl TerminalViewportView {
     ) {
         match action {
             TerminalCommand::Copy => {
-                let text = self.selected_text().unwrap_or_else(|| {
-                    // Keyboard Copy also works without a selection.
-                    if copy_source == gitcomet_ui_kit::clipboard::CopySource::TerminalShortcut
-                        && !self.has_selection()
-                    {
-                        self.copy_visible_screen()
-                    } else {
-                        String::new()
-                    }
-                });
-                if !text.is_empty() {
-                    gitcomet_ui_kit::clipboard::write_text(cx, text, copy_source);
-                }
+                let (text, subject) = if let Some(text) = self.selected_text() {
+                    (text, "Terminal selection")
+                } else if copy_source == gitcomet_ui_kit::clipboard::CopySource::TerminalShortcut
+                    && !self.has_selection()
+                {
+                    (self.copy_visible_screen(), "Terminal screen")
+                } else {
+                    return;
+                };
+                gitcomet_ui_kit::clipboard::copy_text(
+                    window.window_handle().window_id(),
+                    text,
+                    copy_source,
+                    subject,
+                    cx,
+                );
             }
             TerminalCommand::Paste => {
                 if let Some(text) = gitcomet_ui_kit::clipboard::read_text(cx) {

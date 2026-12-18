@@ -1,17 +1,13 @@
 use super::state::*;
 use super::*;
-use palette::IntoColor;
+use palette::IntoColor as _;
 
 impl TextInput {
     pub fn new(options: TextInputOptions, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx
             .focus_handle()
             .tab_index(options.tab_index)
-            .tab_stop(is_tab_stop(
-                options.read_only,
-                options.chromeless,
-                options.tab,
-            ));
+            .tab_stop(is_tab_stop(options.read_only, &options.chrome, options.tab));
         let selection_owner_observer = crate::text_selection_owner::observe(cx, |this, cx| {
             this.clear_selection_on_ownership_loss(cx);
         });
@@ -20,6 +16,7 @@ impl TextInput {
             text_size: options
                 .text_size
                 .filter(|size| size.is_finite() && *size > 0.0),
+            secondary_text: options.secondary_text,
             probe_action: 0,
             content: TextModel::new(),
             placeholder: options.placeholder,
@@ -27,7 +24,9 @@ impl TextInput {
             leading_icon: options.leading_icon,
             multiline: options.multiline,
             read_only: options.read_only,
-            chromeless: options.chromeless,
+            read_only_reason: None,
+            chrome: options.chrome,
+            invalid: false,
             display_text: false,
             soft_wrap: options.soft_wrap,
             min_lines: options.min_lines,
@@ -86,6 +85,8 @@ impl TextInput {
             let (text, placeholder) = colors(theme);
             style.text = text.into_color();
             style.placeholder = placeholder.into_color();
+        } else if self.secondary_text {
+            style.text = theme.colors.foreground.secondary.into_color();
         }
         let fonts = crate::bundled_fonts::FontGeneration::current();
         if self.style != style || self.layout.font_generation != fonts {
@@ -95,14 +96,40 @@ impl TextInput {
         }
     }
 
-    pub fn set_chromeless(&mut self, chromeless: bool, cx: &mut Context<Self>) {
-        if self.chromeless == chromeless {
+    /// The colour the text draws in: the placeholder's when empty, the
+    /// surrounding text's for a display label, the input's own otherwise.
+    pub(super) fn text_color(&self, empty: bool, inherited: gpui::Hsla) -> gpui::Hsla {
+        if empty {
+            self.style.placeholder
+        } else if self.display_text {
+            inherited
+        } else {
+            self.style.text
+        }
+    }
+
+    pub fn set_chrome(&mut self, chrome: TextInputChrome, cx: &mut Context<Self>) {
+        if self.chrome == chrome {
             return;
         }
-        self.chromeless = chromeless;
+        self.chrome = chrome;
         self.sync_tab_stop();
         self.invalidate_layout_caches();
         cx.notify();
+    }
+
+    /// Marks the value as one the form refuses.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid == invalid {
+            return;
+        }
+        self.invalid = invalid;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
     }
 
     pub fn set_leading_icon(&mut self, leading_icon: Option<&'static str>, cx: &mut Context<Self>) {
@@ -129,7 +156,7 @@ impl TextInput {
 
     /// Opt into label typography without changing the defaults for form inputs.
     pub fn set_display_text(&mut self, cx: &mut Context<Self>) {
-        assert!(self.read_only && self.chromeless);
+        assert!(self.read_only && self.chrome == TextInputChrome::None);
         self.display_text = true;
         cx.notify();
     }
@@ -287,7 +314,7 @@ impl TextInput {
     /// text on a page. A code editor is one even while it shows a file that
     /// cannot be edited, so its text stays reachable for selecting.
     fn sync_tab_stop(&mut self) {
-        let tab_stop = is_tab_stop(self.read_only, self.chromeless, self.tab);
+        let tab_stop = is_tab_stop(self.read_only, &self.chrome, self.tab);
         if self.focus_handle.tab_stop != tab_stop {
             self.focus_handle = self.focus_handle.clone().tab_stop(tab_stop);
         }
@@ -311,10 +338,28 @@ impl TextInput {
     }
 
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        if self.read_only == read_only {
+        self.update_read_only(read_only, None, cx);
+    }
+
+    pub fn set_edit_disabled_reason(
+        &mut self,
+        reason: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_read_only(reason.is_some(), reason, cx);
+    }
+
+    fn update_read_only(
+        &mut self,
+        read_only: bool,
+        reason: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only == read_only && self.read_only_reason == reason {
             return;
         }
         self.read_only = read_only;
+        self.read_only_reason = reason;
         self.sync_tab_stop();
         if !self.read_only && self.display_truncation.is_some() {
             self.display_truncation = None;
@@ -387,15 +432,22 @@ impl TextInput {
     /// width, or an empty slice when the counts are not yet in step with the
     /// text (before the first prepaint, or between an edit and the wrap pass).
     ///
-    /// This is the very array the element lays the buffer out from — it builds
-    /// its y-offsets by scanning it — so a gutter that projects through it lands
-    /// on the same rows as the text, whatever the wrap estimate got right or
-    /// wrong. Deriving the gutter independently is what would drift.
+    /// For visual coordinates use [`Self::wrap_projection`], which reuses
+    /// the element's measurement across frames.
     pub fn wrap_row_counts(&self) -> &[usize] {
         if !(self.multiline && self.soft_wrap) {
             return &[];
         }
         &self.wrap.row_counts
+    }
+
+    /// Snapshot of the input's measured wrap positions. During edits the
+    /// caller may already be displaying the new number of lines.
+    pub fn wrap_projection(&self, line_count: usize) -> WrapProjection {
+        if line_count == 0 || self.wrap_row_counts().len() != line_count {
+            return WrapProjection::unwrapped(line_count);
+        }
+        self.wrap.projection().clone()
     }
 
     pub fn set_soft_wrap(&mut self, soft_wrap: bool, cx: &mut Context<Self>) {
@@ -471,6 +523,6 @@ impl Focusable for TextInput {
     }
 }
 
-fn is_tab_stop(read_only: bool, chromeless: bool, tab: TextInputTab) -> bool {
-    !(read_only && chromeless) || tab == TextInputTab::Insert
+fn is_tab_stop(read_only: bool, chrome: &TextInputChrome, tab: TextInputTab) -> bool {
+    !(read_only && *chrome == TextInputChrome::None) || tab == TextInputTab::Insert
 }

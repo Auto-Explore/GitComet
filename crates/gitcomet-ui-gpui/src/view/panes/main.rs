@@ -558,10 +558,6 @@ impl MainPaneView {
         cx.notify();
     }
 
-    pub(in crate::view) fn history_highlight_commit_chain(&self, cx: &App) -> bool {
-        self.history_view.read(cx).history_highlight_commit_chain
-    }
-
     pub(in crate::view) fn set_history_show_graph_gradient(
         &mut self,
         enabled: bool,
@@ -573,10 +569,6 @@ impl MainPaneView {
         cx.notify();
     }
 
-    pub(in crate::view) fn history_show_graph_gradient(&self, cx: &App) -> bool {
-        self.history_view.read(cx).history_show_graph_gradient
-    }
-
     pub(in crate::view) fn set_history_relative_dates(
         &mut self,
         enabled: bool,
@@ -585,10 +577,6 @@ impl MainPaneView {
         self.history_view
             .update(cx, |view, cx| view.set_history_relative_dates(enabled, cx));
         cx.notify();
-    }
-
-    pub(in crate::view) fn history_relative_dates(&self, cx: &App) -> bool {
-        self.history_view.read(cx).history_relative_dates
     }
 
     pub(in crate::view) fn set_timezone(&mut self, next: Timezone, cx: &mut gpui::Context<Self>) {
@@ -605,19 +593,6 @@ impl MainPaneView {
         self.history_view
             .update(cx, |view, cx| view.set_show_timezone(enabled, cx));
         cx.notify();
-    }
-
-    pub(in crate::view) fn history_visible_column_preferences(
-        &self,
-        cx: &gpui::App,
-    ) -> (bool, bool, bool, bool) {
-        self.history_view
-            .read(cx)
-            .history_visible_column_preferences()
-    }
-
-    pub(in crate::view) fn history_tag_preferences(&self, cx: &gpui::App) -> (bool, bool) {
-        self.history_view.read(cx).history_tag_preferences()
     }
 
     pub(in crate::view) fn set_history_branch_names(

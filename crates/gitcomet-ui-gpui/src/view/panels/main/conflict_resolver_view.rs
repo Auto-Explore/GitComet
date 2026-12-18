@@ -4,6 +4,8 @@
 //! its toolbar control clusters, and the rendered (SVG/Markdown) conflict
 //! previews.
 
+mod header;
+
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::services::DiffCommand;
@@ -324,12 +326,16 @@ impl DiffRenderer {
         let icon_px = crate::ui_scale::UiScale::current(cx).px(CONFLICT_TOOLBAR_ICON_PX);
         let primary = theme.colors.foreground.primary;
         let warning = theme.colors.status.warning.foreground;
-        let button = |id: &'static str, icon: &'static str, color, enabled: bool| {
+        let button = |id: &'static str,
+                      icon: &'static str,
+                      color,
+                      enabled: bool,
+                      disabled_reason: &'static str| {
             components::Button::new(id, "")
                 .start_slot(svg_icon(icon, color, icon_px))
                 .style(components::ButtonStyle::Outlined)
                 .borderless()
-                .disabled(!enabled)
+                .disabled_when(!enabled, disabled_reason)
         };
         controls
             .child(
@@ -338,13 +344,10 @@ impl DiffRenderer {
                     "icons/arrow_up_to_line.svg",
                     primary,
                     self.conflict_has_prev_delta(),
+                    "There is no earlier change.",
                 )
-                .on_click(theme, cx, |this, _, _, cx| this.conflict_jump_first(cx))
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "First delta".into(),
-                    vec!["Ctrl+Home".into()],
-                ),
+                .tooltip_keyed("First delta", vec!["Ctrl+Home".into()])
+                .on_click(theme, cx, |this, _, _, cx| this.conflict_jump_first(cx)),
             )
             .child(
                 button(
@@ -352,20 +355,20 @@ impl DiffRenderer {
                     "icons/arrow_up.svg",
                     primary,
                     self.conflict_has_prev(),
+                    "There is no previous conflict.",
                 )
-                .on_click(theme, cx, |this, _, _, cx| {
-                    this.conflict_jump_prev(cx);
-                    cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Previous conflict".into(),
+                .tooltip_keyed(
+                    "Previous conflict",
                     vec![
                         "F2".into(),
                         "Shift+F7".into(),
                         components::alt_shortcut("Up").into(),
                     ],
-                ),
+                )
+                .on_click(theme, cx, |this, _, _, cx| {
+                    this.conflict_jump_prev(cx);
+                    cx.notify();
+                }),
             )
             .child(
                 button(
@@ -373,20 +376,20 @@ impl DiffRenderer {
                     "icons/arrow_down.svg",
                     primary,
                     self.conflict_has_next(),
+                    "There is no next conflict.",
                 )
-                .on_click(theme, cx, |this, _, _, cx| {
-                    this.conflict_jump_next(cx);
-                    cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Next conflict".into(),
+                .tooltip_keyed(
+                    "Next conflict",
                     vec![
                         "F3".into(),
                         "F7".into(),
                         components::alt_shortcut("Down").into(),
                     ],
-                ),
+                )
+                .on_click(theme, cx, |this, _, _, cx| {
+                    this.conflict_jump_next(cx);
+                    cx.notify();
+                }),
             )
             .child(
                 button(
@@ -394,13 +397,10 @@ impl DiffRenderer {
                     "icons/arrow_down_to_line.svg",
                     primary,
                     self.conflict_has_next_delta(),
+                    "There is no later change.",
                 )
-                .on_click(theme, cx, |this, _, _, cx| this.conflict_jump_last(cx))
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Last delta".into(),
-                    vec!["Ctrl+End".into()],
-                ),
+                .tooltip_keyed("Last delta", vec!["Ctrl+End".into()])
+                .on_click(theme, cx, |this, _, _, cx| this.conflict_jump_last(cx)),
             )
             .child(
                 button(
@@ -408,15 +408,12 @@ impl DiffRenderer {
                     "icons/arrow_up.svg",
                     warning,
                     self.conflict_has_prev_unresolved(),
+                    "There is no previous unresolved conflict.",
                 )
+                .tooltip_keyed("Previous unresolved conflict", vec!["Shift+F2".into()])
                 .on_click(theme, cx, |this, _, _, cx| {
                     this.conflict_jump_prev_unresolved(cx)
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Previous unresolved conflict".into(),
-                    vec!["Shift+F2".into()],
-                ),
+                }),
             )
             .child(
                 button(
@@ -424,15 +421,12 @@ impl DiffRenderer {
                     "icons/arrow_down.svg",
                     warning,
                     self.conflict_has_next_unresolved(),
+                    "There is no next unresolved conflict.",
                 )
+                .tooltip_keyed("Next unresolved conflict", vec!["Shift+F3".into()])
                 .on_click(theme, cx, |this, _, _, cx| {
                     this.conflict_jump_next_unresolved(cx)
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Next unresolved conflict".into(),
-                    vec!["Shift+F3".into()],
-                ),
+                }),
             )
     }
 
@@ -452,12 +446,15 @@ impl DiffRenderer {
         };
         let divider_h = crate::ui_scale::UiScale::current(cx).px(CONFLICT_TOOLBAR_DIVIDER_H_PX);
         let is_three_way = self.conflict_resolver.view_mode == ConflictResolverViewMode::ThreeWay;
-        let output_actions_enabled = !self.conflict_resolver.output_is_protected;
+        let output_blocker = self
+            .conflict_resolver
+            .output_is_protected
+            .then_some("The working tree has edits that this choice would overwrite.");
         let mut pick_btn = |id: &'static str,
                             label: &'static str,
                             hint: &'static str,
                             choice: conflict_resolver::ConflictChoice,
-                            enabled: bool,
+                            disabled_reason: Option<&'static str>,
                             tooltip: &'static str| {
             components::Button::new(id, label)
                 .style(components::ButtonStyle::Outlined)
@@ -467,11 +464,11 @@ impl DiffRenderer {
                     None,
                 ))
                 .selected(selected.contains(&choice))
-                .disabled(!enabled)
+                .disabled_reason(disabled_reason)
+                .tooltip(tooltip)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     this.conflict_resolver_pick_active_conflict(choice, cx);
                 })
-                .gitcomet_tooltip(theme, tooltip.into())
         };
         let cluster = controls.child(
             div()
@@ -486,7 +483,8 @@ impl DiffRenderer {
                     "Base",
                     "A",
                     conflict_resolver::ConflictChoice::Base,
-                    has_base && output_actions_enabled,
+                    output_blocker
+                        .or((!has_base).then_some("There is no base version for this conflict.")),
                     "Pick the base (ancestor) version for the active conflict \
                      (A or Ctrl+1; U un-resolves)",
                 ))
@@ -495,7 +493,7 @@ impl DiffRenderer {
                     "Ours",
                     "B",
                     conflict_resolver::ConflictChoice::Ours,
-                    output_actions_enabled,
+                    output_blocker,
                     "Pick the local (ours) version for the active conflict \
                      (B or Ctrl+2; U un-resolves)",
                 ))
@@ -504,7 +502,7 @@ impl DiffRenderer {
                     "Theirs",
                     "C",
                     conflict_resolver::ConflictChoice::Theirs,
-                    output_actions_enabled,
+                    output_blocker,
                     "Pick the incoming (theirs) version for the active conflict \
                      (C or Ctrl+3; U un-resolves)",
                 ))
@@ -513,7 +511,7 @@ impl DiffRenderer {
                     "Both",
                     "D",
                     conflict_resolver::ConflictChoice::Both,
-                    output_actions_enabled,
+                    output_blocker,
                     "Keep both versions (ours, then theirs) for the active conflict \
                      (D; U un-resolves)",
                 ))
@@ -524,7 +522,7 @@ impl DiffRenderer {
                     "Local",
                     "A",
                     conflict_resolver::ConflictChoice::Ours,
-                    output_actions_enabled,
+                    output_blocker,
                     "Pick the local (ours) version for the active conflict \
                      (A or Ctrl+1; U un-resolves)",
                 ))
@@ -533,7 +531,7 @@ impl DiffRenderer {
                     "Remote",
                     "B",
                     conflict_resolver::ConflictChoice::Theirs,
-                    output_actions_enabled,
+                    output_blocker,
                     "Pick the incoming (theirs) version for the active conflict \
                      (B or Ctrl+2; U un-resolves)",
                 ))
@@ -542,7 +540,7 @@ impl DiffRenderer {
                     "Both",
                     "C",
                     conflict_resolver::ConflictChoice::Both,
-                    output_actions_enabled,
+                    output_blocker,
                     "Keep both versions (ours, then theirs) for the active conflict \
                      (C or Ctrl+3; U un-resolves)",
                 ))
@@ -570,22 +568,43 @@ impl DiffRenderer {
         scale: crate::ui_scale::UiScale,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
+        if let Some(export) = self.focused_retry_available() {
+            let pane = cx.entity().downgrade();
+            let retry =
+                components::ActionButton::new("conflict_save_retry", "Retry", move |(), cx| {
+                    let _ = pane.update(cx, |pane, cx| pane.retry_focused_save(cx));
+                })
+                .render("conflict_save_retry", (), theme, scale);
+            if !export {
+                return vec![retry];
+            }
+            let pane = cx.entity().downgrade();
+            let copy =
+                components::ActionButton::new("conflict_save_as", "Save As…", move |(), cx| {
+                    let _ = pane.update(cx, |pane, cx| pane.export_focused_save(cx));
+                })
+                .with_tooltip("Export a new file and keep this conflict open")
+                .render("conflict_save_as", (), theme, scale);
+            return vec![copy, retry];
+        }
         if self.text_conflict_save_target().is_none() {
             return Vec::new();
         }
         let check = self.conflict_save_check(cx);
-        let blocked = if self.active_repo().is_some_and(RepoState::is_bare) {
+        let blocked = if self.conflict_save_pending() {
+            Some(SharedString::from("Saving conflict…"))
+        } else if self.active_repo().is_some_and(RepoState::is_bare) {
             Some(SharedString::from(
                 gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
             ))
         } else {
             match check.unresolved_blocks {
                 0 if check.has_conflict_markers => Some(SharedString::from(
-                    "Disabled: conflict markers remain in the output",
+                    "Remove the conflict markers from the output before saving.",
                 )),
                 0 => None,
-                1 => Some("Disabled: 1 conflict is still unresolved".into()),
-                n => Some(format!("Disabled: {n} conflicts are still unresolved").into()),
+                1 => Some("Resolve the remaining conflict before saving.".into()),
+                n => Some(format!("Resolve the {n} remaining conflicts before saving.").into()),
             }
         };
         let pane = cx.entity().downgrade();
@@ -600,8 +619,8 @@ impl DiffRenderer {
                             pane.save_conflict_resolver_output(save, cx);
                         });
                     })
-                    .enabled(blocked.is_none())
-                    .with_tooltip(blocked.clone().unwrap_or_else(|| save.tooltip().into()));
+                    .disabled_reason(blocked.clone())
+                    .with_tooltip(save.tooltip());
                 match save.primary_icon() {
                     Some(icon) => button.with_icon(icon).framed(),
                     None => button,
@@ -613,7 +632,9 @@ impl DiffRenderer {
 
     /// Where the text resolver's output saves to: only while the pane shows
     /// the full text resolver, loaded for the conflict on screen.
-    fn text_conflict_save_target(&self) -> Option<(RepoId, std::path::PathBuf)> {
+    pub(in crate::view) fn text_conflict_save_target(
+        &self,
+    ) -> Option<(RepoId, std::path::PathBuf)> {
         if self.conflict_resolver.is_binary_conflict
             || self.conflict_resolver.strategy
                 != Some(gitcomet_core::conflict_session::ConflictResolverStrategy::FullTextResolver)
@@ -629,7 +650,7 @@ impl DiffRenderer {
 
     /// What keeps the resolved output from saving. The bar and the click both
     /// ask, so an enabled save is never refused.
-    fn conflict_save_check(
+    pub(in crate::view) fn conflict_save_check(
         &self,
         cx: &mut gpui::Context<Self>,
     ) -> conflict_resolver::ConflictStageSafetyCheck {
@@ -653,7 +674,7 @@ impl DiffRenderer {
             conflict_resolver::conflict_stage_safety_check(
                 input.text(),
                 &self.conflict_resolver.marker_segments,
-                &self.conflict_resolved_output_block_map,
+                self.conflict_output_blocks(),
             )
         })
     }
@@ -674,7 +695,7 @@ impl DiffRenderer {
         let Some((repo_id, path)) = self.text_conflict_save_target() else {
             return;
         };
-        if self.conflict_save_check(cx).blocks_save() {
+        if self.conflict_save_pending() || self.conflict_save_check(cx).blocks_save() {
             cx.notify();
             return;
         }
@@ -685,64 +706,7 @@ impl DiffRenderer {
             }
             ConflictSave::Save | ConflictSave::SaveAndStage => save.stages(),
         };
-        let text = self.current_conflict_resolved_output_text(cx);
-        let text = self.conflict_resolver_save_contents_from_text(text);
-        let text = self.conflict_output_text_for_save(repo_id, &path, text);
-        let saved_text: Arc<str> = Arc::from(text.as_str());
-        let Some(contents) = self.conflict_output_bytes_for_save(text, cx) else {
-            return;
-        };
-        let Some(file) = self
-            .conflict_resolver
-            .cached_loaded_file_for_target(repo_id, &path)
-        else {
-            return;
-        };
-        let previous_contents = file
-            .current_bytes
-            .clone()
-            .or_else(|| file.current.as_ref().map(|text| Arc::from(text.as_bytes())));
-        let expected_contents = previous_contents.clone().map_or(
-            gitcomet_state::msg::WorktreeSaveBaseline::Absent,
-            gitcomet_state::msg::WorktreeSaveBaseline::Present,
-        );
-        let saved_contents: Arc<[u8]> = Arc::from(contents.as_bytes());
-        let (completion, completed) = smol::channel::bounded(1);
-        self.store.dispatch(Msg::SaveWorktreeFile {
-            repo_id,
-            path: path.clone(),
-            contents,
-            expected_contents,
-            stage,
-            completion: Some(completion),
-        });
-        cx.spawn(async move |view, cx| {
-            if crate::ui_runtime::background_compute(move || completed.recv_blocking()).await
-                != Ok(true)
-            {
-                return;
-            }
-            let _ = view.update(cx, |this, cx| {
-                if !this.conflict_resolver.matches_target(repo_id, &path) {
-                    return;
-                }
-                let Some(file) = &mut this.conflict_resolver.loaded_file else {
-                    return;
-                };
-                let current = file
-                    .current_bytes
-                    .clone()
-                    .or_else(|| file.current.as_ref().map(|text| Arc::from(text.as_bytes())));
-                if current != previous_contents {
-                    return;
-                }
-                file.current_bytes = Some(saved_contents);
-                file.current = Some(saved_text);
-                cx.notify();
-            });
-        })
-        .detach();
-        self.mark_conflict_resolved_output_saved(cx);
+        self.save_worktree_resolution(repo_id, path, stage, cx);
     }
 
     /// Footer bar for the text conflict resolver: live resolution
@@ -751,7 +715,7 @@ impl DiffRenderer {
     fn conflict_resolver_footer(
         &self,
         theme: AppTheme,
-        can_reset_from_markers: bool,
+        has_current: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let counts = self.conflict_resolver_summary_counts().unwrap_or_else(|| {
@@ -861,10 +825,22 @@ impl DiffRenderer {
                         )
                     }),
             )
+            .when(self.can_reload_resolution(), |footer| {
+                footer.child(
+                    components::Button::new("conflict_reload_disk", "Reload from disk…")
+                        .style(components::ButtonStyle::Transparent)
+                        .on_click(theme, cx, |this, _, window, cx| {
+                            this.prompt_reload_resolution(window, cx);
+                        }),
+                )
+            })
             .child(
                 components::Button::new("conflict_reset_markers", "Reset conflict markers")
                     .style(components::ButtonStyle::Transparent)
-                    .disabled(!can_reset_from_markers)
+                    .disabled_when(
+                        !has_current || self.conflict_resolver.reset_marker_snapshot().is_none(),
+                        "There are no conflict markers to restore.",
+                    )
                     .on_click(theme, cx, |this, _e, _w, cx| {
                         this.conflict_resolver_reset_output_from_markers(cx);
                     }),
@@ -909,12 +885,12 @@ impl DiffRenderer {
                                     .into_any_element()
                             }
                             RenderableConflictFile::File(file)
-                                if self.conflict_resolver.is_binary_conflict
+                                if self.conflict_resolver.uses_side_picker()
                                     || conflict_file_is_binary(&file) =>
                             {
                                 // Binary/non-UTF8 side-pick resolver panel.
                                 self.render_binary_conflict_resolver(
-                                    theme,
+                                    ConflictFrame { theme, title },
                                     repo_id,
                                     path,
                                     &file,
@@ -933,7 +909,7 @@ impl DiffRenderer {
                                     gitcomet_core::domain::FileConflictKind::DeletedByUs,
                                 );
                                 self.render_keep_delete_conflict_resolver(
-                                    theme, repo_id, path, &file, kind, cx,
+                                    ConflictFrame { theme, title }, repo_id, path, &file, kind, cx,
                                 )
                             }
                             RenderableConflictFile::File(file)
@@ -943,7 +919,7 @@ impl DiffRenderer {
                                 ) =>
                             {
                                 // Decision-only resolver for BothDeleted conflicts.
-                                self.render_decision_conflict_resolver(theme, repo_id, path, &file, cx)
+                                self.render_decision_conflict_resolver(ConflictFrame { theme, title }, repo_id, path, &file, cx)
                             }
                             RenderableConflictFile::File(file) => {
                             let has_current = file.current.is_some();
@@ -1347,144 +1323,17 @@ impl DiffRenderer {
                                     )
                             };
 
-                            let top_title_row = div()
-                                .h(components::control_height(ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics)))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                // Keep the column headers over their columns:
-                                // the minimap column shifts the body right.
-                                .when(minimap_w > px(0.0), |d| {
-                                    d.child(div().w(minimap_w).h_full().flex_shrink_0())
-                                })
-                                .when(view_mode == ConflictResolverViewMode::ThreeWay, |d| {
-                                    d.child(
-                                        div()
-                                            .w(col_a_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Base (A, index :1)"),
-                                    )
-                                    .child(conflict_hsplit_resize_handle(
-                                        "conflict_hsplit_handle_first",
-                                        ConflictHSplitResizeHandle::First,
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(col_b_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Local (B, index :2)"),
-                                    )
-                                    .child(conflict_hsplit_resize_handle(
-                                        "conflict_hsplit_handle_second",
-                                        ConflictHSplitResizeHandle::Second,
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(col_c_w)
-                                            .flex_grow(1.)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Remote (C, index :3)"),
-                                    )
-                                })
-                                .when(view_mode == ConflictResolverViewMode::TwoWayDiff, |d| {
-                                    let [left_w, right_w] = self.conflict_diff_split_col_widths;
-                                    d.child(
-                                        div()
-                                            .w(left_w)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Local (index :2)"),
-                                    )
-                                    .child(conflict_diff_split_resize_handle(
-                                        "conflict_diff_split_header_handle",
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(right_w)
-                                            .flex_grow(1.)
-                                            .min_w(px(0.0))
-                                            .px_2()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .text_size(theme.ui_text(12.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .whitespace_nowrap()
-                                            .when(show_line_numbers, |d| {
-                                                d.child(
-                                                    div()
-                                                        .w(crate::view::rows::conflict_line_no_width(
-                                                            ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
-                                                        ))
-                                                        .flex_shrink_0(),
-                                                )
-                                            })
-                                            .child("Remote (index :3)"),
-                                    )
-                                });
+                            let header = header::SourceHeader::new(theme, ui_scale_percent, minimap_w, show_line_numbers);
+                            let top_title_row = match view_mode {
+                                ConflictResolverViewMode::ThreeWay => header.three_way(
+                                    self.conflict_three_way_col_widths,
+                                    conflict_hsplit_resize_handle,
+                                ),
+                                ConflictResolverViewMode::TwoWayDiff => header.two_way(
+                                    self.conflict_diff_split_col_widths,
+                                    conflict_diff_split_resize_handle("conflict_diff_split_header_handle"),
+                                ),
+                            };
 
                             let top_body: AnyElement = if diff_len == 0 {
                                 components::empty_state(theme, "Inputs", "Stage data not available.")

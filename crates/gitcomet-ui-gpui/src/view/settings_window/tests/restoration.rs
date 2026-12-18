@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn flat_repo_tabs_survive_window_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let session_file = dir.path().join("session.json");
+    std::fs::write(
+        &session_file,
+        r#"{"version":6,"group_worktree_tabs":false}"#,
+    )
+    .unwrap();
+    run_subtest_with_session_env("flat_repo_tab_session_subprocess", &session_file);
+}
+
+#[gpui::test]
+fn flat_repo_tab_session_subprocess(cx: &mut gpui::TestAppContext) {
+    if std::env::var_os(DIFF_DEFAULTS_SESSION_SUBTEST_ENV).is_none() {
+        return;
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    crate::view::test_support::drain_store_worker(&main_view, cx);
+    cx.update(|_, app| {
+        assert_eq!(
+            main_view.read(app).store.snapshot().repo_tab_mode,
+            gitcomet_state::model::RepoTabMode::Flat
+        );
+    });
+}
+
+#[test]
 fn diff_render_defaults_from_session_wrapper() {
     let session_file = unique_session_file("diff-defaults");
     gitcomet_state::session::persist_ui_settings_to_path(

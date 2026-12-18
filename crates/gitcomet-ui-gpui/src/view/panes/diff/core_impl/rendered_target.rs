@@ -1,6 +1,18 @@
 use super::*;
 
 impl DiffRenderer {
+    pub(in crate::view) fn inline_diff_read_only_reason(&self) -> Option<&'static str> {
+        use gitcomet_state::model::ForeignDiffOrigin;
+        Some(match &self.active_inline_submodule_diff()?.origin {
+            ForeignDiffOrigin::Worktree { .. } => {
+                crate::view::pane_store::LINKED_WORKTREE_READ_ONLY
+            }
+            ForeignDiffOrigin::Submodule => {
+                "This preview is read-only. Open the submodule to make changes."
+            }
+        })
+    }
+
     pub(super) fn rendered_file_target_path(target: &DiffTarget) -> Option<&std::path::Path> {
         match target {
             DiffTarget::WorkingTree { path, .. } => Some(path.as_path()),

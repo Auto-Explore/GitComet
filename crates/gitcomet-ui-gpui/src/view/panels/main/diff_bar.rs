@@ -162,13 +162,9 @@ impl DiffRenderer {
             });
         })
         .with_icon(icon)
-        .enabled(!is_bare)
+        .disabled_reason(is_bare.then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE))
         .with_shortcut("space")
-        .with_tooltip(if is_bare {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()
-        } else {
-            action.tooltip()
-        })
+        .with_tooltip(action.tooltip())
         .framed()
         .render("diff_bar_stage", (), theme, scale)
     }
@@ -204,7 +200,6 @@ impl DiffRenderer {
         .render("file_editor_cancel", (), theme, scale);
 
         let pane = cx.entity().downgrade();
-        let is_bare = self.active_repo().is_some_and(RepoState::is_bare);
         let save = components::ActionButton::new("save", "Save", move |(), cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = pane.update(cx, |pane, cx| {
@@ -212,19 +207,10 @@ impl DiffRenderer {
                 });
             });
         })
-        .enabled(
-            !is_bare
-                && self.file_editor_is_dirty()
-                && !self.file_editor_loading()
-                && self.file_editor_key().is_some(),
-        )
+        .disabled_reason(self.file_editor_save_disabled_reason())
         .with_icon("icons/disk.svg")
         .with_shortcut("secondary-s")
-        .with_tooltip(if is_bare {
-            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
-        } else {
-            "Save the file and return"
-        })
+        .with_tooltip("Save the file and return")
         .framed()
         .render("file_editor_save", (), theme, scale);
 
@@ -331,15 +317,15 @@ impl DiffRenderer {
                          label: &'static str,
                          keys: Vec<SharedString>,
                          delta: i8,
-                         enabled: bool,
+                         disabled_reason: Option<&'static str>,
                          cx: &mut gpui::Context<Self>| {
-                components::nav_arrow_button(id, icon, theme, scale, enabled)
+                components::nav_arrow_button(id, icon, theme, scale, disabled_reason)
+                    .tooltip_keyed(label, keys)
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         if this.try_select_adjacent_diff_file(repo_id, delta, window, cx) {
                             cx.notify();
                         }
                     })
-                    .gitcomet_tooltip_keyed(theme, label.into(), keys)
             };
             let position = nav.position.map(|(index, count)| {
                 div()
@@ -367,7 +353,7 @@ impl DiffRenderer {
                     "Previous file",
                     crate::view::shortcut_labels::previous_file_shortcuts(),
                     -1,
-                    nav.can_prev,
+                    (!nav.can_prev).then_some("There is no previous file in this list."),
                     cx,
                 ))
                 .child(arrow(
@@ -376,7 +362,7 @@ impl DiffRenderer {
                     "Next file",
                     crate::view::shortcut_labels::next_file_shortcuts(),
                     1,
-                    nav.can_next,
+                    (!nav.can_next).then_some("There is no next file in this list."),
                     cx,
                 ))
                 .children(position)

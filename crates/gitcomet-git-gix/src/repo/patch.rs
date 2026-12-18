@@ -1,9 +1,9 @@
 use super::GixRepo;
-use crate::util::{run_git_capture_bytes, run_git_with_output};
+use crate::util::{run_git_with_output, run_git_with_stdin_to_file};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::error::Error;
-use gitcomet_core::services::{CommandOutput, Result};
-use std::io::Write;
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use tempfile::NamedTempFile;
 
@@ -30,12 +30,16 @@ pub(super) fn write_pathspec_file<'a>(
     write_patch_file(&bytes)
 }
 
-/// Writes `bytes` to `dest` through a temporary file beside it and a rename.
-///
-/// The destination's name is predictable (`commit-<sha8>.patch`), and a
-/// repository can track a symlink by that name. A rename replaces such a
-/// link; writing to the path would follow it and overwrite its target.
-fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = destination_staging_file(dest)?;
+    file.write_all(bytes)?;
+    file.persist(dest).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Stage beside the destination so persisting the file replaces a symlink
+/// at that path without writing through it to its target.
+fn destination_staging_file(dest: &Path) -> std::io::Result<NamedTempFile> {
     let dir = dest
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -48,32 +52,142 @@ fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()>
         use std::os::unix::fs::PermissionsExt as _;
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
-    let mut file = builder.tempfile_in(dir)?;
-    file.write_all(bytes)?;
-    file.persist(dest).map_err(|error| error.error)?;
+    builder.tempfile_in(dir)
+}
+
+fn patch_commit<'repo>(
+    repo: &'repo gix::Repository,
+    shallow: &super::ShallowSnapshot,
+    id: &CommitId,
+) -> Result<gix::Commit<'repo>> {
+    let commit = super::log::find_commit_by_id(repo, id)?;
+    let first = {
+        let mut parents = commit.parent_ids();
+        let first = parents.next();
+        if parents.next().is_some() {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "Cannot export merge commit {id} as a patch"
+            ))));
+        }
+        first
+    };
+    let tree = |commit: &gix::Commit<'_>| {
+        commit.tree_id().map(|tree| tree.detach()).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "Cannot read tree for {id}: {error}"
+            )))
+        })
+    };
+    let base = if let Some(parent) = first {
+        if shallow.0.binary_search(&commit.id).is_ok() {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "Fetch the parent of shallow commit {id} before exporting its patch"
+            ))));
+        }
+        let parent = repo.find_commit(parent.detach()).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "Cannot read parent of {id}: {error}"
+            )))
+        })?;
+        tree(&parent)?
+    } else {
+        gix::ObjectId::empty_tree(repo.object_hash())
+    };
+    if tree(&commit)? == base {
+        return Err(Error::new(ErrorKind::Backend(format!(
+            "Cannot export empty commit {id} as a patch"
+        ))));
+    }
+    Ok(commit)
+}
+
+fn check_patch_series(
+    file: &NamedTempFile,
+    ids: &[CommitId],
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    let mut reader = BufReader::new(file.reopen()?);
+    let mut line = Vec::new();
+    let mut expected = ids.iter();
+    while (&mut reader).take(128).read_until(b'\n', &mut line)? != 0 {
+        cancellation.check_cancelled()?;
+        if !line.ends_with(b"\n") {
+            reader.skip_until(b'\n')?;
+        } else if let Some(sha) = line
+            .trim_ascii_end()
+            .strip_prefix(b"From ")
+            .and_then(|line| line.strip_suffix(b" Mon Sep 17 00:00:00 2001"))
+            && expected.next().map(|id| id.as_ref().as_bytes()) != Some(sha)
+        {
+            return Err(Error::new(ErrorKind::Backend(
+                "Git exported an unexpected patch series".into(),
+            )));
+        }
+        line.clear();
+    }
+    if expected.next().is_some() {
+        return Err(Error::new(ErrorKind::Backend(
+            "Git did not export every selected commit".into(),
+        )));
+    }
     Ok(())
 }
 
 impl GixRepo {
     pub(super) fn export_patch_with_output_impl(
         &self,
-        commit_id: &CommitId,
+        commit_ids: &[CommitId],
         dest: &Path,
     ) -> Result<CommandOutput> {
-        let sha = commit_id.as_ref();
+        let repo = self.repo();
+        let shallow = super::log::shallow_snapshot(&repo)?;
+        let mut order = super::log::ReplayOrder::new(&shallow);
+        let cancellation = order.cancellation.clone();
+        for id in commit_ids {
+            cancellation.check_cancelled()?;
+            let commit = patch_commit(&repo, &shallow, id)?;
+            order.select(CommitId(super::oid_to_arc_str(&commit.id)), &commit)?;
+        }
+        let ids = order.finish(&repo)?;
+        let command = match ids.as_slice() {
+            [] => {
+                return Err(Error::new(ErrorKind::Backend(
+                    "Select at least one commit to export".into(),
+                )));
+            }
+            [id] => format!("Export patch {id}"),
+            many => format!("Export {} commits as patches", many.len()),
+        };
+        let mut input = Vec::new();
+        for id in ids.iter().rev() {
+            cancellation.check_cancelled()?;
+            input.extend_from_slice(id.as_ref().as_bytes());
+            input.push(b'\n');
+        }
         let mut cmd = self.git_workdir_cmd();
-        cmd.arg("format-patch")
-            .arg("-1")
-            .arg(sha)
-            .arg("--stdout")
-            .arg("--binary");
-        // The bytes as git wrote them: file content in any encoding must reach
-        // the patch file unchanged, or `git am` cannot apply it.
-        let patch = run_git_capture_bytes(cmd, &format!("git format-patch -1 {sha} --stdout"))?;
-        write_replacing_destination(dest, &patch)
-            .map_err(|error| Error::from(error).with_context("export patch", Some(dest)))?;
+        cmd.args([
+            "format-patch",
+            "--stdout",
+            "--binary",
+            "--ignore-submodules=none",
+            "--submodule=short",
+            "--no-walk=unsorted",
+            "--stdin",
+            "--root",
+            "--no-cover-letter",
+            "--no-base",
+            "--no-zero-commit",
+        ]);
+        let io_error = |error| Error::from(error).with_context("export patch", Some(dest));
+        let file = destination_staging_file(dest).map_err(io_error)?;
+        let output = file.as_file().try_clone().map_err(io_error)?;
+        let input = write_patch_file(&input)?;
+        run_git_with_stdin_to_file(cmd, input.reopen()?, output, "git format-patch --stdout")?;
+        check_patch_series(&file, &ids, &cancellation)?;
+        cancellation.check_cancelled()?;
+        file.persist(dest).map_err(|error| io_error(error.error))?;
         Ok(CommandOutput {
-            command: format!("Export patch {sha}"),
+            command,
             stdout: format!("Saved patch to {}", dest.display()),
             stderr: String::new(),
             exit_code: Some(0),

@@ -171,7 +171,7 @@ impl SettingsWindowView {
             })
             .child(
                 components::Button::new(format!("settings_fallback_font_{family}_up"), "Up")
-                    .disabled(index == 0)
+                    .disabled_when(index == 0, "This font is already first in the list.")
                     .on_click(theme, cx, move |this, _, _, cx| {
                         this.move_fallback_font(index, -1, cx)
                     })
@@ -179,7 +179,7 @@ impl SettingsWindowView {
             )
             .child(
                 components::Button::new(format!("settings_fallback_font_{family}_down"), "Down")
-                    .disabled(index + 1 == count)
+                    .disabled_when(index + 1 == count, "This font is already last in the list.")
                     .on_click(theme, cx, move |this, _, _, cx| {
                         this.move_fallback_font(index, 1, cx)
                     })

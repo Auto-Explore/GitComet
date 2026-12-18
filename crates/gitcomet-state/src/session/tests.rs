@@ -14,6 +14,52 @@ fn clear_session_repos_snapshot_cache() {
 }
 
 #[test]
+fn unchanged_preference_patches_skip_encoding_and_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let settings = UiSettings {
+        diff_engine: Some("difftastic".into()),
+        diff_word_wrap: Some(false),
+        external_diff_command: Some(Some("diff $1 $2".into())),
+        terminal_external_args: Some(vec!["  --new ".into(), " ".into()]),
+        history_verify_commit_signatures: Some(false),
+        windows_renderer: Some("auto".into()),
+        ..Default::default()
+    };
+    persist_ui_settings_to_path(settings.clone(), &path).unwrap();
+    let initial = (session_writes_on_this_thread(), SESSION_ENCODED_BYTES.get());
+    for patch in [
+        settings,
+        UiSettings::default(),
+        UiSettings {
+            terminal_external_args: Some(vec!["--new".into()]),
+            ..Default::default()
+        },
+    ] {
+        persist_ui_settings_to_path(patch, &path).unwrap();
+    }
+    let delta = || {
+        (
+            session_writes_on_this_thread() - initial.0,
+            SESSION_ENCODED_BYTES.get() - initial.1,
+        )
+    };
+    assert_eq!(delta(), (0, 0));
+
+    let clear = UiSettings {
+        external_diff_command: Some(None),
+        ..Default::default()
+    };
+    persist_ui_settings_to_path(clear.clone(), &path).unwrap();
+    persist_ui_settings_to_path(clear, &path).unwrap();
+    assert_eq!(delta(), (1, fs::read(&path).unwrap().len()));
+    let file = load_from_path(&path);
+    assert!(file.external_diff_command.is_none());
+    assert_eq!(file.diff_word_wrap, Some(false));
+    assert_eq!(file.windows_renderer.as_deref(), Some("auto"));
+}
+
+#[test]
 fn fallback_font_order_round_trips_and_can_be_cleared() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.json");
@@ -1317,15 +1363,17 @@ fn history_show_graph_gradient_round_trips_and_survives_other_writers() {
 }
 
 #[test]
-fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
+fn repo_tab_settings_round_trip_and_survive_other_writers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
     assert_eq!(load_from_path(&path).show_repo_tab_close_button, None);
+    assert_eq!(load_from_path(&path).group_worktree_tabs, None);
 
     for enabled in [false, true] {
         persist_ui_settings_to_path(
             UiSettings {
                 show_repo_tab_close_button: Some(enabled),
+                group_worktree_tabs: Some(!enabled),
                 ..UiSettings::default()
             },
             &path,
@@ -1333,6 +1381,7 @@ fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
         .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(json["show_repo_tab_close_button"], enabled);
+        assert_eq!(json["group_worktree_tabs"], !enabled);
         // A writer that does not own the setting leaves it alone.
         persist_ui_settings_to_path(
             UiSettings {
@@ -1347,6 +1396,7 @@ fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
             load_from_path(&path).show_repo_tab_close_button,
             Some(enabled)
         );
+        assert_eq!(load_from_path(&path).group_worktree_tabs, Some(!enabled));
     }
 }
 
@@ -3724,6 +3774,69 @@ fn empty_customized_workspace_round_trips() {
 }
 
 #[test]
+fn workspace_tab_group_names_round_trip_independently_and_tolerate_invalid_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let session = serde_json::json!({
+        "version": CURRENT_SESSION_FILE_VERSION,
+        "workspaces": [
+            {
+                "id": WorkspaceId::from_u128(1),
+                "repositories": ["/work/a", "/work/b"],
+                "tab_group_names": {
+                    "/work/a/.git": "  Engine  ",
+                    "/work/b/.git": " ",
+                    "/broken": 42,
+                    "": "Missing key"
+                }
+            },
+            {
+                "id": WorkspaceId::from_u128(2),
+                "tab_group_names": {"/work/a/.git": "Release"}
+            },
+            {
+                "id": WorkspaceId::from_u128(3),
+                "repositories": ["/work/a"],
+                "tab_group_names": true
+            },
+            {
+                "id": WorkspaceId::from_u128(4),
+                "tab_group_names": {"/work/a/.git": "   "}
+            }
+        ]
+    });
+    fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    let loaded = load_from_path(&path).workspaces;
+    assert_eq!(loaded.len(), 3);
+    assert_eq!(loaded[0].display_name(), "a +1");
+    assert!(loaded[1].is_customized());
+    assert!(!loaded[2].is_customized());
+    persist_workspaces_to_path(&loaded, &path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let workspaces = &saved["workspaces"];
+    assert_eq!(
+        workspaces[0]["tab_group_names"],
+        serde_json::json!({"/work/a/.git": "Engine"})
+    );
+    assert_eq!(workspaces[1]["tab_group_names"]["/work/a/.git"], "Release");
+    assert!(workspaces[2].get("tab_group_names").is_none());
+    assert_eq!(load_from_path(&path).workspaces, loaded);
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_tab_group_names_preserve_non_utf8_common_directories() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let key = PathBuf::from(OsStr::from_bytes(b"/work/\xff/.git"));
+    let mut workspace = Workspace::new(Vec::new());
+    workspace.tab_group_names.insert(key, "Comet".into());
+    persist_workspaces_to_path(std::slice::from_ref(&workspace), &path).unwrap();
+    assert_eq!(load_from_path(&path).workspaces, [workspace]);
+}
+
+#[test]
 fn empty_anonymous_workspace_is_dropped_on_persist() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");
@@ -4204,6 +4317,7 @@ fn timing_session_persist_cost_by_file_size() {
             .map(|(ix, chunk)| WorkspaceFile {
                 id: WorkspaceId::from_u128(ix as u128 + 1),
                 custom_name: Some(format!("Workspace {ix}")),
+                tab_group_names: BTreeMap::new(),
                 color: Some(WorkspaceColor::Blue),
                 repositories: chunk.to_vec(),
                 active_repository: chunk.first().cloned(),
@@ -4557,6 +4671,7 @@ fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
     WorkspaceFile {
         id: WorkspaceId::from_u128(7),
         custom_name: None,
+        tab_group_names: BTreeMap::new(),
         color: None,
         repositories: vec!["/work/alpha".to_string()],
         active_repository: Some("/work/alpha".to_string()),

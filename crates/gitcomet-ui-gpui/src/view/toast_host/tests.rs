@@ -11,7 +11,7 @@ fn errors_stay_until_closed_and_other_toasts_expire() {
 fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
     let host = cx.update(|app| {
         app.new(|cx| {
-            let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+            let mut host = ToastHost::new(None);
             // Only the live runtime gives toasts a TTL.
             crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
                 host.push_toast(components::ToastKind::Success, "Saved".into(), cx)
@@ -535,7 +535,7 @@ fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
     let dark = AppTheme::gitcomet_dark();
 
     let (host, cx) = cx.add_window_view(|_, cx| {
-        let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+        let mut host = ToastHost::new(None);
         host.push_survey_toast(
             "survey-id",
             "Survey",
@@ -588,7 +588,7 @@ fn progress_cards_use_a_subtle_accent_border() {
 #[gpui::test]
 fn toast_stack_anchor_is_bottom_left(cx: &mut gpui::TestAppContext) {
     let (_host, cx) = cx.add_window_view(|_, cx| {
-        let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+        let mut host = ToastHost::new(Some(gpui::WeakEntity::new_invalid()));
         host.push_toast(components::ToastKind::Success, "Saved".into(), cx);
         host
     });
@@ -605,4 +605,43 @@ fn toast_stack_anchor_is_bottom_left(cx: &mut gpui::TestAppContext) {
         assert_eq!(stack.left(), inset);
         assert_eq!(stack.bottom(), size.height - inset);
     }
+}
+
+#[gpui::test]
+fn a_multi_line_success_summary_shows_its_first_line_as_the_title(cx: &mut gpui::TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let mut host = ToastHost::new(None);
+        host.push_success_toast(
+            "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x".to_owned(),
+            Vec::new(),
+            cx,
+        );
+        host
+    });
+    crate::test_support::refresh_and_draw(cx);
+    let (id, title, detail) = cx.update(|_, app| {
+        let host = host.read(app);
+        let ToastBody::Text { title, input, .. } = &host.toasts[0].body else {
+            panic!("a success toast is text");
+        };
+        (
+            host.toasts[0].id,
+            title.clone(),
+            input.read(app).text().to_string(),
+        )
+    });
+    assert_eq!(title.as_deref(), Some("Git Flow: Finished feature/x"));
+    assert_eq!(detail, "• Check out develop\n• Delete feature/x");
+    let detail_color = cx.update(|_, app| {
+        let ToastBody::Text { input, .. } = &host.read(app).toasts[0].body else {
+            unreachable!("checked above")
+        };
+        input.read(app).debug_text_color()
+    });
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    assert_eq!(detail_color, theme.colors.foreground.secondary.into_color());
+    assert!(
+        cx.debug_bounds(format!("toast_title_{id}").leak())
+            .is_some()
+    );
 }

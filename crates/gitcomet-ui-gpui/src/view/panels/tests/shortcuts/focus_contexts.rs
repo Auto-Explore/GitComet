@@ -151,6 +151,16 @@ fn commit_diff_target_change_clears_text_selection_and_ctrl_c_copies_new_selecti
         !copied.is_empty() && copied != "old selection",
         "Ctrl-C must replace old clipboard content with the new file's selection, got {copied:?}"
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {
@@ -350,6 +360,7 @@ fn reveal_whitespace_toggle_invalidates_wrapped_diff_rows(cx: &mut gpui::TestApp
                     file_diff_cache_seq: 0,
                     inline_columns: 8,
                     split_columns: 8,
+                    tab_width: pane.display_tab_width,
                     preview_columns: 8,
                     preview_content_rev: 0,
                     reveal_whitespace_chars: false,

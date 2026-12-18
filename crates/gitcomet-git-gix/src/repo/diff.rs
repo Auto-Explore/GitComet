@@ -214,6 +214,9 @@ impl GixRepo {
                 old_path,
                 ..
             } => {
+                if to_commit_id.is_some() && path.is_none() {
+                    cmd.arg("--ignore-submodules=none");
+                }
                 cmd.arg(from_commit_id.as_ref());
                 // `None` tip: `git diff <from>` compares against the working tree.
                 if let Some(to_commit_id) = to_commit_id {
@@ -1248,7 +1251,7 @@ impl GixRepo {
         } else {
             self.spec.workdir.join(path)
         };
-        if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+        if std::fs::symlink_metadata(&full_path).is_ok_and(|m| m.is_dir()) {
             return Ok(None);
         }
 
@@ -1289,23 +1292,23 @@ impl GixRepo {
             &attributes,
             encoding,
         );
-        let (mut current, current_format) = match std::fs::read(self.spec.workdir.join(&repo_path))
-        {
-            Ok(bytes) => {
-                let (payload, format) = ConflictPayload::decode(
-                    Some(Arc::from(bytes)),
-                    None,
-                    SideKind::Worktree,
-                    &attributes,
-                    encoding,
-                );
-                (Some(payload), format)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                (Some(ConflictPayload::Absent), None)
-            }
-            Err(_) => (None, None),
-        };
+        let (mut current, current_format) =
+            match gitcomet_core::filesystem::read_worktree_file_if_present(
+                &self.spec.workdir,
+                &repo_path,
+            ) {
+                Ok(bytes) => {
+                    let (payload, format) = ConflictPayload::decode(
+                        bytes.map(Arc::from),
+                        None,
+                        SideKind::Worktree,
+                        &attributes,
+                        encoding,
+                    );
+                    (Some(payload), format)
+                }
+                Err(_) => (None, None),
+            };
 
         let is_binary = base.is_binary() || ours.is_binary() || theirs.is_binary();
         let strategy = ConflictResolverStrategy::for_conflict(conflict_kind, is_binary);
@@ -1841,11 +1844,11 @@ fn gix_revision_id_optional(
     crate::refs::resolve(repo, revision)
 }
 
-fn gix_revision_path_blob_object_id_optional(
-    repo: &gix::Repository,
+fn gix_revision_path_entry_optional<'repo>(
+    repo: &'repo gix::Repository,
     revision: &str,
     path: &Path,
-) -> Result<Option<gix::ObjectId>> {
+) -> Result<Option<(gix::ObjectId, gix::object::tree::Entry<'repo>)>> {
     let Some(object_id) = gix_revision_id_optional(repo, revision)? else {
         return Ok(None);
     };
@@ -1866,7 +1869,15 @@ fn gix_revision_path_blob_object_id_optional(
         return Ok(None);
     };
 
-    Ok(Some(entry.object_id()))
+    Ok(Some((tree.id, entry)))
+}
+
+fn gix_revision_path_blob_object_id_optional(
+    repo: &gix::Repository,
+    revision: &str,
+    path: &Path,
+) -> Result<Option<gix::ObjectId>> {
+    Ok(gix_revision_path_entry_optional(repo, revision, path)?.map(|(_, entry)| entry.object_id()))
 }
 
 fn gix_revision_path_image_blob_bytes_optional(
@@ -1885,26 +1896,9 @@ fn gix_revision_path_blob_entry_optional(
     revision: &str,
     path: &Path,
 ) -> Result<Option<RevisionPathBlobEntry>> {
-    let Some(object_id) = gix_revision_id_optional(repo, revision)? else {
+    let Some((tree_id, entry)) = gix_revision_path_entry_optional(repo, revision, path)? else {
         return Ok(None);
     };
-
-    let object = match repo.find_object(object_id) {
-        Ok(object) => object,
-        Err(_) => return Ok(None),
-    };
-    let tree = match object.peel_to_tree() {
-        Ok(tree) => tree,
-        Err(_) => return Ok(None),
-    };
-
-    let Some(entry) = tree
-        .lookup_entry_by_path(path)
-        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix lookup_entry_by_path: {e}"))))?
-    else {
-        return Ok(None);
-    };
-
     let object_id = entry.object_id();
     let Some(header) = repo
         .try_find_header(object_id)
@@ -1917,7 +1911,7 @@ fn gix_revision_path_blob_entry_optional(
     }
 
     Ok(Some(RevisionPathBlobEntry {
-        tree_id: tree.id,
+        tree_id,
         object_id,
         size: header.size(),
         mode: entry.mode(),

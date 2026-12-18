@@ -84,6 +84,127 @@ fn repository_settings_retry_an_unsaved_name_without_losing_legacy_preferences()
 }
 
 #[test]
+fn git_flow_settings_share_config_but_only_write_the_selected_checkouts_file() {
+    use crate::store::repository_settings::GitFlowSettingsChange;
+    use gitcomet_core::git_flow::settings::FlowPreset;
+
+    let (_dir, main, linked) = repo_with_linked_worktree();
+    let settings = RepositorySettings::shared(Arc::new(gitcomet_git_gix::GixBackend));
+    let checkout = settings.lookup().resolve(&linked).unwrap();
+    let primary = settings.lookup().resolve(&main).unwrap();
+    let before = settings.load_git_flow(&checkout).unwrap();
+    assert!(before.snapshot.config.is_none());
+    settings
+        .save_git_flow(
+            &checkout,
+            &before,
+            GitFlowSettingsChange::Save(FlowPreset::Classic.config("main")),
+        )
+        .unwrap();
+    let after = settings.load_git_flow(&primary).unwrap();
+    assert!(after.snapshot.config.is_some());
+    assert!(after.local.iter().any(|branch| branch == "develop"));
+    assert!(
+        settings
+            .save_git_flow(
+                &primary,
+                &before,
+                GitFlowSettingsChange::Save(FlowPreset::GitHubFlow.config("main"))
+            )
+            .is_err()
+    );
+    let for_export = settings.load_git_flow(&checkout).unwrap();
+    settings
+        .save_git_flow(&checkout, &for_export, GitFlowSettingsChange::Export)
+        .unwrap();
+    assert!(linked.join(".gitflow").is_file());
+    assert!(!main.join(".gitflow").exists());
+    let (other_dir, other, _) = repo_with_linked_worktree();
+    let wrong = RepositorySettingsTarget {
+        workdir: other.clone(),
+        ..checkout
+    };
+    assert!(settings.load_git_flow(&wrong).is_err());
+    assert!(
+        settings
+            .save_git_flow(
+                &wrong,
+                &before,
+                GitFlowSettingsChange::Save(FlowPreset::Classic.config("main"))
+            )
+            .is_err()
+    );
+    let untouched = settings.lookup().resolve(&other).unwrap();
+    assert!(
+        settings
+            .load_git_flow(&untouched)
+            .unwrap()
+            .snapshot
+            .config
+            .is_none()
+    );
+    drop(other_dir);
+}
+
+#[test]
+fn git_flow_rejects_a_changed_team_file_before_import_or_export() {
+    use crate::store::repository_settings::GitFlowSettingsChange;
+    let (_dir, main, _) = repo_with_linked_worktree();
+    let settings = RepositorySettings::shared(Arc::new(gitcomet_git_gix::GixBackend));
+    let checkout = settings.lookup().resolve(&main).unwrap();
+    let path = main.join(".gitflow");
+    fs::write(&path, "[gitflow \"path\"]\n hooks = reviewed\n").unwrap();
+    let reviewed = settings.load_git_flow(&checkout).unwrap();
+    let replacement = "[gitflow \"path\"]\n hooks = changed\n";
+    fs::write(&path, replacement).unwrap();
+    for change in [
+        GitFlowSettingsChange::UseShared { trust: true },
+        GitFlowSettingsChange::Export,
+    ] {
+        assert!(
+            settings
+                .save_git_flow(&checkout, &reviewed, change)
+                .is_err()
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), replacement);
+    let local = fs::read_to_string(main.join(".git/config")).unwrap();
+    assert!(!local.contains("changed"));
+    assert!(!local.contains("trusthooks"));
+    let refreshed = settings.load_git_flow(&checkout).unwrap();
+    settings
+        .save_git_flow(
+            &checkout,
+            &refreshed,
+            GitFlowSettingsChange::UseShared { trust: true },
+        )
+        .unwrap();
+    assert!(
+        fs::read_to_string(main.join(".git/config"))
+            .unwrap()
+            .contains("changed")
+    );
+}
+
+#[test]
+fn git_flow_export_preserves_an_unreadable_team_file() {
+    use crate::store::repository_settings::GitFlowSettingsChange;
+    let (_dir, main, _) = repo_with_linked_worktree();
+    let settings = RepositorySettings::shared(Arc::new(gitcomet_git_gix::GixBackend));
+    let checkout = settings.lookup().resolve(&main).unwrap();
+    let path = main.join(".gitflow");
+    let broken = "[gitflow \"branch.main\"\n type = base\n";
+    fs::write(&path, broken).unwrap();
+    let loaded = settings.load_git_flow(&checkout).unwrap();
+    assert!(
+        settings
+            .save_git_flow(&checkout, &loaded, GitFlowSettingsChange::Export)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), broken);
+}
+
+#[test]
 fn repository_settings_follow_the_clone_without_opening_tabs() {
     let (dir, main, linked) = repo_with_linked_worktree();
     let session = dir.path().join("session.json");
@@ -529,6 +650,22 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             },
         );
     }
+    // The last of one window's choices for a type wins.
+    for (store, repo_id, type_id, delete) in [
+        (&first, linked_id, "release", true),
+        (&first, main_id, "feature", true),
+        (&second, second_id, "hotfix", true),
+        (&first, linked_id, "feature", false),
+    ] {
+        update(
+            store,
+            repo_id,
+            RepositoryPreferenceUpdate::FlowDeleteRemote {
+                type_id: type_id.into(),
+                delete,
+            },
+        );
+    }
     let sorts = BTreeMap::from([
         (RepositoryListKind::CommitFiles, RepositoryFileSort::Edits),
         (
@@ -577,6 +714,11 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         show_hidden_files: false,
         show_ignored_files: true,
         history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+        flow_delete_remote: BTreeMap::from([
+            ("release".into(), true),
+            ("feature".into(), false),
+            ("hotfix".into(), true),
+        ]),
     };
     wait_until("all tabs and windows share all preferences", || {
         [
@@ -1147,6 +1289,7 @@ fn hidden_remotes_leave_the_hidden_set_only_when_removed() {
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
             result: Ok(crate::msg::LoadedRemotes {
+                push_destinations: Default::default(),
                 remotes: names
                     .iter()
                     .map(|name| gitcomet_core::domain::Remote {

@@ -124,7 +124,7 @@ impl StagingFixture {
                 with_stage_paths_sync(state, RepoId(1), self.paths.clone(), |_state, effects| {
                     total_effects += effects.len() as u64;
                     for effect in effects {
-                        if matches!(effect, Effect::Stage { .. }) {
+                        if let Effect::Stage { .. } = effect {
                             stage_effect_count += 1;
                         }
                         std::mem::discriminant(effect).hash(&mut h);

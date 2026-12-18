@@ -1,7 +1,8 @@
-use super::shaping::{primary_modifier_label, with_alpha};
+use super::shaping::primary_modifier_label;
 use super::state::*;
 use super::*;
-use crate::components::{ContextMenuEntry, ContextMenuText, ContextMenuTone};
+use crate::clipboard::CopySource;
+use crate::components::{ContextMenuEntry, ContextMenuText};
 
 impl TextInput {
     pub(super) fn show_character_palette(
@@ -22,36 +23,33 @@ impl TextInput {
         }
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_with_source(crate::clipboard::CopySource::TextInputShortcut, cx);
+    pub(super) fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_with_source(CopySource::TextInputShortcut, window, cx);
     }
 
-    fn copy_with_source(&self, source: crate::clipboard::CopySource, cx: &mut Context<Self>) {
-        if !self.selection.range.is_empty() {
-            crate::clipboard::write_text(
-                cx,
-                self.content[self.selection.range.clone()].to_string(),
-                source,
-            );
-        }
+    fn copy_with_source(&self, source: CopySource, window: &Window, cx: &mut Context<Self>) {
+        crate::clipboard::copy_selected_text(
+            window.window_handle().window_id(),
+            self.selected_text(),
+            source,
+            cx,
+        );
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        self.cut_with_source(crate::clipboard::CopySource::TextInputShortcut, window, cx);
+        self.cut_with_source(CopySource::TextInputShortcut, window, cx);
     }
 
-    fn cut_with_source(
-        &mut self,
-        source: crate::clipboard::CopySource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.selection.range.is_empty() {
-            self.copy_with_source(source, cx);
-            if !self.read_only {
-                self.replace_text_in_range(None, "", window, cx)
-            }
-        }
+    fn cut_with_source(&mut self, source: CopySource, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.selected_text() else {
+            return;
+        };
+        crate::clipboard::cut_text(window.window_handle().window_id(), text, source, cx, |cx| {
+            let before = self.content.len();
+            let selection = self.range_to_utf16(&self.selection.range);
+            self.replace_text_in_range(Some(selection), "", window, cx);
+            self.content.len() < before
+        });
     }
 
     pub(super) fn on_mouse_down_right(
@@ -107,78 +105,82 @@ impl TextInput {
         &mut self,
         state: TextInputContextMenuState,
         cx: &mut Context<Self>,
-    ) -> Div {
-        let menu_ui_scale_percent = crate::ui_scale::current(cx).percent;
+    ) -> gpui::Anchored {
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let mut menu_theme = self.style.menu_theme;
         menu_theme.metrics = self.appearance_metrics;
         let primary = primary_modifier_label();
-        let undo_disabled = self.read_only || self.selection.undo_stack.is_empty();
-        let redo_disabled = self.read_only || self.selection.redo_stack.is_empty();
-        let cut_disabled = self.read_only || self.selection.range.is_empty();
-        let copy_disabled = self.selection.range.is_empty();
-        let paste_disabled = self.read_only || !state.can_paste;
-        let delete_disabled = self.read_only || self.selection.range.is_empty();
-        let select_all_disabled = self.content.is_empty();
+        let read_only = self
+            .read_only
+            .then_some(self.read_only_reason.unwrap_or("This field is read-only."));
+        let selection = self
+            .selection
+            .range
+            .is_empty()
+            .then_some("Select text first.");
+        let undo = read_only.or(self
+            .selection
+            .undo_stack
+            .is_empty()
+            .then_some("There are no edits to undo."));
+        let redo = read_only.or(self
+            .selection
+            .redo_stack
+            .is_empty()
+            .then_some("There are no edits to redo."));
+        let paste = read_only.or((!state.can_paste).then_some("The clipboard contains no text."));
+        let select_all = self.content.is_empty().then_some("This field is empty.");
 
         let item = |label: &'static str,
                     shortcut: SharedString,
-                    disabled: bool,
+                    disabled_reason: Option<&'static str>,
                     action: fn(&mut Self, &mut Window, &mut Context<Self>),
                     cx: &mut Context<Self>| {
             ContextMenuEntry::new(label, ContextMenuText::new(label).max_lines(1))
-                .tone(ContextMenuTone::Neutral)
                 .shortcut(Some(shortcut))
-                .disabled(disabled)
+                .disabled_reason(disabled_reason)
                 .on_select(menu_theme, ui_scale, cx, move |this, _, window, cx| {
                     this.interaction.context_menu = None;
                     action(this, window, cx);
                     cx.notify();
                 })
+                .role(gpui::Role::MenuItem)
                 .w_full()
         };
         let undo_row = item(
             "Undo",
             format!("{primary}+Z").into(),
-            undo_disabled,
+            undo,
             |this, window, cx| this.undo(&Undo, window, cx),
             cx,
         );
         let redo_row = item(
             "Redo",
             format!("{primary}+Shift+Z").into(),
-            redo_disabled,
+            redo,
             |this, window, cx| this.redo(&Redo, window, cx),
             cx,
         );
         let cut_row = item(
             "Cut",
             format!("{primary}+X").into(),
-            cut_disabled,
-            |this, window, cx| {
-                this.cut_with_source(
-                    crate::clipboard::CopySource::TextInputContextMenu,
-                    window,
-                    cx,
-                )
-            },
+            read_only.or(selection),
+            |this, window, cx| this.cut_with_source(CopySource::TextInputContextMenu, window, cx),
             cx,
         )
         .debug_selector(|| "text_input_context_cut".to_string());
         let copy_row = item(
             "Copy",
             format!("{primary}+C").into(),
-            copy_disabled,
-            |this, _, cx| {
-                this.copy_with_source(crate::clipboard::CopySource::TextInputContextMenu, cx)
-            },
+            selection,
+            |this, window, cx| this.copy_with_source(CopySource::TextInputContextMenu, window, cx),
             cx,
         )
         .debug_selector(|| "text_input_context_copy".to_string());
         let paste_row = item(
             "Paste",
             format!("{primary}+V").into(),
-            paste_disabled,
+            paste,
             |this, window, cx| this.paste(&Paste, window, cx),
             cx,
         )
@@ -186,7 +188,7 @@ impl TextInput {
         let delete_row = item(
             "Delete",
             "Del".into(),
-            delete_disabled,
+            read_only.or(selection),
             |this, window, cx| {
                 if !this.selection.range.is_empty() && !this.read_only {
                     this.replace_text_in_range(None, "", window, cx);
@@ -197,25 +199,20 @@ impl TextInput {
         let select_all_row = item(
             "Select all",
             format!("{primary}+A").into(),
-            select_all_disabled,
+            select_all,
             |this, window, cx| this.select_all(&SelectAll, window, cx),
             cx,
         )
         .debug_selector(|| "text_input_context_select_all".to_string());
 
-        div()
-            .w(crate::ui_scale::design_px_from_percent(
-                188.0,
-                menu_ui_scale_percent,
-            ))
+        let menu = crate::components::context_menu_surface(menu_theme, ui_scale)
+            .id("text_input_context_menu")
+            .occlude()
+            .role(gpui::Role::Menu)
+            .w(ui_scale.ui_text(188.0))
             .p_1()
             .flex()
             .flex_col()
-            .gap_0p5()
-            .bg(self.style.menu_theme.colors.surface.raised)
-            .border_1()
-            .border_color(self.style.menu_theme.colors.stroke.default)
-            .rounded(px(self.style.menu_theme.radii.popover))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _e: &MouseDownEvent, _window, cx| {
@@ -230,22 +227,17 @@ impl TextInput {
             )
             .child(undo_row)
             .child(redo_row)
-            .child(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(with_alpha(self.style.border, 0.6)),
-            )
+            .child(crate::components::context_menu_separator(
+                menu_theme, ui_scale,
+            ))
             .child(cut_row)
             .child(copy_row)
             .child(paste_row)
             .child(delete_row)
-            .child(
-                div()
-                    .h(px(1.0))
-                    .w_full()
-                    .bg(with_alpha(self.style.border, 0.6)),
-            )
-            .child(select_all_row)
+            .child(crate::components::context_menu_separator(
+                menu_theme, ui_scale,
+            ))
+            .child(select_all_row);
+        crate::components::anchored_context_menu(menu, ui_scale, None)
     }
 }

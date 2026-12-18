@@ -106,7 +106,7 @@ fn full_inline_shows_the_new_spelling_once_and_keeps_real_edits(cx: &mut gpui::T
             );
             assert_eq!(pane.hosted_line_numbers(0), (Some(1), Some(1)));
             assert_eq!(pane.hosted_line_numbers(3), (Some(3), Some(3)));
-            assert_eq!(pane.diff_nav_entries(), [1]);
+            assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
             pane.diff_search_active = true;
             pane.diff_search_query = "SELECT".into();
             pane.diff_search_options.match_case = true;
@@ -142,7 +142,7 @@ fn full_split_keeps_both_spellings_without_marking_case_only_changes(
             "select name"
         );
         assert_eq!(pane.hosted_line_numbers(0), (Some(1), Some(1)));
-        assert_eq!(pane.diff_nav_entries(), [1]);
+        assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
     });
 }
 
@@ -178,7 +178,7 @@ fn full_inline_wrap_and_copy_use_the_new_spelling(cx: &mut gpui::TestAppContext)
                 offset: "FROM users;".len(),
             });
             pane.diff_text_selection_owner.adopt(window, cx);
-            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
             assert!(!pane.diff_text_has_selection());
         });
@@ -228,7 +228,7 @@ fn full_inline_case_only_file_keeps_the_file_and_both_line_numbers(cx: &mut gpui
         let pane = renderer.read(app);
         assert_ne!(pane.diff_visible_layout_key(), ignored_layout);
         assert_eq!(pane.diff_visible_len(), 12);
-        assert_eq!(pane.diff_nav_entries(), [6]);
+        assert_eq!(pane.diff_nav_entries().as_ref(), [6]);
     });
 }
 
@@ -481,7 +481,7 @@ fn case_and_crlf_edits_remain_visible_and_stageable(cx: &mut gpui::TestAppContex
     let patch = cx.update(|_, app| {
         renderer.update(app, |pane, _| {
             assert_eq!(pane.diff_visible_len(), 2);
-            assert_eq!(pane.diff_nav_entries(), [0]);
+            assert_eq!(pane.diff_nav_entries().as_ref(), [0]);
             pane.diff_selection_range = Some((0, 1));
             pane.selected_diff_lines_patch(DiffLineAction::Stage)
                 .unwrap()

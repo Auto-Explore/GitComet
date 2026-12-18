@@ -37,7 +37,7 @@ pub(super) fn model(
                     .into(),
                 ),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::ToggleFileBrowserDir {
                     repo_id,
                     path: path.to_path_buf(),
@@ -47,7 +47,9 @@ pub(super) fn model(
                 label: "Expand all under here".into(),
                 icon: Some("icons/arrow_down_to_line.svg".into()),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled_reason: (filtered_by_search).then_some(
+                    "Clear the file search to expand or collapse nested folders.".into(),
+                ),
                 action: Box::new(ContextMenuAction::SetFileBrowserDirExpandedRecursive {
                     repo_id,
                     path: path.to_path_buf(),
@@ -58,7 +60,9 @@ pub(super) fn model(
                 label: "Collapse all under here".into(),
                 icon: Some("icons/arrow_up_to_line.svg".into()),
                 shortcut: None,
-                disabled: filtered_by_search,
+                disabled_reason: (filtered_by_search).then_some(
+                    "Clear the file search to expand or collapse nested folders.".into(),
+                ),
                 action: Box::new(ContextMenuAction::SetFileBrowserDirExpandedRecursive {
                     repo_id,
                     path: path.to_path_buf(),
@@ -81,7 +85,7 @@ pub(super) fn model(
                 label: "Open folder location".into(),
                 icon: Some("icons/folder.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 // `open_file_location` opens a directory rather than revealing it in
                 // its parent, so this lands inside the folder.
                 action: Box::new(ContextMenuAction::OpenFileLocation {
@@ -96,7 +100,7 @@ pub(super) fn model(
                     label: "Open in code editor".into(),
                     icon: Some("icons/open_external.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::OpenInCodeEditor {
                         repo_id: Some(repo_id),
                         path: path.to_path_buf(),

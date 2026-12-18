@@ -1119,28 +1119,24 @@ impl HistoryView {
         let handle_w = scaled_px(HISTORY_COL_HANDLE_PX);
         let handle_half = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
         let cell_pad = handle_half;
-        let history_mode_label: SharedString = self
+        let scope = self
             .active_repo()
-            .map(|r| {
-                crate::view::history_mode::history_mode_label(r.history_state.history_scope)
-                    .to_string()
-            })
-            .unwrap_or_else(|| {
-                crate::view::history_mode::history_mode_label(
-                    gitcomet_core::domain::HistoryMode::default(),
-                )
-                .to_string()
-            })
-            .into();
-        // A focused walk shows one ref's commits and nothing else, which is
-        // drastic enough that the header has to say so rather than leave the
-        // mode name explaining a graph it no longer describes.
+            .map(|repo| repo.history_state.history_scope)
+            .unwrap_or_default();
+        let history_mode_label = crate::view::history_mode::history_mode_label(scope);
         let history_focus_label: Option<String> = self
             .active_repo()
             .and_then(crate::view::history_focus::history_focus_label);
-        let scope_label: SharedString = match &history_focus_label {
-            Some(focused_on) => format!("Focus: {focused_on}").into(),
-            None => history_mode_label.clone(),
+        let (scope_label, scope_tooltip): (SharedString, SharedString) = match &history_focus_label
+        {
+            Some(focused_on) => (
+                format!("Focus: {focused_on}").into(),
+                format!("Focused on {focused_on} · History mode: {history_mode_label}").into(),
+            ),
+            None => (
+                history_mode_label.into(),
+                format!("History mode: {history_mode_label}").into(),
+            ),
         };
         let scope_repo_id = self.active_repo_id();
         let index_error = self
@@ -1189,12 +1185,12 @@ impl HistoryView {
             .as_ref()
             .is_some_and(|id| id.as_ref() == author_invoker.as_ref());
         let header_chip = InteractionStyle::header(theme).dim_when_disabled(true);
-        let scope_chip_state = InteractionState::default()
-            .open(scope_active)
-            .disabled(scope_repo_id.is_none());
-        let author_chip_state = InteractionState::default()
-            .open(author_active)
-            .disabled(scope_repo_id.is_none());
+        let chip_state = InteractionState::default().disabled(scope_repo_id.is_none());
+        let scope_chip_state = chip_state.open(scope_active);
+        let author_chip_state = chip_state.open(author_active);
+        let chip_reason = scope_repo_id
+            .is_none()
+            .then_some(SharedString::from(OPEN_REPO_REASON));
         let author_tooltip: SharedString = self
             .active_repo()
             .and_then(|r| r.history_state.history_author_filter.clone())
@@ -1359,15 +1355,10 @@ impl HistoryView {
                             }),
                         )
                     })
-                    .gitcomet_tooltip(
+                    .gitcomet_control_tooltip(
                         theme,
-                        match &history_focus_label {
-                            Some(focused_on) => format!(
-                                "Focused on {focused_on} · History mode: {history_mode_label}"
-                            )
-                            .into(),
-                            None => format!("History mode: {history_mode_label}").into(),
-                        },
+                        chip_reason.clone(),
+                        Some((scope_tooltip, Vec::new())),
                     ),
             );
         let (ref_control, graph_control, message_control) = if !inline_refs {
@@ -1391,15 +1382,15 @@ impl HistoryView {
             theme,
         )
         .borderless()
-        .disabled(scope_repo_id.is_none())
+        .disabled_when(scope_repo_id.is_none(), OPEN_REPO_REASON)
+        .tooltip_keyed(find_tooltip, find_keys)
         .on_click_handler(
             theme,
             ui_scale,
             cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_history_find(window, cx)),
         )
         .w(chip_height)
-        .h(chip_height)
-        .gitcomet_tooltip_keyed(theme, find_tooltip, find_keys);
+        .h(chip_height);
 
         let mut header = div()
             .relative()
@@ -1554,7 +1545,7 @@ impl HistoryView {
                                                 },
                                             ))
                                         })
-                                        .gitcomet_tooltip(theme, author_tooltip),
+                                        .gitcomet_control_tooltip(theme, chip_reason, Some((author_tooltip, Vec::new()))),
                                 ),
                         ),
                 )

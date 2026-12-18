@@ -1,4 +1,4 @@
-use super::{MainStop, mount_navigation, sync_view_with_store};
+use super::{MainStop, mount_navigation, sync_view_with_store, wait_for_store};
 use gpui::{MouseButton, VisualTestContext, point, px, size};
 
 fn horizontal_order(cx: &mut VisualTestContext, expected: &[&'static str]) {
@@ -77,7 +77,9 @@ fn the_placement_menu_moves_one_diff_across_the_four_locations(cx: &mut gpui::Te
         );
     }
     fixture.click(cx, "diff_close");
-    sync_view_with_store(cx, &fixture.root);
+    wait_for_store(cx, &fixture.root, "diff closed", || {
+        fixture.shown_diff().is_none()
+    });
     assert!(cx.debug_bounds(PANEL).is_none());
     assert!(cx.debug_bounds(DIVIDER).is_none());
 }

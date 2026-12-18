@@ -78,19 +78,62 @@ fn bound_worktree(state: &AppState, binding: DiffBinding) -> Option<std::path::P
         .map(std::path::Path::to_path_buf)
 }
 
+pub(in crate::view) const LINKED_WORKTREE_READ_ONLY: &str =
+    "This preview is read-only. Open the linked worktree in its own tab to make changes.";
+
+/// Prepared on the input thread. The store worker and a possible backend
+/// reopen are reached only from the same background job as the read.
+pub(in crate::view) struct RepositoryRead {
+    store: std::sync::Weak<AppStore>,
+    repo_id: RepoId,
+    lifetime: u64,
+}
+
+impl RepositoryRead {
+    pub(in crate::view) async fn run<T: Send + 'static>(
+        self,
+        cancellation: gitcomet_core::services::CancellationToken,
+        read: impl FnOnce(
+            Option<&dyn gitcomet_core::services::GitRepository>,
+            &gitcomet_core::services::CancellationToken,
+        ) -> T
+        + Send
+        + 'static,
+    ) -> Option<T> {
+        crate::ui_runtime::background_compute(move || {
+            if cancellation.is_cancelled() {
+                return None;
+            }
+            let repo = self
+                .store
+                .upgrade()
+                .and_then(|store| store.repository(self.repo_id, self.lifetime));
+            if cancellation.is_cancelled() {
+                return None;
+            }
+            Some(read(repo.as_deref(), &cancellation))
+        })
+        .await
+    }
+}
+
 impl PaneStore {
+    pub(in crate::view) fn repository_read(
+        &self,
+        repo_id: RepoId,
+        lifetime: u64,
+    ) -> RepositoryRead {
+        RepositoryRead {
+            store: self.store.clone(),
+            repo_id,
+            lifetime,
+        }
+    }
+
     pub(in crate::view) fn stage_status_store(&self) -> Option<Arc<AppStore>> {
         self.store
             .upgrade()
             .filter(|_| !self.read_only && self.policy.allow_stage)
-    }
-
-    pub fn repository(
-        &self,
-        repo_id: RepoId,
-        lifetime: u64,
-    ) -> Option<Arc<dyn gitcomet_core::services::GitRepository>> {
-        self.store.upgrade()?.repository(repo_id, lifetime)
     }
 
     pub fn read_only() -> Self {
@@ -123,6 +166,27 @@ impl PaneStore {
     /// every save edits, and one that stages is staging too.
     pub(in crate::view) fn admits_save(&self, stage: bool) -> bool {
         !self.read_only && self.policy.allow_edit && (!stage || self.policy.allow_stage)
+    }
+
+    pub(in crate::view) fn index_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_stage,
+            "The staging area is read-only in this view.",
+        )
+    }
+
+    pub(in crate::view) fn worktree_patch_disabled_reason(&self) -> Option<&'static str> {
+        self.patch_restriction(
+            self.policy.allow_edit,
+            "Working tree files are read-only in this view.",
+        )
+    }
+
+    fn patch_restriction(&self, allowed: bool, reason: &'static str) -> Option<&'static str> {
+        if self.linked {
+            return Some(LINKED_WORKTREE_READ_ONLY);
+        }
+        (!allowed).then_some(reason)
     }
 
     pub fn set_policy(&mut self, policy: DiffPanePolicy) {
@@ -221,12 +285,20 @@ impl PaneStore {
         self.store.upgrade().map(|store| store.snapshot())
     }
 
+    pub(in crate::view) fn forget_recent_repo(&self, path: &std::path::Path) {
+        if !self.read_only
+            && let Some(store) = self.store.upgrade()
+        {
+            crate::session_writes::remove_recent_repo(&store, path);
+        }
+    }
+
     pub fn dispatch(&self, msg: impl Into<Msg>) {
         if self.read_only {
-            return;
+            return msg.into().reject_worktree_save();
         }
         let Some(store) = self.store.upgrade() else {
-            return;
+            return msg.into().reject_worktree_save();
         };
         let Some(binding) = self.binding else {
             store.dispatch(msg);
@@ -243,7 +315,7 @@ impl PaneStore {
             .iter()
             .any(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
         {
-            return;
+            return msg.into().reject_worktree_save();
         }
         // Checked against the live session, not only the drawn policy.
         let worktree = bound_worktree(&live, binding);
@@ -391,7 +463,7 @@ impl PaneStore {
                 return;
             }
             // Navigation and unrelated repository actions belong to the owner.
-            _ => return,
+            rejected => return rejected.reject_worktree_save(),
         };
         store.dispatch(Msg::DiffSession(session));
     }

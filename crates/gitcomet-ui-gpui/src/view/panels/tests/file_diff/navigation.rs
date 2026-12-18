@@ -163,7 +163,13 @@ fn activate_full_diff_nav_fixture(
             )
         },
     );
-    cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_nav_entries())
+    cx.update(|_window, app| {
+        view.read(app)
+            .diff_renderer
+            .read(app)
+            .diff_nav_entries()
+            .to_vec()
+    })
 }
 
 fn press_and_assert_anchor(
@@ -312,6 +318,312 @@ fn assert_full_diff_change_shortcuts_visit_each_change_block(
         e2,
         &format!("F3 on the last block should stay put in Full diff {diff_view:?}"),
     );
+}
+
+fn kept_rows_do_not_supply_change_stops_after_the_provider_swap(
+    cx: &mut gpui::TestAppContext,
+    wrap: bool,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(70681);
+    let name = if wrap {
+        "kept_rows_wrap"
+    } else {
+        "kept_rows_plain"
+    };
+    let before = activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        repo_id,
+        name,
+        DiffViewMode::Split,
+        (
+            "@@ -1,3 +1,3 @@\n one\n-two\n+second\n three\n".into(),
+            "one\ntwo\nthree\n".into(),
+            "one\nsecond\nthree\n".into(),
+        ),
+        1,
+    );
+    assert_eq!(before, [1]);
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| pane.update(app, |pane, cx| pane.set_diff_word_wrap(wrap, cx)));
+    draw_and_drain_test_window(cx);
+    let long = "context ".repeat(120);
+    push_regular_diff_content_mode_state_with_rev(
+        cx,
+        &view,
+        repo_id,
+        name,
+        PathBuf::from("src/lib.rs"),
+        2,
+        format!("@@ -1,3 +1,3 @@\n {long}\n two\n-three\n+third\n"),
+        format!("{long}\ntwo\nthree\n"),
+        format!("{long}\ntwo\nthird\n"),
+    );
+    // Toolbar runs under the new revision while the prior rows remain visible.
+    crate::view::test_support::redraw(cx);
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            assert!(pane.file_diff_cache_inflight.is_some());
+            pane.ensure_diff_visible_indices();
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
+        })
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            assert!(pane.file_diff_cache_inflight.is_none());
+            pane.ensure_diff_visible_indices();
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            let stops = pane.diff_nav_entries();
+            let third = pane.diff_visual_ix_for_source_visible_ix(2);
+            assert_eq!(stops.as_ref(), [third]);
+            if wrap {
+                assert!(third > 2, "the long context row must now be wrapped");
+            } else {
+                assert_eq!(third, 2);
+            }
+            assert!(std::rc::Rc::ptr_eq(&stops, &pane.diff_nav_entries()));
+        })
+    });
+}
+
+#[gpui::test]
+fn stage_advance_waits_for_the_file_when_the_patch_arrives_first(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Diff, FileDiffText};
+    use gitcomet_state::model::Loadable;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let stops = activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70683),
+        "stage_patch_first",
+        DiffViewMode::Split,
+        build_full_diff_first_row_change_fixture_texts(),
+        2,
+    );
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, _| pane.arm_stage_advance(stops[0]));
+        view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let diff = &mut state.repos[0].diff_state;
+            diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(
+                diff.diff_target.clone().unwrap(),
+                "@@ -1,3 +1,3 @@\n new first\n keep\n-old last\n+new last\n",
+            )));
+            diff.diff_rev += 1;
+            diff.diff_state_rev += 1;
+            push_test_state(view, state.into(), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, _| {
+            assert!(pane.file_diff_cache_inflight.is_none());
+            pane.maybe_advance_after_stage();
+            assert!(pane.diff_stage_advance.is_some());
+        });
+        view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let diff = &mut state.repos[0].diff_state;
+            diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+                "src/lib.rs".into(),
+                Some("new first\nkeep\nold last\n".into()),
+                Some("new first\nkeep\nnew last\n".into()),
+            ))));
+            diff.diff_file_rev += 1;
+            diff.diff_state_rev += 1;
+            push_test_state(view, state.into(), cx);
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "outline the remaining block after the file reload",
+        |pane| pane.diff_stage_advance.is_none() && pane.live_focused_change_block().is_some(),
+        |pane| (pane.diff_stage_advance, pane.diff_selection_anchor),
+    );
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert_eq!(pane.live_focused_change_block().unwrap().anchor, stops[1]);
+    });
+}
+
+#[gpui::test]
+fn same_length_refresh_replaces_the_visible_stops(cx: &mut gpui::TestAppContext) {
+    kept_rows_do_not_supply_change_stops_after_the_provider_swap(cx, false);
+}
+
+#[gpui::test]
+fn same_length_refresh_replaces_the_wrapped_stops(cx: &mut gpui::TestAppContext) {
+    kept_rows_do_not_supply_change_stops_after_the_provider_swap(cx, true);
+}
+
+#[gpui::test]
+fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let (patch, old, new) = build_full_diff_multi_block_fixture_texts();
+    let long = "\tA".repeat(180);
+    let plain = activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70682),
+        "focus_reflow",
+        DiffViewMode::Split,
+        (
+            patch.replace("alpha", &long),
+            old.replace("alpha", &long),
+            new.replace("alpha", &long),
+        ),
+        3,
+    );
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|window, app| {
+        pane.update(app, |pane, cx| {
+            let marker_starts = |markers: &[crate::view::components::ScrollbarMarker]| {
+                markers
+                    .iter()
+                    .map(|marker| marker.start)
+                    .collect::<Vec<_>>()
+            };
+            let starts = marker_starts(&pane.diff_scrollbar_markers_cache);
+            assert!(!starts.is_empty());
+            pane.diff_jump_next();
+            let first = pane.live_focused_change_block().unwrap().rows.clone();
+            assert_eq!(pane.diff_selection_anchor, Some(plain[0]));
+            pane.set_default_tab_size(2, cx);
+            pane.sync_display_tab_width(cx);
+            assert_eq!(pane.display_tab_width, 2);
+            pane.set_diff_word_wrap(true, cx);
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            let wrapped = pane.diff_nav_entries();
+            assert!(wrapped[0] > plain[0]);
+            assert_ne!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+            assert_eq!(pane.diff_selection_anchor, Some(wrapped[0]));
+            assert_eq!(pane.live_focused_change_block().unwrap().rows, first);
+            pane.set_default_tab_size(8, cx);
+            pane.sync_display_tab_width(cx);
+            assert_eq!(pane.display_tab_width, 8);
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            let wider = pane.diff_visual_ix_for_source_visible_ix(plain[0]);
+            assert!(wider > wrapped[0]);
+            let wrapped = pane.diff_nav_entries();
+            assert_eq!(wrapped[0], wider);
+            assert_eq!(pane.diff_selection_anchor, Some(wider));
+            pane.diff_jump_next();
+            assert_eq!(pane.diff_selection_anchor, Some(wrapped[1]));
+            pane.set_diff_word_wrap(false, cx);
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            assert_eq!(pane.diff_selection_anchor, Some(plain[1]));
+            pane.diff_jump_prev();
+            assert_eq!(pane.diff_selection_anchor, Some(plain[0]));
+            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+
+            pane.set_default_tab_size(4, cx);
+            pane.sync_display_tab_width(cx);
+            pane.ensure_diff_visible_indices();
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+        })
+    });
+}
+
+#[gpui::test]
+fn full_diff_cursor_and_scrolling_reuse_source_ranges_and_visual_stops(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let (patch, old, new) = build_full_diff_multi_block_fixture_texts();
+    let long = "alpha ".repeat(180);
+    let tail = "unchanged\n".repeat(300);
+    let fixture = (
+        patch.replace("alpha", &long),
+        old.replace("alpha", &long) + &tail,
+        new.replace("alpha", &long) + &tail,
+    );
+    activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70680),
+        "full_diff_stop_reuse",
+        DiffViewMode::Split,
+        fixture,
+        3,
+    );
+
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    for mode in [DiffViewMode::Split, DiffViewMode::Inline] {
+        let mut plain = Vec::new();
+        for wrap in [false, true] {
+            cx.update(|window, app| {
+                pane.update(app, |pane, cx| {
+                    pane.set_diff_view_mode(mode, cx);
+                    pane.set_diff_word_wrap(wrap, cx);
+                    pane.ensure_diff_visible_indices();
+                    pane.ensure_diff_wrap_visible_rows(window, cx);
+                });
+                let _ = window.draw(app);
+            });
+            draw_and_drain_test_window(cx);
+            let stops = cx.update(|_, app| {
+                let pane = pane.read(app);
+                pane.take_change_builds();
+                assert_eq!(pane.change_arrow_states(true), (true, true));
+                assert_eq!(pane.take_change_builds(), (0, 0));
+                let stops = pane.diff_nav_entries();
+                assert_eq!(stops.len(), 3);
+                assert!(stops.is_sorted());
+                pane.take_change_builds();
+                stops
+            });
+            if wrap {
+                assert!(
+                    stops[0] > plain[0],
+                    "the long context row must wrap before the first change"
+                );
+            } else {
+                plain = stops.to_vec();
+            }
+            for cursor in 0..60 {
+                cx.update(|window, app| {
+                    pane.update(app, |pane, cx| {
+                        pane.diff_selection_anchor = Some(cursor);
+                        pane.scroll_diff_to_item_strict(cursor, gpui::ScrollStrategy::Center);
+                        let entries = pane.diff_nav_entries();
+                        assert!(std::rc::Rc::ptr_eq(&entries, &stops));
+                        assert_eq!(
+                            pane.diff_nav_prev_target_ix(&entries),
+                            stops.iter().rev().copied().find(|&row| row < cursor)
+                        );
+                        assert_eq!(
+                            pane.diff_nav_next_target_ix(&entries),
+                            stops.iter().copied().find(|&row| row > cursor)
+                        );
+                        cx.notify();
+                    });
+                    if cursor % 10 == 0 {
+                        let _ = window.draw(app);
+                    }
+                });
+            }
+            let builds = cx.update(|_, app| pane.read(app).take_change_builds());
+            assert_eq!(builds, (0, 0), "{mode:?} wrap={wrap}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -565,7 +877,7 @@ index 1111111..2222222 100644
         |pane| {
             pane.is_file_diff_view_active()
                 && pane.file_diff_cache_inflight.is_none()
-                && pane.diff_nav_entries() == vec![shown[0]]
+                && pane.diff_nav_entries().as_ref() == [shown[0]]
         },
         |pane| {
             (
@@ -653,7 +965,7 @@ index 1111111..2222222 100644
         |pane| {
             pane.is_file_diff_view_active()
                 && pane.file_diff_cache_inflight.is_none()
-                && pane.diff_nav_entries() == vec![mixed_row]
+                && pane.diff_nav_entries().as_ref() == [mixed_row]
         },
         |pane| {
             (
@@ -1192,7 +1504,7 @@ fn assert_collapsed_diff_hunk_with_two_change_runs_has_two_stops(
         let pane = view.read(app).diff_renderer.read(app);
         let entries = pane.diff_nav_entries();
         assert_eq!(
-            entries,
+            entries.as_ref(),
             vec![
                 collapsed_file_row_visible_ix(pane, first_row),
                 collapsed_file_row_visible_ix(pane, second_row),

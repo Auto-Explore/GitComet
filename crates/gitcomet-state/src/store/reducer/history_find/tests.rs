@@ -1,8 +1,9 @@
 use super::*;
-use crate::history_find::HistoryFindChunk;
+use crate::history_find::{HistoryFindChunk, HistoryFindRequest};
 use crate::model::RepoState;
 use gitcomet_core::domain::{LogScope, RepoSpec};
 use gitcomet_core::history_find::HistoryFindQuery;
+use gitcomet_core::history_index::HistoryProjection;
 use gitcomet_core::history_index::{HistoryIndexBuilder, HistoryIndexHandle};
 use gitcomet_core::services::{CancellationToken, HistorySnapshot};
 use gitcomet_core::text_search::TextSearchOptions;
@@ -41,12 +42,24 @@ fn find_with(
     options: TextSearchOptions,
     index: &HistoryIndexHandle,
 ) -> Vec<Effect> {
+    let repo = &state.repos[0];
+    let stashes = repo.stashes.ready().cloned().unwrap_or_default();
+    let request = HistoryFindQuery::new(query, options).map(|query| HistoryFindRequest {
+        query,
+        projection: HistoryProjection::for_stashes(
+            index.clone(),
+            &stashes,
+            &CancellationToken::new(),
+        )
+        .unwrap(),
+        stashes,
+        stashes_rev: repo.stashes_rev,
+    });
     reduce(
         state,
         HistoryFindMsg::Find {
             repo_id: RepoId(1),
-            query: HistoryFindQuery::new(query, options),
-            index: Some(index.clone()),
+            request,
         },
     )
 }
@@ -59,12 +72,17 @@ fn work(effects: Vec<Effect>) -> HistoryFindEffect {
 }
 
 fn found(state: &mut AppState, seq: u64, matches: Vec<u32>, done: bool) {
+    let matches: Arc<[u32]> = matches.into();
     reduce(
         state,
         HistoryFindMsg::Found {
             repo_id: RepoId(1),
             seq,
-            result: Ok(HistoryFindChunk { matches, done }),
+            result: Ok(HistoryFindChunk {
+                visible: matches.clone(),
+                matches,
+                done,
+            }),
         },
     );
 }
@@ -107,7 +125,7 @@ fn history_find_restarts_when_stash_rows_change_without_a_new_index() {
     assert!(Arc::ptr_eq(&first.cache, &next.cache));
     found(&mut state, first.seq, vec![7], true);
     assert!(state.repos[0].history_state.find.matches.is_empty());
-    assert_eq!(next.stashes.len(), 1);
+    assert_eq!(next.request.stashes.len(), 1);
 }
 
 /// The options are part of the query: toggling one searches again.
@@ -133,7 +151,7 @@ fn a_changed_option_cancels_and_restarts_the_scan() {
         let restarted = work(find_with(&mut state, "fix", options, &index));
         assert!(scan.cancellation.is_cancelled(), "{options:?}");
         assert_ne!(restarted.seq, scan.seq);
-        assert_eq!(restarted.query.options(), options);
+        assert_eq!(restarted.request.query.options(), options);
         assert!(find_with(&mut state, "fix", options, &index).is_empty());
         scan = restarted;
     }
@@ -168,7 +186,7 @@ fn a_replacement_index_starts_a_new_scan() {
     let _ = work(find(&mut state, "fix", &index(8)));
     let replacement = index(9);
     let work = work(find(&mut state, "fix", &replacement));
-    assert!(Arc::ptr_eq(&work.index, &replacement));
+    assert!(Arc::ptr_eq(&work.request.projection.index, &replacement));
 }
 
 #[test]
@@ -195,8 +213,7 @@ fn stopping_the_search_keeps_the_commit_text() {
         &mut state,
         HistoryFindMsg::Find {
             repo_id: RepoId(1),
-            query: None,
-            index: None,
+            request: None,
         },
     );
     assert!(first.cancellation.is_cancelled());
@@ -222,8 +239,14 @@ fn history_find_searching_another_repo_releases_the_previous_text_cache() {
         &mut state,
         HistoryFindMsg::Find {
             repo_id: RepoId(2),
-            query: HistoryFindQuery::new("fix", TextSearchOptions::default()),
-            index: Some(index),
+            request: HistoryFindQuery::new("fix", TextSearchOptions::default()).map(|query| {
+                HistoryFindRequest {
+                    query,
+                    projection: HistoryProjection::new(index, Vec::new()),
+                    stashes: Default::default(),
+                    stashes_rev: 0,
+                }
+            }),
         },
     );
     assert!(cancellation.is_cancelled());
@@ -278,7 +301,7 @@ fn cancelled_repo_loads_clear_an_unfinished_scan_so_it_can_restart() {
     // The same query over the same index is no longer answered, so the
     // view's next request starts a fresh scan.
     let restarted = work(find(&mut state, "fix", &index));
-    assert!(Arc::ptr_eq(&restarted.index, &index));
+    assert!(Arc::ptr_eq(&restarted.request.projection.index, &index));
 }
 
 #[test]
@@ -357,4 +380,76 @@ fn finished_history_find_does_not_keep_an_obsolete_index_alive() {
         weak.upgrade().is_none(),
         "inactive find results retain the entire index"
     );
+}
+
+#[test]
+fn a_search_queued_for_a_closed_tab_leaves_live_and_idle_tabs_untouched() {
+    let mut state = fixture();
+    state.repos.push(RepoState::new_opening(
+        RepoId(3),
+        RepoSpec {
+            workdir: "/tmp/idle".into(),
+        },
+    ));
+    let idle_generation = state.repos[1].history_state.find.generation();
+    let index = index(8);
+    let active = work(find(&mut state, "fix", &index));
+    found(&mut state, active.seq, vec![2], false);
+    let effects = reduce(
+        &mut state,
+        HistoryFindMsg::Find {
+            repo_id: RepoId(2),
+            request: HistoryFindQuery::new("other", TextSearchOptions::default()).map(|query| {
+                HistoryFindRequest {
+                    query,
+                    projection: HistoryProjection::new(index.clone(), Vec::new()),
+                    stashes: Default::default(),
+                    stashes_rev: 0,
+                }
+            }),
+        },
+    );
+    assert!(effects.is_empty());
+    assert!(!active.cancellation.is_cancelled());
+    let live = &state.repos[0].history_state.find;
+    assert_eq!(live.generation(), active.seq);
+    assert!(live.match_rows().eq([2]));
+    assert_eq!(
+        state.repos[1].history_state.find.generation(),
+        idle_generation
+    );
+    let next = work(find(&mut state, "fix up", &index));
+    assert!(Arc::ptr_eq(&active.cache, &next.cache));
+}
+
+#[test]
+fn switching_repos_after_suspension_still_releases_cached_text() {
+    let mut state = fixture();
+    state.repos.push(RepoState::new_opening(
+        RepoId(2),
+        RepoSpec {
+            workdir: "/tmp/other".into(),
+        },
+    ));
+    let index = index(8);
+    let first = work(find(&mut state, "fix", &index));
+    let cache = Arc::downgrade(&first.cache);
+    drop(first);
+    assert!(find(&mut state, "", &index).is_empty());
+    assert!(cache.upgrade().is_some());
+    let _next = work(reduce(
+        &mut state,
+        HistoryFindMsg::Find {
+            repo_id: RepoId(2),
+            request: HistoryFindQuery::new("other", TextSearchOptions::default()).map(|query| {
+                HistoryFindRequest {
+                    query,
+                    projection: HistoryProjection::new(index, Vec::new()),
+                    stashes: Default::default(),
+                    stashes_rev: 0,
+                }
+            }),
+        },
+    ));
+    assert!(cache.upgrade().is_none());
 }

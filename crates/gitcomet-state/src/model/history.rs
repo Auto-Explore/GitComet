@@ -2,7 +2,7 @@
 
 use super::{CommitSignatureMap, Loadable, RepoState, Shared};
 use gitcomet_core::domain::*;
-use gitcomet_core::services::{HistoryRefFilter, HistoryWalk};
+use gitcomet_core::services::{CancellationToken, HistoryRefFilter, HistoryWalk};
 use rustc_hash::FxHashSet;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
@@ -63,17 +63,70 @@ impl HistoryState {
             .find(|file| &file.path == path)
     }
 
+    pub(crate) fn cancel_pending_reads(&self) {
+        self.commit_signatures_cancellation.cancel();
+        self.authors.cancellation.cancel();
+        self.file_history_cancellation.cancel();
+    }
+
+    /// A ready first page with a cursor is still loading. Its cancelled
+    /// continuation cannot complete after the repository load epoch changes.
+    pub(crate) fn clear_incomplete_file_history(&mut self) {
+        if self.file_history.is_loading()
+            || self
+                .file_history
+                .ready()
+                .is_some_and(|page| page.next_cursor.is_some())
+        {
+            self.file_history = Loadable::NotLoaded;
+        }
+    }
+
     pub(crate) fn clear_file_history(&mut self) {
+        self.file_history_cancellation.cancel();
         self.file_history_path = None;
         self.file_history = Loadable::NotLoaded;
     }
 
-    pub(crate) fn begin_file_history(&mut self, path: PathBuf) -> FileHistoryRequestId {
+    pub(crate) fn begin_file_history(
+        &mut self,
+        path: PathBuf,
+        opening: CancellationToken,
+    ) -> FileHistoryRequestId {
+        // Reactivating a parked tab starts a new read for the same opening.
+        if !self.file_history_cancellation.same_request(&opening) {
+            self.file_history_cancellation.cancel();
+            self.file_history_cancellation = opening;
+        }
         self.file_history_request =
             FileHistoryRequestId(self.file_history_request.0.wrapping_add(1));
         self.file_history_path = Some(path);
         self.file_history = Loadable::Loading;
         self.file_history_request
+    }
+
+    /// Two successive openings of the same path can have different pages
+    /// in flight. A subscriber must not display an older opening's snapshot.
+    pub fn matches_file_history_opening(
+        &self,
+        path: &std::path::Path,
+        opening: &CancellationToken,
+    ) -> bool {
+        !opening.is_cancelled()
+            && self.file_history_cancellation.same_request(opening)
+            && self.file_history_path.as_deref() == Some(path)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn set_file_history_for_test(
+        &mut self,
+        path: PathBuf,
+        opening: CancellationToken,
+        page: LogPage,
+    ) {
+        self.begin_file_history(path, opening);
+        self.file_history = Loadable::Ready(Shared::new(page));
     }
 
     pub(crate) fn accepts_file_history(
@@ -82,7 +135,8 @@ impl HistoryState {
         path: &std::path::Path,
         cursor: Option<&LogCursor>,
     ) -> bool {
-        self.file_history_request == request
+        !self.file_history_cancellation.is_cancelled()
+            && self.file_history_request == request
             && self.file_history_path.as_deref() == Some(path)
             && match (cursor, &self.file_history) {
                 (None, Loadable::Loading) => true,
@@ -137,6 +191,7 @@ pub struct HistoryState {
     pub file_history_path: Option<PathBuf>,
     pub file_history: Loadable<Shared<LogPage>>,
     file_history_request: FileHistoryRequestId,
+    pub(crate) file_history_cancellation: CancellationToken,
     pub selected_commit: Option<CommitId>,
     pub selected_commit_rev: u64,
     pub(crate) selected_commit_id_rev: u64,
@@ -315,6 +370,7 @@ impl Default for HistoryState {
             file_history_path: None,
             file_history: Loadable::NotLoaded,
             file_history_request: FileHistoryRequestId::default(),
+            file_history_cancellation: CancellationToken::new(),
             selected_commit: None,
             selected_commit_rev: 0,
             selected_commit_id_rev: 0,

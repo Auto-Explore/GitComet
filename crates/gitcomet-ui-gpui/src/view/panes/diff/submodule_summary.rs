@@ -128,6 +128,21 @@ pub(in crate::view) struct SubmoduleSummaryCache {
     pub(in crate::view) rebuilds: usize,
 }
 
+fn submodule_open_disabled_reason(
+    summary: &SubmoduleDiffSummary,
+    status: Option<SubmoduleStatus>,
+) -> Option<&'static str> {
+    match status {
+        Some(SubmoduleStatus::NotInitialized) => Some("Initialize the submodule first."),
+        Some(SubmoduleStatus::MergeConflict) => Some("Resolve the submodule conflict first."),
+        Some(SubmoduleStatus::MissingMapping) => {
+            Some("The submodule has no mapping in .gitmodules.")
+        }
+        _ if !summary.checkout_available => Some("The submodule checkout is missing."),
+        _ => None,
+    }
+}
+
 impl DiffRenderer {
     /// Release `submodule_summary_cache` when input changes, including while
     /// this retained renderer is not mounted. It holds a row per changed file,
@@ -438,16 +453,10 @@ impl DiffRenderer {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let can_open = summary.checkout_available
-            && !matches!(
-                summary_status,
-                Some(
-                    SubmoduleStatus::NotInitialized
-                        | SubmoduleStatus::MergeConflict
-                        | SubmoduleStatus::MissingMapping
-                )
-            );
-        let can_change_pointer = summary.mode == SubmoduleDiffSummaryMode::Worktree && can_open;
+        let open_reason = submodule_open_disabled_reason(summary, summary_status);
+        let change_reason = (summary.mode != SubmoduleDiffSummaryMode::Worktree)
+            .then_some("Open the working tree to change the submodule pointer.")
+            .or(open_reason);
         let show_load = summary.mode == SubmoduleDiffSummaryMode::Worktree
             && (summary_status == Some(SubmoduleStatus::NotInitialized)
                 || (summary_status.is_none() && !summary.checkout_available));
@@ -503,7 +512,7 @@ impl DiffRenderer {
                             .items_center()
                             .gap_2()
                             .child(crate::view::icons::svg_icon(
-                                "icons/box.svg",
+                                crate::view::icons::SUBMODULE_ICON_PATH,
                                 match summary_status.unwrap_or(SubmoduleStatus::UpToDate) {
                                     SubmoduleStatus::NotInitialized => with_alpha(
                                         theme.colors.foreground.secondary,
@@ -540,9 +549,9 @@ impl DiffRenderer {
                             .child(
                                 components::Button::new("submodule_summary_open", "Open submodule")
                                     .style(components::ButtonStyle::Outlined)
-                                    .disabled(!can_open)
+                                    .disabled_reason(open_reason)
                                     .on_click(theme, cx, move |_this, _e, window, cx| {
-                                        if can_open {
+                                        if open_reason.is_none() {
                                             crate::app::open_repository_from_view(
                                                 cx,
                                                 window.window_handle().window_id(),
@@ -576,15 +585,15 @@ impl DiffRenderer {
                             .child(
                                 components::Button::new(
                                     "submodule_summary_change_pointer",
-                                    "Change pointer…",
+                                    "Change pointer",
                                 )
                                 .style(components::ButtonStyle::Outlined)
-                                .disabled(!can_change_pointer)
+                                .disabled_reason(change_reason)
                                 .on_click(
                                     theme,
                                     cx,
                                     move |this, e, window, cx| {
-                                        if !can_change_pointer {
+                                        if change_reason.is_some() {
                                             return;
                                         }
                                         this.open_popover_at(
@@ -769,6 +778,12 @@ impl DiffRenderer {
         let mut row = div()
             .id(("submodule_change", row_ix))
             .debug_selector(move || format!("submodule_change_{row_ix}"))
+            .when(target.is_none(), |row| {
+                row.gitcomet_disabled_tooltip(
+                    theme,
+                    "Both submodule revisions are needed to view this change.",
+                )
+            })
             // Only so the badge disc can follow the row's hover fill.
             .group(row_group.clone())
             .h(summary_change_row_height(

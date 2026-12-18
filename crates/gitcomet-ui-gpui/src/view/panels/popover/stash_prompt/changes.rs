@@ -85,21 +85,24 @@ impl PopoverHost {
         if draft.watch.notice.is_some() {
             cx.notify();
         }
-        let repository = self.store.repository(state.repo_id, state.lifetime);
+        let request = self.store.repository_read(state.repo_id, state.lifetime);
         let cancellation = state.cancellation.clone();
         let previous = Arc::clone(&draft.snapshot);
         cx.spawn(async move |host, cx| {
-            let token = cancellation.clone();
-            let notice = crate::ui_runtime::background_compute(move || {
-                let Some(repo) = repository else {
-                    return Some(Notice::Unavailable("Repository unavailable.".into()));
-                };
-                match repo.stash_snapshot(&token) {
-                    Ok(snapshot) => Notice::compare(&previous, snapshot),
-                    Err(error) => Some(Notice::Unavailable(error.to_string())),
-                }
-            })
-            .await;
+            let Some(notice) = request
+                .run(cancellation.clone(), move |repository, token| {
+                    let Some(repo) = repository else {
+                        return Some(Notice::Unavailable("Repository unavailable.".into()));
+                    };
+                    match repo.stash_snapshot(token) {
+                        Ok(snapshot) => Notice::compare(&previous, snapshot),
+                        Err(error) => Some(Notice::Unavailable(error.to_string())),
+                    }
+                })
+                .await
+            else {
+                return;
+            };
             let _ = host.update(cx, |host, cx| {
                 if cancellation.is_cancelled() {
                     return;
@@ -126,7 +129,11 @@ impl PopoverHost {
         .detach();
     }
 
-    fn refresh_stash(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(in super::super) fn refresh_stash(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(state) = self.stash_prompt.as_mut() else {
             return;
         };
@@ -165,16 +172,14 @@ impl Draft {
         matches!(&self.watch.notice, Some(Notice::Updated { paths, .. }) if paths.contains(path))
     }
 
-    pub(super) fn selection_is_stale(&self) -> bool {
-        match &self.watch.notice {
-            None => false,
-            Some(Notice::Unavailable(_)) => true,
-            Some(Notice::Updated { snapshot, paths }) => {
-                snapshot.head != self.snapshot.head
-                    || paths
-                        .iter()
-                        .any(|path| self.selection.file_state(path) != CheckState::Clear)
-            }
+    pub(super) fn stale_selection_reason(&self) -> Option<&'static str> {
+        match self.watch.notice.as_ref()? {
+            Notice::Unavailable(_) => Some("Retry the check for changes before stashing."),
+            Notice::Updated { snapshot, paths } => (snapshot.head != self.snapshot.head
+                || paths
+                    .iter()
+                    .any(|path| self.selection.file_state(path) != CheckState::Clear))
+            .then_some("Refresh the changed files and review the selection."),
         }
     }
 
@@ -233,7 +238,7 @@ impl Notice {
                 "has new changes. Refresh to review them."
             } else if !snapshot.files.contains_key(path) {
                 "has no pending changes. Refresh to update the list."
-            } else if draft.selection_is_stale() {
+            } else if draft.stale_selection_reason().is_some() {
                 "changed on disk. Refresh will uncheck this file."
             } else {
                 "changed on disk. Refresh to review it."
@@ -241,7 +246,7 @@ impl Notice {
             return (Some(path), message.into());
         }
         let mut message = format!("{} files changed on disk.", paths.len());
-        if draft.selection_is_stale() {
+        if draft.stale_selection_reason().is_some() {
             message.push_str(" Refresh will uncheck the affected files.");
         } else {
             message.push_str(" Refresh to review them.");
@@ -310,7 +315,14 @@ impl PopoverHost {
                 .child(
                     components::Button::new("stash_refresh", action)
                         .style(components::ButtonStyle::Outlined)
-                        .disabled(state.submitting || draft.watch.checking)
+                        .disabled_reason(if state.submitting {
+                            Some(super::STASH_IN_PROGRESS)
+                        } else {
+                            draft
+                                .watch
+                                .checking
+                                .then_some("Wait for Git to finish checking for changes.")
+                        })
                         .on_click(theme, cx, |host, _, window, cx| {
                             host.refresh_stash(window, cx)
                         }),

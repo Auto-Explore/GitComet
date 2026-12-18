@@ -19,6 +19,7 @@ use crate::session::RepoSessionPreferences;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
@@ -717,31 +718,31 @@ fn capture_queries(
     inputs: &mut InputQueries,
 ) {
     match message {
-        Msg::OpenRepo(path)
-        | Msg::OpenRepoFromExternalDrop(path)
-        | Msg::OpenDocumentRepository { path, .. } => {
+        Msg::GitFlow(crate::msg::GitFlowMsg::Finish { plan, .. }) => {
+            if let Some(path) = plan.command.finish_worktree() {
+                capture_opened_worktree(state, repos, inputs, path);
+            }
+        }
+        Msg::OpenDocumentRepository {
+            path,
+            activate: false,
+            ..
+        } => {
             if !state.repos.iter().any(|repo| repo.spec.workdir == *path) {
                 inputs.load_preferences();
             }
-            if matches!(
-                message,
-                Msg::OpenDocumentRepository {
-                    activate: false,
-                    ..
-                }
-            ) {
-                return;
-            }
-            if let Some(repo) = state.repos.iter().find(|repo| repo.spec.workdir == *path) {
-                inputs.activation(state, repos, repo.id);
-            }
+        }
+        Msg::OpenRepo(path)
+        | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenDocumentRepository { path, .. } => {
+            capture_opened_worktree(state, repos, inputs, path);
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
         Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),
         Msg::Navigation(message) => inputs.navigation(state, repos, message),
         Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
             if state.active_repo == Some(*repo_id)
-                && let Some(next) = adjacent_after_close(state, *repo_id)
+                && let Some(next) = state.adjacent_after_close(*repo_id)
             {
                 inputs.activation(state, repos, next);
             }
@@ -756,8 +757,12 @@ fn capture_queries(
                 .filter(|id| state.repos.iter().any(|repo| repo.id == *id))
                 .collect::<rustc_hash::FxHashSet<_>>();
             if !close_ids.is_empty()
-                && let Some(next) =
-                    super::repo_management::active_after_closing(state, &close_ids, *activate_after)
+                && let Some(next) = super::repo_management::active_after_closing(
+                    &state.repo_tab_order(),
+                    state.active_repo,
+                    &close_ids,
+                    *activate_after,
+                )
             {
                 inputs.activation(state, repos, next);
             }
@@ -868,15 +873,6 @@ fn capture_wrapped(
     }
 }
 
-fn adjacent_after_close(state: &AppState, repo_id: RepoId) -> Option<RepoId> {
-    let index = state.repos.iter().position(|repo| repo.id == repo_id)?;
-    if index > 0 {
-        Some(state.repos[index - 1].id)
-    } else {
-        state.repos.get(1).map(|repo| repo.id)
-    }
-}
-
 fn capture_filesystem(
     state: &AppState,
     inputs: &mut InputQueries,
@@ -977,10 +973,10 @@ fn capture_internal(
                             .iter()
                             .any(|other| other.id == previous && other.id != *repo_id)
                             .then_some(previous)
-                            .or_else(|| adjacent_after_close(state, *repo_id))
+                            .or_else(|| state.adjacent_after_close(*repo_id))
                     })
             } else if matches!(error.kind(), ErrorKind::NotARepository) {
-                adjacent_after_close(state, *repo_id)
+                state.adjacent_after_close(*repo_id)
             } else {
                 None
             };
@@ -1335,13 +1331,10 @@ fn capture_command(
             }
         }
     }
-    if succeeded
-        && let RepoCommandKind::RemoveWorktree { path, .. }
-        | RepoCommandKind::ForceRemoveWorktree { path, .. } = command
-    {
-        let mut order: Vec<_> = state.repos.iter().map(|repo| repo.id).collect();
+    if let Some(WorktreeCleanup::Removed(path)) = command.worktree_cleanup(succeeded) {
+        let mut order = state.repo_tab_order();
         let mut active = state.active_repo;
-        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == *path) {
+        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == path) {
             let index = order
                 .iter()
                 .position(|id| *id == removed.id)

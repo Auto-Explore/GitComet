@@ -56,12 +56,14 @@ fn entry<'a>(
         .find_map(|(ix, item)| match item {
             ContextMenuItem::Entry {
                 label: entry_label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
-            } if entry_label.as_ref() == label => {
-                Some((*disabled, model.entry_tooltips.get(&ix), action.as_ref()))
-            }
+            } if entry_label.as_ref() == label => Some((
+                disabled_reason.is_some(),
+                model.tooltip(ix),
+                action.as_ref(),
+            )),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no entry {label:?} in {:?}", model.entry_labels()))
@@ -78,7 +80,7 @@ fn description(model: &ContextMenuModel) -> String {
         .expect("expected a description")
 }
 
-fn stash(index: usize, id: &str, message: &str) -> StashEntry {
+pub(super) fn stash(index: usize, id: &str, message: &str) -> StashEntry {
     StashEntry {
         index,
         id: CommitId(id.into()),
@@ -97,10 +99,10 @@ fn the_stashes_menu_says_why_its_entries_are_off(cx: &mut gpui::TestAppContext) 
         },
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
-    let (disabled, reason, _) = entry(&model, "Stash changes…");
+    let (disabled, reason, _) = entry(&model, "Stash changes");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("No changes to stash"));
-    for label in ["Apply stash…", "Pop stash…", "Drop stash…"] {
+    for label in ["Apply stash", "Pop stash", "Drop stash"] {
         let (disabled, reason, _) = entry(&model, label);
         assert!(disabled, "{label}");
         assert_eq!(reason.map(AsRef::as_ref), Some("No stashes"), "{label}");
@@ -129,7 +131,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Stash changes…"),
+        entry(&model, "Stash changes"),
         (
             false,
             None,
@@ -139,7 +141,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         )
     ));
     assert!(matches!(
-        entry(&model, "Pop stash…"),
+        entry(&model, "Pop stash"),
         (
             false,
             None,
@@ -362,7 +364,7 @@ fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
         PopoverKind::TagSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Create tag on HEAD…").2,
+        entry(&model, "Create tag on HEAD").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::CreateTagPrompt { repo_id: REPO, target }
         } if target == "HEAD"
@@ -411,22 +413,87 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
         [
             "Apply stash",
             "Pop stash",
-            "Create branch from stash…",
+            "Create branch from stash",
             "Compare with working tree",
             "Copy stash SHA",
             "Copy message",
-            "Drop stash…",
+            "Drop stash",
         ]
     );
     assert!(matches!(
-        entry(&model, "Create branch from stash…").2,
+        entry(&model, "Create branch from stash").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::StashBranchPrompt { repo_id: REPO, stash, .. }
         } if stash.key.id.as_ref() == "bbbb"
     ));
+    assert!(matches!(
+        entry(&model, "Copy message").2,
+        ContextMenuAction::CopyText { subject: "Stash message", text } if text == message
+    ));
+    assert!(matches!(
+        entry(&model, "Copy stash SHA").2,
+        ContextMenuAction::CopyCommitSha { kind: ShaKind::Stash, commit_id } if commit_id == &chosen.id
+    ));
 }
 
-fn replace_stashes(
+#[gpui::test]
+fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for (i, (kind, subject, sha)) in [
+        (
+            ShaKind::Commit,
+            "Commit",
+            "0123456789abcdef0123456789abcdef01234567",
+        ),
+        (
+            ShaKind::Stash,
+            "Stash SHA",
+            "89abcdef0123456789abcdef0123456789abcdef",
+        ),
+        (
+            ShaKind::Recorded,
+            "Recorded SHA",
+            "fedcba9876543210fedcba9876543210fedcba98",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.update(|window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::CopyCommitSha {
+                        kind,
+                        commit_id: CommitId(sha.into()),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(sha)
+        );
+        let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+        assert_eq!(notices.len(), i + 1);
+        assert_eq!(
+            notices.last(),
+            Some(&(
+                components::ToastKind::Success,
+                format!("{subject} {} copied to clipboard", &sha[..8])
+            ))
+        );
+    }
+}
+
+pub(super) fn replace_stashes(
     view: &Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     entries: Vec<StashEntry>,
@@ -462,7 +529,7 @@ fn open_stash_branch(
                     .unwrap(),
                 };
                 let model = host.context_menu_model(&menu, cx).unwrap();
-                let action = entry(&model, "Create branch from stash…").2.clone();
+                let action = entry(&model, "Create branch from stash").2.clone();
                 host.context_menu_activate_action(action, window, cx);
                 assert!(matches!(
                     host.popover,
@@ -587,6 +654,46 @@ fn the_stash_picker_does_not_transfer_a_keyboard_choice_to_a_new_occupant(
 }
 
 #[gpui::test]
+fn a_branch_name_survives_a_refresh_that_has_not_reached_the_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-branch-store-loading");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let chosen = stash(0, "aa", "chosen");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    open_stash_branch(&view, cx, repo_id, &chosen);
+    let mut state = store.snapshot();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.stashes = Loadable::Loading;
+    repo.stashes_rev += 1;
+    store.replace_snapshot_for_test(state);
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.create_branch_input
+                .update(cx, |input, cx| input.set_text("restored", cx));
+            host.submit_stash_branch(window, cx);
+            assert!(host.is_open(), "keep the draft through a pending refresh");
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+    let updated = vec![stash(0, "new", "other"), StashEntry { index: 1, ..chosen }];
+    *backend.stashes.lock().unwrap() = updated.clone();
+    replace_stashes(&view, cx, updated);
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.submit_stash_branch(window, cx);
+            assert!(!host.is_open());
+        });
+    });
+    super::branch::wait_until("resume branch creation", || backend.actions().len() >= 2);
+    assert_eq!(
+        backend.actions(),
+        ["stash branch restored aa", "stash drop 1"]
+    );
+}
+
+#[gpui::test]
 fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::TestAppContext) {
     let (store, events, backend, _dir) =
         super::branch::create_tracking_store("stash-branch-loading");
@@ -611,7 +718,10 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
                 .update(cx, |input, cx| input.set_text("restored", cx));
             host.submit_stash_branch(window, cx);
             assert!(host.is_open());
-            assert!(!host.can_submit_stash_branch(cx));
+            assert_eq!(
+                host.stash_branch_disabled_reason(cx),
+                Some("Wait for the stash list to load.")
+            );
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });
@@ -619,7 +729,7 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
     replace_stashes(&view, cx, vec![chosen]);
     cx.update(|_, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
-            assert!(host.can_submit_stash_branch(cx));
+            assert!(host.stash_branch_disabled_reason(cx).is_none());
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });
@@ -703,6 +813,53 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
 }
 
 #[gpui::test]
+fn submodule_pickers_show_the_folder_initials_in_a_badge(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut repo = RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: "/project".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
+        path: "fixtures/syntax_test".into(),
+        ..submodule(SubmoduleStatus::UpToDate)
+    }]));
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(REPO),
+        ..AppState::test_default()
+    });
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx)
+        });
+    });
+    for picker in [
+        SubmodulePopoverKind::OpenPicker,
+        SubmodulePopoverKind::RemovePicker,
+    ] {
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.open_popover_centered(PopoverKind::submodule(REPO, picker), window, cx);
+            });
+        });
+        crate::view::test_support::redraw(cx);
+        let badge = cx
+            .debug_bounds("submodule_badge_ST")
+            .expect("folder initials");
+        let slot = cx
+            .debug_bounds("picker_prompt_repository_badge_0")
+            .expect("repository badge");
+        assert_eq!(badge, slot);
+        assert_eq!(badge.size, gpui::size(px(18.), px(18.)));
+    }
+}
+
+#[gpui::test]
 fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -726,18 +883,18 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     ));
     assert!(matches!(
         entry(&mismatch, "Copy URL").2,
-        ContextMenuAction::CopyText { text } if text == "https://example.com/lib.git"
+        ContextMenuAction::CopyText { subject: "Submodule URL", text } if text == "https://example.com/lib.git"
     ));
     assert!(matches!(
         entry(&mismatch, "Copy recorded SHA").2,
-        ContextMenuAction::CopyCommitSha { commit_id } if commit_id.as_ref() == "1111111aaaa"
+        ContextMenuAction::CopyCommitSha { kind: crate::view::panels::ShaKind::Recorded, commit_id } if commit_id.as_ref() == "1111111aaaa"
     ));
     let labels = mismatch
         .clone()
         .entry_labels_with_extension_entry("Extension entry");
     assert_eq!(
         labels[labels.len() - 2..],
-        ["Extension entry", "Remove…"],
+        ["Extension entry", "Remove"],
         "an extension's entries sit above Remove"
     );
 
@@ -814,13 +971,26 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
 }
 
 #[gpui::test]
+fn section_menu_actions_omit_trailing_ellipses(cx: &mut gpui::TestAppContext) {
+    for (kind, _, title) in section_menus() {
+        let model = menu_model(cx, |_| {}, kind);
+        for label in model.entry_labels() {
+            assert!(
+                !label.ends_with('…') && !label.ends_with("..."),
+                "{title} action {label:?} ends with an ellipsis"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext) {
     for (kind, key, title) in section_menus() {
         let model = menu_model(cx, |_| {}, kind);
         let label = format!("Hide {title}");
         let Some(ContextMenuItem::Entry {
             label: last,
-            disabled,
+            disabled_reason,
             action,
             ..
         }) = model.items.last()
@@ -828,7 +998,7 @@ fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext
             panic!("{title}: the menu ends with an entry");
         };
         assert_eq!(last.as_ref(), label);
-        assert!(!disabled, "{title}");
+        assert!(disabled_reason.is_none(), "{title}");
         assert!(
             **action
                 == ContextMenuAction::HideSidebarSection {
@@ -1122,4 +1292,161 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
             title: "Coding agents".into()
         }]
     );
+}
+
+#[gpui::test]
+fn menu_and_picker_refuse_stale_inactive_and_read_only_stash_targets(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) =
+        super::branch::create_tracking_store("stash-entry-points");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let entries = vec![stash(0, "chosen", "same message")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    let state = store.snapshot();
+    let target = state.repos[0].stash_targets().next().unwrap();
+    // Simulate each change after the list was drawn but before the UI observes it.
+    for case in [
+        "available",
+        "inactive",
+        "bare",
+        "replaced",
+        "renumbered",
+        "read-only",
+    ] {
+        store.replace_snapshot_for_test(stash_snapshot(&state, repo_id, case));
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                if case == "read-only" {
+                    host.store.disable_commands();
+                }
+                let allowed = case == "available";
+                let menu = ContextMenuAction::Stash {
+                    purpose: StashPickerPurpose::Drop,
+                    repo_id,
+                    stash: target.clone(),
+                };
+                host.context_menu_activate_action(menu, window, cx);
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "menu {case}"
+                );
+                host.close_popover(cx);
+                super::super::stash_picker_prompt::activate(
+                    host,
+                    repo_id,
+                    StashPickerPurpose::Drop,
+                    target.clone(),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "picker {case}"
+                );
+                host.close_popover(cx);
+            });
+        });
+    }
+    assert!(repo.actions().is_empty());
+}
+
+fn stash_snapshot(state: &AppState, repo_id: RepoId, case: &str) -> Arc<AppState> {
+    let mut live = state.clone();
+    match case {
+        "bare" => live.repos[0].repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare),
+        "inactive" => live.active_repo = None,
+        "replaced" => {
+            let mut other = RepoState::new_opening(repo_id, live.repos[0].spec.clone());
+            other.stashes = live.repos[0].stashes.clone();
+            other.open = Loadable::Ready(());
+            live.repos[0] = other;
+        }
+        "renumbered" => {
+            live.repos[0].stashes = Loadable::Ready(Arc::new(vec![
+                stash(0, "other", "same message"),
+                stash(1, "chosen", "same message"),
+            ]))
+        }
+        _ => {}
+    }
+    Arc::new(live)
+}
+
+#[gpui::test]
+fn stash_drop_rechecks_the_live_repository_after_the_confirmation_opens(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::test_support::drain_store_worker;
+
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-drop-live");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let entries = vec![stash(0, "chosen", "same message")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    let shown = store.snapshot();
+    let target = shown.repos[0].stash_targets().next().unwrap();
+    // Only the live snapshot changes. The backend would happily drop slot 0.
+    for case in [
+        "inactive",
+        "replaced",
+        "bare",
+        "renumbered",
+        "read-only",
+        "available",
+    ] {
+        store.replace_snapshot_for_test(shown.clone());
+        // A load during the replacement case can retire the original backend.
+        // Restore the handle along with its repository lifetime for each click.
+        store.insert_repo_for_test(repo_id, repo.clone());
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.open_popover_centered(
+                    PopoverKind::StashDropConfirm {
+                        repo_id,
+                        stash: target.clone(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        store.replace_snapshot_for_test(stash_snapshot(&shown, repo_id, case));
+        let original = cx.update(|_, app| {
+            view.read(app).popover_host.clone().update(app, |host, _| {
+                let original = host.store.clone();
+                if case == "read-only" {
+                    host.store.disable_commands();
+                }
+                original
+            })
+        });
+        super::branch::click_debug_selector(cx, "stash_drop_confirm_go");
+        cx.update(|_, app| {
+            view.read(app).popover_host.clone().update(app, |host, _| {
+                host.store = original;
+                assert!(!host.is_open(), "confirmation was not clicked in {case}");
+            });
+        });
+        drain_store_worker(&view, cx);
+        if case == "available" {
+            super::branch::wait_until("drop confirmed stash", || !repo.actions().is_empty());
+            assert_eq!(repo.actions(), ["stash drop 0"]);
+        } else {
+            assert_eq!(
+                store.snapshot().repos[0].ops_rev,
+                shown.repos[0].ops_rev,
+                "incorrect action in {case}"
+            );
+            assert!(repo.actions().is_empty(), "{case}");
+        }
+    }
 }

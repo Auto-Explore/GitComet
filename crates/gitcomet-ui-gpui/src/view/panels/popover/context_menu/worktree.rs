@@ -15,31 +15,32 @@ pub(super) fn row_model(
     let location_available = this
         .worktree_menu_location
         .as_ref()
-        .is_some_and(|(cached_path, available)| cached_path == path && *available);
-    let mut menu = model(
+        .filter(|(cached_path, _)| cached_path == path)
+        .and_then(|(_, available)| *available);
+    let stale = worktree_remove_confirm::stale(this, repo_id, path);
+    let branch = branch.filter(|_| !stale).map(|name| {
+        (
+            name,
+            super::branch::worktree_submenu(this, repo_id, name, path),
+        )
+    });
+    model(
         repo_id,
         path,
         branch,
         this.external_editor_available(),
         location_available,
-    );
-    if let Some(name) = branch {
-        menu.items.push(ContextMenuItem::Separator);
-        menu.items.extend(super::branch::items(
-            this,
-            repo_id,
-            &BranchMenuTarget::local(name),
-        ));
-    }
-    menu
+        stale,
+    )
 }
 
 fn model(
     repo_id: RepoId,
     path: &std::path::Path,
-    branch: Option<&str>,
+    branch: Option<(&str, ContextMenuModel)>,
     editor_available: bool,
-    location_available: bool,
+    location_available: Option<bool>,
+    stale: bool,
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header("Worktree".into())];
     items.push(ContextMenuItem::Label(
@@ -52,7 +53,7 @@ fn model(
         label: "Open in new tab".into(),
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenRepo {
             path: path.to_path_buf(),
         }),
@@ -61,7 +62,11 @@ fn model(
         label: "Open folder location".into(),
         icon: Some("icons/folder.svg".into()),
         shortcut: None,
-        disabled: !location_available,
+        disabled_reason: match location_available {
+            None => Some("Checking the worktree folder.".into()),
+            Some(false) => Some("The worktree folder could not be found or accessed.".into()),
+            Some(true) => None,
+        },
         action: Box::new(ContextMenuAction::OpenRepositoryLocation {
             path: path.to_path_buf(),
         }),
@@ -71,32 +76,44 @@ fn model(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("Shift+E").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: None,
                 path: path.to_path_buf(),
             }),
         });
     }
-    let extension_slot = items.len();
-    items.push(ContextMenuItem::Separator);
-    items.push(ContextMenuItem::Entry {
+    let mut menu = ContextMenuModel::new(items);
+    let branch = branch.map(|(name, actions)| {
+        menu.items.push(ContextMenuItem::Separator);
+        menu.entry_details
+            .insert(menu.items.len(), name.to_owned().into());
+        menu.items.push(ContextMenuItem::submenu(
+            "Local branch",
+            "icons/git_branch.svg",
+            actions,
+        ));
+        name.to_owned()
+    });
+    let extension_slot = menu.items.len();
+    menu.items.push(ContextMenuItem::Separator);
+    menu.items.push(ContextMenuItem::Entry {
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: stale.then(|| worktree_remove_confirm::STALE_STATUS.into()),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::worktree(
                 repo_id,
                 WorktreePopoverKind::RemoveConfirm {
                     path: path.to_path_buf(),
-                    branch: branch.map(ToOwned::to_owned),
+                    branch,
                 },
             ),
         }),
     });
 
-    ContextMenuModel::new(items).with_extension_slot(extension_slot)
+    menu.with_extension_slot(extension_slot)
 }
 
 /// The worktrees on one history row, each opening in a tab.
@@ -138,7 +155,7 @@ pub(super) fn commit_model(
             label: chip.label,
             icon: Some("icons/git_worktree.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenRepo { path: chip.path }),
         });
     }
@@ -164,7 +181,7 @@ impl PopoverHost {
             return;
         };
         let path = path.clone();
-        self.worktree_menu_location = Some((path.clone(), false));
+        self.worktree_menu_location = Some((path.clone(), None));
         let check_path = path.clone();
         let check = cx
             .background_executor()
@@ -175,7 +192,7 @@ impl PopoverHost {
                 if let Some((current_path, current_available)) = &mut host.worktree_menu_location
                     && *current_path == path
                 {
-                    *current_available = available;
+                    *current_available = Some(available);
                     cx.notify();
                 }
             });
@@ -191,16 +208,18 @@ mod tests {
     fn folder_location_uses_cached_availability_without_checking_disk() {
         let path = std::path::Path::new("/unavailable/checkout");
         for available in [false, true] {
-            let menu = model(RepoId(1), path, None, false, available);
+            let menu = model(RepoId(1), path, None, false, Some(available), false);
             let disabled = menu.items.iter().find_map(|item| match item {
                 ContextMenuItem::Entry {
-                    action, disabled, ..
+                    action,
+                    disabled_reason,
+                    ..
                 } if matches!(
                     action.as_ref(),
                     ContextMenuAction::OpenRepositoryLocation { .. }
                 ) =>
                 {
-                    Some(*disabled)
+                    Some(disabled_reason.is_some())
                 }
                 _ => None,
             });
@@ -212,9 +231,10 @@ mod tests {
     fn extension_entries_sit_above_remove() {
         use gitcomet_extension_api::{HostedAction, HostedMenuItem};
         let path = std::path::Path::new("/tmp/worktree");
-        let menu = model(RepoId(1), path, None, false, true).with_extension_entries(vec![
-            HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
-        ]);
+        let menu =
+            model(RepoId(1), path, None, false, Some(true), false).with_extension_entries(vec![
+                HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
+            ]);
         assert_eq!(
             menu.entry_labels(),
             [
@@ -233,17 +253,39 @@ mod tests {
             .expect("the extension's entry");
         assert!(matches!(menu.items[hosted - 1], ContextMenuItem::Separator));
         assert!(matches!(menu.items[hosted + 1], ContextMenuItem::Separator));
-        assert_eq!(
-            menu.entry_tooltips.get(&hosted).map(AsRef::as_ref),
-            Some("why")
+        assert_eq!(menu.tooltip(hosted).map(AsRef::as_ref), Some("why"));
+    }
+
+    #[test]
+    fn a_stale_worktree_keeps_open_available_and_disables_removal() {
+        let menu = model(
+            RepoId(1),
+            std::path::Path::new("/work"),
+            None,
+            false,
+            Some(false),
+            true,
         );
+        for (entry, reason) in [
+            (
+                "Remove worktree",
+                Some(worktree_remove_confirm::STALE_STATUS),
+            ),
+            ("Open in new tab", None),
+        ] {
+            let index = menu.items.iter().position(|item| {
+                matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == entry)
+            }).expect("worktree action");
+            assert_eq!(menu.is_selectable(index), reason.is_none());
+            assert_eq!(menu.tooltip(index).map(AsRef::as_ref), reason);
+        }
     }
 
     #[test]
     fn model_includes_open_in_new_tab() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, None, false, true);
+        let model = model(repo_id, &path, None, false, Some(true), false);
 
         let open_action = model
             .items
@@ -268,7 +310,8 @@ mod tests {
     fn model_routes_remove_through_branch_aware_confirm_when_branch_is_provided() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, Some("feature/workspace"), false, true);
+        let branch = ("feature/workspace", ContextMenuModel::new(Vec::new()));
+        let model = model(repo_id, &path, Some(branch), false, Some(true), false);
 
         let remove_action = model
             .items
@@ -301,7 +344,7 @@ mod tests {
     fn window_editor_override_exposes_the_worktree_action() {
         let path = std::path::Path::new("/tmp/worktree");
         let has_editor = |available| {
-            model(RepoId(1), path, None, available, true)
+            model(RepoId(1), path, None, available, Some(true), false)
                 .items
                 .iter()
                 .any(|item| {

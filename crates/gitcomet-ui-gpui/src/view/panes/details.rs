@@ -328,6 +328,7 @@ impl DetailsPaneView {
             repo.disabled_worktree_watch_reason().hash(&mut hasher);
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
+            repo.submodules_rev.hash(&mut hasher);
             // Counts arrive after the list is drawn; without these the pane
             // never repaints for them.
             repo.staged_line_stats_rev.hash(&mut hasher);
@@ -459,7 +460,7 @@ impl DetailsPaneView {
                     multiline: true,
                     soft_wrap: true,
                     // The commit box draws the card around the input.
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     min_lines: 4,
                     ..Default::default()
                 },
@@ -535,7 +536,7 @@ impl DetailsPaneView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Filter files".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 cx,
@@ -1518,15 +1519,11 @@ impl DetailsPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ =
-                    root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     pub(in crate::view) fn push_toast(
@@ -1551,23 +1548,16 @@ impl DetailsPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverForBounds(kind, anchor_bounds),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverForBounds(kind.into(), anchor_bounds),
+            window,
+            cx,
+        );
     }
 
-    pub(in super::super) fn schedule_ui_settings_persist(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(in super::super) fn schedule_layout_persist(&mut self, cx: &mut gpui::Context<Self>) {
         let _ = self.root_view.update(cx, |root, cx| {
-            root.schedule_ui_settings_persist(cx);
+            root.schedule_layout_persist(cx);
         });
     }
 
@@ -1629,16 +1619,21 @@ impl DetailsPaneView {
     pub(in super::super) fn status_section_container(
         &self,
         section: StatusSection,
+        header: AnyElement,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
-        self.review_file_container(crate::view::rows::FileListId::Status(section), cx)
-            .key_context("ChangedFiles StatusSection")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    this.focus_status_section(section, window, cx);
-                }),
-            )
+        self.review_file_container(
+            crate::view::rows::FileListId::Status(section),
+            Some(header),
+            cx,
+        )
+        .key_context("ChangedFiles StatusSection")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _event, window, cx| {
+                this.focus_status_section(section, window, cx);
+            }),
+        )
     }
 
     pub(in super::super) fn focus_diff_panel(

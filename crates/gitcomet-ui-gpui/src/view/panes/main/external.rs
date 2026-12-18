@@ -231,7 +231,11 @@ impl Render for ExternalDiffView {
             .inset_0()
             .children(self.popover.clone().map(stable_overlay_view))
             .child(stable_overlay_view(self.tooltip.clone()));
-        div().relative().size_full().child(content).child(overlays)
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .child(gpui::deferred(overlays))
     }
 }
 

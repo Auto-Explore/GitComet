@@ -150,6 +150,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Git remotes, [branch-scoped Pull](docs/pull.md), push, staging, commits
   - Configurable automatic background fetch across open workspaces ([docs](docs/automatic-fetch.md))
   - Worktrees, branching, and full history, without agent checkpoints and other tool refs ([docs](docs/hidden-refs.md))
+  - Git Flow: set up, start, finish, update and integrate branches, with Undo, on repositories git-flow AVH or git-flow-next set up ([docs](docs/git-flow.md))
   - Bare repository browsing and conversion ([docs](docs/bare-repositories.md))
   - Multi-repository workspaces and windows with [custom repository names](docs/repository-settings.md)
   - Inline and side-by-side diffs, line-level staging, and [Difftastic](docs/difftastic.md)
@@ -291,6 +292,23 @@ gitcomet mergetool --local <path> --remote <path> --merged <path> [--base <path>
 ```
 
 Also reads `LOCAL`/`REMOTE`/`MERGED`/`BASE` from environment. Base is optional for add/add conflicts.
+
+Add `--gui` to resolve the Git worktree conflict at `--merged` interactively.
+Relative paths start in the directory where you run the command. The target must
+stay inside its worktree and cannot pass through a symlink or Git metadata.
+Use `--auto` (alias `--auto-merge`), `--marker-size`, `--conflict-style` and
+`--diff-algorithm` only for headless merges. The Git setup commands above work
+with existing Git merge and diff preferences.
+
+The focused editor stays open if it cannot write or delete the file. **Retry**
+checks the original file again. **Save As** exports a new copy and leaves the
+Git conflict unresolved. If another program changed the file, export your
+edits before reopening the conflict.
+
+Both modes refuse a symbolic link as the output file. Headless merges work
+outside a repository and write only the final result. Replacing an existing
+file preserves its permissions and leaves other hard links on the original
+contents.
 
 #### Compatibility
 

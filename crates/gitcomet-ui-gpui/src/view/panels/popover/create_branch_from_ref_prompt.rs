@@ -18,26 +18,18 @@ fn checkout_toggle(
     )
 }
 
-pub(super) fn panel(
+/// The source: a ref picker while editable, else the fixed source branch.
+fn source_row(
     this: &mut PopoverHost,
-    repo_id: RepoId,
     target: String,
     source_selectable: bool,
     window: &Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let is_bare = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_some_and(RepoState::is_bare);
-    let can_create = this.can_submit_create_branch(cx);
     let ui_scale_percent = super::popover_ui_scale_percent(cx);
     let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-
-    let source_row = if source_selectable {
+    if source_selectable {
         let search = this
             .branch_picker_search_input
             .clone()
@@ -46,7 +38,14 @@ pub(super) fn panel(
             .read_with(cx, |input, _| input.focus_handle())
             .is_focused(window);
         search.update(cx, |input, cx| {
-            input.set_chromeless(is_focused, cx);
+            input.set_chrome(
+                if is_focused {
+                    components::TextInputChrome::None
+                } else {
+                    components::TextInputChrome::Field
+                },
+                cx,
+            );
             input.set_leading_icon(is_focused.then_some("icons/git_branch.svg"), cx);
         });
 
@@ -98,7 +97,29 @@ pub(super) fn panel(
         }
     } else {
         super::popover_detail(theme, format!("Source branch: {target}"))
-    };
+    }
+}
+
+pub(super) fn panel(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    target: String,
+    source_selectable: bool,
+    window: &Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let theme = AppTheme::current(cx);
+    let is_bare = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .is_some_and(RepoState::is_bare);
+    let disabled_reason = this.create_branch_disabled_reason(cx);
+    let ui_scale_percent = super::popover_ui_scale_percent(cx);
+    let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+
+    let source_row = source_row(this, target, source_selectable, window, cx);
 
     div()
         .flex()
@@ -106,6 +127,9 @@ pub(super) fn panel(
         .w(scaled_px(540.0))
         .child(popover_title(theme, "Create branch"))
         .child(super::popover_rule(theme))
+        .children(git_flow::create_branch_row::create_branch_row(
+            this, repo_id, theme, cx,
+        ))
         .child(source_row)
         .child(input_label(theme, "New branch name"))
         .child(
@@ -134,9 +158,9 @@ pub(super) fn panel(
             .when(is_bare, |toggle| {
                 toggle
                     .text_color(theme.disabled_color(theme.colors.foreground.primary))
-                    .gitcomet_tooltip(
+                    .gitcomet_disabled_tooltip(
                         theme,
-                        gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into(),
+                        gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
                     )
             }),
         )
@@ -163,7 +187,7 @@ pub(super) fn panel(
                             "Enter",
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_create)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.submit_create_branch(window, cx);
                         }),

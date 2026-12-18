@@ -18,6 +18,18 @@ pub(super) fn mainline_actions_disabled(
     parent_count > 1 && selected_mainline.is_none()
 }
 
+pub(super) fn disabled_reason(
+    repo: Option<&RepoState>,
+    pending: bool,
+    parent_count: usize,
+    selected: Option<usize>,
+) -> Option<&'static str> {
+    super::merge_commit_confirm::history_action_disabled_reason(repo)
+        .or(pending.then_some("Wait for the commit parents to load."))
+        .or(mainline_actions_disabled(parent_count, selected)
+            .then_some("Choose a mainline parent for this merge."))
+}
+
 /// Looks in the loaded history page, then in file history: both dialogs can be
 /// opened from a file-history row whose commit is not on the history page.
 fn find_commit<'a>(

@@ -216,9 +216,9 @@ fn copied_preview_selection(
     view: &gpui::Entity<crate::view::GitCometView>,
 ) -> Option<String> {
     let renderer = diff_renderer(cx, view);
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     cx.read_from_clipboard().and_then(|item| item.text())
@@ -351,10 +351,10 @@ fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppCo
     });
 
     simulate_counted_click(cx, click, 2);
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(
@@ -363,10 +363,10 @@ fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppCo
     );
 
     simulate_counted_click(cx, click, 3);
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(
@@ -2397,7 +2397,7 @@ fn minified_json_preview_partial_copy_uses_streamed_line_slice(cx: &mut gpui::Te
                     offset: end,
                 });
                 pane.diff_text_selection_owner.adopt(window, cx);
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             });
         });
     });
@@ -3294,7 +3294,7 @@ fn preview_click_before_the_document_lands_is_replayed(cx: &mut gpui::TestAppCon
                     "there is no document yet, so the click cannot resolve now"
                 );
                 assert!(
-                    pane.diff_text_pending_syntax_click.is_some(),
+                    pane.syntax_clicks.pending.is_some(),
                     "but it must be recorded as pending so it can be replayed"
                 );
             });

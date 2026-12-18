@@ -1,7 +1,7 @@
 //! One classification per message: how the store queues it, what it prepares
 //! before reducing it, and how the reducer admits it.
 
-use super::{CommitSelectMode, FetchMsg, InternalMsg, Msg, NavigationMsg};
+use super::{CommitSelectMode, FetchMsg, GitFlowMsg, InternalMsg, Msg, NavigationMsg};
 use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
@@ -205,9 +205,37 @@ fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass<'_> {
     }
 }
 
+fn file_history(action: &super::FileHistoryAction) -> MsgClass<'_> {
+    match action {
+        super::FileHistoryAction::Open { .. } => GIT,
+        super::FileHistoryAction::Close { .. } => PLAIN,
+    }
+}
+
 fn fetch(message: &FetchMsg) -> MsgClass<'_> {
     match message {
         FetchMsg::All { .. } | FetchMsg::Remote { .. } | FetchMsg::Refspecs { .. } => GIT,
+    }
+}
+
+fn git_flow(message: &GitFlowMsg) -> MsgClass<'_> {
+    match message {
+        GitFlowMsg::Finish { .. } => GIT.prepares(QUERIES),
+        GitFlowMsg::SaveSettings { .. }
+        | GitFlowMsg::UseSharedSettings { .. }
+        | GitFlowMsg::SaveSharedFile { .. }
+        | GitFlowMsg::LoadFacts { .. }
+        | GitFlowMsg::ChangeStartPoint { .. }
+        | GitFlowMsg::CheckPlan { .. }
+        | GitFlowMsg::CancelCheck { .. }
+        | GitFlowMsg::Start { .. }
+        | GitFlowMsg::Update { .. }
+        | GitFlowMsg::Integrate { .. }
+        | GitFlowMsg::Continue { .. }
+        | GitFlowMsg::Abort { .. }
+        | GitFlowMsg::RetryPush { .. }
+        | GitFlowMsg::DiscardRecord { .. }
+        | GitFlowMsg::Undo { .. } => GIT,
     }
 }
 
@@ -288,7 +316,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::SetHistoryHiddenRefs(..) => PLAIN,
         Msg::SetDefaultTagType(..) => PLAIN,
         Msg::SetActiveRepo { .. } => PLAIN.control().prepares(QUERIES),
-        Msg::ReorderRepoTabs { .. } => PLAIN.control(),
+        Msg::RepoTabs(_) => PLAIN.control(),
         Msg::ReloadRepo { .. } => GIT.prepares(QUERIES),
         Msg::PreviewDisableBareMode { .. } => GIT,
         Msg::DisableBareMode { .. } => GIT,
@@ -333,7 +361,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::LoadReflog { .. } => GIT,
         Msg::LoadRecentCommitMessages { .. } => GIT,
         Msg::LoadHoverCommitMessage { .. } => GIT,
-        Msg::LoadFileHistory { .. } => GIT,
+        Msg::FileHistory { action, .. } => file_history(action),
         Msg::LoadBlame { .. } => GIT,
         Msg::LoadWorktrees { .. } => GIT,
         Msg::LoadWorktreeDirty { .. } => GIT,
@@ -405,8 +433,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::UpdateSubmodulesTrusted { .. } => PLAIN,
         Msg::LoadSubmodule { .. } => GIT,
         Msg::LoadSubmoduleTrusted { .. } => PLAIN,
-        Msg::ConfirmSubmoduleTrustPrompt => PLAIN,
-        Msg::CancelSubmoduleTrustPrompt => PLAIN,
+        Msg::AnswerSubmoduleTrustPrompt { .. } => PLAIN,
         Msg::ChangeSubmodulePointer { .. } => GIT,
         Msg::RemoveSubmodule { .. } => GIT,
         Msg::StagePath { .. } => GIT,
@@ -425,6 +452,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::Commit { .. } => GIT,
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
+        Msg::GitFlow(message) => git_flow(message),
         Msg::PruneMergedBranches { .. } => GIT,
         Msg::PruneLocalTags { .. } => GIT,
         Msg::StartRepoMaintenance { .. } => GIT,
@@ -553,13 +581,12 @@ fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
         InternalMsg::RefMetadataLoaded { .. } => COMPLETION,
         InternalMsg::SubmodulesLoaded { .. } => COMPLETION,
         InternalMsg::LargeFileSupportLoaded { .. } => COMPLETION.prepares(QUERIES),
+        InternalMsg::GitFlow(_) => COMPLETION,
         InternalMsg::LfsLocksLoaded { .. } => COMPLETION,
         InternalMsg::AnnexWhereisLoaded { .. } => COMPLETION,
         InternalMsg::AnnexUnusedLoaded { .. } => COMPLETION,
         InternalMsg::FileBrowserLoaded { .. } => COMPLETION.prepares(QUERIES),
-        InternalMsg::SubmoduleAddTrustChecked { .. } => COMPLETION,
-        InternalMsg::SubmoduleUpdateTrustChecked { .. } => COMPLETION,
-        InternalMsg::SubmoduleLoadTrustChecked { .. } => COMPLETION,
+        InternalMsg::SubmoduleTrustChecked { .. } => COMPLETION,
         InternalMsg::CommitDetailsLoaded { .. } => COMPLETION.prepares(QUERIES),
         InternalMsg::CommitSignaturesVerified { .. } => COMPLETION,
         // A reveal moves the main view when its reference resolves, not when it is

@@ -42,7 +42,7 @@ fn collapsed_mixed_hunk_omits_ignored_lines_and_keeps_real_line_numbers(
                         );
                     }
                 }
-                assert_eq!(pane.diff_nav_entries(), [0]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [0]);
                 pane.diff_search_active = true;
                 pane.diff_search_query = "where".into();
                 pane.diff_search_recompute_matches();
@@ -112,7 +112,7 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
                     pane.effective_diff_content_mode(),
                     DiffContentMode::Collapsed
                 );
-                assert_eq!(pane.diff_nav_entries(), [1]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
                 match mode {
                     DiffViewMode::Inline => {
                         assert_eq!(
@@ -263,7 +263,7 @@ fn collapsed_case_hunk_menu_targets_the_exact_hunk_before_and_after_show(
                     assert!(matches!(menu, PopoverKind::DiffHunkMenu { src_ix:3, .. }));
                     let model = host.context_menu_model(&menu,cx).unwrap();
                     let enabled = |expected: &str| model.items.iter().any(|item| matches!(
-                        item, ContextMenuItem::Entry { label, disabled:false, .. } if label.as_ref()==expected
+                        item, ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref()==expected
                     ));
                     assert!(enabled(if area == DiffArea::Unstaged {"Stage hunk"} else {"Unstage hunk"}));
                     assert_eq!(enabled("Discard hunk"), area == DiffArea::Unstaged);
