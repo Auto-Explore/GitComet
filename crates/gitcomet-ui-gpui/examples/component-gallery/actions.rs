@@ -70,7 +70,7 @@ impl Actions {
             "icons/arrow_left.svg",
             theme,
             scale,
-            self.file > 0,
+            (self.file == 0).then_some("This is the first file."),
         )
         .on_click(theme, cx, |this, _, _, cx| {
             this.file -= 1;
@@ -81,7 +81,7 @@ impl Actions {
             "icons/arrow_right.svg",
             theme,
             scale,
-            self.file + 1 < FILES.len(),
+            (self.file + 1 >= FILES.len()).then_some("This is the last file."),
         )
         .on_click(theme, cx, |this, _, _, cx| {
             this.file += 1;

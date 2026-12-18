@@ -8,6 +8,7 @@ use gpui::{Context, Div, MouseDownEvent, Window, div};
 pub struct Menus {
     selection: Option<&'static str>,
     dialog_open: bool,
+    submenu_open: bool,
     tooltip: gpui::Entity<TooltipHost>,
 }
 
@@ -16,6 +17,7 @@ impl Menus {
         Self {
             selection: None,
             dialog_open: false,
+            submenu_open: false,
             tooltip: cx.new(|_| TooltipHost::default()),
         }
     }
@@ -86,11 +88,20 @@ impl Menus {
             )
             .child(
                 ContextMenuEntry::new("remote", "Remote")
-                    .disabled(true)
+                    .disabled_reason(Some("Add a remote to browse it."))
                     .icon(ContextMenuIconSlot::Reserved)
                     .on_select(theme, scale, cx, |this, _, _, cx| this.choose("Remote", cx)),
+            )
+            .child(
+                ContextMenuEntry::new("more", "More destinations")
+                    .icon(ContextMenuIconSlot::Reserved)
+                    .submenu(self.submenu_open)
+                    .on_select(theme, scale, cx, |this, _, _, cx| {
+                        this.submenu_open = !this.submenu_open;
+                        cx.notify();
+                    }),
             );
-        popover_surface(theme)
+        context_menu_surface(theme, scale)
             .p_1()
             .max_w(scale.px(400.))
             .w_full()

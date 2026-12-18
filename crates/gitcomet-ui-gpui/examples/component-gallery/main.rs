@@ -230,7 +230,8 @@ impl Gallery {
         let percent = scale.percent();
         let mut button = |id, label: String, target, tooltip: &'static str| {
             Button::new(id, label)
-                .disabled(target == percent)
+                .disabled_when(target == percent, "The window is already at this zoom.")
+                .tooltip(tooltip)
                 .on_click(theme, cx, move |_, _, window, cx| {
                     ui_scale::set_window_percent(
                         cx,
@@ -241,7 +242,6 @@ impl Gallery {
                     window.refresh();
                     cx.notify();
                 })
-                .gitcomet_tooltip(theme, tooltip.into())
         };
         div()
             .flex()

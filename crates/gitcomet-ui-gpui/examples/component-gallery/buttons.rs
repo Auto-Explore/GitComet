@@ -76,7 +76,10 @@ impl Buttons {
                 let mut button = Button::new(format!("sample-{name}-{variant}"), label)
                     .style(style)
                     .selected(state == Variant::Selected)
-                    .disabled(state == Variant::Disabled);
+                    .disabled_when(
+                        state == Variant::Disabled,
+                        "Disabled buttons explain why on hover.",
+                    );
                 if state == Variant::Icon {
                     button = button.start_slot(svg_icon(icon, icon_color, scale.px(14.)));
                 }
@@ -153,7 +156,7 @@ impl Buttons {
             .child(
                 Button::new("busy-disabled", "Waiting")
                     .busy(true)
-                    .disabled(true)
+                    .disabled_when(true, "Wait for the running action to finish.")
                     .start_slot(svg_icon("icons/clock.svg", accent, scale.px(14.)))
                     .on_click(theme, cx, |this, _, _, cx| this.pressed("Waiting", cx)),
             )
@@ -204,8 +207,8 @@ impl Buttons {
                     .style(ButtonStyle::Filled)
                     .start_slot(svg_icon("icons/disk.svg", accent, scale.px(14.)))
                     .separated_end_slot(ButtonSlot::keys(shortcut.clone(), accent, None))
-                    .on_click(theme, cx, |this, _, _, cx| this.pressed("Save", cx))
-                    .gitcomet_tooltip_keyed(theme, "Save changes".into(), vec![shortcut.into()]),
+                    .tooltip_keyed("Save changes", vec![shortcut.into()])
+                    .on_click(theme, cx, |this, _, _, cx| this.pressed("Save", cx)),
             )
             .child(
                 Button::new("changes", "Changes")

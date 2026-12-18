@@ -108,7 +108,7 @@ impl Navigation {
         let next = REPOS.into_iter().find(|repo| !self.repos.contains(repo));
         let add = Button::new("add-repo", "+")
             .unscaled()
-            .disabled(next.is_none())
+            .disabled_when(next.is_none(), "Every sample repository is already open.")
             .on_click(theme, cx, move |this, _, _, cx| {
                 let Some(repo) = next else { return };
                 this.selected = this.repos.len();
@@ -186,7 +186,7 @@ impl Navigation {
             .segment(
                 Segment::new("locked", "Tags")
                     .icon("icons/tag.svg")
-                    .disabled(true),
+                    .disabled_reason(Some("This repository has no tags.")),
             )
             .render(theme, scale, cx, |this, index, _, cx| {
                 this.header = index;

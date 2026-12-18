@@ -23,7 +23,8 @@ impl Inputs {
             "",
             cx,
         );
-        let secret = input(TextInputOptions::default(), "sample value", cx);
+        let secret = TextInput::single_line("Enter a token", cx);
+        secret.update(cx, |input, cx| input.set_text("sample value", cx));
         secret.update(cx, |input, cx| input.set_masked(true, cx));
         let path = input(
             TextInputOptions::selectable(),

@@ -9,6 +9,7 @@ pub struct Settings {
     wrap: bool,
     markers: bool,
     link: bool,
+    prefixes: usize,
 }
 
 impl Default for Settings {
@@ -19,6 +20,7 @@ impl Default for Settings {
             wrap: true,
             markers: false,
             link: false,
+            prefixes: 2,
         }
     }
 }
@@ -57,7 +59,7 @@ impl Settings {
                     ListLayout::Tree => SecondLine("Nest files under their folders.".into()),
                     ListLayout::Groups => Description("Group files by change type. This longer explanation can wrap in a narrow settings window.".into()),
                 };
-                settings_option_row(layout.key(), layout.label(), detail, layout == self.layout, theme, scale)
+                settings_option_row(layout.key(), layout.label(), detail, layout == self.layout, Option::None, theme, scale)
                     .on_activate(false, ControlActivation::Action, cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.layout = layout;
                         this.expanded = false;
@@ -68,6 +70,49 @@ impl Settings {
                 group.child(settings_detail_container("layout-options", theme).children(options));
         }
         group
+    }
+}
+
+const PREFIXES: [(&str, &str); 4] = [
+    ("feature/", "Features"),
+    ("release/", "Releases"),
+    ("hotfix/", "Hotfixes"),
+    ("support/", "Support"),
+];
+
+impl Settings {
+    fn table(&self, theme: AppTheme, scale: UiScale, cx: &mut Context<Self>) -> Div {
+        let cell = |text: &'static str| div().truncate().child(text).into_any_element();
+        let columns = vec![
+            SettingsTableColumn::field("Branch prefix", 120.)
+                .help("Branches that start with this text join the group."),
+            SettingsTableColumn::separator(16.),
+            SettingsTableColumn::field("Group", 120.),
+        ];
+        let width = scale.px(480.);
+        let mut table = SettingsTable::new("branch-groups", columns, width, scale);
+        for (prefix, group) in PREFIXES.into_iter().take(self.prefixes) {
+            let mark = settings_table_mark("icons/arrow_right.svg", theme, scale);
+            table = table.row(
+                prefix,
+                vec![cell(prefix), mark.into_any_element(), cell(group)],
+            );
+        }
+        let add = settings_table_add_button("add-prefix", "Add prefix", theme, scale)
+            .disabled_when(
+                self.prefixes == PREFIXES.len(),
+                "Every sample prefix is already listed.",
+            )
+            .on_click(theme, cx, |this, _, _, cx| {
+                this.prefixes += 1;
+                cx.notify();
+            });
+        div().max_w(width).child(
+            table
+                .footer(add)
+                .note("Rows stack their fields when the table is too narrow.")
+                .render(theme),
+        )
     }
 }
 
@@ -112,6 +157,7 @@ impl Render for Settings {
                 "sync",
                 "Sync across devices",
                 false,
+                "Sign in to sync settings across devices.",
                 theme,
                 scale,
             ))
@@ -119,6 +165,7 @@ impl Render for Settings {
             .child(settings_subsection_heading(
                 "files-title",
                 "Changed files",
+                None,
                 theme,
                 scale,
             ))
@@ -148,6 +195,7 @@ impl Render for Settings {
             });
         column()
             .child(section(theme, "Settings rows", "Click anywhere on an enabled row. Select a layout to collapse the list. These values live only in this example.", controls))
+            .child(section(theme, "Settings table", "Column labels sit in one header row. The add action lives in the footer and explains itself once every sample row is shown.", self.table(theme, scale, cx)))
             .child(section(theme, "Information and links", "The density follows the gallery. The link shows a local file reference.", info))
     }
 }

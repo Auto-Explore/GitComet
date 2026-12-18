@@ -268,26 +268,25 @@ impl SettingsWindowView {
                 .as_ref()
                 .filter(|editor| editor.key == key)
             {
-                row = row
-                    .on_prepaint(cx.listener(Self::reveal_group_editor))
-                    .child(info.child(editor.input.clone()).child(detail))
-                    .child(
-                        components::Button::new("workspace_tab_group_cancel", "Cancel")
-                            .style(components::ButtonStyle::Subtle)
-                            .on_click(theme, cx, |this, _, _, cx| {
-                                this.tab_group_editor = None;
-                                cx.notify();
-                            }),
-                    )
-                    .child(
-                        components::Button::new("workspace_tab_group_save", "Save")
-                            .style(components::ButtonStyle::Filled)
-                            .disabled_when(
-                                editor.input.read(cx).text().trim() == name.unwrap_or_default(),
-                                "The group name has not changed.",
-                            )
-                            .on_click(theme, cx, |this, _, _, cx| this.save_group_name(cx)),
-                    );
+                row =
+                    row.on_prepaint(cx.listener(Self::reveal_group_editor))
+                        .child(info.child(editor.input.clone()).child(detail))
+                        .child(
+                            components::Button::new("workspace_tab_group_cancel", "Cancel")
+                                .on_click(theme, cx, |this, _, _, cx| {
+                                    this.tab_group_editor = None;
+                                    cx.notify();
+                                }),
+                        )
+                        .child(
+                            components::Button::new("workspace_tab_group_save", "Save")
+                                .style(components::ButtonStyle::Filled)
+                                .disabled_when(
+                                    editor.input.read(cx).text().trim() == name.unwrap_or_default(),
+                                    "The group name has not changed.",
+                                )
+                                .on_click(theme, cx, |this, _, _, cx| this.save_group_name(cx)),
+                        );
             } else {
                 let id = workspace.id;
                 let label = name
@@ -306,7 +305,6 @@ impl SettingsWindowView {
                             format!("workspace_tab_group_reset_{index}"),
                             "Reset",
                         )
-                        .style(components::ButtonStyle::Subtle)
                         .on_click(theme, cx, move |_, _, _, cx| {
                             Self::set_group_name(id, &reset_key, "", cx)
                         })

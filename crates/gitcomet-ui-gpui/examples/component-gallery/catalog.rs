@@ -33,14 +33,16 @@ pub const PAGES: &[Page] = &[
         calls: "Button::new inline_icon_button ButtonSlot::spinner ButtonSlot::keys \
                 ButtonSlot::custom",
         aliases: "ButtonStyle ButtonSlot selected selected_bg hover_bg text_color open \
-                 busy disabled no_focus no_hover_border unscaled selection_outline \
-                 borderless",
+                 busy disabled disabled_when disabled_reason tooltip tooltip_keyed \
+                 control_interaction_with_help no_focus no_hover_border unscaled \
+                 selection_outline borderless",
         source: "panels/action_bar.rs",
         behavior: "The action bar sets the open state from its active menu. Browse history \
                   supplies its own tint. Busy keeps an action available for cancellation \
                   unless the caller also disables it.",
         shared: "Buttons default to Subtle. They share the open fill and use their ID as \
-                 the test selector. A wrapper that measures bounds can have its own \
+                 the test selector. A disabled button carries its reason and shows it in \
+                 place of its tooltip. A wrapper that measures bounds can have its own \
                  selector.",
         build: |_, cx| cx.new(|_| Buttons::default()).into(),
     },
@@ -56,23 +58,23 @@ pub const PAGES: &[Page] = &[
                   primary icon and a subtle button inside a separate border. Pull and Push \
                   use the borderless split style in the action bar.",
         shared: "Each half of a split button handles its own disabled state. A disabled \
-                 framed action dims the border and the fill. All shortcut hints use \
-                 compact keycaps.",
+                 framed action dims the border and the fill, and every disabled action \
+                 names its reason. All shortcut hints use compact keycaps.",
         build: |_, cx| cx.new(|_| crate::actions::Actions::default()).into(),
     },
     Page {
         title: "Text inputs",
         icon: "icons/keyboard.svg",
-        calls: "TextInput::new TextInputOptions \
+        calls: "TextInput::new TextInput::single_line TextInputOptions \
                 TextInputOptions::selectable TextInputOptions::selectable_multiline",
-        aliases: "TextInputTab placeholder masked password editor multiline",
+        aliases: "TextInputTab TextInputChrome placeholder masked password editor multiline",
         source: "panes/details.rs",
         behavior: "The details pane uses selectable text for messages and a separate \
                   wrapped editor for rewording. The host chooses how Tab behaves, when to \
                   submit and what may be edited.",
-        shared: "TextInput::new takes options and a context. It binds focus listeners on \
-                 first render. Callers can change masking, editability and Tab behavior \
-                 later.",
+        shared: "TextInput::new takes options and a context, and single_line needs only a \
+                 placeholder. Focus listeners bind on first render. Callers can change \
+                 masking, editability and Tab behavior later.",
         build: |_, cx| cx.new(crate::inputs::Inputs::new).into(),
     },
     Page {
@@ -115,16 +117,18 @@ pub const PAGES: &[Page] = &[
         calls: "ContextMenuEntry::new context_menu context_menu_group \
                 context_menu_header context_menu_description context_menu_label \
                 context_menu_separator context_menu_scroll_arrow modal_surface \
-                modal_scrim popover_surface ContextMenuText::new \
+                modal_scrim popover_surface context_menu_surface anchored_context_menu \
+                ContextMenuText::new \
                 ContextMenuText::single_line_with_tooltip ContextMenuText::path_single_line",
         aliases: "ContextMenuTone ContextMenuText ContextMenuIconSlot MenuScrollDirection \
-                 TruncatedTextTooltipMode",
+                 TruncatedTextTooltipMode submenu disabled_reason",
         source: "panels/popover/context_menu.rs",
         behavior: "The host infers icons and tones for Git commands, dispatches shortcuts \
                    and handles keyboard selection, focus and dismissal.",
-        shared: "Menus and dialogs share a surface. Entries check for a completed click \
-                 and ignore disabled actions. A clipped label can reveal its full text on \
-                 hover.",
+        shared: "Dialogs and popovers share a surface and menus add their own shadow. \
+                 Entries check for a completed click. A disabled entry explains why on \
+                 hover and a submenu entry shows a chevron. A clipped label can reveal \
+                 its full text on hover.",
         build: |_, cx| cx.new(crate::menus::Menus::new).into(),
     },
     Page {
@@ -134,13 +138,16 @@ pub const PAGES: &[Page] = &[
                 settings_toggle_row settings_disabled_toggle_row settings_summary_row \
                 settings_summary_row_with_value_prefix settings_option_row \
                 settings_checkbox_row settings_link_row settings_info_row \
-                settings_nav_item settings_detail_container",
-        aliases: "SettingsOptionDetail SettingsOptionLayout",
+                settings_nav_item settings_detail_container SettingsTable::new \
+                SettingsTableColumn::field SettingsTableColumn::separator \
+                settings_table_mark settings_table_add_button",
+        aliases: "SettingsOptionDetail SettingsOptionLayout SettingsTableLayout",
         source: "settings_window/rows.rs",
         behavior: "The settings window supplies values and callbacks for validation and \
                    saving. The workspace summary includes a theme swatch.",
         shared: "The kit lays out summaries with or without a prefix. Option details can \
-                 appear inline, on a second line or as a wrapping description.",
+                 appear inline, on a second line or as a wrapping description. A table \
+                 stacks each row's fields when its columns do not fit.",
         build: |_, cx| cx.new(|_| crate::settings::Settings::default()).into(),
     },
     Page {
@@ -154,8 +161,9 @@ pub const PAGES: &[Page] = &[
         behavior: "Repository tabs use fixed window-chrome sizes and scroll to reveal the \
                   active tab. Panel tabs scale with density. Their nested close controls \
                   consume clicks before the parent can select.",
-        shared: "ListLayoutButton handles cycling, right-click, disabled state and the \
-                 tooltip. Each host updates its own list and places its own menu.",
+        shared: "ListLayoutButton handles cycling, right-click, its disabled reason and \
+                 the tooltip. Each host updates its own list and places its own menu. \
+                 Prompts use the same SegmentedControl as panel headers.",
         build: |_, cx| cx.new(|_| crate::navigation::Navigation::default()).into(),
     },
     Page {

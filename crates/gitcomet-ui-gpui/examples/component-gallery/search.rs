@@ -35,7 +35,7 @@ impl Search {
         let query = input(
             TextInputOptions {
                 placeholder: "Find in text".into(),
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 multiline: true,
                 ..Default::default()
             },

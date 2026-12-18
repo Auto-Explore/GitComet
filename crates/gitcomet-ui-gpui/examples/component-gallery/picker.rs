@@ -70,7 +70,7 @@ impl Picker {
         let query = input(
             TextInputOptions {
                 placeholder: "Find a repository, branch or label".into(),
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 leading_icon: Some(QUICK_SEARCH_ICON),
                 ..Default::default()
             },

@@ -142,7 +142,7 @@ impl Media {
         let control = rendered_preview::mode_toggle(
             RenderedPreviewKind::Diagram,
             self.diagram,
-            false,
+            None,
             theme,
             cx,
             |this, mode, _, cx| {
