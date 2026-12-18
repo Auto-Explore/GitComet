@@ -94,6 +94,22 @@ fn merge_creates_missing_parents_but_never_overwrites_a_new_or_changed_file() {
 }
 
 #[test]
+fn accepting_deletion_succeeds_if_another_process_already_removed_the_conflict() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_path(directory.path()).unwrap();
+    let path = root.join("nested/a.txt");
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(&path, "original").unwrap();
+    let version = DiskVersion::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    let mut service = Filesystem::default();
+    let result = resolve(&mut service, &root, Some(version), MergeOutput::Delete);
+    success(&result);
+    assert!(result.changes.is_empty());
+    assert!(!path.exists());
+}
+
+#[test]
 fn merge_replaces_one_directory_entry_and_preserves_its_permissions() {
     let directory = tempfile::tempdir().unwrap();
     let root = canonical_path(directory.path()).unwrap();

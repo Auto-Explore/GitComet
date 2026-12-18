@@ -615,7 +615,7 @@ impl Filesystem {
         cancellation: &Cancellation,
     ) -> io::Result<()> {
         match (expected, fs::symlink_metadata(path)) {
-            (None, Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            (_, Err(error)) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             (_, Err(error)) => Err(error),
             (Some(version), Ok(metadata)) if metadata.is_file() => {
                 remove_checked(path, version, cancellation, &self.storage)?;
