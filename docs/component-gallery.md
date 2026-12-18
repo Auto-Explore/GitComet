@@ -85,7 +85,7 @@ wrapper with its own interaction area.
 ## What callers change
 
 The cleanup scan covered 1,133 source files and found callers for all 125
-catalog names. Its 1,121 matches include 1,099 direct calls and struct
+catalog names. Its 1,122 matches include 1,100 direct calls and struct
 literals plus 22 calls through `Self`. The breakdown below uses direct
 sites to distinguish a wrapper from its implementation. For example, a
 horizontal scrollbar uses `Self::new` to inherit the defaults. Counting that
@@ -157,6 +157,13 @@ styling from its button. The last argument can name the hint for a UI test.
 The [conflict toolbar](../crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs)
 builds six navigation buttons with one constructor. Each action supplies
 its own shortcut, icon, availability and click handler.
+
+### Interactive rows
+
+A disabled [interactive row](../crates/gitcomet-ui-kit/src/components/interactive_row.rs)
+dims its label and selection. In [Workspaces](../crates/gitcomet-ui-gpui/src/view/settings_window/workspaces.rs),
+the name of an unavailable repository dims while its warning stays visible.
+The gallery’s **Without hover** row remains clickable and keeps its normal label.
 
 ### Shared behavior and caller decisions
 

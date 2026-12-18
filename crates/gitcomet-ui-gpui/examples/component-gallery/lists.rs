@@ -207,7 +207,7 @@ impl Render for Lists {
         let theme = AppTheme::current(cx);
         let scale = UiScale::current(cx);
         column()
-            .child(section(theme, "Interactive rows", "Select a row to compare the accent stripe, tint, hover and selection fill. The list has a maximum height.", self.rows(theme, scale, cx)))
+            .child(section(theme, "Interactive rows", "Select a row to move the accent stripe. The dimmed row is disabled. “Without hover” still accepts clicks.", self.rows(theme, scale, cx)))
             .child(section(theme, "Scrollbars and minimap", "Scroll through 180 lines. Drag the minimap to jump to a change. The inner list handles horizontal scrolling.", self.diff(theme, scale)))
             .child(section(theme, "Variable-height list", "Every fourth branch has a second line. Try dragging the scrollbar across rows of different heights.", self.branches(theme, scale)))
     }
