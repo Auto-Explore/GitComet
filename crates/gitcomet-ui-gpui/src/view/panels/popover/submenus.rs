@@ -44,13 +44,23 @@ struct PendingHover {
 
 fn submenu_width(model: &ContextMenuModel, window: &Window, scale: ui_scale::UiScale) -> Pixels {
     let style = window.text_style();
-    let measure = |text: SharedString| {
+    let measure_line = |text: SharedString| {
         let run = style.to_run(text.len());
         window
             .text_system()
             .shape_line(text, scale.ui_text(14.), &[run])
             .width
             .ceil()
+    };
+    let measure = |text: SharedString| {
+        if text.contains('\n') {
+            text.lines()
+                .map(|line| measure_line(SharedString::new(line)))
+                .max()
+                .unwrap_or_default()
+        } else {
+            measure_line(text)
+        }
     };
     let padding = scale.px(if model.has_icons() { 48. } else { 24. });
     model

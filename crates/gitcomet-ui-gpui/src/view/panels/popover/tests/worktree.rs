@@ -103,8 +103,20 @@ fn remove_confirm(repo_id: RepoId, branch: Option<&str>) -> PopoverKind {
 
 #[gpui::test]
 fn worktree_branch_submenu_targets_the_selected_checkout(cx: &mut gpui::TestAppContext) {
+    use crate::view::extension_host::ExtensionRefMenuEntry;
+
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, _| {
+            host.extension_ref_menu = std::rc::Rc::from([ExtensionRefMenuEntry {
+                id: "review".into(),
+                label: "Review\nthis branch".into(),
+                icon: None,
+                branches_only: true,
+            }]);
+        });
+    });
     open_popover(
         &view,
         cx,
@@ -124,6 +136,7 @@ fn worktree_branch_submenu_targets_the_selected_checkout(cx: &mut gpui::TestAppC
     );
     assert!(cx.debug_bounds("context_menu_delete_branch").is_none());
     click(cx, "context_menu_local_branch");
+    assert!(cx.debug_bounds("context_menu_review_this_branch").is_some());
     assert!(cx.debug_bounds("context_menu_open_worktree").is_none());
     assert!(
         cx.debug_bounds("context_menu_open_in_new_worktree")
