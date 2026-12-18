@@ -16,6 +16,12 @@ pub(super) enum Intent {
     Branch(String),
 }
 
+pub(super) enum Outcome {
+    Confirm(StashTarget),
+    Submitted,
+    Declined,
+}
+
 enum Decision {
     Confirm(StashTarget),
     Dispatch(StashAction, StashTarget),
@@ -52,6 +58,9 @@ impl Intent {
     fn decide(self, repo: &RepoState, target: &StashTarget) -> Result<Decision, &'static str> {
         // Only a branch name prompt follows an entry through a renumbering.
         let stash = if matches!(self, Self::Branch(_)) {
+            if matches!(repo.stashes, Loadable::Loading | Loadable::NotLoaded) {
+                return Err("The stash list is refreshing. Try again when it finishes.");
+            }
             repo.resolve_stash(target)
         } else {
             same_slot(repo, target)
@@ -93,23 +102,37 @@ impl PopoverHost {
     }
 
     /// The caller decides where a confirmation opens and where focus returns.
+    pub(super) fn pick_stash(
+        &mut self,
+        repo_id: RepoId,
+        stash: &StashTarget,
+        purpose: StashPickerPurpose,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<PopoverKind> {
+        match self.act_on_stash(repo_id, stash, Intent::Pick(purpose), cx) {
+            Outcome::Confirm(stash) => Some(PopoverKind::StashDropConfirm { repo_id, stash }),
+            Outcome::Submitted | Outcome::Declined => None,
+        }
+    }
+
     pub(super) fn act_on_stash(
         &mut self,
         repo_id: RepoId,
         stash: &StashTarget,
         intent: Intent,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<PopoverKind> {
+    ) -> Outcome {
         match self.stash_decision(repo_id, stash, intent) {
-            Ok(Decision::Confirm(stash)) => {
-                return Some(PopoverKind::StashDropConfirm { repo_id, stash });
-            }
+            Ok(Decision::Confirm(stash)) => Outcome::Confirm(stash),
             Ok(Decision::Dispatch(action, stash)) => {
-                self.store.dispatch(action.message(repo_id, stash))
+                self.store.dispatch(action.message(repo_id, stash));
+                Outcome::Submitted
             }
-            Err(reason) => self.explain_unavailable(reason, cx),
+            Err(reason) => {
+                self.explain_unavailable(reason, cx);
+                Outcome::Declined
+            }
         }
-        None
     }
 
     pub(super) fn stash_prompt_reason(&self, kind: &PopoverKind) -> Option<&'static str> {

@@ -13,7 +13,8 @@ pub(super) fn submit(
         ..
     } = &submission
         && !state.repos.iter().any(|repo| {
-            repo.id == repo_id
+            state.active_repo == Some(repo_id)
+                && repo.id == repo_id
                 && repo.lifetime() == *lifetime
                 && repo.local_actions_in_flight == 0
                 && !repo.git_operation_in_flight()
@@ -43,7 +44,7 @@ pub(super) fn act(
     let Some(repo) = state
         .repos
         .iter_mut()
-        .find(|r| r.id == repo_id && stash.belongs_to(r))
+        .find(|r| r.id == repo_id && stash.can_act_in(r, state.active_repo))
     else {
         util::push_notification(
             inputs,

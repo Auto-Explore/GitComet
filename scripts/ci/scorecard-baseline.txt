@@ -100,7 +100,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 324 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_view 336 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1441 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/activate.rs::context_menu_activate_action 1439 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/annex.rs::section_model 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/branch_group.rs::model 188 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu/commit.rs::model_with_header 459 -
@@ -198,7 +198,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/branch.rs::si
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_group_header_row 245 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/headers.rs::sidebar_remote_header_row 180 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/items.rs::sidebar_worktree_item_row 319 -
-fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/stash.rs::sidebar_stash_item_row 160 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/branch_rows/submodule.rs::sidebar_submodule_item_row 215 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/file_rows.rs::render_commit_file_rows 164 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/file_rows.rs::render_range_file_rows 166 -

@@ -51,6 +51,12 @@ fn selected_stash_checks_the_repository_lifetime_and_completes_the_exact_request
         };
         (reduce(&mut repos, &id_alloc, state, msg), result)
     };
+    state.active_repo = None;
+    let (inactive, rejected) = submit(lifetime, &mut state);
+    assert!(inactive.is_empty());
+    assert!(rejected.try_recv().unwrap().is_err());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    state.active_repo = Some(repo_id);
     let (stale, rejected) = submit(lifetime + 1, &mut state);
     assert!(stale.is_empty());
     assert!(rejected.try_recv().unwrap().is_err());

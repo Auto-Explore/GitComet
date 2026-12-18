@@ -1,4 +1,4 @@
-use super::{RepoLifetime, RepoState};
+use super::{RepoId, RepoLifetime, RepoState};
 use gitcomet_core::domain::{CommitId, StashEntry};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -99,8 +99,14 @@ impl StashTarget {
         self.copies
     }
 
-    pub(crate) fn belongs_to(&self, repo: &RepoState) -> bool {
+    fn belongs_to(&self, repo: &RepoState) -> bool {
         self.opening.is_none_or(|id| id == repo.lifetime_id())
+    }
+
+    /// A target captured from a tab is an action on the displayed checkout.
+    /// Callers with a complete raw reflog can address a repository directly.
+    pub(crate) fn can_act_in(&self, repo: &RepoState, active: Option<RepoId>) -> bool {
+        self.belongs_to(repo) && (self.opening.is_none() || active == Some(repo.id))
     }
 
     /// Build all targets in two linear passes, counting indistinguishable

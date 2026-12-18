@@ -4,7 +4,6 @@
     reason = "checks that a clicked path still exists before opening it"
 )]
 
-use super::super::stash_actions::Intent as StashIntent;
 use super::{
     ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
     InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
@@ -1112,9 +1111,7 @@ impl PopoverHost {
                 stash,
                 purpose,
             } => {
-                if let Some(confirm) =
-                    self.act_on_stash(repo_id, &stash, StashIntent::Pick(purpose), cx)
-                {
+                if let Some(confirm) = self.pick_stash(repo_id, &stash, purpose, cx) {
                     self.open_popover_at(confirm, self.popover_anchor_point(), window, cx);
                     return;
                 }

@@ -1903,7 +1903,7 @@ fn stage_hunk_command_finished_reloads_commit_png_image_preview_only() {
 }
 
 #[test]
-fn stash_actions_reject_an_identical_reflog_in_a_replaced_repository() {
+fn stash_actions_reject_an_identical_reflog_in_a_replaced_or_inactive_repository() {
     let repo_id = RepoId(93);
     let same_tab = || {
         let mut repo = RepoState::new_opening(
@@ -1921,39 +1921,48 @@ fn stash_actions_reject_an_identical_reflog_in_a_replaced_repository() {
         }]));
         repo
     };
-    let stash = same_tab().stash_targets().next().unwrap();
+    let original = same_tab();
+    let stash = original.stash_targets().next().unwrap();
+    let other_id = RepoId(94);
+    let mut other = RepoState::new_opening(
+        other_id,
+        RepoSpec {
+            workdir: "other".into(),
+        },
+    );
+    other.open = Loadable::Ready(());
     let mut state = AppState {
         active_repo: Some(repo_id),
-        repos: vec![same_tab()],
+        repos: vec![same_tab(), other],
         ..AppState::test_default()
     };
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(1);
-    for msg in [
-        Msg::ApplyStash {
-            repo_id,
-            stash: stash.clone(),
-        },
-        Msg::PopStash {
-            repo_id,
-            stash: stash.clone(),
-        },
-        Msg::DropStash {
-            repo_id,
-            stash: stash.clone(),
-        },
-        Msg::StashBranch {
-            repo_id,
-            name: "from-stash".into(),
-            stash: stash.clone(),
-        },
-    ] {
-        let effects = reduce(&mut repos, &ids, &mut state, msg);
-        assert!(
-            effects.is_empty(),
-            "old action escaped into new repository: {effects:?}"
-        );
-        assert_eq!(state.repos[0].local_actions_in_flight, 0);
-    }
+    let mut check = |state: &mut AppState| {
+        use crate::msg::StashAction;
+        let head = Some(CommitId("head".into()));
+        state.repos[0].set_detached_head_commit(head.clone());
+        for action in [
+            StashAction::Apply,
+            StashAction::Pop,
+            StashAction::Drop,
+            StashAction::Branch("from-stash".into()),
+        ] {
+            let msg = action.message(repo_id, stash.clone());
+            let effects = reduce(&mut repos, &ids, state, msg);
+            assert!(
+                effects.is_empty(),
+                "old action escaped into another opening or inactive tab: {effects:?}"
+            );
+            assert_eq!(state.repos[0].local_actions_in_flight, 0);
+            assert_eq!(state.repos[0].detached_head_commit, head);
+        }
+    };
+    check(&mut state);
     assert!(state.repos[0].resolve_stash(&stash).is_none());
+    state.repos[0] = original;
+    state.active_repo = Some(other_id);
+    check(&mut state);
+    state.active_repo = None;
+    check(&mut state);
 }

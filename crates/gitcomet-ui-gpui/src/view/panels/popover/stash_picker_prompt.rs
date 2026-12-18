@@ -67,9 +67,7 @@ pub(super) fn activate(
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
-    if let Some(confirm) =
-        this.act_on_stash(repo_id, &row, stash_actions::Intent::Pick(purpose), cx)
-    {
+    if let Some(confirm) = this.pick_stash(repo_id, &row, purpose, cx) {
         this.open_popover_centered(confirm, window, cx);
     } else {
         this.close_popover(cx);

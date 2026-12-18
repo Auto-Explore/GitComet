@@ -1,6 +1,7 @@
 //! Stash rows: the stash's title, then its branch and its age.
 
 use super::*;
+use crate::view::sidebar_details::{DetailAction, DetailsToggle};
 
 impl SidebarPaneView {
     /// One stash entry; click reveals its commit, double-click applies it.
@@ -131,27 +132,8 @@ impl SidebarPaneView {
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
-                cx.listener({
-                    let id = id.clone();
-                    move |this, e: &ClickEvent, _w, cx| match controls::RowClick::from_event(e) {
-                        Some(controls::RowClick::Single) => {
-                            if toggle
-                                .as_ref()
-                                .is_some_and(|toggle| this.click_row_details(toggle, cx))
-                            {
-                                return;
-                            }
-                            this.reveal_ref_commit(repo_id, id.clone(), cx);
-                        }
-                        Some(controls::RowClick::Double) => {
-                            this.store.dispatch(Msg::ApplyStash {
-                                repo_id,
-                                stash: stash.clone(),
-                            });
-                            cx.notify();
-                        }
-                        None => {}
-                    }
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    this.activate_stash_row(repo_id, &stash, toggle.as_ref(), e, window, cx);
                 }),
             )
             .on_pointer_click(
@@ -163,6 +145,34 @@ impl SidebarPaneView {
                 ),
             )
             .into_any_element()
+    }
+
+    fn activate_stash_row(
+        &mut self,
+        repo_id: RepoId,
+        stash: &StashTarget,
+        toggle: Option<&DetailsToggle>,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match controls::RowClick::from_event(event) {
+            Some(controls::RowClick::Single) => {
+                if !toggle.is_some_and(|toggle| self.click_row_details(toggle, cx)) {
+                    self.reveal_ref_commit(repo_id, stash.key.id.clone(), cx);
+                }
+            }
+            Some(controls::RowClick::Double) => {
+                self.run_details_action(
+                    repo_id,
+                    &DetailAction::ApplyStash(stash.clone()),
+                    event.position(),
+                    window,
+                    cx,
+                );
+            }
+            None => {}
+        }
     }
 }
 
