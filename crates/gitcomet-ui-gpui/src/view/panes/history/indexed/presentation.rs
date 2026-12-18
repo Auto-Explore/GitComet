@@ -182,7 +182,7 @@ impl Presentation {
         &self,
         request: HistoryBaseCacheRequest,
         page: &LogPage,
-        rows: &[history_graph::GraphRow],
+        rows: Arc<[history_graph::GraphRow]>,
         row_vms: Vec<HistoryBaseRowVm>,
     ) -> HistoryBaseCache {
         HistoryBaseCache {
@@ -195,7 +195,7 @@ impl Presentation {
                     .map(|(ix, commit)| (commit.id.clone(), ix))
                     .collect(),
             ),
-            graph_rows: rows.into(),
+            graph_rows: rows,
             commit_lanes: self.graph.commit_lanes.clone(),
             graph_routes: self.graph.routes.clone(),
             row_vms,

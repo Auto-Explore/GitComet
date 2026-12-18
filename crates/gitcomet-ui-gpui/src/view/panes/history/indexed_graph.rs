@@ -57,7 +57,19 @@ impl WalkState {
     }
 }
 
-type GeometryWindow = (std::ops::Range<usize>, Arc<[history_graph::GraphRow]>);
+#[derive(Clone, PartialEq, Eq)]
+struct WindowBounds {
+    display: std::ops::Range<usize>,
+    context: std::ops::Range<usize>,
+}
+
+#[derive(Clone)]
+struct GeometryWindow {
+    bounds: WindowBounds,
+    rows: Arc<[history_graph::GraphRow]>,
+    author_lanes: Arc<[Option<history_graph::AuthorLane>]>,
+}
+
 type SelectedSpan = (
     (usize, Option<history_graph::LaneColorIx>),
     Option<crate::view::rows::history_graph_paint::SelectedLane>,
@@ -172,7 +184,7 @@ pub(in crate::view) struct IndexedGraph {
     branch_names: Vec<SharedString>,
     containment: Vec<Containment>,
     lane_spans: Arc<LaneSpans>,
-    window_cache: std::sync::Mutex<Option<(std::ops::Range<usize>, GraphWindow)>>,
+    window_cache: std::sync::Mutex<Option<(WindowBounds, GraphWindow)>>,
     selection_cache: Arc<std::sync::Mutex<Option<SelectedSpan>>>,
 }
 
@@ -194,6 +206,8 @@ struct LaneSpan {
 pub(in crate::view) struct GraphWindow {
     pub rows: Arc<[history_graph::GraphRow]>,
     pub labels: Arc<[Option<SharedString>]>,
+    /// Compact connectivity for author initials, including both margins.
+    pub author_lanes: Arc<[Option<history_graph::AuthorLane>]>,
 }
 
 impl LaneSpans {
@@ -230,6 +244,18 @@ impl LaneSpans {
 }
 
 impl IndexedGraph {
+    #[cfg(test)]
+    pub(super) fn cached_rows_for_test(&self) -> Arc<[history_graph::GraphRow]> {
+        self.window_cache
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .1
+            .rows
+            .clone()
+    }
+
     #[cfg(any(test, feature = "benchmarks"))]
     pub fn checkpoint_bytes(&self) -> usize {
         self.checkpoints.capacity() * std::mem::size_of::<Checkpoint>()
@@ -630,14 +656,14 @@ impl IndexedGraph {
 
     /// [`Self::step`] for a row nobody paints, where it is one that
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
-    /// label. The row's lane keeps its span and its label.
+    /// label and continuing lane.
     fn plain_step(
         &self,
         row: usize,
         state: &mut WalkState,
         routes: Option<&mut history_graph::MergeRouteBuilder>,
         nodes: Option<&mut NodeRuns>,
-    ) -> Option<Option<u16>> {
+    ) -> Option<(Option<u16>, history_graph::AuthorLane)> {
         if self.tip_colors.contains_key(&row) || self.branch_heads.contains(&row) {
             return None;
         }
@@ -655,7 +681,13 @@ impl IndexedGraph {
             nodes.record(&self.projection.index, raw, col as u16, color);
         }
         let width = state.walk.width();
-        Some(self.label(row, raw, state, col, &[], &[], width))
+        Some((
+            self.label(row, raw, state, col, &[], &[], width),
+            history_graph::AuthorLane {
+                column: col as u16,
+                color_ix: color,
+            },
+        ))
     }
 
     /// The branch a row is attributed to, from the lanes that reach its
@@ -716,14 +748,28 @@ impl IndexedGraph {
         worktree_color: Option<history_graph::LaneColorIx>,
         cancellation: &CancellationToken,
     ) -> Result<Option<crate::view::rows::history_graph_paint::SelectedLane>> {
-        let saved_geometry = self.geometry_cache.lock().unwrap().take();
-        let saved = self.window_cache.lock().unwrap().take();
-        let window = self.window(anchor..anchor + 1, cancellation)?;
-        *self.window_cache.lock().unwrap() = saved;
-        *self.geometry_cache.lock().unwrap() = saved_geometry;
-        Ok(window
-            .rows
-            .first()
+        cancellation.check_cancelled()?;
+        // Never evict a viewport to resolve a selection. An anchor outside
+        // the cached rows needs just one independently replayed row.
+        let cached = self
+            .window_cache
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(key, _)| key.display.contains(&anchor))
+            .map(|(key, window)| (window.rows.clone(), anchor - key.display.start));
+        let (rows, offset) = if let Some(cached) = cached {
+            cached
+        } else {
+            let bounds = WindowBounds {
+                display: anchor..anchor + 1,
+                context: anchor..anchor + 1,
+            };
+            let window = self.walk_window(&bounds, None, cancellation)?;
+            (window.rows, 0)
+        };
+        Ok(rows
+            .get(offset)
             .map(|row| self.lane_for_row(anchor, row, worktree_color)))
     }
 
@@ -758,18 +804,30 @@ impl IndexedGraph {
         )
     }
 
+    #[cfg(any(test, feature = "benchmarks"))]
     pub fn window(
         &self,
         range: std::ops::Range<usize>,
         cancellation: &CancellationToken,
     ) -> Result<GraphWindow> {
+        self.window_with_context(range.clone(), range, cancellation)
+    }
+
+    pub(super) fn window_with_context(
+        &self,
+        display: std::ops::Range<usize>,
+        context: std::ops::Range<usize>,
+        cancellation: &CancellationToken,
+    ) -> Result<GraphWindow> {
         cancellation.check_cancelled()?;
+        debug_assert!(context.start <= display.start && display.end <= context.end);
+        let bounds = WindowBounds { display, context };
         if let Some((_, window)) = self
             .window_cache
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|(key, _)| *key == range)
+            .filter(|(key, _)| *key == bounds)
         {
             return Ok(window.clone());
         }
@@ -778,34 +836,60 @@ impl IndexedGraph {
             .lock()
             .unwrap()
             .as_ref()
-            .filter(|(key, _)| *key == range)
-            .map(|(_, rows)| rows.clone());
-        let end = range.end.min(self.projection.len());
-        let mut rows = Vec::with_capacity(end.saturating_sub(range.start));
-        let mut labels = Vec::with_capacity(rows.capacity());
-        if range.start < end {
-            let checkpoint = range.start / CHECKPOINT_STRIDE;
-            let saved = &self.checkpoints[checkpoint];
-            let mut state = saved.restore();
+            .filter(|cached| cached.bounds == bounds)
+            .cloned();
+        let window = self.walk_window(&bounds, geometry, cancellation)?;
+        *self.geometry_cache.lock().unwrap() = Some(GeometryWindow {
+            bounds: bounds.clone(),
+            rows: window.rows.clone(),
+            author_lanes: window.author_lanes.clone(),
+        });
+        *self.window_cache.lock().unwrap() = Some((bounds, window.clone()));
+        Ok(window)
+    }
+
+    /// Replay from a checkpoint as usual, retaining dense lanes and labels
+    /// only for display rows. The context on either side decides initials.
+    fn walk_window(
+        &self,
+        bounds: &WindowBounds,
+        geometry: Option<GeometryWindow>,
+        cancellation: &CancellationToken,
+    ) -> Result<GraphWindow> {
+        let start = bounds.context.start;
+        let end = bounds.context.end.min(self.projection.len());
+        let display = bounds.display.start..bounds.display.end.min(end);
+        let mut labels = Vec::with_capacity(display.len());
+        let mut rows = Vec::new();
+        let mut author_lanes = Vec::new();
+        if start < end {
+            if geometry.is_none() {
+                rows.reserve_exact(display.len());
+                author_lanes.reserve_exact(end - start);
+            }
+            let checkpoint = start / CHECKPOINT_STRIDE;
+            let mut state = self.checkpoints[checkpoint].restore();
             for row in checkpoint * CHECKPOINT_STRIDE..end {
                 if row.is_multiple_of(128) {
                     cancellation.check_cancelled()?;
                 }
-                let paint = geometry.is_none() && row >= range.start;
-                let plain = (!paint)
-                    .then(|| self.plain_step(row, &mut state, None, None))
-                    .flatten();
-                let label = match plain {
-                    Some(label) => label,
-                    None => {
-                        let (transition, label) = self.step(row, &mut state, paint);
-                        if paint {
-                            rows.push(transition.paint);
-                        }
-                        label
+                let paint = geometry.is_none() && display.contains(&row);
+                let (label, lane) = if !paint
+                    && let Some((label, lane)) = self.plain_step(row, &mut state, None, None)
+                {
+                    (label, Some(lane))
+                } else {
+                    let (transition, label) = self.step(row, &mut state, paint);
+                    let lane = transition.paint.author_lane();
+                    if paint {
+                        rows.push(transition.paint);
                     }
+                    (label, lane)
                 };
-                if row >= range.start {
+                if row >= start && geometry.is_none() {
+                    author_lanes.push(lane);
+                }
+                if display.contains(&row) {
                     labels.push(
                         label
                             .and_then(|label| self.branch_names.get(usize::from(label)))
@@ -814,14 +898,15 @@ impl IndexedGraph {
                 }
             }
         }
-        let rows = geometry.unwrap_or_else(|| rows.into());
-        *self.geometry_cache.lock().unwrap() = Some((range.clone(), rows.clone()));
-        let window = GraphWindow {
+        let (rows, author_lanes) = match geometry {
+            Some(cached) => (cached.rows, cached.author_lanes),
+            None => (rows.into(), author_lanes.into()),
+        };
+        Ok(GraphWindow {
             rows,
             labels: labels.into(),
-        };
-        *self.window_cache.lock().unwrap() = Some((range, window.clone()));
-        Ok(window)
+            author_lanes,
+        })
     }
 }
 

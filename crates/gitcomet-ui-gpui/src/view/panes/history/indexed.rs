@@ -1032,7 +1032,11 @@ impl HistoryView {
                         .chain(bootstrap.iter().flat_map(|page| &page.commits))
                         .map(|commit| (commit.id.clone(), commit.clone()))
                         .collect();
-                    let graph = shown.graph.window(context.clone(), &cancellation)?;
+                    let graph = shown.graph.window_with_context(
+                        start..end,
+                        context.clone(),
+                        &cancellation,
+                    )?;
                     let window_rows = start - context.start..end - context.start;
                     gitcomet_core::history_perf::record(
                         gitcomet_core::history_perf::Work::TextWindowBuild,
@@ -1141,11 +1145,11 @@ impl HistoryView {
                         .map(|(ix, commit)| (&commit.id, ix))
                         .collect();
                     let run_rows = context_commits
-                        .zip(graph.rows.iter())
+                        .zip(graph.author_lanes.iter().copied())
                         .enumerate()
-                        .map(|(ix, (commit, graph))| HistoryAuthorRunRow {
+                        .map(|(ix, (commit, lane))| HistoryAuthorRunRow {
                             commit,
-                            graph,
+                            lane,
                             is_stash: if window_rows.contains(&ix) {
                                 row_vms[ix - window_rows.start].is_stash
                             } else {
@@ -1158,12 +1162,7 @@ impl HistoryView {
                     for (row, interior) in row_vms.iter_mut().zip(&interiors[window_rows.clone()]) {
                         row.author_run_interior = *interior;
                     }
-                    let base = shown.window_base(
-                        request.clone(),
-                        &page,
-                        &graph.rows[window_rows.clone()],
-                        row_vms,
-                    );
+                    let base = shown.window_base(request.clone(), &page, graph.rows, row_vms);
                     let sparse =
                         shown.decorations((task_key.tags_visible, task_key.tags_rev), &tags);
                     let decorations = shown.window_decorations(request, &task_key, &sparse);
@@ -1175,7 +1174,7 @@ impl HistoryView {
                             decorations,
                         },
                         loaded,
-                        labels: graph.labels[window_rows].into(),
+                        labels: graph.labels,
                         selected_lane: shown.window_selection(&task_key, &sparse, &cancellation)?,
                         decorations: sparse,
                         presentation: shown,

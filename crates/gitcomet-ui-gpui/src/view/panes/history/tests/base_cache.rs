@@ -131,7 +131,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             .iter()
             .map(|commit| HistoryAuthorRunRow {
                 commit,
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: false,
             })
             .collect::<Vec<_>>();
@@ -147,7 +147,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             2..2,
             (1..gap).map(|_| HistoryAuthorRunRow {
                 commit: &commits[2],
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: true,
             }),
         );
