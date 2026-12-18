@@ -1,6 +1,7 @@
 mod merge;
 
 use super::super::helpers::state::{DiffFocusedChangeBlock, DiffHorizontalScrollColumn};
+use super::super::scroll::RevealColumns;
 use super::super::{ConflictResolverViewMode, DiffRenderer, DiffViewMode, ThreeWayColumn};
 use super::{EditIndex, EditSpan, Layout, MapView, MarkerMap, MergeIndex, Section};
 use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar, ScrollbarAxis};
@@ -159,7 +160,7 @@ impl DiffRenderer {
             return (stream.clone(), px(0.), None);
         }
         self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
-        let scroll = self.diff_scroll.0.borrow().base_handle.clone();
+        let scroll = self.map_handle(Lane::Source(DiffHorizontalScrollColumn::Primary));
         let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
         let width = if self.marker_maps.is_some() && gutter > px(0.) {
             px(MINIMAP_COLUMN_WIDTH_PX)
@@ -233,23 +234,15 @@ impl DiffRenderer {
         }
     }
 
-    fn text_map_scroll(&self, column: DiffHorizontalScrollColumn) -> &UniformListScrollHandle {
-        match column {
-            DiffHorizontalScrollColumn::Primary => &self.diff_scroll,
-            DiffHorizontalScrollColumn::SplitRight => &self.diff_split_right_scroll,
-        }
-    }
-
     pub(in crate::view) fn text_scrollbar(
         &self,
         id: &'static str,
         column: DiffHorizontalScrollColumn,
     ) -> Scrollbar {
-        let handle = self.text_map_scroll(column);
+        let handle = self.diff_column_scroll(column);
         let width = self.text_map_width(handle);
         let bar = Scrollbar::new(id, handle.clone()).always_visible();
-        let slot = usize::from(column == DiffHorizontalScrollColumn::SplitRight);
-        self.attach_marker_map(bar, id, slot, width)
+        self.attach_marker_map(bar, id, column.index(), width)
     }
 
     fn attach_marker_map(
@@ -294,7 +287,7 @@ impl MapView for DiffRenderer {
 
     fn map_handle(&self, lane: Self::Lane) -> ScrollHandle {
         let handle = match lane {
-            Lane::Source(column) => self.text_map_scroll(column),
+            Lane::Source(column) => self.diff_column_scroll(column),
             Lane::Merge(column) => self.merge_map_scroll(column),
         };
         handle.0.borrow().base_handle.clone()
@@ -330,8 +323,11 @@ impl MapView for DiffRenderer {
         if let Some(maps) = &self.marker_maps {
             match maps.surface {
                 Surface::Compare => {
-                    self.diff_scroll
-                        .scroll_to_item_strict(edit.first, ScrollStrategy::Center);
+                    self.reveal_diff_list_row(
+                        edit.first,
+                        ScrollStrategy::Center,
+                        RevealColumns::Primary,
+                    );
                     cx.notify();
                     return;
                 }

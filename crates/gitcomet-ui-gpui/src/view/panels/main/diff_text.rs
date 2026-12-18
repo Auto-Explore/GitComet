@@ -263,7 +263,6 @@ impl DiffRenderer {
                 DiffViewMode::Inline => {
                     let scrollbar_gutter = self.diff_vertical_scrollbar_gutter_for_column(
                         DiffHorizontalScrollColumn::Primary,
-                        self.diff_scroll.clone(),
                     );
                     let bottom_gutter = self.diff_horizontal_scrollbar_gutter(&[&self.diff_scroll]);
                     let list = self.text_diff_list(DiffTextRegion::Inline, rows, bottom_gutter, cx);

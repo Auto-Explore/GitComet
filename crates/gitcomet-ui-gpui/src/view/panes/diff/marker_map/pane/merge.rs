@@ -1,5 +1,7 @@
 use super::super::EditTarget;
-use super::{DiffRenderer, EditSpan, Layout, PaneMaps, Surface, ThreeWayColumn};
+use super::{
+    DiffHorizontalScrollColumn, DiffRenderer, EditSpan, Layout, PaneMaps, Surface, ThreeWayColumn,
+};
 use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar, ScrollbarAxis};
 use crate::view::conflict_resolver::{
     self, ConflictResolverViewMode, MergeMarker, MergeMarkerKind,
@@ -127,7 +129,7 @@ impl DiffRenderer {
         let rows = self.conflict_resolver.two_way_split_visible_len();
         self.prepare_pane_maps(Surface::Compare, two_sided && rows != 0, cx);
         self.measure_merge_maps(rows, window, cx);
-        let handle = &self.diff_scroll;
+        let handle = self.diff_column_scroll(DiffHorizontalScrollColumn::Primary);
         let width = self.merge_map_width(handle);
         let gutter = Scrollbar::visible_gutter(handle.clone(), ScrollbarAxis::Vertical) + width;
         let id = "conflict_compare_scrollbar";

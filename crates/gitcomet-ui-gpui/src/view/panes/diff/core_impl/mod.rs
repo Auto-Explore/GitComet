@@ -589,11 +589,10 @@ impl DiffRenderer {
 
     pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
         &self,
-        _column: DiffHorizontalScrollColumn,
-        handle: UniformListScrollHandle,
+        column: DiffHorizontalScrollColumn,
     ) -> Pixels {
         components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
-            + self.text_map_width(&handle)
+            + self.text_map_width(self.diff_column_scroll(column))
     }
 
     pub(in crate::view) fn diff_horizontal_scrollbar_gutter(
