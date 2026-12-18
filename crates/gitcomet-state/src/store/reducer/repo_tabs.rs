@@ -1,10 +1,43 @@
 use super::repo_management::persist_session_effect;
-use crate::model::{AppState, RepoId, RepoTabMode};
+use crate::model::{AppState, RepoId, RepoState, RepoTabMode};
 use crate::msg::{Effect, RepoTabSource, RepoTabsMsg};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 pub(crate) type RepoTabEffects = SmallVec<[Effect; 1]>;
+
+pub(super) fn attach_listed_submodule(repo: &mut RepoState, open: &[RepoState]) {
+    if !repo.can_identify_checkout() {
+        return;
+    }
+    let mut parents = Vec::new();
+    for parent in open {
+        if parent.is_backend_parked() || !parent.can_identify_checkout() {
+            continue;
+        }
+        let workdir = &parent.spec.workdir;
+        let Some(list) = parent.submodules.ready() else {
+            continue;
+        };
+        let Ok(relative) = repo.spec.workdir.strip_prefix(workdir) else {
+            continue;
+        };
+        let checked_out = list.iter().filter(|entry| entry.checked_out_head.is_some());
+        if checked_out.clone().any(|entry| entry.path == relative) {
+            parents.push(workdir.clone());
+            parents.extend(
+                checked_out
+                    .filter(|entry| entry.path != relative && relative.starts_with(&entry.path))
+                    .map(|entry| workdir.join(&entry.path)),
+            );
+        }
+    }
+    if !parents.is_empty() {
+        parents.sort_unstable_by_key(|path| std::cmp::Reverse(path.components().count()));
+        parents.dedup();
+        repo.superprojects = parents.into();
+    }
+}
 
 pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> RepoTabEffects {
     let mut effects = RepoTabEffects::new();

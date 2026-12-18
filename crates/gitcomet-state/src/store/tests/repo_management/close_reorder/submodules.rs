@@ -1,4 +1,118 @@
 use super::*;
+use crate::store::reducer::normalize_repo_path;
+use gitcomet_core::domain::{Submodule, SubmoduleStatus};
+
+fn listed_worktrees() -> AppState {
+    let mut state = interleaved_worktrees();
+    for parent in [0, 2] {
+        let repo = &mut state.repos[parent];
+        repo.set_spec(RepoSpec {
+            workdir: normalize_repo_path(repo.spec.workdir.clone()),
+        });
+        repo.set_open(Loadable::Ready(()));
+    }
+    state
+}
+
+fn listed_submodule(path: &str) -> Submodule {
+    Submodule {
+        path: path.into(),
+        recorded_head: CommitId("abc".into()),
+        checked_out_head: Some(CommitId("def".into())),
+        status: SubmoduleStatus::HeadMismatch,
+        branch: None,
+        url: None,
+    }
+}
+
+#[test]
+fn opening_a_listed_checkout_places_it_next_to_its_parent_before_the_backend_is_ready() {
+    let mut state = listed_worktrees();
+    for parent in [0, 2] {
+        state.repos[parent].set_submodules(Loadable::Ready(vec![listed_submodule("modules/lib")]));
+    }
+    let path = normalize_repo_path("feature/modules/lib".into());
+    tab_action(&mut state, Msg::OpenRepo(path.clone()));
+    assert_eq!(state.active_repo, Some(RepoId(6)));
+    let child = &state.repos[5];
+    assert!(child.open.is_loading());
+    assert!(child.is_submodule());
+    assert_eq!(
+        child.superprojects.as_ref(),
+        [state.repos[2].spec.workdir.clone()]
+    );
+    let lifetime = child.lifetime_id();
+    assert_eq!(state.repo_tab_order(), [1, 3, 6, 5, 2, 4].map(RepoId));
+    tab_action(
+        &mut state,
+        Msg::RepoTabs(RepoTabsMsg::Locations(vec![RepoTabLocation {
+            lifetime,
+            workdir: path,
+            superprojects: Some(Arc::default()),
+            common_dir: None,
+            branch: None,
+        }])),
+    );
+    assert!(!state.repos[5].is_submodule());
+    assert_eq!(state.repo_tab_order(), [1, 3, 5, 2, 4, 6].map(RepoId));
+}
+
+#[test]
+fn nested_listings_keep_the_nearest_parent_first_even_if_the_outer_tab_opened_first() {
+    let mut state = listed_worktrees();
+    let parent = &mut state.repos[2];
+    let root = parent.spec.workdir.clone();
+    parent.set_submodules(Loadable::Ready(vec![
+        listed_submodule("lib"),
+        listed_submodule("lib/widgets"),
+        listed_submodule("other"),
+    ]));
+    for (repo, name) in state.repos[3..].iter_mut().zip(["lib", "other"]) {
+        repo.set_spec(RepoSpec {
+            workdir: root.join(name),
+        });
+        repo.set_open(Loadable::Ready(()));
+        repo.superprojects = [root.clone()].into();
+    }
+    for loaded in [true, false] {
+        let mut state = state.clone();
+        if loaded {
+            state.repos[3].set_submodules(Loadable::Ready(vec![listed_submodule("widgets")]));
+        }
+        tab_action(&mut state, Msg::OpenRepo(root.join("lib/widgets")));
+        assert_eq!(
+            state.repos[5].superprojects.as_ref(),
+            [root.join("lib"), root.clone()]
+        );
+        assert_eq!(state.repo_tab_order(), [1, 3, 4, 6, 5, 2].map(RepoId));
+        tab_action(&mut state, Msg::CloseRepo { repo_id: RepoId(4) });
+        assert_eq!(state.repo_tab_order(), [1, 3, 5, 6, 2].map(RepoId));
+    }
+}
+
+#[test]
+fn opening_a_folder_needs_a_loaded_exact_gitlink_before_attaching_it() {
+    let mut state = listed_worktrees();
+    let parent = &mut state.repos[2];
+    let mut unloaded = listed_submodule("unloaded");
+    unloaded.checked_out_head = None;
+    unloaded.status = SubmoduleStatus::NotInitialized;
+    parent.set_submodules(Loadable::Ready(vec![listed_submodule("lib"), unloaded]));
+    for path in ["feature/other/lib", "feature/lib/other", "feature/unloaded"] {
+        let mut copy = state.clone();
+        tab_action(&mut copy, Msg::OpenRepo(path.into()));
+        assert!(!copy.repos[5].is_submodule());
+    }
+    let mut provisional = state.clone();
+    tab_action(
+        &mut provisional,
+        Msg::OpenRepoFromExternalDrop("feature/lib".into()),
+    );
+    assert!(provisional.repos[5].superprojects.is_empty());
+    state.repos[2].set_backend_parked_for_test(true);
+    tab_action(&mut state, Msg::OpenRepo("feature/lib".into()));
+    assert!(!state.repos[5].is_submodule());
+}
 
 fn nested_checkouts() -> AppState {
     let mut state = interleaved_worktrees();

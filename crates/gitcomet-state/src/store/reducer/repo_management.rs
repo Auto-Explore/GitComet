@@ -682,6 +682,7 @@ fn open_repo_with_mode(
                 RepoState::new_external_drop_opening(repo_id, spec.clone(), previous_active)
             }
         };
+        super::repo_tabs::attach_listed_submodule(&mut repo_state, &state.repos);
         repo_state.history_state.history_scope = history_mode;
         repo_state.history_state.hidden_refs = state.history_hidden_refs.clone();
         repo_state.history_state.history_author_filter = session_preferences

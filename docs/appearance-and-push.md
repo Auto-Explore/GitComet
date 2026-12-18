@@ -46,8 +46,10 @@ parent checkout is closed. GitComet checks Git’s index to tell a submodule
 from an unrelated repository inside another folder.
 
 With grouping on, submodule tabs follow their parent worktree in the
-same window. This also works when you open the submodule first or restore
-a workspace. A nested submodule follows its nearest open parent. A single
+same window. If GitComet has already listed the checkout in **Submodules**,
+the tab opens in place. Otherwise it moves beside the parent as soon as
+Git confirms the link, even when you open the child first or restore a
+workspace. A nested submodule follows its nearest open parent. A single
 worktree with submodules still has no group header.
 
 The active cube matches the checked-out commit in the submodule’s Git log.
