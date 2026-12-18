@@ -729,6 +729,7 @@ fn open_repo_with_mode(
         repo_state
     });
     let mut effects = Vec::new();
+    state.bump_repo_tabs_rev();
     if mode != OpenRepoMode::DocumentBackground {
         state.active_repo = Some(repo_id);
         append_cancel_loads_for_deactivated_repo(state, previous_active, &mut effects);
@@ -826,6 +827,7 @@ pub(super) fn restore_session(
         };
         repo_state.set_open(Loadable::NotLoaded);
         state.repos.push(repo_state);
+        state.bump_repo_tabs_rev();
         if saved_history_mode.is_none() {
             history_mode_persist_updates.push((spec.workdir.clone(), history_mode));
         }
@@ -905,6 +907,7 @@ fn remove_repo(
     // the user reached for.
     retire::retire_repository(state, repos, repo_id);
     let closed_repo = state.repos.remove(removed_repo_ix);
+    state.bump_repo_tabs_rev();
     closed_repo.history_state.cancel_pending_reads();
     let mut recent = Vec::new();
     if record_recent && !closed_repo.is_provisional_external_drop_open() {
@@ -1022,6 +1025,7 @@ pub(super) fn close_repos(
         }
         keep
     });
+    state.bump_repo_tabs_rev();
 
     if let Some(active_repo_id) = next_active_repo {
         if state.active_repo != Some(active_repo_id) {
@@ -1487,6 +1491,7 @@ pub(super) fn fill_reorder_repo_tabs_inline(
         }
     };
 
+    state.bump_repo_tabs_rev();
     effects.push(persist_session_effect(
         Vec::new(),
         state.active_repo,
@@ -1830,6 +1835,7 @@ fn discard_failed_repo_open(
         let was_active = state.active_repo == Some(repo_id);
         state.repos[ix].history_state.cancel_pending_reads();
         state.repos.remove(ix);
+        state.bump_repo_tabs_rev();
         if was_active {
             let adjacent_repo = if ix > 0 {
                 state.repos.get(ix - 1).map(|r| r.id)
@@ -1951,6 +1957,11 @@ pub(super) fn repo_opened_err(
     }
 
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        if repo_state.spec != spec
+            || (error.is_file_descriptor_exhaustion() && !repo_state.backend_parked)
+        {
+            repos.published_repo_tabs_rev = None;
+        }
         repo_state.set_spec(spec);
         repo_state.set_open(Loadable::Error(error.to_string()));
         if error.is_file_descriptor_exhaustion() {

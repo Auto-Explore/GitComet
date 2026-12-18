@@ -1155,6 +1155,49 @@ fn filesystem_mutations_resolve_only_the_cold_innermost_repository_and_preserve_
 }
 
 #[test]
+fn standalone_saves_still_observe_the_owner_after_selection_only_dispatches() {
+    use gitcomet_core::filesystem::{DiskVersion, Operation};
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonicalize_or_original(directory.path().to_owned());
+    run_git(&root, &["init", "-q", "-b", "main"]);
+    let path = root.join("document.txt");
+    fs::write(&path, "original").unwrap();
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (owner, _events) = AppStore::new_test(Arc::clone(&backend));
+    let (editor, _editor_events) = AppStore::new_test(backend);
+    owner.disable_repo_monitors_for_test();
+    let repo_id = super::worktree_redirect::open_repo_and_wait(&owner, &root);
+    let save = |bytes: &'static [u8]| {
+        filesystem_result(
+            &editor,
+            Operation::Save {
+                path: path.clone(),
+                worktree: None,
+                contents: Arc::from(bytes),
+                expected: Some(DiskVersion::read_file(&path, 128).unwrap()),
+                overwrite: false,
+            },
+        )
+    };
+    assert!(save(b"first").succeeded());
+    run_git(&root, &["config", "core.bare", "true"]);
+    owner.dispatch(Msg::ClearCommitSelection {
+        repo_id,
+        request_id: Some(19),
+        close_diff: false,
+    });
+    owner.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        owner.snapshot().repos[0].history_state.selection_ack,
+        Some(19)
+    );
+    assert!(!save(b"second").succeeded());
+    assert_eq!(fs::read(path).unwrap(), b"first");
+    owner.shutdown_for_test().recv().unwrap();
+    editor.shutdown_for_test().recv().unwrap();
+}
+
+#[test]
 fn undo_in_another_window_checks_the_owned_repository_after_external_mode_change() {
     use gitcomet_core::filesystem::Operation;
     let directory = tempfile::tempdir().unwrap();

@@ -17,6 +17,8 @@ struct Subscriber {
     alive: Weak<AtomicBool>,
     sender: mpsc::Sender<StoreWorkerCommand>,
     repositories: Vec<RepositoryTarget<Weak<dyn GitRepository>>>,
+    #[cfg(test)]
+    publications: usize,
 }
 
 static STORES: LazyLock<Mutex<HashMap<u64, Subscriber>>> = LazyLock::new(Mutex::default);
@@ -56,6 +58,8 @@ pub(super) fn subscribe(
                 alive,
                 sender,
                 repositories: Vec::new(),
+                #[cfg(test)]
+                publications: 0,
             },
         );
     Registration(id)
@@ -78,12 +82,13 @@ fn senders(include: impl Fn(&Subscriber) -> bool) -> Vec<(u64, mpsc::Sender<Stor
         .collect()
 }
 
-pub(super) fn update_repositories(id: u64, state: &AppState, repos: &RepositoryRuntimes) {
-    let mut stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
-    let Some(subscriber) = stores.get_mut(&id) else {
+pub(super) fn update_repositories(id: u64, state: &AppState, repos: &mut RepositoryRuntimes) {
+    // The worker still owns the state write lock. Do not enter the global
+    // lock at all for reductions unrelated to repository membership.
+    if repos.published_repo_tabs_rev == Some(state.repo_tabs_rev) {
         return;
-    };
-    subscriber.repositories = state
+    }
+    let targets = state
         .repos
         .iter()
         .map(|repo| RepositoryTarget {
@@ -92,6 +97,18 @@ pub(super) fn update_repositories(id: u64, state: &AppState, repos: &RepositoryR
             parked: repo.is_backend_parked(),
         })
         .collect();
+    let mut stores = STORES.lock().unwrap_or_else(|error| error.into_inner());
+    let Some(subscriber) = stores.get_mut(&id) else {
+        return;
+    };
+    let previous = std::mem::replace(&mut subscriber.repositories, targets);
+    repos.published_repo_tabs_rev = Some(state.repo_tabs_rev);
+    #[cfg(test)]
+    {
+        subscriber.publications += 1;
+    }
+    drop(stores);
+    drop(previous);
 }
 
 pub(super) fn repository_targets() -> Vec<RepositoryTarget<Arc<dyn GitRepository>>> {
@@ -107,3 +124,6 @@ pub(super) fn repository_targets() -> Vec<RepositoryTarget<Arc<dyn GitRepository
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
