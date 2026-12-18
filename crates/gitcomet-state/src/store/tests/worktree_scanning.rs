@@ -306,6 +306,41 @@ fn worktree_removal_rechecks_stale_status_even_for_an_already_open_force_prompt(
 }
 
 #[test]
+fn a_missing_registration_never_schedules_a_forced_checkout_removal() {
+    let mut state = state();
+    let path = PathBuf::from("/wt/b");
+    dispatch(&mut state, unavailable(WorktreeDirtyScope::All));
+    let repo = &mut state.repos[0];
+    repo.set_worktrees(Loadable::Ready(vec![gitcomet_core::domain::Worktree {
+        path: path.clone(),
+        bare: false,
+        head: None,
+        branch: None,
+        detached: true,
+        last_activity: None,
+        missing: true,
+    }]));
+    assert!(!repo.worktree_status_is_stale(&path));
+    let effects = dispatch(
+        &mut state,
+        Msg::ForceRemoveWorktree {
+            repo_id: RepoId(1),
+            path,
+            delete_branch: None,
+        },
+    );
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::RepoCommand(
+            crate::msg::RepoCommandEffect::RemoveWorktree {
+                removal: crate::msg::WorktreeRemoval::UnregisterMissing,
+                ..
+            }
+        )]
+    ));
+}
+
+#[test]
 fn another_checkout_update_does_not_reload_the_open_diff() {
     let mut state = state();
     open_diff(&mut state);

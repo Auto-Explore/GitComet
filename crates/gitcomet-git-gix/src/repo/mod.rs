@@ -2140,6 +2140,11 @@ impl GitRepository for GixRepo {
         self.remove_worktree_with_output_impl(path)
     }
 
+    fn unregister_missing_worktree(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.unregister_missing_worktree_impl(path)
+    }
+
     fn force_remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.force_remove_worktree_with_output_impl(path)

@@ -85,7 +85,7 @@ pub use effect::{Effect, FileHistoryPageRequest};
 pub use navigation::NavigationMsg;
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;
-pub use repo_command::RepoCommandEffect;
+pub use repo_command::{RepoCommandEffect, WorktreeRemoval};
 pub use status::StatusEffect;
 
 pub use message::{

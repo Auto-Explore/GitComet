@@ -368,6 +368,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         }) => {
             assert!(!read.completes_load);
             assert_eq!(list.as_ref(), &expected);
+            assert!(list.iter().any(|tree| tree.path == missing && tree.missing));
             assert_eq!(
                 list.len(),
                 3,
@@ -382,15 +383,15 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
             result: Ok(dirty), ..
         }) => {
             assert!(dirty.dirty.is_empty());
-            assert_eq!(dirty.unknown, [missing].into_iter().collect());
+            assert!(dirty.unknown.is_empty());
         }
         other => panic!("expected clean dirty-summary result, got {other:?}"),
     }
     drop(worker);
     assert_eq!(
         backend.opens.load(Ordering::Relaxed),
-        2,
-        "each other checkout is opened only once"
+        1,
+        "only the existing checkout needs a status read"
     );
     assert!(
         rx.try_recv().is_err(),

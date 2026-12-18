@@ -323,8 +323,7 @@ pub(super) fn schedule_load_worktrees(
 /// state: this way the scan can never disagree with the paths it walks, and it
 /// has no ordering dependency on `LoadWorktrees` having landed first. Full scans
 /// publish changed listings before status work, keeping the sidebar current
-/// even when checkouts are inaccessible. Targeted scans avoid another state
-/// publication on every file edit; git-state changes already request full scans.
+/// even when checkouts are inaccessible. The publisher suppresses unchanged lists.
 ///
 /// An unavailable checkout is reported as unknown so the last observation
 /// survives. Cancellation at any stage discards the entire partial scan.
@@ -377,9 +376,11 @@ pub(super) fn schedule_load_worktree_dirty(
                     .and_then(|worktrees| {
                         cancellation.check_cancelled()?;
                         let worktrees = Arc::new(worktrees);
-                        if matches!(scope, WorktreeDirtyScope::All) {
-                            // Background failures must not change the explicit list's
-                            // state or produce a diagnostic on every focus/flush.
+                        if matches!(scope, WorktreeDirtyScope::All)
+                            || worktrees
+                                .iter()
+                                .any(|tree| tree.missing && scope.includes(&tree.path))
+                        {
                             publisher.publish(&msg_tx, repo_id, read, Ok(worktrees.clone()));
                         }
                         let mut scan = crate::model::WorktreeDirtyScan::default();
@@ -394,7 +395,10 @@ pub(super) fn schedule_load_worktree_dirty(
                             if cancellation.is_cancelled() {
                                 return Err(Error::new(ErrorKind::Cancelled));
                             }
-                            if worktree.bare || is_own_worktree(&worktree.path, &own_workdir) {
+                            if worktree.bare
+                                || worktree.missing
+                                || is_own_worktree(&worktree.path, &own_workdir)
+                            {
                                 continue;
                             }
                             scanned.push(worktree.path.clone());

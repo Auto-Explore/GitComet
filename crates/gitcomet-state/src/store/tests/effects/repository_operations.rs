@@ -2157,18 +2157,15 @@ fn remove_worktree(
     let executor = super::super::executor::TaskExecutor::new(1);
     let path = path.to_owned();
     let delete_branch = Some("topic".to_string());
-    let command = if force {
-        RepoCommandEffect::ForceRemoveWorktree {
-            repo_id,
-            path,
-            delete_branch,
-        }
-    } else {
-        RepoCommandEffect::RemoveWorktree {
-            repo_id,
-            path,
-            delete_branch,
-        }
+    let command = RepoCommandEffect::RemoveWorktree {
+        repo_id,
+        path,
+        delete_branch,
+        removal: if force {
+            crate::msg::WorktreeRemoval::Force
+        } else {
+            crate::msg::WorktreeRemoval::Normal
+        },
     };
     let (tx, rx) = std::sync::mpsc::channel();
     schedule_effect_for_test(
@@ -2202,6 +2199,101 @@ fn worktree_removal_excludes_concurrent_checkout_during_validation() {
         let _ = remove_worktree(repo.clone(), &dir.path().join("linked"), force);
     }
     assert_eq!(*calls.lock().unwrap(), ["exclusive", "exclusive"]);
+}
+
+#[test]
+fn worktree_removal_unregisters_a_missing_dirty_checkout_only_while_it_is_missing() {
+    use crate::model::WorktreeDirtyScope;
+    for restored in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+        let main = root.join("main");
+        repo_with_base_commit(&main);
+        run_git(&main, &["worktree", "add", "-qb", "topic", "../linked"]);
+        let path = root.join("linked");
+        fs::write(path.join("tracked"), "new edits").unwrap();
+        let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+        let repo = backend.open(&main).unwrap();
+        let mut repos = RepositoryRuntimes::default();
+        let repo_id = RepoId(1);
+        repos.attach_repository_for_test(repo_id, repo.clone());
+        let mut state = AppState::test_default();
+        let mut opened = RepoState::new_opening(repo_id, repo.spec().clone());
+        opened.set_open(Loadable::Ready(()));
+        state.repos.push(opened);
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let mut scan = |state: &mut AppState, scope| {
+            apply_effect_with_state_for_test(
+                &executor,
+                &backend,
+                &mut repos,
+                state,
+                Effect::LoadWorktreeDirty {
+                    repo_id,
+                    scope,
+                    workdir: main.clone(),
+                    files_for: None,
+                },
+            );
+        };
+        scan(&mut state, WorktreeDirtyScope::All);
+        assert!(
+            state.repos[0]
+                .worktree_dirty
+                .ready()
+                .unwrap()
+                .iter()
+                .any(|row| row.path == path)
+        );
+        let away = root.join("removed");
+        fs::rename(&path, &away).unwrap();
+        let scope = if restored {
+            WorktreeDirtyScope::Paths(vec![path.clone()])
+        } else {
+            WorktreeDirtyScope::All
+        };
+        scan(&mut state, scope);
+        assert!(
+            state.repos[0]
+                .worktrees
+                .ready()
+                .unwrap()
+                .iter()
+                .any(|tree| tree.path == path && tree.missing)
+        );
+        assert!(!state.repos[0].worktree_status_is_stale(&path));
+        let effects = reduce(
+            &mut repos,
+            &AtomicU64::new(2),
+            &mut state,
+            Msg::RemoveWorktree {
+                repo_id,
+                path: path.clone(),
+                delete_branch: None,
+            },
+        );
+        let effect = effects
+            .into_iter()
+            .find(|e| matches!(e, Effect::RepoCommand(_)))
+            .expect("unregister the missing worktree");
+        if restored {
+            fs::rename(&away, &path).unwrap();
+            run_git(&path, &["restore", "tracked"]);
+        }
+        apply_effect_with_state_for_test(&executor, &backend, &mut repos, &mut state, effect);
+        let registered = repo
+            .list_worktrees(&CancellationToken::new())
+            .unwrap()
+            .iter()
+            .any(|tree| tree.path == path);
+        assert_eq!(registered, restored);
+        if restored {
+            assert!(path.join(".git").is_file());
+            assert!(path.join("tracked").is_file());
+        } else {
+            assert_eq!(fs::read(away.join("tracked")).unwrap(), b"new edits");
+        }
+    }
 }
 
 #[test]

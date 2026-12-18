@@ -792,10 +792,15 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
-    /// A failed read with a retained row. Missing checkouts with no old
-    /// status remain removable through Git's normal worktree list.
+    pub(crate) fn worktree_is_missing(&self, path: &std::path::Path) -> bool {
+        self.worktrees
+            .ready()
+            .is_some_and(|trees| trees.iter().any(|tree| tree.path == path && tree.missing))
+    }
+
     pub fn worktree_status_is_stale(&self, path: &std::path::Path) -> bool {
         self.worktree_status_unknown.contains(path)
+            && !self.worktree_is_missing(path)
             && self
                 .worktree_dirty
                 .ready()

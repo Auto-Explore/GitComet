@@ -1,6 +1,6 @@
 use crate::model::{AppState, Loadable};
 use crate::msg::{InternalMsg, Msg, RepoCommandKind};
-use crate::msg::{RepoCommandEffect, WorktreeSaveOutcome};
+use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::{DiffTarget, Upstream};
@@ -847,37 +847,36 @@ fn schedule_remove_worktree(
     repo_id: RepoId,
     path: PathBuf,
     delete_branch: Option<String>,
-    force: bool,
+    removal: WorktreeRemoval,
 ) {
-    let command = if force {
-        RepoCommandKind::ForceRemoveWorktree {
-            path: path.clone(),
-            delete_branch: delete_branch.clone(),
-        }
-    } else {
-        RepoCommandKind::RemoveWorktree {
-            path: path.clone(),
-            delete_branch: delete_branch.clone(),
-        }
-    };
+    let command = removal.command(path.clone(), delete_branch.clone());
     schedule_repo_command(executor, repos, msg_tx, repo_id, command, move |repo| {
         // A checkout can change while the confirmation is open. Check the
         // live registration again on each attempt, including a force retry.
-        if let Some(branch) = delete_branch {
+        if delete_branch.is_some() || removal == WorktreeRemoval::UnregisterMissing {
             let trees = repo.list_worktrees(&gitcomet_core::services::CancellationToken::new())?;
-            if !trees.iter().any(|tree| {
-                tree.path == path && !tree.detached && tree.branch.as_ref() == Some(&branch)
-            }) {
+            let tree = trees.iter().find(|tree| tree.path == path);
+            if let Some(branch) = delete_branch
+                && tree.is_none_or(|tree| tree.detached || tree.branch.as_ref() != Some(&branch))
+            {
                 return Err(Error::new(ErrorKind::Backend(format!(
                     "the worktree at '{}' no longer has branch '{branch}' checked out",
                     path.display()
                 ))));
             }
+            if removal == WorktreeRemoval::UnregisterMissing
+                && tree.is_none_or(|tree| !tree.missing)
+            {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "the worktree at '{}' is no longer listed as missing",
+                    path.display()
+                ))));
+            }
         }
-        if force {
-            repo.force_remove_worktree_with_output(&path)
-        } else {
-            repo.remove_worktree_with_output(&path)
+        match removal {
+            WorktreeRemoval::Normal => repo.remove_worktree_with_output(&path),
+            WorktreeRemoval::Force => repo.force_remove_worktree_with_output(&path),
+            WorktreeRemoval::UnregisterMissing => repo.unregister_missing_worktree(&path),
         }
     });
 }
@@ -2482,16 +2481,16 @@ pub(super) fn schedule(
             repo_id,
             path,
             delete_branch,
-        } => {
-            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, false);
-        }
-        RepoCommandEffect::ForceRemoveWorktree {
+            removal,
+        } => schedule_remove_worktree(
+            executor,
+            repos,
+            msg_tx,
             repo_id,
             path,
             delete_branch,
-        } => {
-            schedule_remove_worktree(executor, repos, msg_tx, repo_id, path, delete_branch, true);
-        }
+            removal,
+        ),
         RepoCommandEffect::CheckSubmoduleAddTrust {
             repo_id,
             url,

@@ -10,6 +10,28 @@ use gitcomet_core::services::{
 };
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorktreeRemoval {
+    Normal,
+    Force,
+    UnregisterMissing,
+}
+
+impl WorktreeRemoval {
+    pub(crate) fn command(self, path: PathBuf, delete_branch: Option<String>) -> RepoCommandKind {
+        match self {
+            Self::Normal | Self::UnregisterMissing => RepoCommandKind::RemoveWorktree {
+                path,
+                delete_branch,
+            },
+            Self::Force => RepoCommandKind::ForceRemoveWorktree {
+                path,
+                delete_branch,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, strum::IntoStaticStr)]
 pub enum RepoCommandEffect {
     SaveWorktreeFile {
@@ -78,11 +100,7 @@ pub enum RepoCommandEffect {
         repo_id: RepoId,
         path: PathBuf,
         delete_branch: Option<String>,
-    },
-    ForceRemoveWorktree {
-        repo_id: RepoId,
-        path: PathBuf,
-        delete_branch: Option<String>,
+        removal: WorktreeRemoval,
     },
     CheckSubmoduleAddTrust {
         repo_id: RepoId,
@@ -408,7 +426,6 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::ApplyPatch { .. }
             | RepoCommandEffect::AddWorktree { .. }
             | RepoCommandEffect::RemoveWorktree { .. }
-            | RepoCommandEffect::ForceRemoveWorktree { .. }
             | RepoCommandEffect::CheckSubmoduleAddTrust { .. }
             | RepoCommandEffect::CheckSubmoduleUpdateTrust { .. }
             | RepoCommandEffect::CheckSubmoduleLoadTrust { .. }
@@ -562,23 +579,11 @@ impl RepoCommandEffect {
                 repo_id,
                 path,
                 delete_branch,
+                removal,
             } => Some(
-                RepoCommandKind::RemoveWorktree {
-                    path,
-                    delete_branch,
-                }
-                .finished(repo_id, Err(error)),
-            ),
-            RepoCommandEffect::ForceRemoveWorktree {
-                repo_id,
-                path,
-                delete_branch,
-            } => Some(
-                RepoCommandKind::ForceRemoveWorktree {
-                    path,
-                    delete_branch,
-                }
-                .finished(repo_id, Err(error)),
+                removal
+                    .command(path, delete_branch)
+                    .finished(repo_id, Err(error)),
             ),
             RepoCommandEffect::CheckSubmoduleAddTrust {
                 repo_id,

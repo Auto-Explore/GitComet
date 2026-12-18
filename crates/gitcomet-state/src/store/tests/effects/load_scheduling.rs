@@ -2579,6 +2579,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         ),
         (
             Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
+                removal: crate::msg::WorktreeRemoval::Normal,
                 repo_id,
                 path: PathBuf::from("wt"),
                 delete_branch: None,

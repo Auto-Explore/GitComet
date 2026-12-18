@@ -2213,6 +2213,12 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    fn unregister_missing_worktree(&self, _path: &Path) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree unregistration is not implemented for this backend",
+        )))
+    }
+
     fn force_remove_worktree_with_output(&self, _path: &Path) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "worktree force remove is not implemented for this backend",
