@@ -502,43 +502,6 @@ fn external_editor_setting_seeds_from_pending_override_and_can_clear(
         });
 }
 
-#[test]
-fn external_editor_preference_persist_queue_skips_stale_custom_draft_writes() {
-    let session_file = unique_session_file("external-editor-draft-sequence");
-    let queue = PreferenceWriter::default();
-    let stale_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor"),
-        arguments: Some("--reuse".to_string()),
-    });
-    let latest_setting = Some(ExternalCodeEditorSetting::Custom {
-        executable: PathBuf::from("/tmp/editor-final"),
-        arguments: Some("--reuse-window {path}".to_string()),
-    });
-
-    let stale_sequence = queue.next();
-    let latest_sequence = queue.next();
-
-    assert!(
-        queue
-            .persist(latest_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(latest_setting.clone()),
-                &session_file
-            ))
-            .expect("persist latest custom editor draft")
-    );
-    assert!(
-        !queue
-            .persist(stale_sequence, || session::persist_ui_settings_to_path(
-                external_editor_preference_settings(stale_setting),
-                &session_file
-            ))
-            .expect("skip stale custom editor draft")
-    );
-
-    let loaded = gitcomet_state::session::load_from_path(&session_file);
-    assert_eq!(loaded.external_code_editor, latest_setting);
-}
-
 #[gpui::test]
 fn generic_preference_persistence_omits_external_editor_snapshot(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));

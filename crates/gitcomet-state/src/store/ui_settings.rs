@@ -63,3 +63,35 @@ impl UiSettingsWrites {
         )
     }
 }
+
+/// Coalesce edits to one continuously edited value. Each independent setting
+/// owns a separate slot. A replaced draft closes its receipt without saving.
+/// The shared session executor also drains these writes on application exit.
+#[derive(Default)]
+pub struct UiSettingsDraft {
+    slot: super::executor::LatestTaskSlot,
+    path: Option<PathBuf>,
+}
+
+impl UiSettingsDraft {
+    pub fn enqueue(
+        &mut self,
+        settings: UiSettings,
+    ) -> Option<smol::channel::Receiver<std::io::Result<()>>> {
+        let path = session::default_session_file_path()?;
+        if self.path.as_ref() != Some(&path) {
+            self.path = Some(path.clone());
+            self.slot = Default::default();
+        }
+        let (reply, receipt) = smol::channel::bounded(1);
+        let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+        writer.spawn_latest(&self.slot, move || {
+            let result = session::persist_ui_settings_to_path(settings, &path);
+            if let Err(error) = &result {
+                eprintln!("Could not save edited setting: {error}");
+            }
+            let _ = reply.try_send(result);
+        });
+        Some(receipt)
+    }
+}

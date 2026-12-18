@@ -317,13 +317,14 @@ impl SettingsWindowView {
             input,
             _subscription: subscription,
             save_error: None,
+            draft: Default::default(),
         }
     }
 
-    fn external_command_error(&mut self, kind: ExternalTool) -> &mut Option<String> {
+    fn command_input(&mut self, kind: ExternalTool) -> &mut ExternalToolInput {
         match kind {
-            ExternalTool::Diff => &mut self.external_diff.save_error,
-            ExternalTool::Merge => &mut self.external_merge.save_error,
+            ExternalTool::Diff => &mut self.external_diff,
+            ExternalTool::Merge => &mut self.external_merge,
         }
     }
 
@@ -333,35 +334,26 @@ impl SettingsWindowView {
         command: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        static DIFF: OnceLock<PreferenceWriter> = OnceLock::new();
-        static MERGE: OnceLock<PreferenceWriter> = OnceLock::new();
         let mut settings = session::UiSettings::default();
-        let writer = match kind {
-            ExternalTool::Diff => {
-                settings.external_diff_command = Some(command);
-                DIFF.get_or_init(Default::default)
-            }
-            ExternalTool::Merge => {
-                settings.external_merge_command = Some(command);
-                MERGE.get_or_init(Default::default)
-            }
-        };
-        let sequence = writer.next();
-        *self.external_command_error(kind) = None;
+        match kind {
+            ExternalTool::Diff => settings.external_diff_command = Some(command),
+            ExternalTool::Merge => settings.external_merge_command = Some(command),
+        }
+        let input = self.command_input(kind);
+        input.save_error = None;
         cx.notify();
-        let write = cx.background_spawn(async move {
-            writer.persist(sequence, || {
-                crate::session_writes::persist_ui_settings(settings)
-            })
-        });
+        let Some(receipt) = input.draft.enqueue(settings) else {
+            return;
+        };
+        let revision = input.draft.revision();
         cx.spawn(async move |view, cx| {
-            if let Err(error) = write.await
-                && writer.is_current(sequence)
-            {
+            if let Ok(Err(error)) = receipt.recv().await {
                 let _ = view.update(cx, |this, cx| {
-                    *this.external_command_error(kind) =
-                        Some(format!("Could not save command. {error}"));
-                    cx.notify();
+                    let input = this.command_input(kind);
+                    if input.draft.revision() == revision {
+                        input.save_error = Some(format!("Could not save command. {error}"));
+                        cx.notify();
+                    }
                 });
             }
         })
@@ -388,20 +380,12 @@ impl SettingsWindowView {
         }
     }
 
-    pub(super) fn persist_external_editor_preference(&self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn persist_external_editor_preference(&mut self, cx: &mut gpui::Context<Self>) {
         let setting = self.external_editor_setting.clone();
         crate::external_editor::set_configured_setting_override(setting.clone());
-        let persist_queue = external_editor_preference_persist_queue().clone();
-        let sequence = persist_queue.next();
-        let setting_for_persist = setting.clone();
-        cx.background_spawn(async move {
-            let _ = persist_queue.persist(sequence, || {
-                crate::session_writes::persist_ui_settings(external_editor_preference_settings(
-                    setting_for_persist,
-                ))
-            });
-        })
-        .detach();
+        let _ = self
+            .external_editor_draft
+            .enqueue(external_editor_preference_settings(setting.clone()));
         cx.defer(move |cx| {
             crate::app::refresh_external_editor_app_surfaces_for_setting(setting.as_ref(), cx);
         });

@@ -381,3 +381,83 @@ fn a_new_window_reads_pending_preferences_for_its_session_before_the_writer_catc
     assert_eq!(saved.auto_fetch_enabled, Some(true));
     assert_eq!(saved.auto_fetch_interval_minutes, interval);
 }
+
+#[test]
+fn exit_drains_the_latest_command_and_editor_drafts_including_clears() {
+    use crate::store::{StoreExecutorPool, UiSettingsDraft};
+    use session::{ExternalCodeEditorSetting, UiSettings};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let _guard = session::push_test_session_file_path_override(path.clone());
+    let editor = ExternalCodeEditorSetting::Custom {
+        executable: "editor".into(),
+        arguments: None,
+    };
+    session::persist_ui_settings_to_path(
+        UiSettings {
+            external_merge_command: Some(Some("old".into())),
+            external_code_editor: Some(Some(editor.clone())),
+            ..Default::default()
+        },
+        &path,
+    )
+    .unwrap();
+    let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+    let (release, paused) = mpsc::channel();
+    writer.spawn(move || {
+        let _ = paused.recv();
+    });
+    let mut edit = UiSettingsDraft::default();
+    let stale = edit
+        .enqueue(UiSettings {
+            external_code_editor: Some(Some(editor)),
+            ..Default::default()
+        })
+        .unwrap();
+    let clear = edit
+        .enqueue(UiSettings {
+            external_code_editor: Some(None),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(matches!(
+        stale.try_recv(),
+        Err(smol::channel::TryRecvError::Closed)
+    ));
+    let diff = UiSettingsDraft::default()
+        .enqueue(UiSettings {
+            external_diff_command: Some(Some("new".into())),
+            ..Default::default()
+        })
+        .unwrap();
+    let merge = UiSettingsDraft::default()
+        .enqueue(UiSettings {
+            external_merge_command: Some(None),
+            ..Default::default()
+        })
+        .unwrap();
+    drop(edit);
+    release.send(()).unwrap();
+    crate::store::flush_session_updates(std::iter::empty(), &writer);
+    for receipt in [clear, diff, merge] {
+        receipt.try_recv().unwrap().unwrap();
+    }
+    let saved = session::load_from_path(&path);
+    assert_eq!(saved.external_code_editor, None);
+    assert_eq!(saved.external_merge_command, None);
+    assert_eq!(saved.external_diff_command.as_deref(), Some("new"));
+}
+
+#[test]
+fn an_external_command_draft_delivers_the_failure_to_its_editor() {
+    use crate::store::UiSettingsDraft;
+    let dir = tempfile::tempdir().unwrap();
+    let _guard = session::push_test_session_file_path_override(dir.path().to_owned());
+    let receipt = UiSettingsDraft::default()
+        .enqueue(session::UiSettings {
+            external_diff_command: Some(Some("diff".into())),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(receipt.recv_blocking().unwrap().is_err());
+}

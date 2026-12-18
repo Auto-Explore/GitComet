@@ -56,7 +56,7 @@ use send_diagnostics::try_send_state_changed_or_log;
 use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender};
 
 pub use reducer_diagnostics::StoreReducerDiagnostics;
-pub use ui_settings::UiSettingsWrites;
+pub use ui_settings::{UiSettingsDraft, UiSettingsWrites};
 
 /// Which filesystem engine and submission queue a store's file operations use.
 #[derive(Clone, Copy)]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::appearance::{Appearance, FontRole, UiDensity};
-use crate::preference_writer::PreferenceWriter;
+use crate::session_writes::SettingsDraft;
 use crate::ui_scale;
 use crate::view::external_tools::ExternalTool;
 use crate::view::preference_change::PreferenceChange;
@@ -18,7 +18,7 @@ use gitcomet_state::model::{
 use gitcomet_state::session::ExternalCodeEditorSetting;
 use gpui::{Stateful, WindowBounds, WindowOptions};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 const SETTINGS_WINDOW_MIN_WIDTH_PX: f32 = 620.0;
 const SETTINGS_WINDOW_MIN_HEIGHT_PX: f32 = 460.0;
@@ -66,12 +66,6 @@ fn url_label(url: &str) -> SharedString {
         .trim_end_matches('/')
         .to_string()
         .into()
-}
-
-static EXTERNAL_EDITOR_PREFERENCE_PERSIST_QUEUE: OnceLock<PreferenceWriter> = OnceLock::new();
-
-fn external_editor_preference_persist_queue() -> &'static PreferenceWriter {
-    EXTERNAL_EDITOR_PREFERENCE_PERSIST_QUEUE.get_or_init(Default::default)
 }
 
 fn external_editor_preference_settings(
@@ -638,6 +632,7 @@ struct ExternalToolInput {
     input: Entity<components::TextInput>,
     _subscription: gpui::Subscription,
     save_error: Option<String>,
+    draft: SettingsDraft,
 }
 
 pub(crate) struct SettingsWindowView {
@@ -763,6 +758,7 @@ pub(crate) struct SettingsWindowView {
     external_diff: ExternalToolInput,
     external_merge: ExternalToolInput,
     external_editor_setting: Option<ExternalCodeEditorSetting>,
+    external_editor_draft: SettingsDraft,
     external_editor_custom_path_draft: String,
     external_editor_custom_arguments_draft: String,
     external_editor_custom_path_input: Entity<components::TextInput>,
@@ -1206,7 +1202,6 @@ impl SettingsWindowView {
         let theme = theme_mode.resolve_theme(window.appearance());
         let mut runtime_info = SettingsRuntimeInfo::detect();
         runtime_info.environment = cx.global::<crate::environment::Environment>().0.clone();
-        let signing_tools_probe = None;
         let git_executable_mode =
             GitExecutableMode::from_preference(&runtime_info.git.runtime.preference);
         let git_custom_path_draft = match &runtime_info.git.runtime.preference {
@@ -1596,7 +1591,7 @@ impl SettingsWindowView {
             open_source_licenses_scroll: UniformListScrollHandle::default(),
             runtime_info,
             environment_value_inputs: FxHashMap::default(),
-            signing_tools_probe,
+            signing_tools_probe: None,
             signing_tools_cancellation: Default::default(),
             large_file_tools_probe: None,
             large_file_tools_closed: false,
@@ -1606,6 +1601,7 @@ impl SettingsWindowView {
             git_custom_path_draft,
             git_executable_input,
             external_editor_setting,
+            external_editor_draft: Default::default(),
             external_diff: Self::external_tool_input(ExternalTool::Diff, window, cx),
             external_merge: Self::external_tool_input(ExternalTool::Merge, window, cx),
             external_editor_custom_path_draft,

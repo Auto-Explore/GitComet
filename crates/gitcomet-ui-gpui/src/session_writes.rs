@@ -24,6 +24,30 @@ impl WindowSettings {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct SettingsDraft {
+    writer: gitcomet_state::store::UiSettingsDraft,
+    revision: u64,
+}
+
+impl SettingsDraft {
+    pub(crate) fn enqueue(
+        &mut self,
+        settings: UiSettings,
+    ) -> Option<smol::channel::Receiver<io::Result<()>>> {
+        self.revision = self.revision.wrapping_add(1);
+        if live() {
+            self.writer.enqueue(settings)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 pub(crate) fn load_for_window(cx: &gpui::App) -> session::UiSession {
     cx.try_global::<WindowSettings>()
         .map_or_else(session::load, |writes| writes.0.load())
@@ -89,6 +113,10 @@ mod tests {
     const PINNED_REPO: &str = "/tmp/gitcomet-pinned-repo";
 
     fn write_everything(store: &AppStore) {
+        let _ = SettingsDraft::default().enqueue(UiSettings {
+            external_merge_command: Some(Some("merge".into())),
+            ..UiSettings::default()
+        });
         WindowSettings::default().enqueue(UiSettings {
             diff_word_wrap: Some(true),
             ..UiSettings::default()
@@ -232,6 +260,7 @@ mod tests {
         with_override(UiRuntime::live(), || write_everything(&store));
         AppStore::flush_session_updates();
         let loaded = session::load_from_path(&session_file);
+        assert_eq!(loaded.external_merge_command.as_deref(), Some("merge"));
         assert_eq!(loaded.diff_word_wrap, Some(true));
         assert_eq!(loaded.italic_comments, Some(true));
         assert_eq!(loaded.font_fallback_families, vec!["Fallback Sans"]);
