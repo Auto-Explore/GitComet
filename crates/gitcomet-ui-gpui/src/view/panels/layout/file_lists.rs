@@ -183,18 +183,19 @@ impl DetailsPaneView {
                     state,
                 ))
                 .tab_index(0)
-                .control_interaction(interaction, state)
+                .control_interaction_with_help(
+                    theme,
+                    interaction,
+                    state,
+                    disabled_reason,
+                    Some((filter.tooltip_in(scope, count).into(), Vec::new())),
+                )
                 .child(svg_icon(
                     filter.icon(),
                     icon_color,
                     ui_scale.px(COMMIT_FILE_FILTER_ICON_WIDTH_PX),
                 ))
-                .child(display_label)
-                .gitcomet_control_tooltip(
-                    theme,
-                    disabled_reason,
-                    Some((filter.tooltip_in(scope, count).into(), Vec::new())),
-                );
+                .child(display_label);
 
             let tab = tab.on_activate(
                 disabled,

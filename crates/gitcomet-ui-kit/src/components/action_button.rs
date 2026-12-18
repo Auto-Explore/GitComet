@@ -87,6 +87,12 @@ impl<C> ActionButton<C> {
 
     pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
         self.disabled_reason = reason.map(Into::into);
+        debug_assert!(
+            self.disabled_reason
+                .as_ref()
+                .is_none_or(|reason| !reason.trim().is_empty()),
+            "a disabled action needs a reason to show"
+        );
         self
     }
 
@@ -98,6 +104,10 @@ impl<C> ActionButton<C> {
         reason: impl Into<SharedString>,
     ) -> Self {
         let reason = reason.into();
+        debug_assert!(
+            !reason.trim().is_empty(),
+            "a disabled action needs a reason to show"
+        );
         self.available = Some(Rc::new(move |context| {
             (!available(context)).then(|| reason.clone())
         }));
@@ -213,6 +223,26 @@ mod tests {
                 .flex()
                 .child(action(true).render("on", (), self.0, scale))
                 .child(action(false).render("off", (), self.0, scale))
+        }
+    }
+
+    #[test]
+    fn a_disabled_action_reports_its_static_reason_before_its_context_reason() {
+        let action = || {
+            ActionButton::new("note", "Note", |_: Option<u8>, _| {})
+                .enabled_when(Option::is_some, "Select a line first.")
+        };
+        assert_eq!(action().disabled_reason_for(&Some(1)), None);
+        assert_eq!(
+            action().disabled_reason_for(&None).as_deref(),
+            Some("Select a line first.")
+        );
+        let locked = action().disabled_reason(Some("The file is read-only."));
+        for context in [None, Some(1)] {
+            assert_eq!(
+                locked.disabled_reason_for(&context).as_deref(),
+                Some("The file is read-only.")
+            );
         }
     }
 
