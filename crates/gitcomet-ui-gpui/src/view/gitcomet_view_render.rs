@@ -466,7 +466,7 @@ impl Render for GitCometView {
                 },
             )
             .style(components::ButtonStyle::Filled)
-            .disabled(is_validating)
+            .disabled_when(is_validating, "Wait for authentication to finish.")
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.try_auth_prompt_submit(cx);
             })

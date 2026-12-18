@@ -1642,7 +1642,7 @@ impl CommandPaletteView {
                                 .debug_selector(move || {
                                     format!("command_palette_disabled_{command_id}")
                                 })
-                                .gitcomet_tooltip(theme, reason.into()),
+                                .gitcomet_disabled_tooltip(theme, reason),
                         };
 
                         let label_color = if unavailable.is_some() {

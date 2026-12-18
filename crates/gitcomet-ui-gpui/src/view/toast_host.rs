@@ -948,7 +948,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(aborting);
+        .disabled_when(aborting, "The clone is already being cancelled.");
         if aborting {
             abort_button = abort_button.start_slot(components::ButtonSlot::spinner(
                 "clone_progress_abort_spinner",
@@ -1382,7 +1382,10 @@ impl ToastHost {
             "Details",
         )
         .style(components::ButtonStyle::Outlined)
-        .disabled(progress.command.is_none())
+        .disabled_when(
+            progress.command.is_none(),
+            "This operation has no Git command details.",
+        )
         .on_click(theme, cx, move |this, _e, window, cx| {
             let root_view = this.root_view.clone();
             let window_handle = window.window_handle();
@@ -1412,7 +1415,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(progress.cancelling)
+        .disabled_when(progress.cancelling, "This operation is already stopping.")
         .on_click(theme, cx, move |_this, _e, _w, cx| {
             let _ = root_view.request(
                 RootRequest::dispatch(Msg::CancelGitOperation {

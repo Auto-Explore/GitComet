@@ -845,6 +845,52 @@ fn reopening_a_clean_document_during_save_as_preserves_the_pending_buffer(
 }
 
 #[gpui::test]
+fn document_controls_explain_clean_and_unsaved_states(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{hover_tooltip, refresh_and_draw};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "original").unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (root, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| {
+        root.update(app, |root, cx| {
+            root.documents_active = true;
+            root.documents
+                .update(cx, |docs, cx| docs.open(path, true, cx));
+            cx.notify();
+        })
+    });
+    drain(&root, cx);
+    let buffer = cx.update(|_, app| {
+        let docs = root.read(app).documents.read(app);
+        docs.buffers[&docs.active.unwrap()].clone()
+    });
+    cx.update(|window, app| buffer.update(app, |b, cx| b.toggle_editing(window, cx)));
+    refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "document_save").as_deref(),
+        Some("There are no edits to save.")
+    );
+    assert_eq!(
+        hover_tooltip(cx, "document_discard").as_deref(),
+        Some("There are no edits to discard.")
+    );
+    cx.update(|_, app| {
+        buffer.update(app, |b, cx| {
+            b.input
+                .update(cx, |input, cx| input.set_text("updated", cx))
+        })
+    });
+    cx.run_until_parked();
+    refresh_and_draw(cx);
+    assert!(
+        hover_tooltip(cx, "document_edit")
+            .is_some_and(|text| text.contains("discard the changes to stop editing"))
+    );
+}
+
+#[gpui::test]
 fn clean_save_as_offers_replacement_and_preserves_source(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (root, cx) =
