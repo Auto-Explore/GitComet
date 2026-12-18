@@ -1940,8 +1940,9 @@ fn streamed_parse_errors_follow_process_failure_and_timeout_but_survive_allowed_
 fn stdin_writer_remains_subject_to_timeout_after_the_leader_exits() {
     // The background child inherits the read end of stdin but neither output
     // pipe. Only the writer is blocked once the leader exits.
+    let started = Instant::now();
     let error = run_git_with_stdin_capture(
-        shell_command("exec 3<&0; sleep 3 <&3 >/dev/null 2>&1 &"),
+        shell_command("exec 3<&0; sleep 15 <&3 >/dev/null 2>&1 &"),
         vec![0; 4 * 1024 * 1024],
         "git synthetic",
         Duration::from_millis(150),
@@ -1950,5 +1951,9 @@ fn stdin_writer_remains_subject_to_timeout_after_the_leader_exits() {
     .unwrap_err();
     assert!(
         matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::Timeout)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "the descendant retained stdin until it exited"
     );
 }

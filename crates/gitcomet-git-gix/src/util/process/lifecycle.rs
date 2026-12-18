@@ -49,19 +49,20 @@ pub(super) fn wait_for_completion(
     };
     timing.stage("child-wait");
 
-    while !workers_finished() {
-        // A stop while a timeout is terminating the group takes precedence
-        // over reporting the timeout to the caller.
-        let already_terminated = cancelled || timed_out;
-        cancelled |= stop();
-        timed_out |= !cancelled && liveness.idle() >= timeout;
+    while !cancelled && !timed_out && !workers_finished() {
+        cancelled = stop();
+        timed_out = !cancelled && liveness.idle() >= timeout;
         if cancelled || timed_out {
-            if !already_terminated {
-                terminate_process_tree_and_wait(child)?;
-            }
+            terminate_process_tree_and_wait(child)?;
             break;
         }
         std::thread::sleep(super::GIT_COMMAND_WAIT_POLL_MAX);
+    }
+    // Stop can arrive during termination, including when all the pipes
+    // have closed. Keep a completed success independent of later requests.
+    if timed_out && stop() {
+        cancelled = true;
+        timed_out = false;
     }
     timing.stage("output-drain");
     Ok(ChildWaitOutcome {
@@ -69,4 +70,51 @@ pub(super) fn wait_for_completion(
         cancelled,
         timed_out,
     })
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn stop_during_timeout_termination_takes_precedence_after_the_pipes_close() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    // The trap acknowledges TERM and waits for our reply. The simulated pipe
+    // workers have already completed, so they cannot trigger a later poll.
+    let mut cmd = Command::new("sh");
+    cmd.args([
+        "-c",
+        "trap 'printf t; read ack; exit 0' TERM; printf r; while :; do :; done",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    super::configure_git_process_tree(&mut cmd);
+    let mut child = cmd.spawn().unwrap();
+    let mut handshake = child.stdout.take().unwrap();
+    let mut ack = child.stdin.take().unwrap();
+    let mut signal = [0];
+    handshake.read_exact(&mut signal).unwrap();
+    assert_eq!(&signal, b"r");
+    let token = CancellationToken::new();
+    let stop = token.clone();
+    let thread = std::thread::spawn(move || {
+        handshake.read_exact(&mut signal).unwrap();
+        assert_eq!(&signal, b"t");
+        stop.cancel();
+        ack.write_all(b"done\n").unwrap();
+    });
+    let outcome = wait_for_completion(
+        &mut child,
+        &mut CommandTimer::new("git synthetic"),
+        Duration::ZERO,
+        &LivenessClock::new(),
+        Some(&token),
+        None,
+        || true,
+    )
+    .unwrap();
+    thread.join().unwrap();
+    assert!(outcome.cancelled);
+    assert!(!outcome.timed_out);
+    assert!(child.try_wait().unwrap().is_some());
 }
