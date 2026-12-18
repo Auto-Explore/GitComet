@@ -173,7 +173,7 @@ fn mixed_local_chunks_survive_an_unrelated_store_revision(cx: &mut gpui::TestApp
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let range = &pane.conflict_resolved_output_block_map.ranges()[1];
+            let range = &pane.conflict_output_blocks().ranges()[1];
             let line = output[..range.start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
@@ -274,7 +274,7 @@ fn removing_a_local_chunk_resumes_the_deferred_full_snapshot(cx: &mut gpui::Test
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let line = output[..pane.conflict_resolved_output_block_map.ranges()[1].start]
+            let line = output[..pane.conflict_output_blocks().ranges()[1].start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
                 .count();
@@ -344,7 +344,7 @@ fn manual_edits_in_duplicate_chunks_survive_a_full_rebuild(cx: &mut gpui::TestAp
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let line = output[..pane.conflict_resolved_output_block_map.ranges()[1].start]
+            let line = output[..pane.conflict_output_blocks().ranges()[1].start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
                 .count();
@@ -374,7 +374,7 @@ fn manual_edits_in_duplicate_chunks_survive_a_full_rebuild(cx: &mut gpui::TestAp
                     .all(|block| block.resolved
                         && block.choice == conflict_resolver::ConflictChoice::Theirs)
             );
-            let ranges = pane.conflict_resolved_output_block_map.ranges().to_vec();
+            let ranges = pane.conflict_output_blocks().ranges().to_vec();
             pane.conflict_resolver_input.update(cx, |input, cx| {
                 input.replace_utf8_range(ranges[2].clone(), "manual second chunk\n", cx);
                 input.replace_utf8_range(ranges[1].clone(), "manual first chunk\n", cx);

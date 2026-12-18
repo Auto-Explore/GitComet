@@ -301,11 +301,15 @@ impl DiffRenderer {
         self.rebind_file_editor_highlight_provider(cx);
         if self.conflict_resolved_output_is_streamed() {
             self.conflict_resolved_preview_syntax_language = self
-                .conflict_resolved_preview_path
+                .conflict_edits
+                .preview
+                .path
                 .as_ref()
                 .and_then(rows::diff_syntax_language_for_path);
             self.conflict_resolved_output_measure_row = self
-                .conflict_resolved_output_projection
+                .conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .map(conflict_resolver::ResolvedOutputProjection::widest_line_ix)
                 .unwrap_or(0);
@@ -493,7 +497,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_streamed(&self) -> bool {
-        self.conflict_resolved_output_projection.is_some()
+        self.conflict_edits.preview.projection.is_some()
     }
 
     pub(in crate::view) fn rebuild_conflict_resolved_output_block_map(
@@ -501,8 +505,7 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.conflict_resolver.output_is_protected {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
             return;
         }
         let map = conflict_resolver::ResolvedOutputBlockMap::from_segments(
@@ -513,30 +516,9 @@ impl DiffRenderer {
                 map.is_valid_for(&self.conflict_resolver.marker_segments, input.text())
             })
         {
-            self.conflict_resolved_output_block_map = map;
+            self.conflict_edits.blocks = map;
         } else {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
-        }
-    }
-
-    pub(super) fn apply_conflict_resolved_output_edit_deltas(
-        &mut self,
-        edit_deltas: Vec<(Range<usize>, Range<usize>)>,
-        output_text: &(impl conflict_resolver::ResolvedOutputSource + ?Sized),
-    ) {
-        if edit_deltas.is_empty() {
-            return;
-        }
-        if !self
-            .conflict_resolved_output_block_map
-            .apply_edit_deltas(edit_deltas)
-            || !self
-                .conflict_resolved_output_block_map
-                .is_valid_for(&self.conflict_resolver.marker_segments, output_text)
-        {
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
         }
     }
 
@@ -567,18 +549,15 @@ impl DiffRenderer {
         projection: conflict_resolver::ResolvedOutputProjection,
         path: Option<&std::path::PathBuf>,
     ) {
-        self.conflict_resolved_output_block_map =
-            conflict_resolver::ResolvedOutputBlockMap::from_segments(
-                &self.conflict_resolver.marker_segments,
-            );
-        self.conflict_resolved_output_projection = Some(projection.clone());
-        self.conflict_resolved_preview_path = path.cloned();
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
         self.conflict_resolved_preview_syntax_language =
             path.and_then(rows::diff_syntax_language_for_path);
         self.conflict_resolved_preview_line_count = projection.len();
         self.conflict_resolved_output_measure_row = projection.widest_line_ix();
+        self.conflict_edits.show_projection(
+            path,
+            projection,
+            &self.conflict_resolver.marker_segments,
+        );
         self.conflict_resolved_outline_stash = None;
         self.conflict_resolver.resolved_output_visible_dirty = true;
     }
@@ -629,13 +608,12 @@ impl DiffRenderer {
         let resolved =
             conflict_resolver::generate_resolved_text(&self.conflict_resolver.marker_segments);
         let path = self.conflict_resolver.path.clone();
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_path = path.clone();
+        self.conflict_edits.preview.projection = None;
         self.fill_conflict_resolved_output_buffer(resolved, cx);
-        self.conflict_resolved_preview_source_revision =
-            Some(self.conflict_resolver_input.read_with(cx, |input, _| {
-                ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-            }));
+        let revision = self.conflict_resolver_input.read_with(cx, |input, _| {
+            ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
+        });
+        self.conflict_edits.preview.observe(path.as_ref(), revision);
         self.rebuild_conflict_resolved_output_block_map(cx);
         self.recompute_conflict_resolved_outline_and_provenance(path.as_ref(), cx);
     }
@@ -762,14 +740,7 @@ impl DiffRenderer {
     }
 
     pub(super) fn conflict_resolver_invalidate_resolved_outline(&mut self) {
-        self.conflict_resolver.resolver_pending_recompute_seq = self
-            .conflict_resolver
-            .resolver_pending_recompute_seq
-            .wrapping_add(1);
-        self.conflict_resolved_preview_path = None;
-        self.conflict_resolved_preview_source_revision = None;
-        self.conflict_resolved_output_projection = None;
-        self.conflict_resolved_preview_text = TextModelSnapshot::default();
+        self.conflict_edits.preview.reset();
         self.conflict_resolved_preview_syntax_language = None;
         self.conflict_resolved_preview_line_count = 0;
         self.conflict_resolved_output_measure_row = 0;
@@ -1795,7 +1766,7 @@ impl DiffRenderer {
                 &self.conflict_resolver.marker_segments,
                 &content,
                 context_line,
-                &self.conflict_resolved_output_block_map,
+                &self.conflict_edits.blocks,
             )
         };
         if let Some(marker) = conflict_marker {

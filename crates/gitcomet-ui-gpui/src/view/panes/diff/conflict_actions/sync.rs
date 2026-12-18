@@ -26,8 +26,6 @@ impl DiffRenderer {
         self.reset_conflict_image_preview_cache(cx);
         self.leave_resolution(cx);
         self.conflict_resolver = ConflictResolverUiState::default();
-        self.conflict_resolved_output_block_map =
-            conflict_resolver::ResolvedOutputBlockMap::default();
         self.conflict_resolver_invalidate_resolved_outline();
     }
 
@@ -561,7 +559,6 @@ impl DiffRenderer {
             open_summary_announced,
             conflict_rev: repo.conflict_state.conflict_rev,
             visible_projection_rev: self.conflict_resolver.visible_projection_rev,
-            resolver_pending_recompute_seq: 0,
             resolved_outline: ResolvedOutlineData::default(),
             markdown_preview: ConflictResolverMarkdownPreviewState::default(),
             image_preview: ConflictResolverImagePreviewState::default(),
@@ -855,6 +852,18 @@ impl DiffRenderer {
         self.conflict_resolver_refresh_nav_targets();
     }
 
+    fn schedule_loaded_output_outline(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let revision = self.conflict_resolver_input.read_with(cx, |input, _| {
+            ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
+        });
+        self.conflict_edits.preview.observe(path.as_ref(), revision);
+        self.schedule_conflict_resolved_outline_recompute(path, revision, None, cx);
+    }
+
     /// Hand the bootstrap's resolved output to the streamed preview or the
     /// editable buffer.
     #[allow(clippy::too_many_arguments)]
@@ -877,7 +886,7 @@ impl DiffRenderer {
                 output_path.as_ref(),
             );
         } else if let Some(resolved) = resolved_output_text {
-            self.conflict_resolved_output_projection = None;
+            self.conflict_edits.preview.projection = None;
             let input_set_text_started = Instant::now();
             self.fill_conflict_resolved_output_buffer(resolved.into_shared_string(), cx);
             mergetool_trace::record_with(|| {
@@ -892,17 +901,7 @@ impl DiffRenderer {
                     .with_inline_row_count(Some(inline_row_count))
                     .with_resolved_output_line_count(resolved_line_count)
             });
-            self.conflict_resolved_preview_path = output_path.clone();
-            let source_revision = self.conflict_resolver_input.read_with(cx, |input, _| {
-                ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-            });
-            self.conflict_resolved_preview_source_revision = Some(source_revision);
-            self.schedule_conflict_resolved_outline_recompute(
-                output_path.clone(),
-                source_revision,
-                None,
-                cx,
-            );
+            self.schedule_loaded_output_outline(output_path, cx);
         }
     }
 
@@ -1002,7 +1001,8 @@ impl DiffRenderer {
                 .read_with(cx, |input, _| input.text().to_string())
         });
         let previous_map_valid = live_materialized_output.as_ref().is_some_and(|output| {
-            self.conflict_resolved_output_block_map
+            self.conflict_edits
+                .blocks
                 .is_valid_for(&self.conflict_resolver.marker_segments, output.as_str())
         });
         let previous_generated_output_matches_live =
@@ -1232,8 +1232,7 @@ impl DiffRenderer {
         let mut preserved_materialized_output = preserve_unmapped_live_output;
         if preserve_unmapped_live_output {
             self.conflict_resolver.output_is_protected = true;
-            self.conflict_resolved_output_block_map =
-                conflict_resolver::ResolvedOutputBlockMap::default();
+            self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
         }
         if use_streamed_projection {
             self.refresh_streamed_resolved_output_preview_from_markers(output_path.as_ref());
@@ -1242,36 +1241,16 @@ impl DiffRenderer {
             preserved_materialized_output = choices_unchanged
                 || self.conflict_resolver_replace_mapped_blocks(&block_indices, cx);
             if preserved_materialized_output && choices_unchanged {
-                let source_revision = self.conflict_resolver_input.read_with(cx, |input, _| {
-                    ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-                });
-                self.conflict_resolved_preview_path = output_path.clone();
-                self.conflict_resolved_preview_source_revision = Some(source_revision);
-                self.schedule_conflict_resolved_outline_recompute(
-                    output_path.clone(),
-                    source_revision,
-                    None,
-                    cx,
-                );
+                self.schedule_loaded_output_outline(output_path.clone(), cx);
             }
         }
         if !use_streamed_projection
             && !preserved_materialized_output
             && let Some(resolved) = resolved
         {
-            self.conflict_resolved_output_projection = None;
+            self.conflict_edits.preview.projection = None;
             self.fill_conflict_resolved_output_buffer(resolved.into_shared_string(), cx);
-            self.conflict_resolved_preview_path = output_path.clone();
-            let source_revision = self.conflict_resolver_input.read_with(cx, |input, _| {
-                ResolvedOutputSourceRevision::from_snapshot(&input.text_snapshot())
-            });
-            self.conflict_resolved_preview_source_revision = Some(source_revision);
-            self.schedule_conflict_resolved_outline_recompute(
-                output_path,
-                source_revision,
-                None,
-                cx,
-            );
+            self.schedule_loaded_output_outline(output_path, cx);
         }
         if !preserved_materialized_output {
             self.rebuild_conflict_resolved_output_block_map(cx);

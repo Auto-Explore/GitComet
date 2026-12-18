@@ -384,8 +384,6 @@ pub(crate) struct ConflictResolverUiState {
     /// Local revision of the source-row projections, including context folds
     /// that change without updating the store's conflict revision.
     pub(crate) visible_projection_rev: u64,
-    /// Sequence token for debounced resolved-output outline recompute tasks.
-    pub(crate) resolver_pending_recompute_seq: u64,
     /// Resolved-output outline metadata (provenance, conflict markers, source index).
     pub(crate) resolved_outline: ResolvedOutlineData,
     /// Cached per-line gutter render state for resolved-output preview rows.
@@ -456,7 +454,6 @@ impl Default for ConflictResolverUiState {
             open_summary_announced: false,
             conflict_rev: 0,
             visible_projection_rev: 0,
-            resolver_pending_recompute_seq: 0,
             resolved_outline: ResolvedOutlineData::default(),
             resolved_output_visible: None,
             resolved_output_visible_dirty: true,

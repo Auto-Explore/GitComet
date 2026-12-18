@@ -133,13 +133,12 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/worktree_add_prompt.rs:
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/repo_tabs_bar.rs::render#2 599 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::apply_state_snapshot 225 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/details.rs::new 259 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 311 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 417 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::resync_conflict_resolver_from_state 291 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/sync.rs::sync_conflict_resolver 416 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/diff_wrap.rs::diff_wrap_ranges_for_source_visible_ix 212 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 610 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/init.rs::new 608 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/live_syntax.rs::refresh_conflict_resolved_output_syntax 226 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 301 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::schedule_conflict_resolved_outline_recompute 153 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/core_impl/outline.rs::recompute_conflict_resolved_outline_and_provenance_incremental 300 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_diff_cache_attempt 344 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::ensure_file_markdown_preview_cache 150 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/diff/diff_cache/mod.rs::rebuild_diff_cache 238 -
@@ -245,7 +244,7 @@ real-time-waits gitcomet-state 220 -
 root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 144 -
-struct-fields gitcomet-ui-gpui::DiffRenderer 343 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
+struct-fields gitcomet-ui-gpui::DiffRenderer 338 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
 struct-fields gitcomet-ui-gpui::GitCometView 171 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -

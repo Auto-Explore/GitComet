@@ -550,7 +550,7 @@ impl DiffRenderer {
             conflict_resolver::conflict_stage_safety_check(
                 input.text(),
                 &self.conflict_resolver.marker_segments,
-                &self.conflict_resolved_output_block_map,
+                self.conflict_output_blocks(),
             )
         })
     }

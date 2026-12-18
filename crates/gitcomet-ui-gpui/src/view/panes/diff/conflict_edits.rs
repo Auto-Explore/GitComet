@@ -15,6 +15,7 @@ use gitcomet_state::msg::{ContentBytes, Msg};
 use gpui::Context;
 use std::path::{Path, PathBuf};
 
+mod output;
 mod reload;
 mod worktree;
 
@@ -30,6 +31,9 @@ pub(super) async fn save_receipt(
 
 #[derive(Default)]
 pub(super) struct ConflictEditSession {
+    pub(super) preview: output::OutputPreview,
+    /// Byte ownership for displayed conflict blocks in the live output.
+    pub(super) blocks: conflict_resolver::ResolvedOutputBlockMap,
     pub(super) saved_snapshot: Option<TextModelSnapshot>,
     pub(super) modified: bool,
     /// Reselecting a file can create a store session with no choices yet.
@@ -226,7 +230,7 @@ impl DiffRenderer {
         let save_payload = build_focused_mergetool_save_payload(
             &self.conflict_resolver.marker_segments,
             &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
             materialized_output.as_deref(),
             ConflictMarkerLabels {
                 local: labels.local.as_str(),

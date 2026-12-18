@@ -160,8 +160,7 @@ impl DiffRenderer {
     }
 
     pub(in crate::view::panes::diff) fn leave_resolution(&mut self, cx: &mut Context<Self>) {
-        let mut session = std::mem::take(&mut self.conflict_edits);
-        self.conflict_edits.drafts = session.drafts;
+        let mut session = self.conflict_edits.take_active();
         let (Some(repo_id), Some(lifetime)) = (self.conflict_resolver.repo_id, session.lifetime)
         else {
             return;
@@ -204,7 +203,7 @@ impl DiffRenderer {
             repo_id,
             lifetime,
             resolver,
-            blocks: std::mem::take(&mut self.conflict_resolved_output_block_map),
+            blocks: session.blocks,
             current,
             saved: session.saved_snapshot.take(),
             source_format: session.source_format,
@@ -241,7 +240,7 @@ impl DiffRenderer {
         let draft = self.conflict_edits.drafts.swap_remove(index);
         self.conflict_resolver = *draft.resolver;
         self.conflict_resolver.refresh_deferred = true;
-        self.conflict_resolved_output_block_map = draft.blocks;
+        self.conflict_edits.blocks = draft.blocks;
         self.clear_conflict_diff_style_caches();
         self.conflict_resolver_invalidate_resolved_outline();
         self.fill_conflict_resolved_output_buffer(draft.current.as_shared_string(), cx);

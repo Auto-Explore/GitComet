@@ -1576,7 +1576,7 @@ impl DiffRenderer {
         let theme = this.theme;
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let show_ws = this.reveal_whitespace_chars;
-        if let Some(projection) = this.conflict_resolved_output_projection.as_ref() {
+        if let Some(projection) = this.conflict_output_preview().projection.as_ref() {
             let unresolved_row_bg = with_alpha(
                 theme.colors.status.danger.foreground,
                 if theme.is_dark { 0.18 } else { 0.10 },

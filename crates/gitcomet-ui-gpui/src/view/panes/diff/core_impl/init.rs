@@ -129,7 +129,8 @@ impl DiffRenderer {
                 // buffer, so the very next frame paints from a tree that
                 // already describes what was just typed.
                 let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
-                this.apply_conflict_resolved_output_edit_deltas(
+                this.conflict_edits.apply_output_edits(
+                    &this.conflict_resolver.marker_segments,
                     edit_deltas,
                     &output_snapshot.rope(),
                 );
@@ -146,20 +147,23 @@ impl DiffRenderer {
                     cx.notify();
                 }
                 let outline_delta = resolved_outline_delta_for_snapshot_transition(
-                    &this.conflict_resolved_preview_text,
+                    &this.conflict_edits.preview.text,
                     &output_snapshot,
                     outline_edit_delta,
                 );
 
                 let path = this.conflict_resolver.path.clone();
-                let needs_update = this.conflict_resolved_preview_path.as_ref() != path.as_ref()
-                    || this.conflict_resolved_preview_source_revision != Some(source_revision);
-                if !needs_update {
+                if this
+                    .conflict_edits
+                    .preview
+                    .matches(path.as_ref(), source_revision)
+                {
                     return;
                 }
 
-                this.conflict_resolved_preview_path = path.clone();
-                this.conflict_resolved_preview_source_revision = Some(source_revision);
+                this.conflict_edits
+                    .preview
+                    .observe(path.as_ref(), source_revision);
                 this.schedule_conflict_resolved_outline_recompute(
                     path,
                     source_revision,
@@ -599,13 +603,7 @@ impl DiffRenderer {
             conflict_three_way_query_segments_cache: FxHashMap::default(),
             conflict_three_way_prepared_syntax_documents: ThreeWaySides::default(),
             conflict_three_way_syntax_inflight: ThreeWaySides::default(),
-            conflict_resolved_preview_path: None,
-            conflict_resolved_preview_source_revision: None,
             conflict_edits: Default::default(),
-            conflict_resolved_output_projection: None,
-            conflict_resolved_output_block_map: conflict_resolver::ResolvedOutputBlockMap::default(
-            ),
-            conflict_resolved_preview_text: TextModelSnapshot::default(),
             conflict_resolved_preview_syntax_language: None,
             conflict_resolved_preview_line_count: 0,
             conflict_resolved_output_live_syntax: None,

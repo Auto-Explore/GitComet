@@ -1112,20 +1112,8 @@ pub(crate) struct DiffRenderer {
         ThreeWaySides<Option<rows::PreparedDiffSyntaxDocument>>,
     /// Per-side flag tracking whether a background syntax parse is in-flight.
     pub(in crate::view) conflict_three_way_syntax_inflight: ThreeWaySides<bool>,
-    pub(in crate::view) conflict_resolved_preview_path: Option<std::path::PathBuf>,
-    /// Latest editable-output revision observed by the input subscription. This
-    /// is intentionally independent of the content hash so a keypress can
-    /// supersede debounce work without materializing and scanning the document.
-    pub(in crate::view) conflict_resolved_preview_source_revision:
-        Option<ResolvedOutputSourceRevision>,
     pub(in crate::view::panes::diff) conflict_edits:
         super::super::conflict_edits::ConflictEditSession,
-    pub(in crate::view) conflict_resolved_output_projection:
-        Option<conflict_resolver::ResolvedOutputProjection>,
-    /// Byte ownership for displayed conflict blocks in the live output.
-    pub(in crate::view) conflict_resolved_output_block_map:
-        conflict_resolver::ResolvedOutputBlockMap,
-    pub(in crate::view) conflict_resolved_preview_text: TextModelSnapshot,
     pub(in crate::view) conflict_resolved_preview_syntax_language: Option<rows::DiffSyntaxLanguage>,
     pub(in crate::view) conflict_resolved_preview_line_count: usize,
     /// The editable resolved output's tree-sitter document. Owned here rather
