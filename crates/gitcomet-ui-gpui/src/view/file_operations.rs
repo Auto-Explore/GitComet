@@ -164,7 +164,7 @@ impl FileOperationsUi {
     }
 }
 
-fn path_label(path: &Path) -> SharedString {
+pub(in crate::view) fn path_label(path: &Path) -> SharedString {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
