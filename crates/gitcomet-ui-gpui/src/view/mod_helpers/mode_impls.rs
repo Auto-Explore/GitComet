@@ -475,7 +475,6 @@ pub(crate) enum PopoverKind {
         area: DiffArea,
         path: std::path::PathBuf,
     },
-    /// Opened by a conflicted row's "Resolve…" button: only the resolve actions.
     StatusConflictMenu {
         repo_id: RepoId,
         area: DiffArea,

@@ -325,7 +325,7 @@ impl Render for DocumentsView {
                         "Open any file to view or edit it here.",
                     )
                     .child(
-                        components::Button::new("documents_empty_open_file", "Open File…")
+                        components::Button::new("documents_empty_open_file", "Open File")
                             .style(components::ButtonStyle::Outlined)
                             .on_click(theme, cx, |this, _, _, cx| {
                                 let _ = this
@@ -1132,7 +1132,7 @@ impl StandaloneBuffer {
         }
         controls = controls
             .child(
-                components::Button::new("document_save_as", "Save As…")
+                components::Button::new("document_save_as", "Save As")
                     .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .disabled_reason(save_copy_blocker)
@@ -1214,7 +1214,7 @@ impl StandaloneBuffer {
             )
             .when(self.dirty() || self.failed_destination().is_some(), |d| {
                 d.child(
-                    components::Button::new("document_replace_disk", "Replace disk contents…")
+                    components::Button::new("document_replace_disk", "Replace disk contents")
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, |_this, _, window, cx| {
                             let answer = window.prompt(

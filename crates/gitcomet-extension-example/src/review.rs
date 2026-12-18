@@ -528,7 +528,7 @@ impl Render for ReviewSettings {
                 ),
             )
             .child(
-                Button::new("example_review_reset", "Reset review counts…").on_click(
+                Button::new("example_review_reset", "Reset review counts").on_click(
                     theme,
                     cx,
                     |this, _, _, cx| confirm_reset(&this.context.host, this.context.theme, cx),

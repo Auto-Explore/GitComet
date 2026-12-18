@@ -2001,11 +2001,11 @@ impl DiffRenderer {
                 .child(components::empty_state(theme, "Edit", message))
                 .when(self.file_editor_dirty(), |d| d.child(div().flex().gap_2()
                     .child(components::Button::new("editor_keep_buffer", "Return to buffer").on_click(theme, cx, |this, _, _, cx| { if let Some(document) = this.editor_documents.active() { document.dismiss_error(cx); } cx.notify(); }))
-                    .child(components::Button::new("editor_reload_disk", "Reload disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_reload_disk", "Reload disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Discard this buffer and reload?", None, &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Reload")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| this.discard_file_editor_buffer(cx)); } }).detach();
                     }))
-                    .child(components::Button::new("editor_replace_disk", "Replace disk contents…").on_click(theme, cx, |_, _, window, cx| {
+                    .child(components::Button::new("editor_replace_disk", "Replace disk contents").on_click(theme, cx, |_, _, window, cx| {
                         let answer = window.prompt(gpui::PromptLevel::Warning, "Replace the current disk contents?", Some("This replaces the version saved by another editor."), &[gpui::PromptButton::cancel("Cancel"), gpui::PromptButton::new("Replace")], cx);
                         cx.spawn_in(window, async move |view, cx| { if answer.await.ok() == Some(1) { let _ = view.update_in(cx, |this, _, cx| {
                             this.stash_current_file_editor_buffer(cx);

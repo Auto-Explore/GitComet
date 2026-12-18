@@ -328,7 +328,7 @@ impl DocumentPicker {
             .border_t_1()
             .border_color(theme.colors.stroke.subtle)
             .child(
-                components::Button::new("documents_open_file", "Open File…")
+                components::Button::new("documents_open_file", "Open File")
                     .start_slot(svg_icon(
                         "icons/folder.svg",
                         theme.colors.foreground.secondary,

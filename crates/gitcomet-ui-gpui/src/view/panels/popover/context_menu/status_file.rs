@@ -342,8 +342,6 @@ pub(super) fn model(
     ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }
 
-/// The menu the "Resolve…" button on a conflicted row opens: only the ways
-/// to resolve it. A submodule keeps its full menu.
 fn delete_entry(
     this: &PopoverHost,
     repo: &RepoState,
@@ -455,8 +453,6 @@ fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::f
         .map(|metadata| metadata.file_type())
 }
 
-/// Ours and theirs, shared by the row menu and the "Resolve…" menu. Opening
-/// the resolver is the row's left click, so this does not offer it.
 fn push_conflict_resolve_entries(
     items: &mut Vec<ContextMenuItem>,
     repo_id: RepoId,

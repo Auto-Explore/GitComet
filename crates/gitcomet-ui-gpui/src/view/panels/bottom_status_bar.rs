@@ -645,7 +645,7 @@ impl BarItemOwner for BottomStatusBarView {
                         cx,
                     );
                 })
-                .gitcomet_tooltip(theme, "Open a file…".into())
+                .gitcomet_tooltip(theme, "Open a file".into())
                 .debug_selector(|| "bottom_documents".into())
         };
         items.push(BuiltinBarItem::Documents, documents);

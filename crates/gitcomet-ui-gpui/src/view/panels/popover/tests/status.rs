@@ -678,7 +678,6 @@ fn status_menu_for(
     })
 }
 
-/// As `status_menu_for`, for the menu a conflicted row's "Resolve…" opens.
 fn status_conflict_menu_for(
     cx: &mut gpui::TestAppContext,
     entries: &[(&str, gitcomet_core::domain::FileStatusKind)],
