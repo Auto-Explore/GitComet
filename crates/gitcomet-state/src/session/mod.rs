@@ -454,7 +454,7 @@ pub fn load() -> UiSession {
         return UiSession::default();
     };
 
-    load_from_path(&path)
+    load_with_settings(&path, std::iter::empty())
 }
 
 /// The session file's size and modification time.
@@ -499,18 +499,25 @@ impl UiSessionFile {
 }
 
 pub fn load_from_path(path: &Path) -> UiSession {
-    load_with_settings(path, std::iter::empty())
+    load_file(path)
+        .map(ui_session_from_file)
+        .unwrap_or_default()
 }
 
 pub(crate) fn load_with_settings(
     path: &Path,
     pending: impl Iterator<Item = UiSettings>,
 ) -> UiSession {
+    let removals = repos::pending_recent_removals(path);
     let mut file = load_file(path);
     for patch in pending {
         settings::apply_ui_settings(file.get_or_insert_with(UiSessionFile::default), patch);
     }
-    file.map(ui_session_from_file).unwrap_or_default()
+    let mut session = file.map(ui_session_from_file).unwrap_or_default();
+    if !removals.is_empty() {
+        session.recent_repos.retain(|path| !removals.contains(path));
+    }
+    session
 }
 
 fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {

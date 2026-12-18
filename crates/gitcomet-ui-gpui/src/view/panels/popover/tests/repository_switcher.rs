@@ -264,6 +264,7 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
     let remove_bounds = cx
         .debug_bounds("picker_prompt_item_remove_0")
         .expect("expected a remove button on the recent repository row");
+    let paused = cx.update(|_, app| view.read(app).store.pause_worker_for_test());
     cx.simulate_mouse_move(remove_bounds.center(), None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
         remove_bounds.center(),
@@ -294,8 +295,32 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
             "expected the removed repository to leave the picker list"
         );
     });
+    let session_file = std::path::PathBuf::from(std::env::var_os(SESSION_FILE_ENV).unwrap());
     assert_eq!(
-        gitcomet_state::session::load().recent_repos,
+        gitcomet_state::session::load_from_path(&session_file).recent_repos,
+        seeded
+    );
+    for _ in 0..2 {
+        cx.update(|window, app| {
+            view.update(app, |this, cx| this.toggle_repository_switcher(window, cx));
+            let _ = window.draw(app);
+        });
+    }
+    cx.update(|_, app| {
+        let root = view.read(app);
+        assert!(crate::view::test_support::popover_is_open(root, app));
+        assert_eq!(
+            root.popover_host.read(app).cached_recent_repos,
+            [kept.clone()]
+        );
+        let home = root.home.clone();
+        home.update(app, |home, cx| home.refresh_repositories(cx));
+        assert_eq!(home.read(app).recent_repos, [kept.clone()]);
+    });
+    drop(paused);
+    AppStore::flush_session_updates();
+    assert_eq!(
+        gitcomet_state::session::load_from_path(&session_file).recent_repos,
         vec![kept],
         "expected the removal to persist to the session file"
     );

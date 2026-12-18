@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::RefCell;
+use std::sync::Weak;
 
 pub(crate) fn load_repo_session_preferences() -> RepoSessionPreferences {
     let Some(session_file_path) = default_session_file_path() else {
@@ -287,6 +288,41 @@ pub fn persist_recent_repo_to_path(workdir: &Path, session_file_path: &Path) -> 
     update_session_file(session_file_path, |file| {
         apply_recent_promotion(file, workdir)
     })
+}
+
+static PENDING_REMOVALS: Mutex<Vec<Weak<PendingRecentRemoval>>> = Mutex::new(Vec::new());
+
+pub(crate) struct PendingRecentRemoval {
+    session_file: PathBuf,
+    workdir: PathBuf,
+}
+
+impl PendingRecentRemoval {
+    pub(crate) fn new(session_file: &Path, workdir: &Path) -> Arc<Self> {
+        let removal = Arc::new(Self {
+            session_file: session_file.to_owned(),
+            workdir: workdir.to_owned(),
+        });
+        let mut pending = PENDING_REMOVALS.lock().unwrap_or_else(|e| e.into_inner());
+        pending.retain(|job| job.strong_count() > 0);
+        pending.push(Arc::downgrade(&removal));
+        removal
+    }
+
+    pub(crate) fn persist(&self) -> io::Result<()> {
+        remove_recent_repo_to_path(&self.workdir, &self.session_file)
+    }
+}
+
+pub(super) fn pending_recent_removals(session_file: &Path) -> Vec<PathBuf> {
+    PENDING_REMOVALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter_map(Weak::upgrade)
+        .filter(|job| job.session_file == session_file)
+        .map(|job| job.workdir.clone())
+        .collect()
 }
 
 pub fn remove_recent_repo(workdir: &Path) -> io::Result<()> {

@@ -1018,8 +1018,8 @@ impl AppStore {
                         (*msg, stamp)
                     }
                     StoreWorkerCommand::Msg(msg) => (*msg, None),
-                    StoreWorkerCommand::ForgetRecent(path) => {
-                        effects::forget_recent(&session_persist_executor, thread_msg_tx.clone(), path);
+                    StoreWorkerCommand::ForgetRecent(removal) => {
+                        effects::forget_recent(&session_persist_executor, thread_msg_tx.clone(), removal);
                         continue;
                     }
                     StoreWorkerCommand::SetAutoFetchAllowed(allowed) => {

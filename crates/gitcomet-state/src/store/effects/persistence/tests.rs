@@ -261,6 +261,7 @@ fn forget_follows_a_pending_close_and_preserves_another_windows_tabs() {
     let mut state = AppState::test_default();
     let closing = root.join("closed");
     let other = root.join("another-window");
+    session::persist_recent_repo_to_path(&closing, &path).unwrap();
     state.repos.push(RepoState::new_opening(
         RepoId(7),
         RepoSpec {
@@ -296,12 +297,31 @@ fn forget_follows_a_pending_close_and_preserves_another_windows_tabs() {
     });
     store.forget_recent_repo(&closing);
     store.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        session::load_from_path(&path).recent_repos,
+        [closing.clone()]
+    );
+    assert!(session::load().recent_repos.is_empty());
+    assert!(
+        crate::store::UiSettingsWrites::default()
+            .load()
+            .recent_repos
+            .is_empty()
+    );
+    {
+        let other_session = root.join("other-session.json");
+        session::persist_recent_repo_to_path(&closing, &other_session).unwrap();
+        let _other = session::push_test_session_file_path_override(other_session);
+        assert_eq!(session::load().recent_repos, [closing.clone()]);
+    }
     release.send(()).unwrap();
     crate::store::flush_session_updates(std::iter::empty(), &writer);
     let saved = session::load_from_path(&path);
     assert_eq!(saved.active_repo.as_ref(), Some(&other));
     assert_eq!(saved.open_repos, [other]);
     assert!(saved.recent_repos.is_empty(), "{:?}", saved.recent_repos);
+    session::persist_recent_repo_to_path(&closing, &path).unwrap();
+    assert_eq!(session::load().recent_repos, [closing]);
 }
 
 #[test]
