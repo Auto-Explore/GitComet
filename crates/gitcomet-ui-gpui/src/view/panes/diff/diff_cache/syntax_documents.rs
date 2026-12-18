@@ -1621,6 +1621,7 @@ impl DiffRenderer {
         self.prepared_syntax_documents
             .retain(|key, _| key.view_mode == PreparedSyntaxViewMode::WorktreePreview);
         self.file_diff_cancellation.cancel();
+        self.stream.wrapped_markers = None;
         self.diff_engine_status = DiffEngineStatus::LineByLine;
         self.reset_collapsed_diff_projection(false);
         self.file_diff_cache_content_signature = None;

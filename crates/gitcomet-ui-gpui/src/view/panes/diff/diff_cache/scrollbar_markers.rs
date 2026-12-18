@@ -131,6 +131,12 @@ impl DiffRenderer {
         }
         if self.diff_case_mode == DiffCaseMode::Ignore {
             self.reset_collapsed_diff_projection(false);
+        }
+        if self.stream.marker_scan && self.diff_word_wrap {
+            self.diff_scrollbar_markers_cache.clear();
+            return;
+        }
+        if self.diff_case_mode == DiffCaseMode::Ignore {
             self.ensure_diff_visible_indices_for_search();
         } else if self.diff_visible_is_file_view && !self.is_collapsed_diff_projection_active() {
             self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();

@@ -2793,6 +2793,7 @@ mod rendered_target;
 mod scroll_sync;
 mod zero_row_notice;
 
+pub(super) use diff_wrap::diff_wrap_byte_ranges_for_file_diff_text;
 use diff_wrap::*;
 use outline::*;
 

@@ -118,6 +118,22 @@ impl StreamSection {
         self.entry.key.extension().is_none() && std::mem::take(&mut self.display.picture)
     }
 
+    fn measure_rows(
+        &mut self,
+        rows: usize,
+        gutter: Pixels,
+        markers: Option<&[components::ScrollbarMarker]>,
+    ) -> bool {
+        self.measured = Some(MeasuredBody::Rows(if rows == 0 {
+            NON_ROW_BODY_ROWS
+        } else {
+            rows
+        }));
+        let changed = self.bottom_gutter != gutter;
+        self.bottom_gutter = gutter;
+        markers.is_some_and(|markers| self.record_markers(markers) || changed)
+    }
+
     fn measure_markdown(&mut self, wants_markers: bool, cx: &mut App) -> bool {
         self.bottom_gutter = px(0.);
         let Some(live) = &mut self.live else {
@@ -1406,7 +1422,32 @@ impl DiffStreamView {
                 }
                 continue;
             }
+            let source_markers = wants_markers
+                && pane.shows_diff_scrollbar_markers()
+                && matches!(
+                    pane.rendered_file_diff_loadable(),
+                    Some(Loadable::Ready(Some(_)))
+                )
+                && pane.file_diff_cache_error.is_none();
+            if source_markers
+                && pane.stream.marker_scan
+                && pane.diff_word_wrap
+                && pane.is_file_diff_view_active()
+            {
+                if let Some((rows, markers)) =
+                    renderer.update(cx, |pane, cx| pane.wrapped_stream_markers(window, cx))
+                    && section.measure_rows(rows, px(0.), Some(&markers))
+                {
+                    self.scrollbar_markers = None;
+                }
+                continue;
+            }
             let (rows, gutter) = renderer.update(cx, |pane, cx| {
+                if pane.diff_word_wrap
+                    && pane.display_tab_width != usize::from(pane.effective_tab_size().0)
+                {
+                    pane.sync_display_tab_width(cx);
+                }
                 pane.ensure_diff_visible_indices();
                 if pane.diff_word_wrap || pane.diff_wrap_pending_scroll.is_some() {
                     pane.ensure_diff_wrap_visible_rows(window, cx);
@@ -1418,29 +1459,14 @@ impl DiffStreamView {
                 };
                 (rows, scrollbars::bottom_gutter(pane))
             });
-            section.measured = Some(MeasuredBody::Rows(if rows == 0 {
-                NON_ROW_BODY_ROWS
+            let markers = if source_markers {
+                renderer.read(cx).diff_scrollbar_markers_cache.as_slice()
             } else {
-                rows
-            }));
-            if wants_markers {
-                let pane = renderer.read(cx);
-                let markers = if pane.shows_diff_scrollbar_markers()
-                    && matches!(
-                        pane.rendered_file_diff_loadable(),
-                        Some(Loadable::Ready(Some(_)))
-                    )
-                    && pane.file_diff_cache_error.is_none()
-                {
-                    pane.diff_scrollbar_markers_cache.as_slice()
-                } else {
-                    &[]
-                };
-                if section.record_markers(markers) || section.bottom_gutter != gutter {
-                    self.scrollbar_markers = None;
-                }
+                &[]
+            };
+            if section.measure_rows(rows, gutter, wants_markers.then_some(markers)) {
+                self.scrollbar_markers = None;
             }
-            section.bottom_gutter = gutter;
         }
     }
 

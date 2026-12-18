@@ -11,7 +11,9 @@ mod image_cache;
 mod patch_diff;
 mod shared_file;
 mod word_highlight;
+mod wrapped_markers;
 pub(in crate::view) use shared_file::{PrefetchedFileDiff, SharedFileDiffCache};
+pub(super) use wrapped_markers::WrappedMarkerScan;
 
 pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -340,6 +342,9 @@ impl DiffRenderer {
         self.stream.marker_scan = scanning;
         if scanning {
             return;
+        }
+        if self.stream.wrapped_markers.take().is_some() {
+            cx.notify();
         }
         if self.file_diff_cache_inflight.is_some() {
             if let Some(retry) = self.file_diff_cache_retry {

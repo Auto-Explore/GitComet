@@ -348,39 +348,34 @@ fn wait_for_marker_scan(
     assert_eq!(previous, expected);
 }
 
-#[gpui::test]
-fn full_stream_marks_distant_source_and_markdown_edits_before_scrolling(cx: &mut TestAppContext) {
+fn changed_files<'a>(
+    cx: &'a mut TestAppContext,
+    root: &Path,
+    paths: &[String],
+    old: &str,
+    new_contents: impl Fn(&str) -> String,
+) -> (Entity<GitCometView>, &'a mut VisualTestContext) {
     use crate::test_support::git;
     use gitcomet_core::services::GitBackend;
 
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.email", "t@example.com"]);
     git(root, &["config", "user.name", "T"]);
-    let mut paths = (0..12)
-        .map(|ix| format!("file_{ix:02}.txt"))
-        .collect::<Vec<_>>();
-    paths[11] = "file_11".into();
-    paths.push("notes.md".into());
-    let old = (0..90).map(|i| format!("line {i}\n")).collect::<String>();
-    for path in &paths {
-        std::fs::write(root.join(path), &old).unwrap();
+    for path in paths {
+        std::fs::write(root.join(path), old).unwrap();
     }
     git(root, &["add", "."]);
     git(root, &["commit", "-q", "-m", "init"]);
-    let new = old.replace("line 79\n", "a change at the end\n");
-    for path in &paths[..12] {
-        std::fs::write(root.join(path), &new).unwrap();
+    for path in paths {
+        std::fs::write(root.join(path), new_contents(path)).unwrap();
     }
-    std::fs::write(root.join("notes.md"), format!("{old}\n# Added heading\n")).unwrap();
 
     let repo = gitcomet_git_gix::GixBackend.open(root).unwrap();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    let mut state = (*previews::counted_stream(&paths, FileStatusKind::Modified, 1)).clone();
+    let mut state = (*previews::counted_stream(paths, FileStatusKind::Modified, 1)).clone();
     state.repos[0].spec = repo.spec().clone();
     cx.update(|_, app| {
         view.update(app, |root, cx| {
@@ -393,6 +388,28 @@ fn full_stream_marks_distant_source_and_markdown_edits_before_scrolling(cx: &mut
     store.replace_snapshot_for_test(Arc::clone(&state));
     store.insert_repo_for_test(state.repos[0].id, repo);
     apply_state(cx, &view, state);
+    (view, cx)
+}
+
+#[gpui::test]
+fn full_stream_marks_distant_source_and_markdown_edits_before_scrolling(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut paths = (0..12)
+        .map(|ix| format!("file_{ix:02}.txt"))
+        .collect::<Vec<_>>();
+    paths[11] = "file_11".into();
+    paths.push("notes.md".into());
+    let old = (0..90).map(|i| format!("line {i}\n")).collect::<String>();
+    let new = old.replace("line 79\n", "a change at the end\n");
+    let (view, cx) = changed_files(cx, root, &paths, &old, |path| {
+        if path == "notes.md" {
+            format!("{old}\n# Added heading\n")
+        } else {
+            new.clone()
+        }
+    });
+    let store = cx.update(|_, app| view.read(app).store.clone());
     let live = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             view.read(app)
@@ -464,6 +481,93 @@ fn full_stream_marks_distant_source_and_markdown_edits_before_scrolling(cx: &mut
         sync_store_snapshot(cx, &view);
         painted_markers(cx) == starts && live(cx) == initial
     });
+}
+
+#[gpui::test]
+fn wrapped_marker_scans_match_the_drawn_rows_without_materializing_them(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(".gitattributes"),
+        "7.txt whitespace=tabwidth=8\n",
+    )
+    .unwrap();
+    let paths = (0..10).map(|i| format!("{i}.txt")).collect::<Vec<_>>();
+    let wide = format!("{}\n", "a\tb\t".repeat(120)).repeat(9);
+    let old = format!("{wide}old\n{}case only\n", "short\n".repeat(75));
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+        old.replace("old\n", &format!("{}\n", "new ".repeat(180)))
+            .replace("case only", "Case Only")
+    });
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let target = 7;
+    let renderer = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = stream.read(app);
+            stream
+                .loaded_sections()
+                .iter()
+                .position(|(ix, _)| *ix == target)
+                .map(|i| stream.loaded_renderers()[i].clone())
+        })
+    };
+    for layout in [DiffViewMode::Split, DiffViewMode::Inline] {
+        cx.update(|_, app| {
+            view.update(app, |root, cx| {
+                root.set_diff_view_mode(layout, cx);
+                root.set_diff_tab_size(2, cx);
+                root.set_diff_case_mode(crate::view::DiffCaseMode::Ignore, cx);
+                root.set_diff_word_wrap(true, cx);
+            })
+        });
+        let background = std::cell::OnceCell::new();
+        wait_for_marker_scan(cx, &view, paths.len(), |cx| {
+            if let Some(pane) = renderer(cx) {
+                background.get_or_init(|| pane);
+            }
+        });
+        assert!(renderer(cx).is_none());
+        cx.update(|_, app| {
+            let pane = background.get().expect("offscreen renderer").read(app);
+            assert!(pane.stream.marker_scan);
+            assert_eq!(pane.effective_tab_size().0, 8);
+            assert_eq!(pane.render_count, 0);
+            assert!(pane.diff_wrap_visible_rows.is_empty());
+        });
+        let (offset, tops) = stream_scroll(cx, &view);
+        assert_eq!(offset, px(0.));
+        assert_eq!(
+            tops[1],
+            tops[2] - tops[1],
+            "the adjacent section uses the same tab width"
+        );
+        assert!(
+            tops[target + 1] - tops[target] > tops[target] - tops[target - 1],
+            "{tops:?}"
+        );
+        let before = painted_markers(cx);
+        assert!(before.len() >= paths.len(), "{before:?}");
+        scroll_stream_to(cx, &view, tops[target]);
+        wait_until(cx, "wrapped rows on screen", |cx| {
+            sync_store_snapshot(cx, &view);
+            renderer(cx).is_some_and(|pane| {
+                cx.update(|_, app| {
+                    let pane = pane.read(app);
+                    pane.render_count > 0 && pane.diff_wrap_visible_rows.len() > 100
+                })
+            })
+        });
+        assert_eq!(stream_scroll(cx, &view).1, tops);
+        assert_eq!(painted_markers(cx), before);
+        assert!(cx.update(|_, app| {
+            background
+                .get()
+                .unwrap()
+                .read(app)
+                .diff_scrollbar_markers_cache
+                .is_empty()
+        }));
+        scroll_stream_to(cx, &view, px(0.));
+    }
 }
 
 #[gpui::test]
