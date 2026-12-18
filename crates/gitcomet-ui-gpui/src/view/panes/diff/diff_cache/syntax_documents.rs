@@ -1625,7 +1625,7 @@ impl DiffRenderer {
         self.reset_collapsed_diff_projection(false);
         self.file_diff_cache_content_signature = None;
         self.file_diff_cache_inflight = None;
-        self.file_diff_cache_retry_pending = false;
+        self.file_diff_cache_retry = None;
         self.file_diff_cache_error = None;
         self.advance_file_diff_syntax_generation();
         self.file_diff_style_cache_epochs.bump_both();

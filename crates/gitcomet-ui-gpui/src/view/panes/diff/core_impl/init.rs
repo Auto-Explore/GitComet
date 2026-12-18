@@ -474,7 +474,7 @@ impl DiffRenderer {
             file_diff_cache_engine: DiffEngine::LineByLine,
             file_diff_cancellation: gitcomet_core::services::CancellationToken::new(),
             file_diff_cache_inflight: None,
-            file_diff_cache_retry_pending: false,
+            file_diff_cache_retry: None,
             file_diff_syntax_generation: 0,
             file_diff_style_cache_epochs: FileDiffStyleCacheEpochs::default(),
             viewport_syntax: Default::default(),

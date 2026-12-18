@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::{Diff, FileDiffText};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -539,20 +540,82 @@ fn failed_reads_finish_and_the_marker_scan_skips_ineligible_sections(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_preempted_marker_comparison_retries_after_yielding(cx: &mut TestAppContext) {
+    crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::deterministic(), || {
+        for promote in [false, true] {
+            let (view, cx) = viewport::files(cx, 1);
+            load_edit(cx, &view, "dir/0000.txt", 90, 50);
+            let renderer = cx.update(|_, app| renderers_of(&view, app)[0].clone());
+            let cancelled = cx.update(|_, app| {
+                renderer.update(app, |pane, cx| {
+                    pane.stream.marker_scan = true;
+                    pane.diff_engine_default = DiffEngine::Difftastic;
+                    pane.ensure_file_diff_cache(cx);
+                    assert!(pane.file_diff_cache_inflight.is_some());
+                    pane.file_diff_cancellation.cancel();
+                    pane.file_diff_cache_seq
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                assert_eq!(pane.file_diff_cache_seq, cancelled);
+                assert_eq!(pane.file_diff_cache_retry, Some(0));
+                assert!(pane.stream.marker_scan);
+                assert!(pane.file_diff_row_provider.is_none());
+            });
+            if promote {
+                draw_and_drain_test_window(cx);
+                assert!(!cx.update(|_, app| renderer.read(app).stream.marker_scan));
+            } else {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(500));
+            }
+            cx.run_until_parked();
+            let completed = cx.update(|_, app| {
+                let pane = renderer.read(app);
+                assert!(pane.file_diff_cache_seq > cancelled);
+                assert!(pane.file_diff_cache_inflight.is_none());
+                assert!(pane.file_diff_row_provider.is_some());
+                assert!(!pane.file_diff_cancellation.is_cancelled());
+                pane.file_diff_cache_seq
+            });
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(500));
+            cx.run_until_parked();
+            assert_eq!(
+                cx.update(|_, app| renderer.read(app).file_diff_cache_seq),
+                completed
+            );
+        }
+    });
+}
+
+#[gpui::test]
 fn scrolling_into_a_background_file_reuses_its_session_and_search_takes_priority(
     cx: &mut TestAppContext,
 ) {
     let count = 34;
     let (view, cx) = viewport::files(cx, count);
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.set_diff_engine_override(Some(DiffEngine::Difftastic), cx)
+        });
+    });
+    draw_and_drain_test_window(cx);
     let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
     let background = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             let stream = stream.read(app);
-            stream
+            let mut background = stream
                 .loaded_sections()
                 .into_iter()
                 .zip(stream.loaded_renderers())
-                .find(|(_, renderer)| renderer.read(app).stream.marker_scan)
+                .filter(|(_, renderer)| renderer.read(app).stream.marker_scan);
+            let first = background.next();
+            assert!(background.next().is_none());
+            first
         })
     };
     assert!(background(cx).is_none());

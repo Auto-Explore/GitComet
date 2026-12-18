@@ -250,6 +250,8 @@ The shared vertical scrollbar [maps each Full comparison’s edit markers](../cr
 
 After nearby files load, the stream reads the remaining Full comparisons in the background so their markers appear before the reader reaches them. It opens up to two extra sessions at once, or one with wrapping or Difftastic. The batch shares the search limit of 5,000 known changed lines. A running search takes priority and supplies markers from the files it reads. A background session builds its diff at low priority, skips syntax highlighting and blame, and closes once the stream has its measurements unless the file moves into view.
 
+Marker scans send prefetch requests to Difftastic. A visible comparison can interrupt the scan, which then retries after a short delay if the same file revision is still needed. Scrolling to that file ends the delay immediately. These requests bypass the shared cache so an interrupted scan cannot leave a cached cancellation.
+
 Collapsed comparisons, one-sided files, rendered pictures and diagrams, and files behind cards need no marker reads. A failed read completes with no markers. A reported worktree edit invalidates the affected paths, including a rename’s old path. An index change or a change without known paths invalidates the whole list.
 
 Rendered Markdown uses the same [block and split band heights](../crates/gitcomet-ui-gpui/src/view/rows/markdown_document.rs) as the single-file preview. Its marker positions start at the top of the file body, including the preview padding and Split labels. As the document draws, measured heights replace estimates, even when the document’s total height stays the same.

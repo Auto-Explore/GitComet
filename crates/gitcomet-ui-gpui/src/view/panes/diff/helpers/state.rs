@@ -894,7 +894,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) file_diff_cache_seq: u64,
     /// Content signature of the build currently running.
     pub(in crate::view) file_diff_cache_inflight: Option<u64>,
-    pub(in crate::view) file_diff_cache_retry_pending: bool,
+    pub(in crate::view) file_diff_cache_retry: Option<usize>,
     /// Identity of the row/source generation currently visible to clicks.
     /// Kept stable while a same-target replacement builds, then advanced at the
     /// atomic row swap.
