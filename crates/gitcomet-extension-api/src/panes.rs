@@ -564,7 +564,8 @@ impl DiffFilePosition {
 }
 
 /// A toolbar action with the pane's selected file lines as its context.
-/// Use `enabled_when` for selection-dependent or other contextual eligibility.
+/// Use `enabled_when` for selection-dependent or other contextual eligibility;
+/// it takes the reason shown while the action is unavailable.
 /// Rendering and deferred invocation are shared with the host's built-in actions.
 pub type DiffBarItem = gitcomet_ui_kit::components::ActionButton<Option<DiffLineRange>>;
 pub type DiffBarItemStyle = gitcomet_ui_kit::components::ActionButtonStyle;

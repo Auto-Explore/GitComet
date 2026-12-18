@@ -8,7 +8,8 @@ use gpui::{AnyElement, App, SharedString, div, px};
 use std::rc::Rc;
 
 pub type ActionRun<C> = Rc<dyn Fn(C, &mut App)>;
-pub type ActionAvailability<C> = Rc<dyn Fn(&C) -> bool>;
+/// Why the action cannot run for this context, or `None` when it can.
+pub type ActionAvailability<C> = Rc<dyn Fn(&C) -> Option<SharedString>>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
@@ -22,7 +23,8 @@ pub enum ActionButtonStyle {
 
 /// An action and its presentation. The owner supplies the invocation context
 /// when rendering: a selected item, a line range, or any other plain value.
-/// Availability uses the same context as invocation. Callbacks run after the
+/// Availability uses the same context as invocation, and every way to
+/// disable the action carries the reason its tooltip shows. Callbacks run after the
 /// current update so they can safely update the view that owns the toolbar.
 #[derive(Clone)]
 #[non_exhaustive]
@@ -33,9 +35,8 @@ pub struct ActionButton<C> {
     /// GPUI keystroke syntax, for display. The owner registers the binding.
     pub shortcut: Option<SharedString>,
     pub tooltip: Option<SharedString>,
-    pub disabled_tooltip: Option<SharedString>,
+    pub disabled_reason: Option<SharedString>,
     pub style: ActionButtonStyle,
-    pub enabled: bool,
     pub available: Option<ActionAvailability<C>>,
     pub run: ActionRun<C>,
 }
@@ -52,9 +53,8 @@ impl<C> ActionButton<C> {
             icon: None,
             shortcut: None,
             tooltip: None,
-            disabled_tooltip: None,
+            disabled_reason: None,
             style: ActionButtonStyle::Default,
-            enabled: true,
             available: None,
             run: Rc::new(run),
         }
@@ -85,33 +85,29 @@ impl<C> ActionButton<C> {
         self
     }
 
-    pub fn with_disabled_tooltip(mut self, reason: impl Into<SharedString>) -> Self {
-        self.disabled_tooltip = Some(reason.into());
-        self
-    }
-
     pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.enabled = reason.is_none();
-        self.disabled_tooltip = reason.map(Into::into);
+        self.disabled_reason = reason.map(Into::into);
         self
     }
 
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
+    /// Enables the action only for contexts `available` accepts; `reason`
+    /// tells the user what the others are missing.
+    pub fn enabled_when(
+        mut self,
+        available: impl Fn(&C) -> bool + 'static,
+        reason: impl Into<SharedString>,
+    ) -> Self {
+        let reason = reason.into();
+        self.available = Some(Rc::new(move |context| {
+            (!available(context)).then(|| reason.clone())
+        }));
         self
     }
 
-    pub fn enabled_when(mut self, available: impl Fn(&C) -> bool + 'static) -> Self {
-        self.available = Some(Rc::new(available));
-        self
-    }
-
-    pub fn is_enabled(&self, context: &C) -> bool {
-        self.enabled
-            && self
-                .available
-                .as_ref()
-                .is_none_or(|available| available(context))
+    pub fn disabled_reason_for(&self, context: &C) -> Option<SharedString> {
+        self.disabled_reason
+            .clone()
+            .or_else(|| self.available.as_ref()?(context))
     }
 }
 
@@ -126,17 +122,13 @@ impl<C: Clone + 'static> ActionButton<C> {
         scale: UiScale,
     ) -> AnyElement {
         let id = id.into();
-        let enabled = self.is_enabled(&context);
+        let disabled_reason = self.disabled_reason_for(&context);
+        let disabled = disabled_reason.is_some();
         let shortcut = self.shortcut.as_deref().map(keystrokes_display);
         let frame_selector = format!("{id}_frame");
         let mut button = BarButton::new(id, self.label.clone())
             .primary(self.style != ActionButtonStyle::Default)
-            .disabled_reason((!enabled).then(|| {
-                self.disabled_tooltip
-                    .clone()
-                    .filter(|reason| !reason.trim().is_empty())
-                    .unwrap_or_else(|| "The extension disabled this action.".into())
-            }));
+            .disabled_reason(disabled_reason);
         if let Some(icon) = &self.icon {
             button = button.icon(icon.clone());
         }
@@ -163,7 +155,6 @@ impl<C: Clone + 'static> ActionButton<C> {
             .into_any_element();
         if self.style == ActionButtonStyle::Framed {
             // The frame dims with the button, or a disabled action still reads as live.
-            let disabled = !enabled;
             filled_action_frame(theme, scale)
                 .border_color(theme.disabled_color_if(disabled, filled_action_frame_border(theme)))
                 .debug_selector(move || frame_selector)
@@ -192,9 +183,8 @@ impl<C> std::fmt::Debug for ActionButton<C> {
             .field("icon", &self.icon)
             .field("shortcut", &self.shortcut)
             .field("tooltip", &self.tooltip)
-            .field("disabled_tooltip", &self.disabled_tooltip)
+            .field("disabled_reason", &self.disabled_reason)
             .field("style", &self.style)
-            .field("enabled", &self.enabled)
             .finish_non_exhaustive()
     }
 }
@@ -212,12 +202,11 @@ mod tests {
 
     impl Render for FramedPair {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let action = |enabled| {
+            let action = |enabled: bool| {
                 let runs = self.1.clone();
                 ActionButton::new("save", "Save", move |(), _| runs.set(runs.get() + 1))
                     .framed()
-                    .enabled(enabled)
-                    .with_disabled_tooltip("There are no edits to save.")
+                    .disabled_reason((!enabled).then_some("There are no edits to save."))
             };
             let scale = UiScale::from_percent(100);
             div()

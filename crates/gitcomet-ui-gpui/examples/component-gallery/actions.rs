@@ -123,7 +123,7 @@ impl Actions {
         let actions = row().children(actions.into_iter().map(|action| {
             let id = action.id.clone();
             action
-                .enabled_when(|pending| !pending)
+                .enabled_when(|pending| !pending, "Wait for the pending action to finish.")
                 .render(id, self.pending, theme, scale)
         }));
         let toggle = settings_toggle_row(
