@@ -116,8 +116,27 @@ pub(super) struct DiffPreferences {
     pub(super) show_line_numbers: bool,
 }
 
+impl Default for DiffPreferences {
+    fn default() -> Self {
+        Self {
+            scroll_sync: DiffScrollSync::default(),
+            content_mode: DiffContentMode::default(),
+            stream: false,
+            whitespace_mode: DiffWhitespaceMode::default(),
+            case_mode: DiffCaseMode::default(),
+            engine: DiffEngine::default(),
+            view_mode: DiffViewMode::Split,
+            annotate_enabled: false,
+            reveal_whitespace_chars: false,
+            word_wrap: false,
+            tab_size: crate::view::tab_width::DEFAULT_TAB_WIDTH,
+            show_line_numbers: true,
+        }
+    }
+}
+
 impl DiffPreferences {
-    fn from_session(session: &session::UiSession) -> Self {
+    pub(super) fn from_ui_session(session: &session::UiSession) -> Self {
         Self {
             scroll_sync: session
                 .diff_scroll_sync
@@ -160,23 +179,12 @@ impl DiffPreferences {
             show_line_numbers: session.diff_show_line_numbers.unwrap_or(true),
         }
     }
-}
 
-impl Default for DiffPreferences {
-    fn default() -> Self {
-        Self {
-            scroll_sync: DiffScrollSync::default(),
-            content_mode: DiffContentMode::default(),
-            stream: false,
-            whitespace_mode: DiffWhitespaceMode::default(),
-            case_mode: DiffCaseMode::default(),
-            engine: DiffEngine::default(),
-            view_mode: DiffViewMode::Split,
-            annotate_enabled: false,
-            reveal_whitespace_chars: false,
-            word_wrap: false,
-            tab_size: crate::view::tab_width::DEFAULT_TAB_WIDTH,
-            show_line_numbers: true,
+    /// What the diff viewer leaves out when it compares, as these settings say.
+    pub(super) fn comparison(&self) -> DiffComparison {
+        DiffComparison {
+            whitespace: self.whitespace_mode,
+            case: self.case_mode,
         }
     }
 }
@@ -502,7 +510,7 @@ impl UiPreferences {
                     .and_then(crate::view::rows::CommitFileSort::from_key)
                     .unwrap_or_default(),
             },
-            diff: DiffPreferences::from_session(session),
+            diff: DiffPreferences::from_ui_session(session),
             security: SecurityPreferences {
                 remote_markdown_images: session
                     .remote_markdown_image_policy

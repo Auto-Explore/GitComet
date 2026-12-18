@@ -32,6 +32,7 @@ pub(super) mod file_history_commit;
 mod file_list_folder;
 pub(super) mod file_list_layout;
 mod focus;
+mod git_flow;
 mod history_branch_filter;
 mod history_refs;
 mod large_file;
@@ -690,6 +691,9 @@ impl PopoverHost {
     ) -> Option<ContextMenuModel> {
         match kind {
             RepoPopoverKind::RepositoryModeMenu => Some(bare_mode::menu(self, repo_id)),
+            RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu) => {
+                Some(git_flow::next_action_menu(self, repo_id))
+            }
             RepoPopoverKind::Remote(RemotePopoverKind::Menu { name }) => {
                 Some(remote::model(self, repo_id, name))
             }
@@ -705,18 +709,8 @@ impl PopoverHost {
             RepoPopoverKind::Worktree(WorktreePopoverKind::Menu { path, branch }) => {
                 Some(worktree::row_model(self, repo_id, path, branch.as_deref()))
             }
-            RepoPopoverKind::Submodule(SubmodulePopoverKind::SectionMenu) => {
-                Some(submodule_section::model(repo_id))
-            }
-            RepoPopoverKind::Submodule(SubmodulePopoverKind::Menu { path }) => {
-                Some(submodule::model(self, repo_id, path))
-            }
-            RepoPopoverKind::Annex(AnnexPopoverKind::SectionMenu) => {
-                Some(annex::section_model(self, repo_id))
-            }
-            RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }) => {
-                Some(annex::repository_model(self, repo_id, uuid))
-            }
+            RepoPopoverKind::Submodule(kind) => submodule::menu_model(self, repo_id, kind),
+            RepoPopoverKind::Annex(kind) => annex::menu_model(self, repo_id, kind),
             _ => None,
         }
     }
@@ -1420,7 +1414,7 @@ impl PopoverHost {
         let current_selected = self.context_menu_selected_ix;
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
-        let reserve_icon_column = model.has_icons();
+        let reserve_icon_column = model.reserves_icon_column();
         let generation = self.menu_generation;
         let menu_model = Rc::new(model);
         let model_for_keys = Rc::clone(&menu_model);

@@ -19,12 +19,32 @@ use gitcomet_core::domain::{DiffTarget, FileStatusKind};
 use gitcomet_core::external_tool::DifftoolCommand;
 use gitcomet_core::services::DifftoolOutcome;
 use gitcomet_state::model::RepoId;
+use gitcomet_state::msg::FetchMsg;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    /// Previews leaving bare mode and asks to confirm it.
+    fn preview_disable_bare_mode(
+        &mut self,
+        repo_id: RepoId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
+        self.open_popover(
+            PopoverKind::Repo {
+                repo_id,
+                kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
+            },
+            super::super::PopoverAnchor::Centered,
+            window,
+            cx,
+        );
+    }
+
     fn prompt_for_difftool(&mut self, message: &str, cx: &mut gpui::Context<Self>) {
         self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
         external_tools::open_settings(cx);
@@ -125,17 +145,7 @@ impl PopoverHost {
         let mut restore_invoker_focus_after_action = true;
         match action {
             ContextMenuAction::PreviewDisableBareMode { repo_id } => {
-                self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
-                self.open_popover(
-                    PopoverKind::Repo {
-                        repo_id,
-                        kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
-                    },
-                    super::super::PopoverAnchor::Centered,
-                    window,
-                    cx,
-                );
-                return;
+                return self.preview_disable_bare_mode(repo_id, window, cx);
             }
             ContextMenuAction::Explorer {
                 repo_id,
@@ -1049,15 +1059,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadLfsLocks { repo_id });
             }
             ContextMenuAction::FetchAll { repo_id } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::All { repo_id }));
             }
             ContextMenuAction::FetchRemote { repo_id, remote } => {
                 self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Remote {
-                        repo_id,
-                        remote,
-                    }));
+                    .dispatch(Msg::Fetch(FetchMsg::Remote { repo_id, remote }));
             }
             ContextMenuAction::PruneMergedBranches { repo_id } => {
                 self.store.dispatch(Msg::PruneMergedBranches { repo_id });
@@ -1078,12 +1084,14 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadStashes { repo_id });
             }
             ContextMenuAction::FetchTags { repo_id, remote } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Refspecs {
-                        repo_id,
-                        remote,
-                        refspecs: vec![TAGS_REFSPEC.to_owned()],
-                    }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::Refspecs {
+                    repo_id,
+                    remote,
+                    refspecs: vec![TAGS_REFSPEC.to_owned()],
+                }));
+            }
+            ContextMenuAction::GitFlow { repo_id, resume } => {
+                self.store.dispatch(Msg::GitFlow(resume.message(repo_id)))
             }
             ContextMenuAction::Pull { repo_id, mode } => {
                 self.store.dispatch(Msg::Pull { repo_id, mode });

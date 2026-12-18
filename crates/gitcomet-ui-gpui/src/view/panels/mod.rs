@@ -79,6 +79,23 @@ impl CommitMenuRefs {
     }
 }
 
+/// How a paused Git Flow finish goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum GitFlowResume {
+    Continue,
+    /// Every local step is done; push again.
+    RetryPush,
+}
+
+impl GitFlowResume {
+    pub(in crate::view) fn message(self, repo_id: RepoId) -> gitcomet_state::msg::GitFlowMsg {
+        match self {
+            Self::Continue => gitcomet_state::msg::GitFlowMsg::Continue { repo_id },
+            Self::RetryPush => gitcomet_state::msg::GitFlowMsg::RetryPush { repo_id },
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
     /// Go to a place Back (or Forward) leads to.
@@ -416,6 +433,11 @@ pub(in crate::view) enum ContextMenuAction {
     },
     /// The message itself: the store filters the history as asked.
     HistoryFilter(gitcomet_state::history_filter::HistoryFilterMsg),
+    /// Continue a paused Git Flow finish or retry its push.
+    GitFlow {
+        repo_id: RepoId,
+        resume: GitFlowResume,
+    },
     SetCommitFileSort {
         list: crate::view::rows::FileListId,
         sort: crate::view::rows::CommitFileSort,
@@ -848,12 +870,6 @@ impl ContextMenuModel {
         self
     }
 
-    fn has_icons(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
-    }
-
     fn with_extension_slot(mut self, index: usize) -> Self {
         self.extension_slot = Some(index);
         self
@@ -923,6 +939,14 @@ impl ContextMenuModel {
     fn with_entry_tone(mut self, ix: usize, tone: components::ContextMenuTone) -> Self {
         self.entry_tones.insert(ix, tone);
         self
+    }
+
+    /// Once any entry has an icon, the icon-less ones keep its column so every
+    /// label starts at one edge; a menu with no icons stays compact.
+    fn reserves_icon_column(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
     }
 
     fn is_selectable(&self, ix: usize) -> bool {

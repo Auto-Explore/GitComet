@@ -91,6 +91,9 @@ pub(in crate::view) fn pane_content_width_for_layout_from_non_main_width(
     (total_w - non_main_w).max(px(0.0))
 }
 
+/// The two steps above in one, for tests and benchmarks that hold the panes'
+/// widths rather than their sum.
+#[cfg(any(test, feature = "benchmarks"))]
 pub(in crate::view) fn pane_content_width_for_layout(
     total_w: Pixels,
     sidebar_w: Pixels,

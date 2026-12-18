@@ -3,14 +3,46 @@
 use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
-    DiffPlacement, DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow,
-    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
-    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
-    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    DiffPlacement, DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg,
+    NewWindow, OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId,
+    RepoPopoverKind, ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit,
+    Window, WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
     head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
+use crate::view::panels::popover::git_flow::availability as git_flow_availability;
+use gitcomet_core::large_files::LargeFileCommand;
 use gitcomet_state::session;
+
+/// The palette's Git Flow commands, one per palette command.
+#[derive(Clone, Copy)]
+enum GitFlowCommand {
+    SetUp,
+    Settings,
+    Start,
+    NextAction,
+    Finish,
+    Update,
+    Integrate,
+    Continue,
+    Abort,
+    Undo,
+}
+
+/// The palette's git-annex commands that run without a dialog, one per
+/// palette command, so a new one needs its own arm.
+#[derive(Clone, Copy)]
+enum AnnexRun {
+    Sync,
+    Pull,
+    Push,
+    GetAll,
+    Fsck,
+    Restage,
+    AdjustUnlocked,
+    LeaveAdjusted,
+    Init,
+}
 
 impl GitCometView {
     /// Runs the built-in or extension command with palette id `command_id`.
@@ -93,6 +125,128 @@ impl GitCometView {
                     view.update(cx, |view, cx| stage(view, window, cx))
                 });
             });
+        }
+    }
+
+    fn open_git_flow(
+        &mut self,
+        kind: GitFlowPopoverKind,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let (Some(window), Some(repo_id)) = (window, self.active_repo_id()) {
+            self.open_popover_centered(PopoverKind::git_flow(repo_id, kind), window, cx);
+        }
+    }
+
+    fn git_flow(
+        &mut self,
+        command: GitFlowCommand,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = match command {
+            GitFlowCommand::SetUp | GitFlowCommand::Settings => {
+                if let (Some(window), Some(repo)) = (window, self.active_repo()) {
+                    let destination = crate::view::settings_window::SettingsDestination::GitFlow(
+                        repo.spec.workdir.clone(),
+                    );
+                    let origin = window.window_handle();
+                    cx.defer(move |cx| destination.open(origin, cx));
+                }
+                return;
+            }
+            // Start on the type the badge recommends here.
+            GitFlowCommand::Start => self
+                .active_repo()
+                .and_then(git_flow_availability::recommended_start),
+            GitFlowCommand::NextAction => Some(GitFlowPopoverKind::NextActionMenu),
+            GitFlowCommand::Finish => self
+                .active_repo()
+                .and_then(git_flow_availability::finishable_branch)
+                .map(|branch| GitFlowPopoverKind::Finish {
+                    branch: branch.to_owned(),
+                }),
+            GitFlowCommand::Update => self
+                .active_repo()
+                .and_then(git_flow_availability::updatable_branch)
+                .map(|branch| GitFlowPopoverKind::Update {
+                    branch: branch.to_owned(),
+                }),
+            GitFlowCommand::Integrate => self
+                .active_repo()
+                .and_then(git_flow_availability::integrable_branch)
+                .map(|branch| GitFlowPopoverKind::Integrate {
+                    branch: branch.to_owned(),
+                }),
+            GitFlowCommand::Continue => {
+                self.resume_git_flow();
+                None
+            }
+            GitFlowCommand::Abort => Some(GitFlowPopoverKind::AbortConfirm),
+            GitFlowCommand::Undo => Some(GitFlowPopoverKind::UndoConfirm),
+        };
+        if let Some(kind) = kind {
+            self.open_git_flow(kind, window, cx);
+        }
+    }
+
+    /// Continues the paused command, or pushes again when only its push failed.
+    fn resume_git_flow(&mut self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let Some(git_flow_availability::GitFlowPause::Paused {
+            resume: Some(resume),
+            ..
+        }) = git_flow_availability::git_flow_pause(repo)
+        else {
+            return;
+        };
+        let repo_id = repo.id;
+        self.store.dispatch(Msg::GitFlow(resume.message(repo_id)));
+    }
+
+    /// Sends the message for the active repository, if one is open.
+    fn dispatch_to_active_repo(&self, message: impl FnOnce(RepoId) -> Msg) {
+        if let Some(repo_id) = self.active_repo_id() {
+            self.store.dispatch(message(repo_id));
+        }
+    }
+
+    fn run_large_file_command(&mut self, command: LargeFileCommand) {
+        if let Some(repo_id) = self.active_repo_id() {
+            self.store
+                .dispatch(Msg::RunLargeFileCommand { repo_id, command });
+        }
+    }
+
+    fn run_annex_command(&mut self, command: AnnexRun) {
+        let content = self.state.large_file_settings.annex_sync_content;
+        let base = self
+            .active_repo()
+            .and_then(|repo| repo.annex_adjusted_branch())
+            .map(|(base, _)| base.to_string());
+        let command = match command {
+            AnnexRun::Sync => Some(LargeFileCommand::AnnexSync { content }),
+            AnnexRun::Pull => Some(LargeFileCommand::AnnexPull { content }),
+            AnnexRun::Push => Some(LargeFileCommand::AnnexPush { content }),
+            AnnexRun::GetAll => Some(LargeFileCommand::AnnexGet {
+                paths: vec![std::path::PathBuf::from(".")],
+                from: None,
+            }),
+            AnnexRun::Fsck => Some(LargeFileCommand::AnnexFsck),
+            AnnexRun::Restage => Some(LargeFileCommand::AnnexRestage),
+            AnnexRun::AdjustUnlocked => Some(LargeFileCommand::AnnexAdjust {
+                mode: gitcomet_core::large_files::AnnexAdjustMode::Unlock,
+            }),
+            AnnexRun::LeaveAdjusted => {
+                base.map(|base| LargeFileCommand::AnnexLeaveAdjusted { base })
+            }
+            AnnexRun::Init => Some(LargeFileCommand::AnnexInit),
+        };
+        if let Some(command) = command {
+            self.run_large_file_command(command);
         }
     }
 
@@ -203,75 +357,32 @@ impl GitCometView {
                 self.close_active_repo_tab(cx);
             }
             Command::ReloadRepository => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::ReloadRepo { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::ReloadRepo { repo_id })
             }
             Command::FetchRef => {
                 if let Some(window) = window {
                     self.open_fetch_ref(window, cx);
                 }
             }
-            Command::FetchAll => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store
-                        .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
-                }
+            Command::FetchAll => self.dispatch_to_active_repo(|repo_id| {
+                Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id })
+            }),
+            Command::LfsDownloadAll => {
+                self.run_large_file_command(LargeFileCommand::LfsPull { paths: Vec::new() })
             }
-            Command::LfsDownloadAll
-            | Command::LfsFetchAll
-            | Command::LfsPrune
-            | Command::LfsFsck
-            | Command::LfsInstall => {
-                use gitcomet_core::large_files::LargeFileCommand as C;
-                let command = match command {
-                    Command::LfsDownloadAll => C::LfsPull { paths: Vec::new() },
-                    Command::LfsFetchAll => C::LfsFetchAll,
-                    Command::LfsPrune => C::LfsPrune,
-                    Command::LfsFsck => C::LfsFsck,
-                    _ => C::LfsInstall,
-                };
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store
-                        .dispatch(Msg::RunLargeFileCommand { repo_id, command });
-                }
-            }
-            Command::AnnexSync
-            | Command::AnnexPull
-            | Command::AnnexPush
-            | Command::AnnexGetAll
-            | Command::AnnexFsck
-            | Command::AnnexAdjustUnlocked
-            | Command::AnnexLeaveAdjusted
-            | Command::AnnexInit
-            | Command::AnnexRestage => {
-                use gitcomet_core::large_files::LargeFileCommand as C;
-                let content = self.state.large_file_settings.annex_sync_content;
-                let base = self
-                    .active_repo()
-                    .and_then(|repo| repo.annex_adjusted_branch())
-                    .map(|(base, _)| base.to_string());
-                let command = match command {
-                    Command::AnnexSync => Some(C::AnnexSync { content }),
-                    Command::AnnexPull => Some(C::AnnexPull { content }),
-                    Command::AnnexPush => Some(C::AnnexPush { content }),
-                    Command::AnnexGetAll => Some(C::AnnexGet {
-                        paths: vec![std::path::PathBuf::from(".")],
-                        from: None,
-                    }),
-                    Command::AnnexFsck => Some(C::AnnexFsck),
-                    Command::AnnexRestage => Some(C::AnnexRestage),
-                    Command::AnnexAdjustUnlocked => Some(C::AnnexAdjust {
-                        mode: gitcomet_core::large_files::AnnexAdjustMode::Unlock,
-                    }),
-                    Command::AnnexLeaveAdjusted => base.map(|base| C::AnnexLeaveAdjusted { base }),
-                    _ => Some(C::AnnexInit),
-                };
-                if let (Some(repo_id), Some(command)) = (self.active_repo_id(), command) {
-                    self.store
-                        .dispatch(Msg::RunLargeFileCommand { repo_id, command });
-                }
-            }
+            Command::LfsFetchAll => self.run_large_file_command(LargeFileCommand::LfsFetchAll),
+            Command::LfsPrune => self.run_large_file_command(LargeFileCommand::LfsPrune),
+            Command::LfsFsck => self.run_large_file_command(LargeFileCommand::LfsFsck),
+            Command::LfsInstall => self.run_large_file_command(LargeFileCommand::LfsInstall),
+            Command::AnnexSync => self.run_annex_command(AnnexRun::Sync),
+            Command::AnnexPull => self.run_annex_command(AnnexRun::Pull),
+            Command::AnnexPush => self.run_annex_command(AnnexRun::Push),
+            Command::AnnexGetAll => self.run_annex_command(AnnexRun::GetAll),
+            Command::AnnexFsck => self.run_annex_command(AnnexRun::Fsck),
+            Command::AnnexAdjustUnlocked => self.run_annex_command(AnnexRun::AdjustUnlocked),
+            Command::AnnexLeaveAdjusted => self.run_annex_command(AnnexRun::LeaveAdjusted),
+            Command::AnnexInit => self.run_annex_command(AnnexRun::Init),
+            Command::AnnexRestage => self.run_annex_command(AnnexRun::Restage),
             Command::AnnexUnused | Command::AnnexWebapp => {
                 let prompt = if command == Command::AnnexUnused {
                     AnnexPrompt::Unused
@@ -331,15 +442,21 @@ impl GitCometView {
                     self.open_remote_in_browser(window, cx);
                 }
             }
+            Command::SetUpGitFlow => self.git_flow(GitFlowCommand::SetUp, window, cx),
+            Command::GitFlowSettings => self.git_flow(GitFlowCommand::Settings, window, cx),
+            Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),
+            Command::GitFlowNextAction => self.git_flow(GitFlowCommand::NextAction, window, cx),
+            Command::FinishGitFlowBranch => self.git_flow(GitFlowCommand::Finish, window, cx),
+            Command::UpdateGitFlowBranch => self.git_flow(GitFlowCommand::Update, window, cx),
+            Command::IntegrateGitFlowBranch => self.git_flow(GitFlowCommand::Integrate, window, cx),
+            Command::ContinueGitFlow => self.git_flow(GitFlowCommand::Continue, window, cx),
+            Command::AbortGitFlow => self.git_flow(GitFlowCommand::Abort, window, cx),
+            Command::UndoGitFlowFinish => self.git_flow(GitFlowCommand::Undo, window, cx),
             Command::PruneMergedBranches => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::PruneMergedBranches { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::PruneMergedBranches { repo_id })
             }
             Command::PruneLocalTags => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::PruneLocalTags { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::PruneLocalTags { repo_id })
             }
             Command::PushWithAnnotatedTags | Command::PushWithAllTags => {
                 let mode = if command == Command::PushWithAllTags {
@@ -364,9 +481,7 @@ impl GitCometView {
                 }
             }
             Command::ContinueRebase => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::RebaseContinue { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::RebaseContinue { repo_id })
             }
             Command::Hide => cx.defer(|cx| cx.hide()),
             Command::HideOthers => cx.defer(|cx| cx.hide_other_apps()),

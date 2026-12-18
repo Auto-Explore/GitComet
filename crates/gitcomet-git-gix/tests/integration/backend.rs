@@ -1,7 +1,7 @@
 use crate::git_cli::run_git;
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::GitBackend;
+use gitcomet_core::services::{CancellationToken, GitBackend};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
@@ -41,6 +41,42 @@ fn gix_backend_open_succeeds_for_git_repository() {
         opened.spec().workdir,
         canonicalize_or_original(repo.clone())
     );
+}
+
+#[test]
+fn removing_the_first_opened_worktree_keeps_shared_commits_and_tags_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_repo_with_commit(&main);
+    run_git(
+        &main,
+        &[
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "tag",
+            "-a",
+            "annot",
+            "-m",
+            "annotated",
+        ],
+    );
+    let linked = dir.path().join("linked");
+    run_git(
+        &main,
+        &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+    );
+    let first = GixBackend.open(&linked).unwrap();
+    let repo = GixBackend.open(&main).unwrap();
+    let id = first.head_commit_id().unwrap().unwrap();
+    drop(first);
+    run_git(&main, &["worktree", "remove", linked.to_str().unwrap()]);
+
+    assert_eq!(repo.head_commit_id().unwrap().as_ref(), Some(&id));
+    let tags = repo.list_tags(&CancellationToken::new()).unwrap();
+    assert_eq!(tags[0].name, "annot");
+    assert_eq!(tags[0].target, id);
 }
 
 #[test]

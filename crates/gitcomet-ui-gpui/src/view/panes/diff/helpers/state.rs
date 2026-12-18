@@ -573,10 +573,8 @@ pub(crate) struct DiffRenderer {
 
     // Surrounding pane layout, as last rendered.
     pub(in crate::view) last_window_size: Size<Pixels>,
-    pub(in crate::view) layout_sidebar_render_width: Pixels,
-    pub(in crate::view) layout_details_render_width: Pixels,
-    pub(in crate::view) layout_sidebar_collapsed: bool,
-    pub(in crate::view) layout_details_collapsed: bool,
+    /// The sidebar and details panes together, beside the main pane.
+    pub(in crate::view) layout_side_panes_width: Pixels,
 
     // Display settings: whitespace, merge tool, diff view, blame, tabs, split.
     pub(in crate::view) reveal_whitespace_chars: bool,

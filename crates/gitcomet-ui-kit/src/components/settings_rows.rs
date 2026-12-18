@@ -117,17 +117,13 @@ fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiSc
                 scale.px(14.0),
             ))
         }),
-        OptionMark::Checkbox(checked) => slot
-            .debug_selector(selector(id, "box"))
-            .rounded(scale.px(theme.radii.control * 0.5))
-            .border_1()
-            .border_color(theme.colors.foreground.secondary)
-            .when(checked, |d| {
-                d.border_color(accent.solid).bg(accent.solid).child(
-                    svg_icon("icons/check.svg", accent.on_solid, scale.px(12.0))
-                        .debug_selector(selector(id, "check")),
-                )
-            }),
+        OptionMark::Checkbox(checked) => super::checkbox_mark(
+            id,
+            checked.into(),
+            InteractionState::default(),
+            theme,
+            scale,
+        ),
     }
 }
 
@@ -339,6 +335,7 @@ pub fn settings_card_with_action(
 pub fn settings_subsection_heading(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
+    hint: Option<SharedString>,
     theme: AppTheme,
     ui_scale: UiScale,
 ) -> Stateful<Div> {
@@ -348,13 +345,57 @@ pub fn settings_subsection_heading(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .min_w(px(0.0))
         .px_2()
         .pt(ui_scale.px(24.0))
         .pb_2()
-        .text_size(theme.ui_text(14.0))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme.colors.foreground.primary)
-        .child(title.into())
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme.ui_text(14.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.foreground.primary)
+                .child(title.into()),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(theme.ui_text(13.0))
+                .text_color(theme.colors.foreground.secondary)
+                .truncate()
+                .child(hint)
+        }))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsNoteTone {
+    Secondary,
+    Primary,
+    Warning,
+    Danger,
+}
+
+/// A line of explanation among a page's rows: a status, a hint, a problem.
+pub fn settings_note(
+    text: impl Into<SharedString>,
+    tone: SettingsNoteTone,
+    theme: AppTheme,
+) -> Div {
+    let color = match tone {
+        SettingsNoteTone::Secondary => theme.colors.foreground.secondary,
+        SettingsNoteTone::Primary => theme.colors.foreground.primary,
+        SettingsNoteTone::Warning => theme.colors.status.warning.foreground,
+        SettingsNoteTone::Danger => theme.colors.status.danger.foreground,
+    };
+    div()
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(13.0))
+        .text_color(color)
+        .child(text.into())
 }
 
 /// A bordered container for option lists and details below a row.

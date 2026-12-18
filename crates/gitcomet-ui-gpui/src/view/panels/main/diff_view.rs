@@ -4,7 +4,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
-use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice, FileList};
+use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice};
 use gpui::Focusable;
 
 /// The search input's line height; it grows to three lines as newlines are
@@ -2607,17 +2607,8 @@ impl DiffRenderer {
                                     .into_any_element(),
                             )
                         } else {
-                            // Word wrap turns one line into several rows, so the
-                            // projection has to be built before the list is
-                            // asked how long it is.
-                            self.ensure_diff_wrap_visible_rows(window, cx);
-                            let row_count = self
-                                .worktree_preview_visible_len()
-                                .unwrap_or(line_count)
-                                .max(1);
-                            self.file_scroll.preview_list =
-                                self.list_built_now(row_count, window, cx);
-                            self.apply_held_list_place(FileList::Preview, row_count);
+                            let row_count =
+                                self.layout_worktree_preview_rows(line_count, window, cx);
                             let wrapped = self.worktree_preview_wrap_active();
                             let list = uniform_list(
                                 "worktree_preview_list",

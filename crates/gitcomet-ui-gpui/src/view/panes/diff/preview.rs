@@ -1171,6 +1171,26 @@ impl DiffRenderer {
         Some(self.diff_wrap_visible_rows.len())
     }
 
+    /// The preview list's row count for this frame, with the frame's list
+    /// build recorded and a held place put back on it.
+    pub(in crate::view) fn layout_worktree_preview_rows(
+        &mut self,
+        line_count: usize,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> usize {
+        // Word wrap turns one line into several rows, so the projection has
+        // to be built before the list is asked how long it is.
+        self.ensure_diff_wrap_visible_rows(window, cx);
+        let row_count = self
+            .worktree_preview_visible_len()
+            .unwrap_or(line_count)
+            .max(1);
+        self.file_scroll.preview_list = self.list_built_now(row_count, window, cx);
+        self.apply_held_list_place(super::FileList::Preview, row_count);
+        row_count
+    }
+
     /// Whether the file preview's rows are currently a wrap projection of its
     /// lines rather than the lines themselves.
     pub(in crate::view) fn worktree_preview_wrap_active(&self) -> bool {

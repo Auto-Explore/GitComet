@@ -19,6 +19,7 @@ use crate::session::RepoSessionPreferences;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
@@ -717,24 +718,24 @@ fn capture_queries(
     inputs: &mut InputQueries,
 ) {
     match message {
-        Msg::OpenRepo(path)
-        | Msg::OpenRepoFromExternalDrop(path)
-        | Msg::OpenDocumentRepository { path, .. } => {
+        Msg::GitFlow(crate::msg::GitFlowMsg::Finish { plan, .. }) => {
+            if let Some(path) = plan.command.finish_worktree() {
+                capture_opened_worktree(state, repos, inputs, path);
+            }
+        }
+        Msg::OpenDocumentRepository {
+            path,
+            activate: false,
+            ..
+        } => {
             if !state.repos.iter().any(|repo| repo.spec.workdir == *path) {
                 inputs.load_preferences();
             }
-            if matches!(
-                message,
-                Msg::OpenDocumentRepository {
-                    activate: false,
-                    ..
-                }
-            ) {
-                return;
-            }
-            if let Some(repo) = state.repos.iter().find(|repo| repo.spec.workdir == *path) {
-                inputs.activation(state, repos, repo.id);
-            }
+        }
+        Msg::OpenRepo(path)
+        | Msg::OpenRepoFromExternalDrop(path)
+        | Msg::OpenDocumentRepository { path, .. } => {
+            capture_opened_worktree(state, repos, inputs, path);
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
         Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),
@@ -1335,13 +1336,10 @@ fn capture_command(
             }
         }
     }
-    if succeeded
-        && let RepoCommandKind::RemoveWorktree { path, .. }
-        | RepoCommandKind::ForceRemoveWorktree { path, .. } = command
-    {
+    if let Some(WorktreeCleanup::Removed(path)) = command.worktree_cleanup(succeeded) {
         let mut order: Vec<_> = state.repos.iter().map(|repo| repo.id).collect();
         let mut active = state.active_repo;
-        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == *path) {
+        for removed in state.repos.iter().filter(|repo| repo.spec.workdir == path) {
             let index = order
                 .iter()
                 .position(|id| *id == removed.id)

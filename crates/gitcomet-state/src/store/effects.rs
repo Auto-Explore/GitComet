@@ -6,6 +6,7 @@ mod control;
 mod diff_session;
 mod file_history;
 mod filesystem_targets;
+mod git_flow;
 mod history_authors;
 mod history_find;
 mod indexed_history;
@@ -219,6 +220,9 @@ pub(super) fn schedule_effect(
             msg_tx,
             work,
         ),
+        Effect::GitFlow(work) => {
+            git_flow::schedule(metadata_executor, thread_state, repos, msg_tx, work)
+        }
         Effect::RepoCommand(work) => repo_commands::schedule(
             executor,
             filesystem_executor,
@@ -565,19 +569,13 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadLargeFileSupport { repo_id } => {
-            if let Some((msg_tx, cancellation)) =
-                repo_load_context(thread_state, repos, msg_tx, repo_id)
-            {
-                repo_load::schedule_load_large_file_support(
-                    metadata_executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    cancellation,
-                );
-            }
-        }
+        Effect::LoadLargeFileSupport { repo_id } => repo_load::schedule_load_large_file_support(
+            metadata_executor,
+            thread_state,
+            repos,
+            msg_tx,
+            repo_id,
+        ),
         Effect::LoadFileBrowser { repo_id, source } => {
             if let Some((msg_tx, cancellation)) =
                 load_tokens::file_browser_load_context(thread_state, repos, msg_tx, repo_id)
@@ -987,12 +985,11 @@ pub(super) fn schedule_effect(
                 force,
             );
         }
-        Effect::DeleteBranch { repo_id, name } => {
-            repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
-        Effect::ForceDeleteBranch { repo_id, name } => {
-            repo_actions::schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
+        Effect::DeleteBranch {
+            repo_id,
+            name,
+            force,
+        } => repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name, force),
         Effect::DeleteBranches {
             repo_id,
             names,

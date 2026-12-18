@@ -207,6 +207,12 @@ pub struct RepoState {
     /// Git LFS / git-annex facts; drives whether per-row state is computed.
     pub large_file_support: Loadable<Arc<gitcomet_core::large_files::LargeFileSupport>>,
     pub large_file_support_rev: u64,
+    pub git_flow: Loadable<Arc<gitcomet_core::git_flow::snapshot::GitFlowSnapshot>>,
+    pub git_flow_rev: u64,
+    /// What the open Git Flow dialog asked for; `None` until one opens.
+    pub git_flow_facts: Option<super::GitFlowFacts>,
+    pub git_flow_preflight: super::FlowPreflight,
+    pub git_flow_facts_rev: u64,
     /// Per-row large-file state, produced with line stats under the same
     /// generation and kept across rescans like them.
     pub uncommitted_large_files: Arc<gitcomet_core::large_files::UncommittedLargeFiles>,
@@ -483,6 +489,11 @@ impl RepoState {
             submodules_rev: 0,
             large_file_support: Loadable::NotLoaded,
             large_file_support_rev: 0,
+            git_flow: Loadable::NotLoaded,
+            git_flow_rev: 0,
+            git_flow_facts: None,
+            git_flow_preflight: super::FlowPreflight::default(),
+            git_flow_facts_rev: 0,
             uncommitted_large_files: Arc::default(),
             large_files_rev: 0,
             lfs_locks: Loadable::NotLoaded,
@@ -822,6 +833,47 @@ impl RepoState {
         if !self.large_file_support_active() {
             self.set_uncommitted_large_files(Arc::default());
         }
+    }
+
+    pub(crate) fn set_git_flow(
+        &mut self,
+        snapshot: Loadable<gitcomet_core::git_flow::snapshot::GitFlowSnapshot>,
+    ) {
+        let snapshot = loadable_into_arc(snapshot);
+        if self.git_flow == snapshot {
+            return;
+        }
+        self.git_flow = snapshot;
+        self.git_flow_rev = self.git_flow_rev.wrapping_add(1);
+    }
+
+    /// This repository's remembered "Also delete the remote branch" choice
+    /// for finishing a `type_id` branch.
+    pub fn flow_delete_remote(&self, type_id: &str) -> Option<bool> {
+        let snapshot = self.shared_preferences.as_ref()?;
+        snapshot
+            .preferences
+            .flow_delete_remote
+            .get(type_id)
+            .copied()
+    }
+
+    pub(crate) fn set_git_flow_facts(&mut self, facts: Option<super::GitFlowFacts>) {
+        if self.git_flow_facts == facts {
+            return;
+        }
+        self.git_flow_facts = facts;
+        self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn set_git_flow_preflight(&mut self, preflight: super::FlowPreflight) {
+        if let super::FlowPreflight::Checking { cancellation, .. }
+        | super::FlowPreflight::Refreshing { cancellation } = &self.git_flow_preflight
+        {
+            cancellation.cancel();
+        }
+        self.git_flow_preflight = preflight;
+        self.git_flow_facts_rev = self.git_flow_facts_rev.wrapping_add(1);
     }
 
     /// The repository uses Git LFS or git-annex, so rows carry their state.

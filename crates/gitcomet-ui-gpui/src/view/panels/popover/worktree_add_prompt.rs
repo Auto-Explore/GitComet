@@ -164,26 +164,12 @@ pub(super) fn worktree_add_request(
 
 /// Compared lexically: a filesystem check here would run on every render.
 fn is_listed_worktree(repo: &RepoState, path: &Path) -> bool {
-    let path = lexically_normalized(&repo.spec.workdir.join(path));
+    let path = gitcomet_core::domain::fold_dot_components(&repo.spec.workdir.join(path));
     path == repo.spec.workdir
         || repo
             .worktrees
             .ready()
             .is_some_and(|worktrees| worktrees.iter().any(|worktree| worktree.path == path))
-}
-
-fn lexically_normalized(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component),
-        }
-    }
-    normalized
 }
 
 /// Unticked with a source that is no local branch, git starts the worktree on a
@@ -327,7 +313,14 @@ pub(super) fn panel(
             .read_with(cx, |input, _| input.focus_handle())
             .is_focused(window);
         search.update(cx, |input, cx| {
-            input.set_chromeless(is_focused, cx);
+            input.set_chrome(
+                if is_focused {
+                    components::TextInputChrome::None
+                } else {
+                    components::TextInputChrome::Field
+                },
+                cx,
+            );
             input.set_leading_icon(is_focused.then_some("icons/git_branch.svg"), cx);
         });
 
