@@ -248,7 +248,7 @@ The stream pins each overflowing column's [horizontal scrollbar](../crates/gitco
 
 The diff and merge cog menus share **Show marker map**. It starts enabled, applies across open windows and is saved in the UI session. Hiding it gives the map's width back to the content and leaves a plain scrollbar. File selection and change navigation still work with the map hidden.
 
-The vertical scrollbar covers the whole list. In Full mode a separate [20-pixel minimap](../crates/gitcomet-ui-gpui/src/view/panes/diff/marker_map.rs) beside it shows the viewport and nearby edits. Its scale fits the loaded neighborhood while keeping the viewport outline at least 24 pixels tall when space permits. Thin dividers mark file ends. Faint chevrons indicate more content beyond the map. A colored dot beside a chevron jumps to the nearest edit in that direction in the current file.
+The vertical scrollbar covers the whole list. In Full and Collapsed modes a separate [20-pixel minimap](../crates/gitcomet-ui-gpui/src/view/panes/diff/marker_map.rs) beside it shows the viewport and nearby edits. Its scale fits the loaded neighborhood while keeping the viewport outline at least 24 pixels tall when space permits. Thin dividers mark file ends. Faint chevrons indicate more content beyond the map. A colored dot beside a chevron jumps to the nearest edit in that direction in the current file.
 
 Clicking a tick goes to an edit and clicking empty space centers that location. Edits in the same four-pixel band share a tick and keep their individual navigation targets. A mixed list shades added and removed sections green and red without adding navigation targets. A list made up entirely of one-sided files has no marker map. Pictures, diagrams and cards contribute height without ticks.
 

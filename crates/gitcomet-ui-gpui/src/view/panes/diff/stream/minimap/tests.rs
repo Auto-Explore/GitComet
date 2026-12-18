@@ -35,6 +35,23 @@ impl DiffStreamView {
         assert_eq!(costs.realloc_ops, 0, "{costs:?}");
     }
 
+    pub(in crate::view) fn assert_source_index_allocations(&mut self, cx: &App) {
+        let pitch = self.dimensions.unwrap().0;
+        let section = self.sections[0].live.as_mut().unwrap();
+        let pane = section.renderer.read(cx);
+        assert!(!section.edits.spans.is_empty());
+        let _ = measure_allocations(|| {});
+        let (_, costs) = measure_allocations(|| {
+            for _ in 0..1000 {
+                section
+                    .edits
+                    .measure_source(black_box(pane), black_box(pitch));
+            }
+        });
+        assert_eq!(costs.alloc_ops, 0, "{costs:?}");
+        assert_eq!(costs.realloc_ops, 0, "{costs:?}");
+    }
+
     pub(in crate::view) fn assert_minimap_allocations(&self, cx: &App) {
         let current = self.map_current(self.placed, self.scroll.handle().bounds().size.height);
         let section = &self.sections[current];

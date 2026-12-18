@@ -39,24 +39,36 @@ pub(crate) fn change_block_ranges(
 /// inside a block, for unchanged rows.
 pub(crate) fn change_block_ranges_with_transparent_rows(
     len: usize,
-    mut is_change: impl FnMut(usize) -> bool,
-    mut is_transparent: impl FnMut(usize) -> bool,
+    is_change: impl FnMut(usize) -> bool,
+    is_transparent: impl FnMut(usize) -> bool,
 ) -> Vec<Range<usize>> {
     let mut out = Vec::new();
+    visit_change_blocks(len, is_change, is_transparent, |rows| out.push(rows));
+    out
+}
+
+pub(crate) fn visit_change_blocks(
+    len: usize,
+    mut is_change: impl FnMut(usize) -> bool,
+    mut is_transparent: impl FnMut(usize) -> bool,
+    mut emit: impl FnMut(Range<usize>),
+) {
     let mut open: Option<Range<usize>> = None;
     for ix in 0..len {
         if is_change(ix) {
             open.get_or_insert(ix..ix).end = ix + 1;
-        } else if let Some(block) = open.as_mut() {
+        } else if let Some(mut block) = open.take() {
             if is_transparent(ix) {
                 block.end = ix + 1;
+                open = Some(block);
             } else {
-                out.extend(open.take());
+                emit(block);
             }
         }
     }
-    out.extend(open);
-    out
+    if let Some(block) = open {
+        emit(block);
+    }
 }
 
 #[cfg(test)]

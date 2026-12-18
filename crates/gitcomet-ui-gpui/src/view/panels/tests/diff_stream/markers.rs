@@ -256,12 +256,17 @@ fn warmed_stream_minimap_is_allocation_free(cx: &mut TestAppContext) {
         || {
             let (view, cx) = sparse(cx);
             cx.update(|_, app| {
-                view.read(app)
-                    .main_pane
-                    .read(app)
-                    .diff_stream
-                    .read(app)
-                    .assert_minimap_allocations(app);
+                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+                stream.read(app).assert_minimap_allocations(app);
+                stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
+                view.update(app, |root, cx| {
+                    root.set_diff_content_mode(DiffContentMode::Collapsed, cx)
+                });
+            });
+            wait_until(cx, "collapsed ticks", |cx| painted_markers(cx).len() == 4);
+            cx.update(|_, app| {
+                let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+                stream.update(app, |s, cx| s.assert_source_index_allocations(cx));
             });
         },
     );
@@ -325,7 +330,7 @@ fn dense_edits_share_ticks_without_losing_navigation_stops(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn local_map_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext) {
+fn local_map_tracks_both_content_modes_and_same_height_edits(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 2);
     cx.update(|_, app| {
         view.update(app, |root, cx| {
@@ -364,9 +369,11 @@ fn local_map_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext)
     });
     assert_eq!(stream_scroll(cx, &view).1, tops);
     sections::choose_heading_action(cx, "diff_stream_section_collapsed_0");
-    assert_eq!(painted_markers(cx).len(), 1);
+    wait_until(cx, "both Collapsed and Full edits", |cx| {
+        painted_markers(cx).len() == 2
+    });
     sections::choose_heading_action(cx, "diff_stream_section_full_0");
-    assert_eq!(painted_markers(cx).len(), 2);
+    wait_until(cx, "both Full edits", |cx| painted_markers(cx).len() == 2);
     cx.update(|_, app| {
         view.update(app, |root, cx| {
             root.set_diff_view_mode(DiffViewMode::Inline, cx)
@@ -392,6 +399,46 @@ fn local_map_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext)
         pane.diff_selection_anchor == pane.diff_nav_entries().first().copied()
             && pane.live_focused_change_block().is_some()
     }));
+}
+
+#[gpui::test]
+fn collapsed_stream_maps_only_changes_and_follows_expansion(cx: &mut TestAppContext) {
+    let (view, cx) = viewport::files(cx, 1);
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Split, cx);
+            root.set_diff_content_mode(DiffContentMode::Collapsed, cx);
+        })
+    });
+    let changes = (1..=35).map(|row| row * 50).collect::<Vec<_>>();
+    load_edits(cx, &view, "dir/0000.txt", 1800, &changes);
+    wait_until(cx, "one marker per collapsed hunk", |cx| {
+        painted_markers(cx).len() == changes.len()
+    });
+    let first = painted_markers(cx)[0];
+    let pane = cx.update(|_, app| renderers_of(&view, app)[0].clone());
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            let header = pane.collapsed_diff_hunks[0].src_ix;
+            assert!(pane.collapsed_diff_hidden_up_rows(header) > 0);
+            pane.collapsed_diff_reveal_hunk_up(header, cx);
+        })
+    });
+    wait_until(cx, "new context moves the first change", |cx| {
+        let ticks = painted_markers(cx);
+        ticks.len() == changes.len() && ticks[0] > first + 0.02
+    });
+    let tick = *painted_markers(cx).last().unwrap();
+    let at = tick_location(cx, tick);
+    cx.simulate_click(at, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = pane.read(app);
+        let last = pane.collapsed_change_blocks().pop().unwrap();
+        assert_eq!(pane.diff_selection_anchor, Some(last.start));
+        assert_eq!(pane.diff_focused_change_block.as_ref().unwrap().rows, last);
+        assert!(pane.diff_selection_range.is_none());
+    });
 }
 
 #[gpui::test]

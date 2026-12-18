@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::view::diff_navigation::{
-    change_block_ranges, change_block_ranges_with_transparent_rows,
+    change_block_ranges_with_transparent_rows, visit_change_blocks,
 };
 
 impl DiffRenderer {
@@ -23,12 +23,26 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn collapsed_change_blocks(&self) -> Vec<Range<usize>> {
+        let mut blocks = Vec::new();
+        self.visit_collapsed_changes(|rows| blocks.push(rows));
+        blocks
+    }
+
+    pub(in crate::view::panes::diff) fn visit_collapsed_changes(
+        &self,
+        emit: impl FnMut(Range<usize>),
+    ) {
         let rows = &self.collapsed_diff_visible_rows;
-        change_block_ranges(rows.len(), |visible_ix| {
-            rows[visible_ix]
-                .row_ix()
-                .is_some_and(|row_ix| self.file_diff_row_is_change(row_ix))
-        })
+        visit_change_blocks(
+            rows.len(),
+            |visible_ix| {
+                rows[visible_ix]
+                    .row_ix()
+                    .is_some_and(|row_ix| self.file_diff_row_is_change(row_ix))
+            },
+            |_| false,
+            emit,
+        )
     }
 
     /// Source-visible rows; hunk and file headers end a block.

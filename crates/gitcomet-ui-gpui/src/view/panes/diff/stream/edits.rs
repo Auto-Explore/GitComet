@@ -65,7 +65,7 @@ impl EditIndex {
                 ix
             }
         };
-        pane.visit_file_changes(|rows| {
+        let record = |rows: std::ops::Range<usize>| {
             let mut sides = DiffChangeSides::default();
             for ix in rows.clone() {
                 sides = sides.union(sides_of(ix));
@@ -82,7 +82,12 @@ impl EditIndex {
                     sides,
                 });
             }
-        });
+        };
+        if pane.diff_visible_is_file_view {
+            pane.visit_file_changes(record);
+        } else if pane.is_collapsed_diff_projection_active() {
+            pane.visit_collapsed_changes(record);
+        }
         self.layout = Some(layout);
     }
 }

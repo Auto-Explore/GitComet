@@ -178,7 +178,7 @@ pub(crate) struct DiffStreamView {
     tops: Rc<[Pixels]>,
     scrollbar: components::Scrollbar,
     minimap: Rc<super::marker_map::MarkerMap<Self>>,
-    has_full: bool,
+    has_comparison: bool,
     /// The repository's selection request the stream last scrolled for.
     seen_request: Option<u64>,
     /// A file to bring to the top once the list has a size.
@@ -250,7 +250,7 @@ impl DiffStreamView {
             tops: Rc::from([px(0.0)]),
             scrollbar,
             minimap: Rc::new(super::marker_map::MarkerMap::new(owner, ())),
-            has_full: false,
+            has_comparison: false,
             seen_request: None,
             reveal: None,
             anchor: None,
@@ -887,9 +887,8 @@ impl DiffStreamView {
         });
     }
 
-    fn shows_edits(&self, section: &StreamSection, mode: DiffContentMode) -> bool {
-        section.display.content.unwrap_or(mode) == DiffContentMode::Full
-            && !section.one_sided()
+    fn is_comparison(&self, section: &StreamSection) -> bool {
+        !section.one_sided()
             && !section.display.uses_media_viewport()
             && self.placeholder(section).is_none()
     }
@@ -906,7 +905,8 @@ impl DiffStreamView {
             return;
         };
         let section = &self.sections[ix];
-        if !self.shows_edits(section, mode)
+        if section.display.content.unwrap_or(mode) != DiffContentMode::Full
+            || !self.is_comparison(section)
             || self
                 .selected_repo()
                 .and_then(|repo| repo.diff_state.diff_target.as_ref())
@@ -1448,8 +1448,10 @@ impl DiffStreamView {
             .filter(|_| self.selection == Selection::AwaitingFirstEdit));
         for &ix in &self.live {
             let section = &self.sections[ix];
-            let indexed = (map && nearby.contains(&ix) || requested == Some(&section.entry.key))
-                && self.shows_edits(section, preferences.content_mode);
+            let reveal = requested == Some(&section.entry.key)
+                && section.display.content.unwrap_or(preferences.content_mode)
+                    == DiffContentMode::Full;
+            let indexed = (map && nearby.contains(&ix) || reveal) && self.is_comparison(section);
             let section = &mut self.sections[ix];
             let Some(renderer) = section.renderer().cloned() else {
                 continue;
@@ -1489,11 +1491,14 @@ impl DiffStreamView {
                 continue;
             }
             if pane.is_markdown_preview_active() {
-                section.measure_markdown(indexed && pane.shows_diff_scrollbar_markers(), cx);
+                section.measure_markdown(
+                    indexed && !pane.one_sided_layout() && !pane.is_file_preview_active(),
+                    cx,
+                );
                 continue;
             }
             let source_markers = indexed
-                && pane.shows_diff_scrollbar_markers()
+                && !pane.one_sided_layout()
                 && matches!(
                     pane.rendered_file_diff_loadable(),
                     Some(Loadable::Ready(Some(_)))
@@ -1522,7 +1527,7 @@ impl DiffStreamView {
                 rows
             }));
             section.bottom_gutter = gutter;
-            if source_markers && renderer.read(cx).diff_visible_is_file_view {
+            if source_markers {
                 if let Some(live) = &mut section.live {
                     live.edits.measure_source(renderer.read(cx), pitch);
                 }
@@ -1570,13 +1575,13 @@ impl DiffStreamView {
         let mut tops = Vec::with_capacity(self.sections.len() + 1);
         let mut top = px(0.0);
         tops.push(top);
-        let mut has_full = false;
+        let mut has_comparison = false;
         for section in &self.sections {
-            has_full |= self.shows_edits(section, preferences.content_mode);
+            has_comparison |= self.is_comparison(section);
             top += height(section);
             tops.push(top);
         }
-        self.has_full = has_full;
+        self.has_comparison = has_comparison;
         self.dimensions = Some(dimensions);
         tops.into()
     }
@@ -2171,7 +2176,7 @@ impl Render for DiffStreamView {
             components::ScrollbarAxis::Vertical,
         );
         let mut scrollbar = self.scrollbar.clone();
-        if self.has_full && gutter > px(0.) && crate::session_ui::show_marker_map(cx) {
+        if self.has_comparison && gutter > px(0.) && crate::session_ui::show_marker_map(cx) {
             let width = px(crate::kit::MINIMAP_COLUMN_WIDTH_PX);
             gutter += width;
             scrollbar = scrollbar.minimap(width, self.minimap.clone());

@@ -212,11 +212,12 @@ impl DiffRenderer {
         ) {
             (DiffViewMode::Inline, Some(provider), _) => provider.visit_change_blocks(project),
             (DiffViewMode::Split, _, Some(provider)) => provider.visit_change_blocks(project),
-            _ => diff_navigation::change_block_ranges(self.file_diff_row_len(), |ix| {
-                self.file_diff_row_is_change(ix)
-            })
-            .into_iter()
-            .for_each(project),
+            _ => diff_navigation::visit_change_blocks(
+                self.file_diff_row_len(),
+                |ix| self.file_diff_row_is_change(ix),
+                |_| false,
+                project,
+            ),
         }
     }
 
