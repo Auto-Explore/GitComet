@@ -723,13 +723,9 @@ impl DiffRenderer {
 
         self.maybe_autoscroll_diff_to_first_change();
 
-        let section = self.is_stream_section();
-        let (scroll_handle, mut scrollbar_gutter) = self.markdown_scroll(&self.diff_scroll);
-        let scrollbar = (!section).then(|| {
-            let (bar, width) = self.markdown_map_scrollbar(&scroll_handle, ui_scale_percent, cx);
-            scrollbar_gutter += width;
-            bar.render(theme)
-        });
+        let (scroll_handle, scrollbar_gutter, scrollbar) =
+            self.markdown_map_scrollbar(ui_scale_percent, cx);
+        let section = scrollbar.is_none();
         let editor_font_family: SharedString =
             crate::font_preferences::current_editor_font_family(cx).into();
         let image_root = self.markdown_preview_image_root();
@@ -869,7 +865,7 @@ impl DiffRenderer {
                             .pr(scrollbar_gutter)
                             .child(body),
                     )
-                    .children(scrollbar)
+                    .children(scrollbar.map(|bar| bar.render(theme)))
                     // Over the divider, the height of the viewport rather than
                     // of the document; the spacers take no pointer events.
                     .when(self.diff_view == DiffViewMode::Split, |area| {

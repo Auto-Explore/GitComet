@@ -1,7 +1,7 @@
 use super::super::helpers::state::{DiffFocusedChangeBlock, DiffHorizontalScrollColumn};
 use super::super::{DiffRenderer, DiffViewMode};
 use super::{EditIndex, EditSpan, Layout, MapView, MarkerMap, Section};
-use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar};
+use crate::kit::{MINIMAP_COLUMN_WIDTH_PX, Scrollbar, ScrollbarAxis};
 use crate::theme::AppTheme;
 use crate::view::{markdown_preview::MarkdownPreviewDiff, rows::MarkdownDocumentContext};
 use gpui::{
@@ -129,19 +129,27 @@ impl DiffRenderer {
 
     pub(in crate::view) fn markdown_map_scrollbar(
         &mut self,
-        scroll: &ScrollHandle,
         scale: u32,
         cx: &Context<Self>,
-    ) -> (Scrollbar, Pixels) {
+    ) -> (ScrollHandle, Pixels, Option<Scrollbar>) {
+        if let Some(stream) = self.stream_scroll() {
+            return (stream.clone(), px(0.), None);
+        }
         self.prepare_pane_maps(Surface::Markdown(self.diff_view, scale), true, cx);
-        let width = if self.marker_maps.is_some() && scroll.max_offset().y > px(0.) {
+        let scroll = self.diff_scroll.0.borrow().base_handle.clone();
+        let gutter = Scrollbar::visible_gutter(scroll.clone(), ScrollbarAxis::Vertical);
+        let width = if self.marker_maps.is_some() && gutter > px(0.) {
             px(MINIMAP_COLUMN_WIDTH_PX)
         } else {
             px(0.)
         };
         let id = "diff_markdown_preview_scrollbar";
         let bar = Scrollbar::new(id, scroll.clone()).always_visible();
-        (self.attach_marker_map(bar, id, 0, width), width)
+        (
+            scroll,
+            gutter + width,
+            Some(self.attach_marker_map(bar, id, 0, width)),
+        )
     }
 
     pub(in crate::view) fn measure_markdown_map(
