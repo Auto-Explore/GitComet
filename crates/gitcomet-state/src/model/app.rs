@@ -133,6 +133,22 @@ impl Default for MaintenanceSettings {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SubmoduleSettings {
+    /// After a checkout, pull, hard reset or stash apply moves a first-level
+    /// submodule's recorded commit, check the submodule out there too when it
+    /// was in sync before. Git's own `submodule.recurse` takes precedence.
+    pub follow_pointers: bool,
+}
+
+impl Default for SubmoduleSettings {
+    fn default() -> Self {
+        Self {
+            follow_pointers: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FileBrowserSettings {
     /// Active file browsing follows the selected history row.
     pub follow_selected_commit: bool,
@@ -208,6 +224,9 @@ pub struct AppState {
     pub unpushed_submodules_prompt: Option<UnpushedSubmodulesPrompt>,
     pub unpushed_submodules_prompt_generation: u64,
     pub submodule_push_override: Option<SubmodulePushOverride>,
+    pub submodule_checkout_prompt: Option<SubmoduleCheckoutPrompt>,
+    pub submodule_checkout_prompt_generation: u64,
+    pub submodule_settings: SubmoduleSettings,
     pub submodule_trust_prompt: Option<SubmoduleTrustPromptState>,
     /// A submodule trust check is running in the background. Set the moment the
     /// add/update/load is triggered and cleared when the check resolves, so the
@@ -448,6 +467,25 @@ pub struct SubmodulePushOverride {
 pub enum UnpushedSubmodulesAnswer {
     PushSubmodulesFirst,
     PushAnyway,
+}
+
+/// A submodule checkout the guard stopped: one answer runs `operation`
+/// again with the policy the user picked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubmoduleCheckoutPrompt {
+    pub generation: u64,
+    pub repo_id: RepoId,
+    pub operation: SubmoduleCheckoutOperation,
+    pub risks: Vec<gitcomet_core::submodule_checkout::SubmoduleCheckoutRisk>,
+}
+
+/// What moves a first-level submodule's checkout to its pointer.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum SubmoduleCheckoutOperation {
+    /// Discarding these paths in the parent restores a submodule pointer.
+    Discard { paths: Vec<PathBuf> },
+    /// Checking a submodule out at the commit its parent records.
+    UpdateToRecorded { path: PathBuf },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

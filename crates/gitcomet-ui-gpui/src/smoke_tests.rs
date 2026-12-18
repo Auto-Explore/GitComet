@@ -381,7 +381,12 @@ impl GitRepository for SubmoduleTestRepo {
         Self::unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         Self::unsupported()
     }
 }
@@ -575,7 +580,12 @@ impl GitRepository for StashTestRepo {
         Self::unsupported()
     }
 
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
         Self::unsupported()
     }
 }

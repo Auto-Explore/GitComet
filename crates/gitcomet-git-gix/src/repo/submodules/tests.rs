@@ -396,7 +396,7 @@ fn listed_submodules_follow_an_index_rewritten_without_a_newer_mtime() {
     add_gitlink(root, "sub", &"1".repeat(40));
     let repo = open_repo(root);
     let recorded = || {
-        repo.list_submodules_impl()
+        repo.submodule_rows_impl()
             .unwrap()
             .into_iter()
             .map(|submodule| submodule.recorded_head.as_ref().to_owned())

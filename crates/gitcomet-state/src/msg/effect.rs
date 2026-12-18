@@ -341,6 +341,12 @@ pub enum Effect {
     DiscardWorktreeChangesPaths {
         repo_id: RepoId,
         paths: Vec<PathBuf>,
+        submodules: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+    },
+    UpdateSubmoduleToRecorded {
+        repo_id: RepoId,
+        path: PathBuf,
+        policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
     },
     Commit {
         repo_id: RepoId,
@@ -460,6 +466,7 @@ impl Effect {
             | Self::UnstagePaths { .. }
             | Self::DiscardWorktreeChangesPath { .. }
             | Self::DiscardWorktreeChangesPaths { .. }
+            | Self::UpdateSubmoduleToRecorded { .. }
             | Self::Commit { .. }
             | Self::PreviewTagPush { .. }
             | Self::LoadInteractiveRebaseSetup { .. }

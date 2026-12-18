@@ -1009,7 +1009,12 @@ impl GitRepository for CutOff {
         fetch_all(&self, prune: bool) -> Result<CommandOutput>;
         pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput>;
         push_with_output(&self) -> Result<CommandOutput>;
-        discard_worktree_changes(&self, paths: &[&Path]) -> Result<()>;
+        discard_worktree_changes_with_submodules(
+            &self,
+            paths: &[&Path],
+            policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+            remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy
+        ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport>;
     }
 }
 

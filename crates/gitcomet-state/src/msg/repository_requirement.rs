@@ -64,6 +64,11 @@ impl Msg {
             | Self::CreateBranchAndCheckout { repo_id, .. }
             | Self::DiscardWorktreeChangesPath { repo_id, .. }
             | Self::DiscardWorktreeChangesPaths { repo_id, .. }
+            | Self::UpdateSubmoduleToRecorded { repo_id, .. }
+            | Self::AnswerSubmoduleCheckoutPrompt {
+                prompt: crate::model::SubmoduleCheckoutPrompt { repo_id, .. },
+                ..
+            }
             | Self::DropStash { repo_id, .. }
             | Self::InteractiveCherryPick { repo_id, .. }
             | Self::InteractiveRebase { repo_id, .. }
@@ -302,6 +307,7 @@ impl Msg {
             | Self::SetGitLogSettings { .. }
             | Self::SetRemoteSettings(..)
             | Self::SetMaintenanceSettings(..)
+            | Self::SetSubmoduleSettings(..)
             | Self::SetFileBrowserSettings(..)
             | Self::SetLargeFileSettings(..)
             | Self::SetHistoryHiddenRefs(..)
@@ -312,6 +318,7 @@ impl Msg {
             | Self::DismissForceDeleteBranchPrompt { .. }
             | Self::DismissForceRemoveWorktreePrompt { .. }
             | Self::DismissUnpushedSubmodulesPrompt { .. }
+            | Self::DismissSubmoduleCheckoutPrompt { .. }
             | Self::CloneRepo { .. }
             | Self::AbortCloneRepo { .. }
             | Self::AnswerSubmoduleTrustPrompt { .. }

@@ -7,9 +7,11 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
+use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
 };
+use gitcomet_core::submodule_checkout::{SubmoduleCheckoutPolicy, SubmoduleCheckoutReport};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -388,9 +390,11 @@ pub(super) fn schedule_checkout_branch(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     name: String,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(&name);
     let branch = name.clone();
+    let follow_tx = msg_tx.clone();
     schedule_branch_action(
         executor,
         repos,
@@ -401,7 +405,11 @@ pub(super) fn schedule_checkout_branch(
         context,
         branch,
         WorktreeRedirect::OpenOnly,
-        move |repo, _cancellation| repo.checkout_branch(&name),
+        move |repo, _cancellation| {
+            following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+                repo.checkout_branch(&name)
+            })
+        },
     );
 }
 
@@ -416,8 +424,16 @@ pub(super) fn schedule_checkout_remote_branch(
     branch: String,
     local_branch: String,
     mode: CheckoutRemoteBranchMode,
+    follow_submodules: bool,
 ) {
     let context = single_line_context(format!("{remote}/{branch} → {local_branch}"));
+    let target = local_branch.clone();
+    let follow_tx = msg_tx.clone();
+    let run = move |repo: &dyn GitRepository, _cancellation: &CancellationToken| {
+        following_submodule_pointers(repo, follow_submodules, &follow_tx, repo_id, || {
+            repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
+        })
+    };
     match mode {
         CheckoutRemoteBranchMode::Create => schedule_repo_action_with_hook(
             executor,
@@ -426,29 +442,22 @@ pub(super) fn schedule_checkout_remote_branch(
             repo_id,
             RepoActionKind::CheckoutRemoteBranch,
             context,
-            move |repo, _cancellation| {
-                repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
-            },
+            move |repo, cancellation| run(repo.as_ref(), cancellation),
             send_refresh_branches_on_success,
             repo_action_finished(RepoActionKind::CheckoutRemoteBranch),
         ),
-        CheckoutRemoteBranchMode::Overwrite => {
-            let target = local_branch.clone();
-            schedule_branch_action(
-                executor,
-                repos,
-                backend,
-                msg_tx,
-                repo_id,
-                RepoActionKind::CheckoutRemoteBranch,
-                context,
-                target,
-                WorktreeRedirect::RunThere,
-                move |repo, _cancellation| {
-                    repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
-                },
-            )
-        }
+        CheckoutRemoteBranchMode::Overwrite => schedule_branch_action(
+            executor,
+            repos,
+            backend,
+            msg_tx,
+            repo_id,
+            RepoActionKind::CheckoutRemoteBranch,
+            context,
+            target,
+            WorktreeRedirect::RunThere,
+            run,
+        ),
     }
 }
 
@@ -458,8 +467,10 @@ pub(super) fn schedule_checkout_commit(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     commit_id: gitcomet_core::domain::CommitId,
+    follow_submodules: bool,
 ) {
     let context = Some(short_commit_id(commit_id.as_ref()));
+    let follow_tx = msg_tx.clone();
     schedule_repo_action_with_hook(
         executor,
         repos,
@@ -467,7 +478,15 @@ pub(super) fn schedule_checkout_commit(
         repo_id,
         RepoActionKind::CheckoutCommit,
         context,
-        move |repo, _cancellation| repo.checkout_commit(&commit_id),
+        move |repo, _cancellation| {
+            following_submodule_pointers(
+                repo.as_ref(),
+                follow_submodules,
+                &follow_tx,
+                repo_id,
+                || repo.checkout_commit(&commit_id),
+            )
+        },
         |_msg_tx, _repo_id, _result| {},
         repo_action_finished(RepoActionKind::CheckoutCommit),
     );
@@ -948,65 +967,149 @@ pub(super) fn schedule_unstage_paths(
     );
 }
 
-pub(super) fn schedule_discard_worktree_changes_path(
+/// Discards `paths`, moving the checkouts of the submodules among them to
+/// the pointers the discard restores, as `policy` says.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn schedule_discard_worktree_changes(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    action: RepoActionKind,
+    paths: Vec<PathBuf>,
+    policy: SubmoduleCheckoutPolicy,
+    remote_url_policy: RemoteUrlPolicy,
+) {
+    let context = match paths.as_slice() {
+        [path] => path_context(path),
+        paths => paths_context(paths, "files"),
+    };
+    schedule_submodule_checkout(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        action,
+        context,
+        paths.clone(),
+        move |repo| {
+            let unique = dedup_paths(paths);
+            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
+            repo.discard_worktree_changes_with_submodules(&refs, policy, remote_url_policy)
+        },
+    );
+}
+
+pub(super) fn schedule_update_submodule_to_recorded(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     path: PathBuf,
+    policy: SubmoduleCheckoutPolicy,
 ) {
-    let context = path_context(&path);
-    let completed_paths = vec![path.clone()].into();
-    schedule_repo_action_with_hook(
+    schedule_submodule_checkout(
         executor,
         repos,
         msg_tx,
         repo_id,
-        RepoActionKind::DiscardWorktreeChangesPath,
-        context,
-        move |repo, _cancellation| {
-            let path_ref: &Path = &path;
-            repo.discard_worktree_changes(&[path_ref])
-        },
-        |_msg_tx, _repo_id, _result| {},
-        move |repo_id, result| InternalMsg::RepoPathsActionFinished {
-            repo_id,
-            action: RepoActionKind::DiscardWorktreeChangesPath,
-            paths: completed_paths,
-            result,
-        },
+        RepoActionKind::UpdateSubmoduleToRecorded,
+        path_context(&path),
+        vec![path.clone()],
+        move |repo| repo.update_submodule_to_recorded(&path, policy),
     );
 }
 
-pub(super) fn schedule_discard_worktree_changes_paths(
+/// Runs an action that may move submodule checkouts, reports what moved, and
+/// finishes for `paths`, which name the operation a guard prompt runs again.
+#[allow(clippy::too_many_arguments)]
+fn schedule_submodule_checkout(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
+    action: RepoActionKind,
+    context: Option<String>,
     paths: Vec<PathBuf>,
+    run: impl FnOnce(&dyn GitRepository) -> Result<SubmoduleCheckoutReport, Error> + Send + 'static,
 ) {
-    let context = paths_context(&paths, "files");
-    let completed_paths = paths.clone().into();
-    schedule_repo_action_with_hook(
+    spawn_repo_action(
         executor,
         repos,
-        msg_tx,
         repo_id,
-        RepoActionKind::DiscardWorktreeChangesPaths,
-        context,
-        move |repo, _cancellation| {
-            let unique = dedup_paths(paths);
-            let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-            repo.discard_worktree_changes(&refs)
-        },
-        |_msg_tx, _repo_id, _result| {},
-        move |repo_id, result| InternalMsg::RepoPathsActionFinished {
-            repo_id,
-            action: RepoActionKind::DiscardWorktreeChangesPaths,
-            paths: completed_paths,
-            result,
+        msg_tx,
+        action,
+        move |repo, msg_tx| {
+            let operation =
+                GitOperationTask::start(repo_id, action.hook_activity_label(), context, &msg_tx);
+            let result = {
+                let _scope = operation.attach();
+                run(repo.as_ref())
+            };
+            let result = result.map(|report| {
+                if !report.is_empty() {
+                    send_or_log(
+                        &msg_tx,
+                        Msg::Internal(InternalMsg::SubmoduleCheckoutReported { repo_id, report }),
+                    );
+                }
+            });
+            let outcome = GitOperationTask::outcome(&result);
+            operation.finish(
+                outcome,
+                InternalMsg::RepoPathsActionFinished {
+                    repo_id,
+                    action,
+                    paths: paths.into(),
+                    result,
+                },
+            );
         },
     );
+}
+
+/// Runs `operation`, then checks out the first-level submodules whose
+/// recorded commit it moved and that were in sync before, and reports them.
+pub(super) fn following_submodule_pointers<T>(
+    repo: &dyn GitRepository,
+    follow: bool,
+    msg_tx: &StoreWorkerSender,
+    repo_id: RepoId,
+    operation: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let report_failure = |what: &str, error: Error| {
+        send_or_log(
+            msg_tx,
+            Msg::ReportError {
+                repo_id: Some(repo_id),
+                message: format!("{what}: {error}"),
+            },
+        );
+    };
+    // A snapshot that cannot be read leaves the submodules where they are;
+    // the operation itself does not fail because of it.
+    let snapshot = if follow {
+        repo.submodule_pointer_snapshot()
+            .map_err(|error| report_failure("Could not read the submodules, so none follow", error))
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let result = operation();
+    if result.is_ok()
+        && let Some(snapshot) = snapshot
+    {
+        match repo.follow_submodule_pointers(&snapshot) {
+            Ok(report) if report.is_empty() => {}
+            Ok(report) => send_or_log(
+                msg_tx,
+                Msg::Internal(InternalMsg::SubmodulePointersFollowed { repo_id, report }),
+            ),
+            Err(error) => report_failure("Moving submodules to their new commits failed", error),
+        }
+    }
+    result
 }
 
 fn commit_context(message: &str, hooks: GitHooks) -> Option<String> {
@@ -1202,6 +1305,7 @@ impl StashAction {
         msg_tx: StoreWorkerSender,
         repo_id: RepoId,
         stash: StashTarget,
+        follow_submodules: bool,
     ) {
         let index = stash.index;
         let reference = format!("stash@{{{index}}}");
@@ -1215,6 +1319,7 @@ impl StashAction {
             ),
         };
         let refresh = msg_tx.clone();
+        let follow_tx = msg_tx.clone();
         schedule_repo_action(
             executor,
             repos,
@@ -1239,10 +1344,19 @@ impl StashAction {
                     })?;
                     repo.stash_drop(index)
                 };
+                let apply = || {
+                    following_submodule_pointers(
+                        repo.as_ref(),
+                        follow_submodules,
+                        &follow_tx,
+                        repo_id,
+                        || repo.stash_apply(&stash.key.id),
+                    )
+                };
                 let result = match self {
-                    StashAction::Apply => return repo.stash_apply(&stash.key.id),
+                    StashAction::Apply => return apply(),
                     StashAction::Pop => {
-                        repo.stash_apply(&stash.key.id)?;
+                        apply()?;
                         drop_applied()
                     }
                     StashAction::Drop => repo.stash_drop(index),

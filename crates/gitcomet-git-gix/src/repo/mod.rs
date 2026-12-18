@@ -18,6 +18,10 @@ use gitcomet_core::services::{
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
+use gitcomet_core::submodule_checkout::{
+    SubmoduleCheckoutPolicy, SubmoduleCheckoutReport, SubmoduleFollowReport,
+    SubmodulePointerSnapshot,
+};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -2478,10 +2482,53 @@ impl GitRepository for GixRepo {
         self.push_submodule_commit_with_output_impl(pointer)
     }
 
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        paths: &[&Path],
+        policy: SubmoduleCheckoutPolicy,
+        remote_url_policy: RemoteUrlPolicy,
+    ) -> Result<SubmoduleCheckoutReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.discard_worktree_changes_with_submodules_impl(paths, policy, remote_url_policy)
+    }
+
     fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.discard_worktree_changes_impl(paths)
+        self.discard_worktree_changes_with_submodules_impl(
+            paths,
+            SubmoduleCheckoutPolicy::Guarded,
+            RemoteUrlPolicy::default(),
+        )
+        .map(drop)
+    }
+
+    fn update_submodule_to_recorded(
+        &self,
+        path: &Path,
+        policy: SubmoduleCheckoutPolicy,
+    ) -> Result<SubmoduleCheckoutReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.update_submodule_to_recorded_impl(path, policy)
+    }
+
+    fn submodule_pointer_snapshot(&self) -> Result<Option<SubmodulePointerSnapshot>> {
+        let _operation = self.operation_lease()?;
+        if self.repository_mode_impl()? == gitcomet_core::domain::RepositoryMode::Bare {
+            return Ok(None);
+        }
+        self.submodule_pointer_snapshot_impl()
+    }
+
+    fn follow_submodule_pointers(
+        &self,
+        snapshot: &SubmodulePointerSnapshot,
+    ) -> Result<SubmoduleFollowReport> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.follow_submodule_pointers_impl(snapshot)
     }
 }
 
