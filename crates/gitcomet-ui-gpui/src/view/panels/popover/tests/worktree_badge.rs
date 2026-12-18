@@ -827,6 +827,14 @@ mod badges {
         assert!(cx.debug_bounds("worktree_badge").is_none());
         assert!(cx.debug_bounds("branch_badge").is_none());
     }
+
+    #[gpui::test]
+    fn filtered_worktree_menu_enter_requires_a_highlighted_action(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+        super::super::check_filtered_row_menu_enter("picker_prompt_item_2", &view, cx);
+    }
+
     /// Right-clicking a worktree row floats the very menu that worktree's sidebar
     /// row opens — asserted against that model, so the two cannot drift apart.
     #[gpui::test]

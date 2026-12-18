@@ -190,7 +190,11 @@ impl PopoverHost {
                 }
                 PickerNavOutcome::Enter => {
                     let payload = list.selected(*selected_index(this));
-                    on_enter(this, payload, query, window, cx);
+                    // A row menu starts without a highlighted action. Never
+                    // let Enter reach a typed picker's create-row fallback.
+                    if payload.is_some() || this.picker_row_menu.is_none() {
+                        on_enter(this, payload, query, window, cx);
+                    }
                 }
                 PickerNavOutcome::Idle => {}
             }
