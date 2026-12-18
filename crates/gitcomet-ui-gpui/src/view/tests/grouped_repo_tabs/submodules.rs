@@ -203,6 +203,78 @@ fn assert_open_tabs(cx: &mut gpui::VisualTestContext, expected: &[u64]) {
 }
 
 #[gpui::test]
+fn attached_tabs_fit_their_labels_and_share_edges_even_when_inactive(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    activate_with_reduced_motion(cx);
+    let mut state = with_submodules();
+    let mut widths = None;
+    for active in [1, 7, 2] {
+        state.active_repo = Some(RepoId(active));
+        publish_tabs(&view, state.clone(), cx);
+        let [dev, other, feature, dev_child, first, second, nested] =
+            TAB_SELECTORS.map(|selector| cx.debug_bounds(selector).unwrap());
+        let sizes = [dev, dev_child, feature, first, second, nested].map(|tab| tab.size.width);
+        assert_eq!(*widths.get_or_insert(sizes), sizes);
+        assert!(dev.size.width < px(80.), "{dev:?}");
+        assert!(second.size.width < px(90.), "{second:?}");
+        for (left, right) in [
+            (dev, dev_child),
+            (feature, first),
+            (first, second),
+            (second, nested),
+        ] {
+            assert_eq!(left.right(), right.left(), "{left:?} {right:?}");
+        }
+        assert_eq!(feature.left() - dev_child.right(), px(6.));
+        assert_eq!(other.left() - nested.right(), px(6.));
+        assert!(other.size.width >= px(126.));
+    }
+
+    state.repos.retain(|repo| matches!(repo.id.0, 1 | 2 | 4));
+    publish_tabs(&view, state.clone(), cx);
+    let edge = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("repo_tab_4").unwrap().left()
+            - cx.debug_bounds("repo_tab_1").unwrap().right()
+    };
+    assert_eq!(edge(cx), px(0.));
+    state.repos.swap(1, 2);
+    state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Flat;
+    publish_tabs(&view, state, cx);
+    assert_eq!(edge(cx), px(6.));
+    assert!(cx.debug_bounds("repo_tab_1").unwrap().size.width >= px(126.));
+}
+
+#[gpui::test]
+fn short_attached_tab_keeps_its_badge_clear_of_the_close_action(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    let mut state = with_submodules();
+    state.repos[0].head_branch = Loadable::Ready("a".into());
+    publish_tabs(&view, state, cx);
+    let tab = cx.debug_bounds("repo_tab_1").unwrap();
+    let badge = cx.debug_bounds("repo_tab_initials_1").unwrap();
+    assert!(tab.size.width < px(80.), "{tab:?}");
+    cx.simulate_mouse_move(tab.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let close = cx.debug_bounds("repo_tab_close_1").unwrap();
+    let fade = cx.debug_bounds("repo_tab_close_fade_1").unwrap();
+    assert_eq!(cx.debug_bounds("repo_tab_1"), Some(tab));
+    assert_eq!(cx.debug_bounds("repo_tab_initials_1"), Some(badge));
+    assert!(badge.right() <= fade.left(), "{badge:?} {fade:?}");
+    assert_eq!(fade.right(), close.left());
+    assert_eq!(close.size, gpui::size(px(18.), px(18.)));
+    assert!(close.right() <= tab.right());
+}
+
+#[gpui::test]
 fn submodule_connections_start_and_stop_at_the_owning_worktree(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =

@@ -136,6 +136,7 @@ const REPO_TAB_CLOSE_FADE_WIDTH_PX: f32 = 16.0;
 const REPO_TAB_INCOMING_MAX_SHOWN: usize = 99;
 pub(in crate::view) const REPO_TAB_SIDE_PADDING_PX: f32 = 14.0;
 const WORKTREE_TAB_SIDE_PADDING_PX: f32 = 8.0;
+const JOINED_TAB_SIDE_PADDING_PX: f32 = 6.0;
 const REPO_TAB_HOVER_BOX_X_OVERHANG_PX: f32 = 4.0;
 const REPO_TAB_HOVER_BOX_Y_OVERHANG_PX: f32 = 3.0;
 const REPO_TAB_HOVER_BOX_RADIUS_PX: f32 = 4.0;
@@ -518,11 +519,21 @@ impl RepoTabsBarView {
         if self.open_terminal_repo_ids.contains(&repo.id) {
             width += px(REPO_TAB_LABEL_GAP_PX + REPO_TAB_STATUS_SIZE_PX);
         }
-        let padding = if slot.group.is_some() {
+        if in_shared_tab || slot.group.is_some() {
             width = width.ceil() + px(2.0);
+        }
+        let padding = if in_shared_tab {
+            px(JOINED_TAB_SIDE_PADDING_PX)
+        } else if slot.group.is_some() {
             px(WORKTREE_TAB_SIDE_PADDING_PX)
         } else {
             px(REPO_TAB_SIDE_PADDING_PX)
+        };
+        let natural_width = if in_shared_tab {
+            let close = px(components::REMOVE_BUTTON_SIZE_PX + REPO_TAB_CLOSE_FADE_WIDTH_PX);
+            components::Tab::fitted_width(width.max(status_width + close), padding)
+        } else {
+            components::Tab::natural_width(width, padding)
         };
         RepoTabLabel {
             name,
@@ -531,7 +542,7 @@ impl RepoTabsBarView {
             incoming,
             status_width,
             padding,
-            natural_width: components::Tab::natural_width(width, padding),
+            natural_width,
         }
     }
 
@@ -1409,12 +1420,14 @@ impl RepoTabsBarView {
         let is_active = Some(repo_id) == self.active_repo_id();
         let open = selection.span(ix);
         let joined = open.filter(|span| span.start() != span.end());
+        let next = self.slots.get(ix + 1);
+        let joined_left = self.slots[ix].attachment().is_some();
+        let joined_right = next.is_some_and(|next| next.attachment().is_some());
         let show_inactive_separator = open.is_none()
             && selection.span(ix + 1).is_none()
-            && self.slots.get(ix + 1).is_some_and(|next| {
-                next.group == self.slots[ix].group
-                    && next.checkout().is_some()
-                    && next.attachment().is_none()
+            && !joined_right
+            && next.is_some_and(|next| {
+                next.group == self.slots[ix].group && next.checkout().is_some()
             });
         let context_menu_invoker: SharedString = format!("repo_tab_{}", repo_id.0).into();
         let context_menu_active =
@@ -1470,6 +1483,8 @@ impl RepoTabsBarView {
             None => tab.render(theme),
         };
         tab.relative()
+            .when(joined_left, |tab| tab.ml_0())
+            .when(joined_right, |tab| tab.mr_0())
             .when(show_inactive_separator, |tab| {
                 tab.child(
                     div()

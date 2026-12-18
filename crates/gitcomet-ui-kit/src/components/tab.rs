@@ -216,10 +216,14 @@ impl Tab {
         content_width: gpui::Pixels,
         horizontal_padding: gpui::Pixels,
     ) -> gpui::Pixels {
+        Self::fitted_width(content_width, horizontal_padding).max(px(Self::MIN_WIDTH_PX))
+    }
+
+    pub fn fitted_width(content_width: Pixels, horizontal_padding: Pixels) -> Pixels {
         let chrome = horizontal_padding * 2.0
             // Left and right borders are physical one-pixel rules.
             + px(2.0);
-        (content_width + chrome).max(px(Self::MIN_WIDTH_PX))
+        content_width + chrome
     }
 
     pub fn end_slot(mut self, slot: impl IntoElement) -> Self {
@@ -281,6 +285,7 @@ impl Tab {
             theme.colors.foreground.secondary
         };
         let natural_width = self.natural_width;
+        let min_width = px(Self::MIN_WIDTH_PX);
 
         let end_slot = self.end_slot.map(|slot| {
             div()
@@ -309,7 +314,7 @@ impl Tab {
             .div
             .group("tab")
             .h(px(TAB_HEIGHT_PX))
-            .min_w(px(Self::MIN_WIDTH_PX))
+            .min_w(natural_width.map_or(min_width, |width| width.min(min_width)))
             .mx(px(Self::HORIZONTAL_MARGIN_PX))
             .px(horizontal_padding)
             .pt(px(Self::TAB_TOP_PADDING_PX))
