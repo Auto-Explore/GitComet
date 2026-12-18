@@ -1313,6 +1313,15 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
                 &["config", "filter.rot13.smudge", "tr A-Za-z N-ZA-Mn-za-m"],
             );
             cx.update(|_, app| {
+                diff_renderer.update(app, |pane, cx| pane.export_focused_save(cx));
+            });
+            let copy = root.join("export.txt");
+            cx.simulate_new_path_selection(|_| Some(copy.clone()));
+            wait_for_conflict_save(cx, &view);
+            assert_eq!(std::fs::read_to_string(copy).unwrap(), checked_out);
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
+            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            cx.update(|_, app| {
                 diff_renderer.update(app, |pane, cx| {
                     assert_eq!(pane.focused_retry_available(), Some(true));
                     pane.retry_focused_save(cx);
