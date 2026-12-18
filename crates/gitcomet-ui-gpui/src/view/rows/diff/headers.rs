@@ -9,8 +9,8 @@ use crate::theme::AppTheme;
 use crate::ui_scale;
 use crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind;
 use crate::view::{
-    CachedDiffStyledText, DiffClickKind, DiffTextRegion, GitCometTooltipExt as _, components,
-    with_alpha,
+    CachedDiffStyledText, DiffClickKind, DiffContentMode, DiffTextRegion, GitCometTooltipExt as _,
+    components, with_alpha,
 };
 use gpui::{
     AnyElement, ClickEvent, FontWeight, MouseButton, MouseDownEvent, Pixels, SharedString, Window,
@@ -29,10 +29,7 @@ pub(super) fn collapsed_hunk_header_row_height(theme: AppTheme, ui_scale_percent
     theme.editor_row_height(ui_scale_percent)
 }
 
-fn collapsed_hunk_shell_width(
-    handle: &gpui::UniformListScrollHandle,
-    fallback_width: Pixels,
-) -> Pixels {
+fn pinned_header_width(handle: &gpui::UniformListScrollHandle, fallback_width: Pixels) -> Pixels {
     let width = handle
         .0
         .borrow()
@@ -148,12 +145,12 @@ fn reveal_button(
         .into_any_element()
 }
 
-struct ScrollPinnedHunkShell {
+struct PinnedHeader {
     child: AnyElement,
     scroll_handle: gpui::UniformListScrollHandle,
 }
 
-impl gpui::IntoElement for ScrollPinnedHunkShell {
+impl gpui::IntoElement for PinnedHeader {
     type Element = Self;
 
     fn into_element(self) -> Self::Element {
@@ -161,7 +158,7 @@ impl gpui::IntoElement for ScrollPinnedHunkShell {
     }
 }
 
-impl gpui::Element for ScrollPinnedHunkShell {
+impl gpui::Element for PinnedHeader {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -294,6 +291,7 @@ pub(super) struct DiffHeaders {
     theme: AppTheme,
     ui_scale_percent: u32,
     pub(super) region: DiffTextRegion,
+    content_mode: DiffContentMode,
     min_width: Pixels,
     width: Pixels,
     scroll: gpui::UniformListScrollHandle,
@@ -312,13 +310,13 @@ impl DiffHeaders {
         };
         let scale =
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(pane.theme.metrics);
-        let width = (collapsed_hunk_shell_width(scroll, min_width)
-            - pane.hosted_gutter_width(scale))
-        .max(px(0.));
+        let width =
+            (pinned_header_width(scroll, min_width) - pane.hosted_gutter_width(scale)).max(px(0.));
         Self {
             theme: pane.theme,
             ui_scale_percent,
             region,
+            content_mode: pane.effective_diff_content_mode(),
             min_width,
             width,
             scroll: scroll.clone(),
@@ -326,14 +324,17 @@ impl DiffHeaders {
     }
 
     // Cover the preceding line's one-pixel overdraw across the document.
-    // Only the pinned child paints the selection, once across the viewport.
-    fn pinned_row(&self, child: impl IntoElement) -> AnyElement {
+    fn row(&self) -> gpui::Div {
         div()
             .h(self.theme.editor_row_height(self.ui_scale_percent))
             .min_w(self.min_width)
             .bg(self.theme.colors.surface.canvas)
-            .child(ScrollPinnedHunkShell {
-                child: child.into_any_element(),
+    }
+
+    fn pinned_row(&self, child: impl IntoElement + Styled) -> AnyElement {
+        self.row()
+            .child(PinnedHeader {
+                child: child.w(self.width).min_w(px(0.)).into_any_element(),
                 scroll_handle: self.scroll.clone(),
             })
             .into_any_element()
@@ -360,8 +361,6 @@ impl DiffHeaders {
         let inner = div()
             .id(("diff_file_hdr", visible_ix))
             .h(height)
-            .w(self.width)
-            .min_w(px(0.0))
             .bg(header_bg)
             .border_b_1()
             .border_color(theme.colors.stroke.subtle)
@@ -457,8 +456,6 @@ impl DiffHeaders {
             .id((prefix, visible_ix))
             .debug_selector(move || format!("{prefix}_shell"))
             .h(collapsed_hunk_header_row_height(theme, ui_scale_percent))
-            .w(self.width)
-            .min_w(px(0.0))
             .relative()
             .overflow_hidden()
             .flex()
@@ -501,6 +498,11 @@ impl DiffHeaders {
             row = row.bg(theme.colors.interaction.pressed_background);
         }
 
-        self.pinned_row(row)
+        match self.content_mode {
+            DiffContentMode::Collapsed => {
+                self.row().w_full().child(row.w_full()).into_any_element()
+            }
+            DiffContentMode::Full => self.pinned_row(row),
+        }
     }
 }

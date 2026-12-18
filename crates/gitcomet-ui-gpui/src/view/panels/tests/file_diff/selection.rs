@@ -996,6 +996,11 @@ fn assert_collapsed_diff_reveal_click_preserves_horizontal_scroll(
         },
     );
 
+    let reveal_selector = match diff_view {
+        DiffViewMode::Inline => "collapsed_diff_inline_hunk_up",
+        DiffViewMode::Split => "collapsed_diff_split_left_hunk_up",
+    };
+    let reveal_before = debug_selector_center(cx, reveal_selector);
     let (hunk_src_ix, hidden_up_before) = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
         let hunk = pane
@@ -1017,7 +1022,7 @@ fn assert_collapsed_diff_reveal_click_preserves_horizontal_scroll(
             let left_handle = pane.diff_scroll.0.borrow().base_handle.clone();
             let left_offset = left_handle.offset();
             let left_max = left_handle.max_offset();
-            left_handle.set_offset(point(-left_max.x.min(px(540.0)), left_offset.y));
+            left_handle.set_offset(point(-left_max.x.min(px(12.0)), left_offset.y));
 
             if diff_view == DiffViewMode::Split {
                 let right_handle = pane.diff_split_right_scroll.0.borrow().base_handle.clone();
@@ -1053,11 +1058,8 @@ fn assert_collapsed_diff_reveal_click_preserves_horizontal_scroll(
         );
     }
 
-    let reveal_selector = match diff_view {
-        DiffViewMode::Inline => "collapsed_diff_inline_hunk_up",
-        DiffViewMode::Split => "collapsed_diff_split_left_hunk_up",
-    };
     let reveal_click = debug_selector_center(cx, reveal_selector);
+    assert_eq!(reveal_click.x - reveal_before.x, px(left_before_x));
     simulate_counted_click(cx, reveal_click, 1);
     draw_and_drain_test_window(cx);
 

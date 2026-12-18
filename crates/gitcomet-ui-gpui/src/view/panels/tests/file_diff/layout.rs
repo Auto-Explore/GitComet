@@ -700,9 +700,7 @@ fn diff_content_mode_inline_submodule_persist_path_does_not_panic(cx: &mut gpui:
 }
 
 #[gpui::test]
-fn collapsed_diff_inline_hunk_header_stays_pinned_during_horizontal_scroll(
-    cx: &mut gpui::TestAppContext,
-) {
+fn collapsed_diff_inline_hunk_header_scrolls_with_the_code(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
@@ -792,8 +790,8 @@ fn collapsed_diff_inline_hunk_header_stays_pinned_during_horizontal_scroll(
         "expected inline collapsed diff to scroll horizontally, got offset={offset_after_x}"
     );
     assert!(
-        (shell_after_x - shell_before_x).abs() < 0.01,
-        "collapsed inline hunk shell should stay pinned (before={shell_before_x}, after={shell_after_x})"
+        ((shell_after_x - shell_before_x) - (row_after_x - row_before_x)).abs() < 0.01,
+        "the inline hunk header should move with the adjacent file row"
     );
     assert!(
         (row_after_x - row_before_x).abs() > 1.0,
@@ -802,9 +800,7 @@ fn collapsed_diff_inline_hunk_header_stays_pinned_during_horizontal_scroll(
 }
 
 #[gpui::test]
-fn collapsed_diff_split_hunk_headers_stay_pinned_during_horizontal_scroll(
-    cx: &mut gpui::TestAppContext,
-) {
+fn collapsed_diff_split_hunk_headers_scroll_with_their_own_columns(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
@@ -949,12 +945,15 @@ fn collapsed_diff_split_hunk_headers_stay_pinned_during_horizontal_scroll(
         "expected split columns to keep independent horizontal offsets when sync is disabled"
     );
     assert!(
-        (left_shell_after_x - left_shell_before_x).abs() < 0.01,
-        "collapsed split left hunk shell should stay pinned (before={left_shell_before_x}, after={left_shell_after_x})"
+        ((left_shell_after_x - left_shell_before_x) - (left_row_after_x - left_row_before_x)).abs()
+            < 0.01,
+        "the left hunk header should move with the left file row"
     );
     assert!(
-        (right_shell_after_x - right_shell_before_x).abs() < 0.01,
-        "collapsed split right hunk shell should stay pinned (before={right_shell_before_x}, after={right_shell_after_x})"
+        ((right_shell_after_x - right_shell_before_x) - (right_row_after_x - right_row_before_x))
+            .abs()
+            < 0.01,
+        "the right hunk header should move with the right file row"
     );
     assert!(
         (left_row_after_x - left_row_before_x).abs() > 1.0,
