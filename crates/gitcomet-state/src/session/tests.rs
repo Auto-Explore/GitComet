@@ -3728,6 +3728,69 @@ fn empty_customized_workspace_round_trips() {
 }
 
 #[test]
+fn workspace_tab_group_names_round_trip_independently_and_tolerate_invalid_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let session = serde_json::json!({
+        "version": CURRENT_SESSION_FILE_VERSION,
+        "workspaces": [
+            {
+                "id": WorkspaceId::from_u128(1),
+                "repositories": ["/work/a", "/work/b"],
+                "tab_group_names": {
+                    "/work/a/.git": "  Engine  ",
+                    "/work/b/.git": " ",
+                    "/broken": 42,
+                    "": "Missing key"
+                }
+            },
+            {
+                "id": WorkspaceId::from_u128(2),
+                "tab_group_names": {"/work/a/.git": "Release"}
+            },
+            {
+                "id": WorkspaceId::from_u128(3),
+                "repositories": ["/work/a"],
+                "tab_group_names": true
+            },
+            {
+                "id": WorkspaceId::from_u128(4),
+                "tab_group_names": {"/work/a/.git": "   "}
+            }
+        ]
+    });
+    fs::write(&path, serde_json::to_vec(&session).unwrap()).unwrap();
+    let loaded = load_from_path(&path).workspaces;
+    assert_eq!(loaded.len(), 3);
+    assert_eq!(loaded[0].display_name(), "a +1");
+    assert!(loaded[1].is_customized());
+    assert!(!loaded[2].is_customized());
+    persist_workspaces_to_path(&loaded, &path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let workspaces = &saved["workspaces"];
+    assert_eq!(
+        workspaces[0]["tab_group_names"],
+        serde_json::json!({"/work/a/.git": "Engine"})
+    );
+    assert_eq!(workspaces[1]["tab_group_names"]["/work/a/.git"], "Release");
+    assert!(workspaces[2].get("tab_group_names").is_none());
+    assert_eq!(load_from_path(&path).workspaces, loaded);
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_tab_group_names_preserve_non_utf8_common_directories() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let key = PathBuf::from(OsStr::from_bytes(b"/work/\xff/.git"));
+    let mut workspace = Workspace::new(Vec::new());
+    workspace.tab_group_names.insert(key, "Comet".into());
+    persist_workspaces_to_path(std::slice::from_ref(&workspace), &path).unwrap();
+    assert_eq!(load_from_path(&path).workspaces, [workspace]);
+}
+
+#[test]
 fn empty_anonymous_workspace_is_dropped_on_persist() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");
@@ -4208,6 +4271,7 @@ fn timing_session_persist_cost_by_file_size() {
             .map(|(ix, chunk)| WorkspaceFile {
                 id: WorkspaceId::from_u128(ix as u128 + 1),
                 custom_name: Some(format!("Workspace {ix}")),
+                tab_group_names: BTreeMap::new(),
                 color: Some(WorkspaceColor::Blue),
                 repositories: chunk.to_vec(),
                 active_repository: chunk.first().cloned(),
@@ -4561,6 +4625,7 @@ fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
     WorkspaceFile {
         id: WorkspaceId::from_u128(7),
         custom_name: None,
+        tab_group_names: BTreeMap::new(),
         color: None,
         repositories: vec!["/work/alpha".to_string()],
         active_repository: Some("/work/alpha".to_string()),
