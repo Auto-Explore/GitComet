@@ -2,6 +2,8 @@
 
 GitComet separates Git contracts, application state, and GPUI presentation, with explicit owners for repository work and editable documents.
 
+The [review verification notes](review-verification.md) link the regression tests and measurements behind these decisions.
+
 ## Crate boundaries
 
 The [workspace layout](../CONTRIBUTING.md#workspace-layout) lists each crate's role. `gitcomet-base` holds product identity, per-user directories and instrumentation without Git domain types, so the UI kit builds on it rather than on core. `gitcomet-core` re-exports those modules and defines domain types and service contracts; `gitcomet-git-gix` implements those contracts using gix and Git subprocesses. `gitcomet-state` depends on core and receives its backend through the service traits. The GPUI host composes state, reusable UI components, and compiled-in extensions.
