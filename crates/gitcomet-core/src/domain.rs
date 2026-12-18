@@ -918,6 +918,13 @@ pub struct Submodule {
     pub url: Option<Arc<str>>,
 }
 
+/// A first-level submodule and a commit its parent records for it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SubmodulePointer {
+    pub path: PathBuf,
+    pub commit: CommitId,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteBranch {
     pub remote: String,

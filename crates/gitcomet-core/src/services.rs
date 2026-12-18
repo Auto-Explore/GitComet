@@ -2576,6 +2576,28 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// First-level submodule commits that the commits reachable from `tips`
+    /// but from no remote-tracking branch record, and that no remote-tracking
+    /// branch or tag in the submodule holds. Submodules that are not loaded
+    /// are left out.
+    fn unpushed_submodule_pointers(
+        &self,
+        _tips: &[CommitId],
+    ) -> Result<Vec<crate::domain::SubmodulePointer>> {
+        Ok(Vec::new())
+    }
+
+    /// Pushes the local branch of the submodule that holds `pointer.commit`
+    /// to that branch's upstream, preferring the checked-out branch.
+    fn push_submodule_commit_with_output(
+        &self,
+        _pointer: &crate::domain::SubmodulePointer,
+    ) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "submodule push is not implemented for this backend",
+        )))
+    }
+
     fn discard_worktree_changes(&self, paths: &[&Path]) -> Result<()>;
 }
 

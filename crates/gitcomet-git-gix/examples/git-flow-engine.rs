@@ -13,6 +13,7 @@ use gitcomet_core::git_flow::run::{FlowOutcome, execute};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::services::{CancellationToken, CommandOutput, GitBackend, GitRepository};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_git_gix::GixBackend;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -106,7 +107,13 @@ fn planned(
             .collect::<Vec<_>>()
             .join(" ")
     })?;
-    completed(execute(repo, options, &plan, token))
+    completed(execute(
+        repo,
+        options,
+        &plan,
+        SubmodulePushGuard::Check,
+        token,
+    ))
 }
 
 fn run(repo: &dyn GitRepository, command: Command) -> Result<CommandOutput, String> {

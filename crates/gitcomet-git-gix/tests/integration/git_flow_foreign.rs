@@ -4,6 +4,7 @@ use super::git_flow_finish::{
 use crate::git_cli::run_git;
 use gitcomet_core::git_flow::run::{abort_operation, continue_operation};
 use gitcomet_core::services::CancellationToken;
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use std::fs;
 use std::path::Path;
 
@@ -83,7 +84,10 @@ fn a_different_active_merge_cannot_be_claimed_by_a_foreign_finish() {
         if abort {
             assert!(abort_operation(repo_handle.as_ref(), &token).is_err());
         } else {
-            assert!(continue_operation(repo_handle.as_ref(), &token).is_err());
+            assert!(
+                continue_operation(repo_handle.as_ref(), SubmodulePushGuard::Check, &token)
+                    .is_err()
+            );
         }
         assert_eq!(rev(repo, "main"), before);
         assert!(exists(repo, "MERGE_HEAD"));
@@ -104,7 +108,12 @@ fn a_bad_tag_in_a_paused_release_is_reported_before_committing_the_merge() {
         NEXT,
         r#"{"action":"finish","branchType":"release","currentStep":"merge","parentBranch":"main","mergeStrategy":"merge","fullBranchName":"release/1","shouldTag":true,"tagName":"bad tag"}"#,
     );
-    let error = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    let error = continue_operation(
+        open(repo).as_ref(),
+        SubmodulePushGuard::Check,
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
     assert_eq!(rev(repo, "main"), before);
     assert!(error.to_string().contains("bad tag"), "{error}");
     assert!(exists(repo, "MERGE_HEAD"));
@@ -141,7 +150,14 @@ fn a_foreign_squash_cannot_take_over_another_topic() {
     let before = rev(repo, "develop");
     run_git(repo, &["merge", "--squash", "feature/y"]);
     next(repo, "develop", "squash", "merge");
-    assert!(continue_operation(open(repo).as_ref(), &CancellationToken::new()).is_err());
+    assert!(
+        continue_operation(
+            open(repo).as_ref(),
+            SubmodulePushGuard::Check,
+            &CancellationToken::new()
+        )
+        .is_err()
+    );
     assert_eq!(rev(repo, "develop"), before);
     assert!(exists(repo, "feature/x"));
     assert!(repo.join(NEXT).exists());

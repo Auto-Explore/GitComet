@@ -1,5 +1,5 @@
 use super::{AppState, RepoId, RepositoryRuntimes};
-use crate::store::reducer::auth;
+use crate::store::reducer::{auth, submodule_push};
 
 pub(super) fn retire_repository(
     state: &mut AppState,
@@ -27,6 +27,7 @@ pub(super) fn retire_repository(
     {
         state.force_remove_worktree_prompt = None;
     }
+    submodule_push::forget_repo(state, repo_id);
     auth::discard_auth_prompt_for_repo(state, repo_id);
     repos.retire(&repo_id);
 }

@@ -58,6 +58,7 @@ A tab keeps its backend while any of these hold:
   - an authentication prompt;
   - a branch or worktree confirmation;
   - a submodule trust check or prompt;
+  - a push stopped for unpushed submodule commits;
   - a bare-conversion confirmation;
   - a maintenance recommendation.
 

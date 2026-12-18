@@ -6,7 +6,7 @@ use crate::msg::{PersistenceEffect, RepoCommandEffect, WorktreeSaveBaseline, Wor
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 /// Exercise a worker effect and feed all its replies through the reducer.
-fn apply_effect_with_state_for_test(
+pub(super) fn apply_effect_with_state_for_test(
     executor: &super::super::executor::TaskExecutor,
     backend: &Arc<dyn GitBackend>,
     repos: &mut RepositoryRuntimes,

@@ -3,7 +3,7 @@ use crate::model::{
     BranchExistsPromptState, CommitRequest, ConflictFileLoadMode, DefaultTagType,
     FileBrowserSettings, ForceDeleteBranchPrompt, ForceRemoveWorktreePrompt,
     GitOperationOuterOutcome, MaintenanceSettings, RemoteSettings, RepoId, SidebarDataRequest,
-    SidebarMode,
+    SidebarMode, UnpushedSubmodulesAnswer, UnpushedSubmodulesPrompt,
 };
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::ConflictSession;
@@ -992,6 +992,19 @@ pub enum Msg {
     },
     DismissForceRemoveWorktreePrompt {
         prompt: ForceRemoveWorktreePrompt,
+    },
+    AnswerUnpushedSubmodulesPrompt {
+        prompt: UnpushedSubmodulesPrompt,
+        answer: UnpushedSubmodulesAnswer,
+    },
+    DismissUnpushedSubmodulesPrompt {
+        prompt: UnpushedSubmodulesPrompt,
+    },
+    /// Pushes each submodule commit, then runs `then` again.
+    PushSubmodules {
+        repo_id: RepoId,
+        pointers: Vec<SubmodulePointer>,
+        then: Box<super::RepoCommandKind>,
     },
     AddSubmodule {
         repo_id: RepoId,

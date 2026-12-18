@@ -19,6 +19,7 @@ use crate::git_flow::run::{
 use crate::services::{
     CancellationToken, CommandOutput, GitHooks, GitRepository, Result, TagSigning,
 };
+use crate::submodule_push::SubmodulePushGuard;
 
 /// The merge in progress, as Git names it.
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -51,9 +52,11 @@ pub(super) fn resume(
     repo: &dyn GitRepository,
     inputs: &GitFlowInputs,
     foreign: Foreign,
+    submodule_guard: SubmodulePushGuard,
     cancellation: &CancellationToken,
 ) -> Result<FlowOutcome> {
     let mut run = prepare(repo, inputs, &foreign, cancellation)?;
+    run.submodule_guard = submodule_guard;
     for step in &run.record.plan.steps[run.record.next_step..] {
         if let FlowStep::Tag { tag, .. } = step
             && let Some(invalid) = crate::git_flow::admission::tag_name_blocker(tag)
