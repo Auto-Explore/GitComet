@@ -1877,6 +1877,11 @@ impl RepoTabsBarView {
             }
             Some((source, drag.left))
         });
+        #[cfg(test)]
+        let tab = tab.when(drag.is_some(), |tab| {
+            tab.child(tests::drag_font_probe(window.text_style().font()))
+        });
+        let tab = tab.when(drag.is_some(), |tab| tab.font(window.text_style().font()));
         let slide = RepoTabSlide {
             id: (kind, slot.source.repo_id().0).into(),
             child: Some(self.draggable(tab, ix, window).into_any_element()),
@@ -2047,6 +2052,21 @@ mod tests {
     use gpui::{Bounds, point, px, size};
     use std::path::PathBuf;
     use std::time::UNIX_EPOCH;
+
+    pub(super) fn drag_font_probe(font: gpui::Font) -> impl gpui::IntoElement {
+        use gpui::Styled as _;
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                assert_eq!(
+                    window.text_style().font(),
+                    font,
+                    "dragging should preserve the font used to paint tab initials"
+                );
+            },
+        )
+        .absolute()
+    }
 
     fn repo_state(path: &str) -> RepoState {
         RepoState::new_opening(
