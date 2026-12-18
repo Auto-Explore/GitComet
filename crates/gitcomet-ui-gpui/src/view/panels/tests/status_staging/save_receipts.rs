@@ -1,6 +1,7 @@
 use super::{
     AppStore, DiffRenderer, Entity, Msg, REPO, View, click, draw_and_drain_test_window, git_output,
-    open_text_resolver, wait_for, wait_for_conflict_save, wait_for_full_ours_choice,
+    open_text_resolver, wait_for, wait_for_conflict_save, wait_for_full_conflict,
+    wait_for_full_ours_choice,
 };
 use crate::view::conflict_resolver::ConflictChoice;
 use crate::view::panes::diff::input::DiffPaneInput;
@@ -640,7 +641,7 @@ fn the_resolver_parks_an_encoding_choice_and_its_lossy_baseline_separately(
 ) {
     use gitcomet_core::text_format::{SideKind, TextAttributes, decode_bytes};
     let (_dir, store, view, renderer, cx) = open_text_resolver(cx);
-    let mut state = (*store.snapshot()).clone();
+    let mut state = (*wait_for_full_conflict(cx, &view, &store)).clone();
     let encoding = TextEncoding::from_label("shift_jis").unwrap();
     let format = decode_bytes(
         b"\x87\x90\n",
@@ -680,8 +681,8 @@ fn the_resolver_updates_the_disk_baseline_on_a_clean_bom_only_reload(
     cx: &mut gpui::TestAppContext,
 ) {
     let (_dir, store, view, renderer, cx) = open_text_resolver(cx);
-    let mut state = (*store.snapshot()).clone();
-    let original = state.clone();
+    let original = wait_for_full_conflict(cx, &view, &store);
+    let mut state = (*original).clone();
     let conflict = &mut state.repos[0].conflict_state;
     let Loadable::Ready(Some(file)) = &mut conflict.conflict_file else {
         panic!()
@@ -696,7 +697,7 @@ fn the_resolver_updates_the_disk_baseline_on_a_clean_bom_only_reload(
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.apply_input(switched(&original), cx);
-            pane.apply_input(DiffPaneInput::selected(original.into()), cx);
+            pane.apply_input(DiffPaneInput::selected(original), cx);
             assert_ne!(
                 pane.conflict_resolver
                     .loaded_file
@@ -871,7 +872,7 @@ fn the_resolver_rejoins_a_fresh_session_after_editing_another_conflicted_file(
 #[gpui::test]
 fn the_resolver_sees_a_clean_reload_between_fingerprint_windows(cx: &mut gpui::TestAppContext) {
     let (_dir, store, view, renderer, cx) = open_text_resolver(cx);
-    let mut state = (*store.snapshot()).clone();
+    let mut state = (*wait_for_full_conflict(cx, &view, &store)).clone();
     for byte in [b'a', b'b'] {
         let mut raw = vec![b'a'; 4096];
         raw[300] = byte;

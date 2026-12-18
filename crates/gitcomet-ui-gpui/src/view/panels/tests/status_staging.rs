@@ -1373,6 +1373,21 @@ fn open_resolver_on(
     (dir, store, view, diff_renderer, cx)
 }
 
+// The first paint can start a second read for the full sides. Tests that
+// edit a snapshot need the completed read, including its conflict session.
+fn wait_for_full_conflict(
+    cx: &mut gpui::VisualTestContext,
+    view: &View,
+    store: &AppStore,
+) -> Arc<AppState> {
+    wait_for(cx, view, store, "the full conflict payload", |repo| {
+        let conflict = &repo.conflict_state;
+        conflict.conflict_file_load_mode == gitcomet_state::model::ConflictFileLoadMode::Full
+            && matches!(conflict.conflict_file, Loadable::Ready(Some(_)))
+            && conflict.conflict_session.is_some()
+    })
+}
+
 fn wait_for_full_ours_choice(
     cx: &mut gpui::VisualTestContext,
     view: &View,
@@ -1610,11 +1625,7 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
         open_resolver_on(cx, |dir| conflicted_merge_with_autocrlf(dir, true));
     let file = dir.path().join("a.txt");
     assert!(std::fs::read(&file).unwrap().ends_with(b"theirs\r\n"));
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(
@@ -1701,11 +1712,7 @@ fn save_cached_resolver_during_reload(
     external_contents: Option<&str>,
 ) {
     let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(
@@ -1786,11 +1793,7 @@ enum MixedChoiceRefresh {
 
 fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: MixedChoiceRefresh) {
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(0, conflict_resolver::ConflictChoice::Ours, cx);
