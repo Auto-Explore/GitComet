@@ -80,6 +80,7 @@ mod submodule_trust_confirm;
 mod tag_push;
 mod terminal_shutdown_confirm;
 mod trash_files_confirm;
+mod unpushed_submodules_confirm;
 mod unsaved_file_edits_confirm;
 mod upstream_picker;
 mod worktree_add_prompt;
@@ -798,6 +799,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::ForceDeleteBranchConfirm(_)
             | PopoverKind::DeleteBranchesConfirm { .. }
             | PopoverKind::ForceRemoveWorktreeConfirm(_)
+            | PopoverKind::UnpushedSubmodulesConfirm(_)
             | PopoverKind::DiscardChangesConfirm { .. }
             | PopoverKind::DiscardFolderChangesConfirm { .. }
             | PopoverKind::AddToGitignorePrompt { .. }
@@ -1186,6 +1188,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::ForceRemoveWorktreeConfirm(_)
+        | PopoverKind::UnpushedSubmodulesConfirm(_)
         | PopoverKind::PullReconcilePrompt { .. }
         | PopoverKind::RebaseOntoConfirm { .. }
         | PopoverKind::RebaseReword { .. }
@@ -1305,9 +1308,9 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         }
         PopoverKind::MergeAbortConfirm { .. } => Some(DIALOG_360_WIDTH),
         PopoverKind::ForceRemoveWorktreeConfirm(_) => Some(DIALOG_460_WIDTH),
-        PopoverKind::PullReconcilePrompt { .. } | PopoverKind::AddToGitignorePrompt { .. } => {
-            Some(DIALOG_440_WIDTH)
-        }
+        PopoverKind::PullReconcilePrompt { .. }
+        | PopoverKind::AddToGitignorePrompt { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)

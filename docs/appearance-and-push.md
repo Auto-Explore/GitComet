@@ -646,6 +646,25 @@ reopens during a conversion needs a new request.
 Tags on the remote can change after a preview. GitComet leaves conflicting
 tags untouched.
 
+## Unpushed submodule commits
+
+Before a push, GitComet checks the commits it would publish for submodule
+commits that the submodule's remote does not have. A commit any
+remote-tracking branch or tag in the submodule contains counts as pushed. If
+any are missing, the push stops before Git runs and a prompt names the
+submodules and commits:
+
+- **Push `<submodule>` first** pushes the submodule branch that contains
+  the commit to its upstream, even from a detached checkout, then runs your
+  push again. If that fails, your push does not run.
+- **Push anyway** runs your push as asked without the check. A sign-in
+  prompt for that push keeps the choice; cancelling the sign-in ends it.
+
+Every push runs this check: Push, Push after commit, the first push of a
+branch, force pushes, pushes with tags and the push at the end of a Git Flow
+command. Only first-level submodules whose checkouts are initialized are
+checked. If the check itself fails, the push goes ahead.
+
 ## Skip Git hooks
 
 Open the commit button's options menu and turn on **Skip Git hooks** (`H`) to

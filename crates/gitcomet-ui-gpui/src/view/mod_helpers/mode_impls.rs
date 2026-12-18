@@ -302,6 +302,7 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    UnpushedSubmodulesConfirm(gitcomet_state::model::UnpushedSubmodulesPrompt),
     TrashFilesConfirm {
         repo_id: RepoId,
         lifetime: u64,
