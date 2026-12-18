@@ -7,6 +7,7 @@ use super::{
 };
 use crate::kit::text_model::TextModelSnapshot;
 use crate::view::{RepoId, ThreeWayColumn, components, conflict_resolver};
+use gitcomet_core::conflict_session::ConflictPayload;
 use gitcomet_core::filesystem::{
     DiskVersion, ItemOutcome, MergeOutput, Operation, OperationId, OperationResult, Request,
     absolute_identity,
@@ -49,10 +50,10 @@ pub(super) struct ConflictEditSession {
     drafts: Vec<worktree::Draft>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 enum Action {
     Save,
-    Checkout(ThreeWayColumn),
+    Checkout(ConflictPayload),
     Delete,
 }
 
@@ -185,12 +186,24 @@ impl DiffRenderer {
         side: ThreeWayColumn,
         cx: &mut Context<Self>,
     ) {
+        let payload = self
+            .conflict_resolver
+            .cached_loaded_file_for_target(repo_id, path)
+            .map(|file| {
+                let (bytes, text) = match side {
+                    ThreeWayColumn::Base => (&file.base_bytes, &file.base),
+                    ThreeWayColumn::Ours => (&file.ours_bytes, &file.ours),
+                    ThreeWayColumn::Theirs => (&file.theirs_bytes, &file.theirs),
+                };
+                ConflictPayload::from_stage_parts(bytes.clone(), text.clone())
+            })
+            .unwrap_or(ConflictPayload::Absent);
         self.begin_focused_save(
             Submission {
                 repo_id,
                 lifetime: self.active_repo().map(|repo| repo.lifetime()),
                 path: path.to_owned(),
-                action: Action::Checkout(side),
+                action: Action::Checkout(payload),
             },
             None,
             cx,
@@ -450,9 +463,28 @@ fn prepare_focused_output(
 ) -> std::io::Result<Operation> {
     let relative = gitcomet_core::path_utils::validated_repo_relative_path(&submission.path)?;
     let path = worktree.join(&relative);
-    let output = match submission.action {
-        Action::Checkout(side) => {
-            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, side)?.into())
+    let copy = export
+        .map(|copy| {
+            let copy = absolute_identity(&copy)?;
+            if copy == path {
+                return Err(std::io::Error::other(
+                    "Choose a different name for the copy.",
+                ));
+            }
+            let version = match DiskVersion::read_file(&copy, u64::MAX) {
+                Ok(version) => Some(version),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            Ok((copy, version))
+        })
+        .transpose()?;
+    let output = match &submission.action {
+        Action::Checkout(payload) => {
+            let bytes = payload.as_bytes().ok_or_else(|| {
+                std::io::Error::other("The selected side is unavailable. Reload the conflict.")
+            })?;
+            MergeOutput::Write(checked_out_conflict_side(&worktree, &relative, bytes)?.into())
         }
         Action::Save => MergeOutput::Write(
             contents
@@ -461,13 +493,7 @@ fn prepare_focused_output(
         ),
         Action::Delete => MergeOutput::Delete,
     };
-    if let Some(copy) = export {
-        let copy = absolute_identity(&copy)?;
-        if copy == path {
-            return Err(std::io::Error::other(
-                "Choose a different name for the copy.",
-            ));
-        }
+    if let Some((copy, expected)) = copy {
         let MergeOutput::Write(contents) = output else {
             return Err(std::io::Error::other("No output to export"));
         };
@@ -475,7 +501,7 @@ fn prepare_focused_output(
             path: copy,
             worktree: None,
             contents,
-            expected: None,
+            expected,
             overwrite: false,
         });
     }

@@ -1173,6 +1173,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
     assert_eq!(exit_code.load(Ordering::SeqCst), 2);
     draw_and_drain_test_window(cx);
     let copy = workdir.path().join("export.txt");
+    std::fs::write(&copy, b"previous export").unwrap();
     let save_as = cx.debug_bounds("conflict_save_as").expect("Save As");
     cx.simulate_click(save_as.center(), Modifiers::default());
     cx.run_until_parked();
@@ -1276,6 +1277,9 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
             panic!("missing conflict")
         };
+        let ours = git(root, &["cat-file", "blob", &format!(":2:{path}")]);
+        file.ours_bytes = None;
+        file.ours = Some(String::from_utf8(ours.clone()).unwrap().into());
         file.current_bytes = Some(original.clone().into());
         file.capture_disk_version(root);
         apply_state(cx, &view, app_state_with_active_repo(repo));
@@ -1297,6 +1301,13 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
             assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
             assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
             assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
+            git(root, &["read-tree", "theirs"]);
+            git(root, &["read-tree", "-i", "-m", "HEAD~1", "theirs", "HEAD"]);
+            assert_ne!(
+                git(root, &["cat-file", "blob", &format!(":2:{path}")]),
+                ours
+            );
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
             git(
                 root,
                 &["config", "filter.rot13.smudge", "tr A-Za-z N-ZA-Mn-za-m"],
