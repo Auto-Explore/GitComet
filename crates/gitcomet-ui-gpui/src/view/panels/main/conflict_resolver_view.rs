@@ -923,7 +923,7 @@ impl DiffRenderer {
 
                             // kdiff3's minimap column sits left of the inputs
                             // and takes its width out of their budget.
-                            let minimap_w = if !is_rendered_preview_active
+                            let minimap_w = if crate::session_ui::show_marker_map(cx) && !is_rendered_preview_active
                                 && self.conflict_resolver.has_minimap()
                             {
                                 scaled_px(components::MINIMAP_COLUMN_WIDTH_PX)

@@ -203,6 +203,14 @@ impl DiffRenderer {
         self.with_patch_controls(list, region, cx)
     }
 
+    fn visible_scrollbar_markers(&self, cx: &gpui::App) -> Vec<components::ScrollbarMarker> {
+        if crate::session_ui::show_marker_map(cx) {
+            self.diff_scrollbar_markers_cache.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
     pub(super) fn render_text_diff(
         &mut self,
         theme: AppTheme,
@@ -221,7 +229,7 @@ impl DiffRenderer {
         } else if self.diff_visible_len() == 0 {
             components::empty_state(theme, "Diff", "Nothing to render.").into_any_element()
         } else {
-            let markers = self.diff_scrollbar_markers_cache.clone();
+            let markers = self.visible_scrollbar_markers(cx);
             let rows = self.diff_list_len();
             self.note_diff_list_built(rows, window, cx);
             // Before the split sync, which carries it to the other side.

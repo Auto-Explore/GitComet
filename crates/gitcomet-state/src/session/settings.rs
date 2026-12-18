@@ -49,6 +49,7 @@ pub struct UiSettings {
     pub diff_word_wrap: Option<bool>,
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
+    pub show_marker_map: Option<bool>,
     pub remote_markdown_image_policy: Option<String>,
     pub allowed_remote_protocols: Option<BTreeSet<String>>,
     pub check_for_updates_on_startup: Option<bool>,
@@ -230,6 +231,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, auto_save_file_edits);
         apply_setting!(settings, file, open_next_file_after_last_change);
         apply_setting!(settings, file, diff_show_line_numbers);
+        apply_setting!(settings, file, show_marker_map);
         apply_setting!(settings, file, change_tracking_height);
         apply_setting!(settings, file, untracked_height);
         apply_setting!(settings, file, history_branch_names);

@@ -80,6 +80,52 @@ fn an_empty_result_replaces_the_old_files_height(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn hiding_the_map_preserves_markdown_height_and_clears_it_on_missing_content(
+    cx: &mut TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let path = "notes.md";
+    apply_state(cx, &view, stream_state(&[path.into()], path));
+    cx.update(|_, app| {
+        app.set_global(crate::session_ui::ShowMarkerMap(false));
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx)
+        });
+    });
+    let text = (0..500)
+        .map(|row| format!("A paragraph {row}.\n\n"))
+        .collect::<String>();
+    load_section(cx, &view, path, |diff| {
+        diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+            path.into(),
+            Some(format!("before\n\n{text}")),
+            Some(format!("after\n\n{text}")),
+        ))));
+    });
+    assert_eq!(
+        cx.update(|_, app| view
+            .read(app)
+            .main_pane
+            .read(app)
+            .diff_stream
+            .read(app)
+            .section_keys()),
+        [std::path::PathBuf::from(path)]
+    );
+    wait_until(cx, "height of rendered document", |cx| {
+        stream_scroll(cx, &view).1[1] > px(10000.)
+    });
+    load_section(cx, &view, path, |diff| {
+        diff.diff_file = Loadable::Ready(None)
+    });
+    let viewport = cx.debug_bounds("diff_stream").unwrap().size.height;
+    assert!(stream_scroll(cx, &view).1[1] < viewport);
+}
+
+#[gpui::test]
 fn wrapping_remeasures_lines_before_the_end_of_the_section(cx: &mut TestAppContext) {
     let (view, cx) = files(cx, 6);
     let line = "long line ".repeat(45);

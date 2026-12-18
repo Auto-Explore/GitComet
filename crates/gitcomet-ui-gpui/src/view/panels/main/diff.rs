@@ -616,9 +616,11 @@ impl DiffRenderer {
         }
     }
 
-    fn markdown_change_extents(&self) -> Option<&rows::MarkdownChangeExtents> {
-        (!self.is_stream_section() && self.shows_diff_scrollbar_markers())
-            .then_some(&self.diff_markdown.change_extents)
+    fn markdown_change_extents(&self, cx: &gpui::App) -> Option<&rows::MarkdownChangeExtents> {
+        (!self.is_stream_section()
+            && self.shows_diff_scrollbar_markers()
+            && crate::session_ui::show_marker_map(cx))
+        .then_some(&self.diff_markdown.change_extents)
     }
 
     /// Scrollbar markers where last frame drew the changes. The first frame of
@@ -631,7 +633,10 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<components::ScrollbarMarker> {
-        let Some(extents) = self.markdown_change_extents() else {
+        let Some(extents) = self.markdown_change_extents(cx) else {
+            self.diff_markdown.change_extents.take();
+            self.diff_markdown.change_extents_key = None;
+            self.diff_markdown.change_extents_requested = None;
             return Vec::new();
         };
         // Measurements are only good for the preview and layout they were taken in.
@@ -815,7 +820,7 @@ impl DiffRenderer {
                 scroll: Some(scroll_handle.clone()),
                 diagram_heights: diagram_heights.clone(),
                 hovered_link: this.markdown_interaction.hovered_link.clone(),
-                change_extents: this.markdown_change_extents().cloned(),
+                change_extents: this.markdown_change_extents(cx).cloned(),
                 layout: this.diff_markdown.layouts[side].clone(),
                 // Only the split's new side is parsed from the working-tree file.
                 disclosures: None,

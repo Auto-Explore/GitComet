@@ -1437,10 +1437,15 @@ impl DiffStreamView {
         cx: &mut Context<Self>,
     ) {
         let nearby = self.nearby_sections();
+        let map = crate::session_ui::show_marker_map(cx);
+        let requested = self.reveal.as_ref().or(self
+            .active
+            .as_ref()
+            .filter(|_| self.selection == Selection::AwaitingFirstEdit));
         for &ix in &self.live {
             let section = &self.sections[ix];
-            let indexed =
-                nearby.contains(&ix) && self.shows_edits(section, preferences.content_mode);
+            let indexed = (map && nearby.contains(&ix) || requested == Some(&section.entry.key))
+                && self.shows_edits(section, preferences.content_mode);
             let section = &mut self.sections[ix];
             let Some(renderer) = section.renderer().cloned() else {
                 continue;
@@ -2076,7 +2081,12 @@ impl Render for DiffStreamView {
             self.theme.editor_row_height(scale.percent()),
             window.scale_factor(),
         );
-        self.minimap.autoscroll(self, window, cx);
+        let map = crate::session_ui::show_marker_map(cx);
+        if map {
+            self.minimap.autoscroll(self, window, cx);
+        } else {
+            self.minimap.reset();
+        }
         self.note_outside_scroll(cx);
         self.sync_section_width(window, cx);
         let preferences = self.preferences(cx);
@@ -2163,7 +2173,7 @@ impl Render for DiffStreamView {
             components::ScrollbarAxis::Vertical,
         );
         let mut scrollbar = self.scrollbar.clone();
-        if self.has_full && gutter > px(0.) {
+        if map && self.has_full && gutter > px(0.) {
             let width = px(crate::kit::MINIMAP_COLUMN_WIDTH_PX);
             gutter += width;
             scrollbar = scrollbar.minimap(width, self.minimap.clone());

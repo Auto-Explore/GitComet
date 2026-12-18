@@ -1,6 +1,14 @@
 use super::*;
 use gitcomet_core::domain::{FileSource, RepositoryRequirement, WORKING_TREE_REQUIRED_MESSAGE};
 
+fn diff_needs_working_tree(target: &DiffTarget) -> bool {
+    match target {
+        DiffTarget::WorkingTree { worktree, .. } => worktree.is_none(),
+        DiffTarget::CommitRange { to_commit_id, .. } => to_commit_id.is_none(),
+        DiffTarget::Commit { .. } => false,
+    }
+}
+
 impl PopoverKind {
     pub(in crate::view) fn working_tree_repository(
         &self,
@@ -251,13 +259,9 @@ impl PopoverHost {
             | ContextMenuAction::StageHunk { repo_id, .. }
             | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
             ContextMenuAction::SelectDiff { repo_id, target }
-            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => match target {
-                DiffTarget::WorkingTree { worktree, .. } => worktree.is_none().then_some(*repo_id),
-                DiffTarget::CommitRange { to_commit_id, .. } => {
-                    to_commit_id.is_none().then_some(*repo_id)
-                }
-                DiffTarget::Commit { .. } => None,
-            },
+            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => {
+                diff_needs_working_tree(target).then_some(*repo_id)
+            }
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..
             } => match source {
@@ -359,6 +363,7 @@ impl PopoverHost {
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
             | ContextMenuAction::SetDiffWordWrap { .. }
             | ContextMenuAction::SetDiffShowLineNumbers { .. }
+            | ContextMenuAction::SetShowMarkerMap { .. }
             | ContextMenuAction::SetItalicComments { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }

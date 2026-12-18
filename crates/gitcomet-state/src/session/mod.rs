@@ -83,6 +83,7 @@ pub struct UiSession {
     /// Columns a tab advances to in the text views.
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
+    pub show_marker_map: Option<bool>,
     pub remote_markdown_image_policy: Option<String>,
     pub allowed_remote_protocols: Option<BTreeSet<String>>,
     pub check_for_updates_on_startup: Option<bool>,
@@ -296,6 +297,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     diff_show_line_numbers: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    show_marker_map: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     remote_markdown_image_policy: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     allowed_remote_protocols: Option<BTreeSet<String>>,
@@ -482,6 +485,14 @@ fn load_from_path_if_changed(
 }
 
 impl UiSessionFile {
+    fn take_workspaces(&mut self) -> Vec<Workspace> {
+        let stored = self
+            .workspaces
+            .take()
+            .or_else(|| legacy_workspace_from_projection(self).map(|workspace| vec![workspace]));
+        parse_workspaces(stored.unwrap_or_default())
+    }
+
     fn mergetool_window_size(&self) -> Option<(u32, u32)> {
         // Until the mergetool saves its own size it keeps the shared legacy one.
         self.mergetool_window_width
@@ -496,11 +507,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
     };
 
     let mergetool_window_size = file.mergetool_window_size();
-    let stored_workspaces = file
-        .workspaces
-        .take()
-        .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
-    let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
+    let workspaces = file.take_workspaces();
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
     let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
         (
@@ -592,6 +599,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         diff_word_wrap: file.diff_word_wrap,
         diff_tab_size: file.diff_tab_size,
         diff_show_line_numbers: file.diff_show_line_numbers,
+        show_marker_map: file.show_marker_map,
         remote_markdown_image_policy: file.remote_markdown_image_policy,
         allowed_remote_protocols: file.allowed_remote_protocols,
         check_for_updates_on_startup: file.check_for_updates_on_startup,

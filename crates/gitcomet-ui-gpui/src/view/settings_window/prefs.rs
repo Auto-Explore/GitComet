@@ -63,6 +63,7 @@ impl SettingsWindowView {
             diff_word_wrap: Some(self.diff_word_wrap),
             diff_tab_size: Some(self.diff_tab_size),
             diff_show_line_numbers: Some(self.diff_show_line_numbers),
+            show_marker_map: None,
             allowed_remote_protocols: Some(
                 self.remote_url_policy
                     .allowed_protocols()

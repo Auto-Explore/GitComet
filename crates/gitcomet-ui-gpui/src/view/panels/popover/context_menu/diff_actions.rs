@@ -7,6 +7,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         pane.reveal_whitespace_chars,
         pane.diff_word_wrap,
         pane.diff_show_line_numbers,
+        crate::session_ui::show_marker_map(cx),
         crate::appearance::current(cx).italic_comments,
     );
     if pane.structural_diff_active() {
@@ -53,11 +54,22 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     model
 }
 
+pub(super) fn marker_map_entry(enabled: bool) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Show marker map".into(),
+        icon: enabled.then_some("icons/check.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::SetShowMarkerMap { enabled: !enabled }),
+    }
+}
+
 fn model_for_diff_actions(
     comparison: DiffComparison,
     reveal_whitespace_chars: bool,
     word_wrap: bool,
     show_line_numbers: bool,
+    show_marker_map: bool,
     italic_comments: bool,
 ) -> ContextMenuModel {
     let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
@@ -110,6 +122,7 @@ fn model_for_diff_actions(
                 enabled: !show_line_numbers,
             }),
         },
+        marker_map_entry(show_marker_map),
         ContextMenuItem::Entry {
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
@@ -128,8 +141,14 @@ mod tests {
 
     #[test]
     fn model_toggles_whitespace_mode() {
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Show.into(), false, false, true, false);
+        let model = model_for_diff_actions(
+            DiffWhitespaceMode::Show.into(),
+            false,
+            false,
+            true,
+            true,
+            false,
+        );
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -152,8 +171,14 @@ mod tests {
             )
         }));
 
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), false, false, true, false);
+        let model = model_for_diff_actions(
+            DiffWhitespaceMode::Ignore.into(),
+            false,
+            false,
+            true,
+            true,
+            false,
+        );
         assert!(model.items.iter().any(|item| {
             matches!(
                 item,
@@ -181,7 +206,7 @@ mod tests {
                 case,
                 ..DiffComparison::default()
             };
-            model_for_diff_actions(comparison, false, false, true, false)
+            model_for_diff_actions(comparison, false, false, true, true, false)
                 .items
                 .iter()
                 .find_map(|item| match item {
@@ -215,8 +240,14 @@ mod tests {
 
     #[test]
     fn model_toggles_reveal_whitespace_chars_and_word_wrap() {
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Show.into(), true, false, true, true);
+        let model = model_for_diff_actions(
+            DiffWhitespaceMode::Show.into(),
+            true,
+            false,
+            true,
+            true,
+            true,
+        );
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -279,6 +310,7 @@ mod tests {
                 DiffWhitespaceMode::Show.into(),
                 false,
                 false,
+                true,
                 true,
                 italic_comments,
             );

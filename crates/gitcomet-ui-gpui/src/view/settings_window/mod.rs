@@ -1125,7 +1125,7 @@ impl SettingsWindowView {
 
         let ui_session = session::load();
         let ui_preferences = UiPreferences::for_window(&ui_session, cx);
-        crate::session_ui::initialize_appearance(&ui_session, cx);
+        crate::session_ui::initialize_view_preferences(&ui_session, cx);
         let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);
         let window_controls = crate::session_ui::window_controls(&ui_session, cx);
         let browser_open_target = ui_session

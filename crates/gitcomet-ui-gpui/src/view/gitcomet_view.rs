@@ -709,7 +709,7 @@ impl GitCometView {
             ),
         }
         .initialize(cx);
-        crate::session_ui::initialize_appearance(&ui_session, cx);
+        crate::session_ui::initialize_view_preferences(&ui_session, cx);
         ui_preferences.appearance.metrics = crate::appearance::current(cx);
         crate::session_ui::ui_scale(&ui_session, cx);
         // This window's scale: the default, unless the window has its own zoom.

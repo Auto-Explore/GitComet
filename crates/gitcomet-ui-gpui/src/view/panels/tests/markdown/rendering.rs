@@ -2215,6 +2215,27 @@ fn markdown_diff_scrollbar_markers_sit_where_the_change_is_drawn(cx: &mut gpui::
         markers.iter().all(|marker| marker.start < 0.75),
         "a row count would put it near the end; drawn, it is mid-way: {markers:?}"
     );
+    let renderer = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        app.set_global(crate::session_ui::ShowMarkerMap(false));
+        app.refresh_windows();
+    });
+    for width in [820., 1000., 910.] {
+        cx.simulate_resize(gpui::size(px(width), px(400.)));
+        draw_and_drain_test_window(cx);
+    }
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(pane.diff_markdown.change_extents.take().is_empty());
+        assert!(pane.diff_markdown.change_extents_key.is_none());
+        app.set_global(crate::session_ui::ShowMarkerMap(true));
+        app.refresh_windows();
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert!(!pane.diff_markdown.change_extents.take().is_empty());
+    });
 
     std::fs::remove_dir_all(&workdir).expect("cleanup");
 }

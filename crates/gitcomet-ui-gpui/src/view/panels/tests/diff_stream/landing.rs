@@ -112,6 +112,50 @@ fn full_selection_reveals_the_first_edit_once_without_selecting_it(cx: &mut Test
 }
 
 #[gpui::test]
+fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = viewport::files(cx, 12);
+    let path = "dir/0001.txt";
+    let toggle = |cx: &mut VisualTestContext, menu, enabled| {
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                let action = model.items.into_iter().find_map(|item| match item {
+                    ContextMenuItem::Entry { label, icon, action, disabled: false, .. }
+                        if label.as_ref() == "Show marker map" => {
+                            assert_eq!(icon.is_some(), enabled);
+                            assert!(matches!(&*action, ContextMenuAction::SetShowMarkerMap { enabled: next } if *next != enabled));
+                            Some(*action)
+                        }
+                    _ => None,
+                }).expect("marker map setting");
+                host.context_menu_activate_action(action, window, cx);
+            });
+        });
+        draw_and_drain_test_window(cx);
+    };
+    let width =
+        |cx: &mut VisualTestContext| cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width;
+    assert_eq!(width(cx), px(36.));
+    toggle(cx, PopoverKind::DiffMenu(DiffMenu::Actions), true);
+    assert_eq!(width(cx), px(16.));
+    previews::load_section(cx, &view, path, |diff| diff.diff_file = Loadable::Loading);
+    select(cx, &view, path);
+    load_edits(cx, &view, path, 1800, &[1200]);
+    wait_for_stream(cx, &view, "first edit without a map", |cx| {
+        let (top, tops) = stream_scroll(cx, &view);
+        top > tops[1] + px(20_000.)
+    });
+    let before = stream_scroll(cx, &view).0;
+    assert_eq!(width(cx), px(16.));
+    toggle(cx, PopoverKind::MergetoolSettingsMenu, false);
+    assert_eq!(width(cx), px(36.));
+    assert_eq!(painted_markers(cx).len(), 1);
+    assert_eq!(stream_scroll(cx, &view).0, before);
+}
+
+#[gpui::test]
 fn scrolling_while_the_requested_file_loads_cancels_the_reveal(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 12);
     let path = "dir/0001.txt";

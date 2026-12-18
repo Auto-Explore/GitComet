@@ -167,7 +167,7 @@ impl StreamSection {
                 revision: pane.stream_markdown_layout(),
                 indexed,
             });
-        } else if indexed
+        } else if !pane.is_file_preview_active()
             && (!matches!(
                 pane.rendered_file_diff_loadable(),
                 Some(Loadable::Ready(Some(_)))
