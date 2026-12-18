@@ -25,8 +25,6 @@ fn branch_entry(
     }
 }
 
-/// A worktree with an attached branch appends this same menu, including the
-/// branch's comparison, extension and history-focus actions.
 pub(super) fn items(
     this: &PopoverHost,
     repo_id: RepoId,

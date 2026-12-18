@@ -182,10 +182,19 @@ fn resolving_folder_availability_keeps_the_open_worktree_submenu_selected(
         });
     });
     redraw(cx);
+    assert!(
+        cx.debug_bounds("context_menu_entry_label_Compare")
+            .is_none()
+    );
+    let branch = cx
+        .debug_bounds("context_menu_entry_label_Local branch")
+        .unwrap();
+    cx.simulate_click(branch.center(), gpui::Modifiers::default());
+    redraw(cx);
     let compare = cx.debug_bounds("context_menu_entry_label_Compare").unwrap();
     cx.simulate_click(compare.center(), gpui::Modifiers::default());
     redraw(cx);
-    assert!(cx.debug_bounds("context_submenu_1").is_some());
+    assert!(cx.debug_bounds("context_submenu_2").is_some());
     cx.update(|_, app| {
         host.update(app, |host, cx| {
             host.worktree_menu_location = Some((path, true));
@@ -198,6 +207,75 @@ fn resolving_folder_availability_keeps_the_open_worktree_submenu_selected(
     assert!(
         cx.debug_bounds("context_menu_compare_with_working_tree")
             .is_some()
+    );
+    cx.simulate_keystrokes("left left enter");
+    redraw(cx);
+    assert!(cx.debug_bounds("context_menu_rename_branch").is_some());
+    assert!(cx.debug_bounds("context_submenu_2").is_none());
+}
+
+#[gpui::test]
+fn worktree_picker_closes_branch_actions_on_checkout_change_and_reopens_on_the_live_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let repo = repo_with_worktrees(repo_id);
+    let (view, cx) = open_worktree_badge_picker(cx, repo.clone(), repo_id);
+    let path = PathBuf::from("/tmp/ws/feature");
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    let open_branch = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            host.update(app, |host, cx| {
+                picker_row_menu::open(
+                    host,
+                    picker_row_menu::PickerRowMenuTarget::Worktree {
+                        repo_id,
+                        row: WorktreeBadgeRow::Worktree(path.clone()),
+                    },
+                    2,
+                    point(px(120.), px(72.)),
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        let row = cx
+            .debug_bounds("context_menu_entry_label_Local branch")
+            .unwrap();
+        cx.simulate_click(row.center(), gpui::Modifiers::default());
+        redraw(cx);
+        cx.debug_bounds("context_menu_rename_branch")
+            .unwrap()
+            .center()
+    };
+    open_branch(cx);
+    let mut tab = opening_repo_state(RepoId(2), &path);
+    tab.head_branch = Loadable::Ready("feat/new".to_owned());
+    let mut state = app_state_with_repo(repo, repo_id);
+    Arc::make_mut(&mut state).repos.push(tab);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| push_test_state(view, state, cx));
+    });
+    redraw(cx);
+    assert!(cx.debug_bounds("picker_row_menu").is_none());
+    assert!(cx.debug_bounds("context_menu_rename_branch").is_none());
+    assert_eq!(
+        cx.update(|_, app| host.read(app).popover_kind_for_tests()),
+        Some(PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::BadgePicker
+        ))
+    );
+    let rename = open_branch(cx);
+    cx.simulate_click(rename, gpui::Modifiers::default());
+    redraw(cx);
+    assert_eq!(
+        cx.update(|_, app| host.read(app).popover_kind_for_tests()),
+        Some(PopoverKind::RenameBranchPrompt {
+            repo_id,
+            name: "feat/new".to_owned(),
+            is_current_branch: false,
+        })
     );
 }
 

@@ -287,7 +287,15 @@ impl PopoverHost {
                 .map(|repo| repo.feedback.hook_activity_rev)
         });
         let stale_stash = stale_stash_prompt(&self.state, &next_state, self.popover.as_ref());
+        let stale_row = ref_menus::target_changed(
+            &self.state,
+            &next_state,
+            self.picker_row_ref_menu().as_ref(),
+        );
         self.state = next_state;
+        if stale_row {
+            picker_row_menu::close(self, cx);
+        }
         if stale_stash {
             self.close_popover(cx);
             self.push_toast(

@@ -16,28 +16,27 @@ pub(super) fn row_model(
         .worktree_menu_location
         .as_ref()
         .is_some_and(|(cached_path, available)| cached_path == path && *available);
-    let mut menu = model(
+    let branch = branch.map(|name| {
+        let mut actions = super::branch::items(this, repo_id, &BranchMenuTarget::local(name));
+        actions.retain(|entry| !matches!(entry,
+            ContextMenuItem::Entry { action, .. }
+                if matches!(action.as_ref(), ContextMenuAction::OpenRepo { path: target } if target == path)
+        ));
+        (name, ContextMenuModel::new(actions))
+    });
+    model(
         repo_id,
         path,
         branch,
         this.external_editor_available(),
         location_available,
-    );
-    if let Some(name) = branch {
-        menu.items.push(ContextMenuItem::Separator);
-        menu.items.extend(super::branch::items(
-            this,
-            repo_id,
-            &BranchMenuTarget::local(name),
-        ));
-    }
-    menu
+    )
 }
 
 fn model(
     repo_id: RepoId,
     path: &std::path::Path,
-    branch: Option<&str>,
+    branch: Option<(&str, ContextMenuModel)>,
     editor_available: bool,
     location_available: bool,
 ) -> ContextMenuModel {
@@ -78,9 +77,21 @@ fn model(
             }),
         });
     }
-    let extension_slot = items.len();
-    items.push(ContextMenuItem::Separator);
-    items.push(ContextMenuItem::Entry {
+    let mut menu = ContextMenuModel::new(items);
+    let branch = branch.map(|(name, actions)| {
+        menu.items.push(ContextMenuItem::Separator);
+        menu.entry_details
+            .insert(menu.items.len(), name.to_owned().into());
+        menu.items.push(ContextMenuItem::submenu(
+            "Local branch",
+            "icons/git_branch.svg",
+            actions,
+        ));
+        name.to_owned()
+    });
+    let extension_slot = menu.items.len();
+    menu.items.push(ContextMenuItem::Separator);
+    menu.items.push(ContextMenuItem::Entry {
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
@@ -90,13 +101,13 @@ fn model(
                 repo_id,
                 WorktreePopoverKind::RemoveConfirm {
                     path: path.to_path_buf(),
-                    branch: branch.map(ToOwned::to_owned),
+                    branch,
                 },
             ),
         }),
     });
 
-    ContextMenuModel::new(items).with_extension_slot(extension_slot)
+    menu.with_extension_slot(extension_slot)
 }
 
 /// The worktrees on one history row, each opening in a tab.
@@ -268,7 +279,8 @@ mod tests {
     fn model_routes_remove_through_branch_aware_confirm_when_branch_is_provided() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, Some("feature/workspace"), false, true);
+        let branch = ("feature/workspace", ContextMenuModel::new(Vec::new()));
+        let model = model(repo_id, &path, Some(branch), false, true);
 
         let remove_action = model
             .items

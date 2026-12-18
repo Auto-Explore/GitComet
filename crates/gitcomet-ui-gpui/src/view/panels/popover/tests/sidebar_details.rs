@@ -118,7 +118,7 @@ fn submodule_row(
 }
 
 #[gpui::test]
-fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppContext) {
+fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -138,12 +138,29 @@ fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppCont
                     let combined = host.context_menu_model(&kind, cx).unwrap();
                     let labels = combined.entry_labels();
                     assert!(labels.contains(&"Open in new tab"));
-                    assert!(labels.contains(&"Remove worktree"));
+                    assert_eq!(labels.last(), Some(&"Remove worktree"));
+                    assert!(!labels.contains(&"Checkout"));
+                    assert!(!labels.contains(&"Delete branch"));
                     let Some(name) = branch else {
-                        assert!(!labels.contains(&"Checkout"));
-                        assert!(!labels.contains(&"Copy branch name"));
+                        assert!(!labels.contains(&"Local branch"));
                         continue;
                     };
+                    let ix = combined
+                        .items
+                        .iter()
+                        .position(|item| {
+                            matches!(
+                                item,
+                                ContextMenuItem::Submenu {
+                                    label: "Local branch",
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    assert_eq!(combined.entry_details[&ix].as_ref(), name);
+                    let actions = combined.submenu("Local branch");
+                    assert!(!actions.entry_labels().contains(&"Open worktree"));
                     let local = host
                         .context_menu_model(
                             &PopoverKind::BranchMenu {
@@ -153,11 +170,12 @@ fn worktree_menu_includes_the_attached_branch_actions(cx: &mut gpui::TestAppCont
                             cx,
                         )
                         .unwrap();
-                    for entry in &local.items {
-                        if let ContextMenuItem::Entry { label, .. } = entry {
-                            assert!(combined.items.contains(entry), "{name}: {label}");
-                        }
-                    }
+                    let expected = local.items.iter().filter(|item| {
+                        !matches!(
+                            item, ContextMenuItem::Entry { label, .. } if label == "Open worktree"
+                        )
+                    });
+                    assert!(actions.items.iter().eq(expected), "{name}");
                 }
             });
         })

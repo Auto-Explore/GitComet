@@ -447,8 +447,11 @@ Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
 Right-click the top line or anywhere in the details to open the row’s menu
 at the pointer. The part you clicked stays highlighted while the menu is
-open. For a worktree with a local branch, the menu includes that branch’s
-actions.
+open. A worktree row shows the folder path and keeps **Remove worktree**
+at the bottom. When a branch is checked out, **Local branch** shows its
+name and opens a submenu with actions such as **Compare** and **Rename branch**.
+If the checkout changes, the menu closes. In the worktree picker you can
+right-click the same row again to see the new branch.
 
 When you hover over a row or reach it with the keyboard, a chevron
 replaces its icon. It points right for a closed row and down for an open row.

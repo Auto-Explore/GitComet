@@ -102,6 +102,45 @@ fn remove_confirm(repo_id: RepoId, branch: Option<&str>) -> PopoverKind {
 }
 
 #[gpui::test]
+fn worktree_branch_submenu_targets_the_selected_checkout(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    open_popover(
+        &view,
+        cx,
+        PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::Menu {
+                path: FEATURE.into(),
+                branch: Some("feat/x".to_owned()),
+            },
+        ),
+    );
+
+    assert!(cx.debug_bounds("context_menu_remove_worktree").is_some());
+    assert!(
+        cx.debug_bounds("context_menu_entry_detail_Local branch")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("context_menu_delete_branch").is_none());
+    click(cx, "context_menu_local_branch");
+    assert!(cx.debug_bounds("context_menu_open_worktree").is_none());
+    assert!(
+        cx.debug_bounds("context_menu_open_in_new_worktree")
+            .is_some()
+    );
+    click(cx, "context_menu_rename_branch");
+    assert_eq!(
+        popover_kind(&view, cx),
+        Some(PopoverKind::RenameBranchPrompt {
+            repo_id,
+            name: "feat/x".to_owned(),
+            is_current_branch: false,
+        })
+    );
+}
+
+#[gpui::test]
 fn worktree_removal_and_branch_actions_close_when_the_checkout_changes(
     cx: &mut gpui::TestAppContext,
 ) {

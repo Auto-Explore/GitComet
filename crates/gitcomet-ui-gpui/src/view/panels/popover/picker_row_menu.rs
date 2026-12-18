@@ -159,6 +159,10 @@ impl PickerRowMenuTarget {
 }
 
 impl PopoverHost {
+    pub(super) fn picker_row_ref_menu(&self) -> Option<PopoverKind> {
+        self.picker_row_menu.as_ref()?.target.popover_kind(self)
+    }
+
     /// Keep a nested menu bound to the preview that opened it, even when
     /// the main comparison is in another window.
     pub(super) fn diff_menu_renderer(&self) -> &Entity<DiffRenderer> {
