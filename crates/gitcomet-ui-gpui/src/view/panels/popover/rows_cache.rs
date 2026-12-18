@@ -201,9 +201,7 @@ impl<T> CachedRows<T> {
         })
     }
 
-    /// Payloads of the rows that survived the filter, in the order the picker
-    /// renders them — the list keyboard navigation walks, so Enter can never
-    /// land on a different row than the highlighted one.
+    #[cfg(test)]
     pub(in crate::view) fn filtered_payloads(&self) -> Vec<T>
     where
         T: Clone,
@@ -495,6 +493,62 @@ mod tests {
         // the payloads come back in render order, not declaration order.
         assert_eq!(cached.filtered_payloads(), vec![20u8, 10u8]);
     }
+    #[test]
+    fn large_picker_clones_only_the_enter_target() {
+        use super::super::picker_nav::{
+            PickerNavKeys, PickerNavOutcome, PickerNavRows, handle_picker_nav,
+        };
+        use std::{cell::Cell, path::PathBuf};
+        struct CountedPath(PathBuf, Rc<Cell<usize>>);
+        impl Clone for CountedPath {
+            fn clone(&self) -> Self {
+                self.1.set(self.1.get() + 1);
+                Self(self.0.clone(), self.1.clone())
+            }
+        }
+        let clones = Rc::new(Cell::new(0));
+        let cache = RowsCache::default();
+        let key = RowsCacheKey::new(RowsCacheOwner::FileHistory, 1, "");
+        let rows = get_or_build(&cache, key, |_| {
+            let (items, paths) = (0..50_000)
+                .map(|i| {
+                    let name = format!("src/file-{i:05}.rs");
+                    let path = CountedPath(PathBuf::from(&name), clones.clone());
+                    (components::PickerPromptItem::plain(name), path)
+                })
+                .unzip();
+            (items, paths, None)
+        });
+        let mut selected = None;
+        let down = PickerNavKeys {
+            arrow_down: true,
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            let list = rows.clone();
+            assert!(matches!(
+                handle_picker_nav(&down, &mut selected, list.len(), 10),
+                PickerNavOutcome::Navigated
+            ));
+        }
+        assert_eq!(selected, Some(99));
+        assert_eq!(clones.get(), 0);
+        let enter = PickerNavKeys {
+            enter: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            handle_picker_nav(&enter, &mut selected, rows.len(), 10),
+            PickerNavOutcome::Enter
+        ));
+        assert_eq!(
+            rows.selected(selected).unwrap().0,
+            PathBuf::from("src/file-00099.rs")
+        );
+        assert_eq!(clones.get(), 1);
+        assert!(rows.get(rows.len()).is_none());
+    }
+
     #[test]
     fn filtering_shares_models_but_invalidates_geometry_and_data_changes_rebuild() {
         let cache = RowsCache::default();

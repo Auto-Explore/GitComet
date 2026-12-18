@@ -14,6 +14,52 @@ fn clear_session_repos_snapshot_cache() {
 }
 
 #[test]
+fn unchanged_preference_patches_skip_encoding_and_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let settings = UiSettings {
+        diff_engine: Some("difftastic".into()),
+        diff_word_wrap: Some(false),
+        external_diff_command: Some(Some("diff $1 $2".into())),
+        terminal_external_args: Some(vec!["  --new ".into(), " ".into()]),
+        history_verify_commit_signatures: Some(false),
+        windows_renderer: Some("auto".into()),
+        ..Default::default()
+    };
+    persist_ui_settings_to_path(settings.clone(), &path).unwrap();
+    let initial = (session_writes_on_this_thread(), SESSION_ENCODED_BYTES.get());
+    for patch in [
+        settings,
+        UiSettings::default(),
+        UiSettings {
+            terminal_external_args: Some(vec!["--new".into()]),
+            ..Default::default()
+        },
+    ] {
+        persist_ui_settings_to_path(patch, &path).unwrap();
+    }
+    let delta = || {
+        (
+            session_writes_on_this_thread() - initial.0,
+            SESSION_ENCODED_BYTES.get() - initial.1,
+        )
+    };
+    assert_eq!(delta(), (0, 0));
+
+    let clear = UiSettings {
+        external_diff_command: Some(None),
+        ..Default::default()
+    };
+    persist_ui_settings_to_path(clear.clone(), &path).unwrap();
+    persist_ui_settings_to_path(clear, &path).unwrap();
+    assert_eq!(delta(), (1, fs::read(&path).unwrap().len()));
+    let file = load_from_path(&path);
+    assert!(file.external_diff_command.is_none());
+    assert_eq!(file.diff_word_wrap, Some(false));
+    assert_eq!(file.windows_renderer.as_deref(), Some("auto"));
+}
+
+#[test]
 fn fallback_font_order_round_trips_and_can_be_cleared() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("session.json");

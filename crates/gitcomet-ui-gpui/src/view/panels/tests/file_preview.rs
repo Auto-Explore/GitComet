@@ -3294,7 +3294,7 @@ fn preview_click_before_the_document_lands_is_replayed(cx: &mut gpui::TestAppCon
                     "there is no document yet, so the click cannot resolve now"
                 );
                 assert!(
-                    pane.diff_text_pending_syntax_click.is_some(),
+                    pane.syntax_clicks.pending.is_some(),
                     "but it must be recorded as pending so it can be replayed"
                 );
             });

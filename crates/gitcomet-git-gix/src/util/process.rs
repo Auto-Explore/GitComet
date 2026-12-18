@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod lifecycle;
+use lifecycle::{ChildWaitOutcome, wait_for_completion};
+
 /// Poll cadence for a child wait: tight right after spawn so short commands
 /// return promptly, capped afterwards, never past the silence budget left.
 pub(super) fn git_command_wait_poll(
@@ -288,15 +291,6 @@ pub(super) fn git_failure_looks_like_missing_gpg(detail: &str) -> bool {
     lower.contains("cannot run") && lower.contains("gpg")
 }
 
-/// The result of waiting on a spawned child process with a timeout.
-pub(super) struct ChildWaitOutcome {
-    pub(super) status: std::process::ExitStatus,
-    /// The wait ended because the cancellation token was tripped (child killed).
-    pub(super) cancelled: bool,
-    /// The wait ended because the child stayed silent for `timeout` (child killed).
-    pub(super) timed_out: bool,
-}
-
 /// Last sign of life from a child's process tree: an output chunk, a trace2
 /// event, or a progress line. Deadlines measure silence rather than run time,
 /// so a long transfer that keeps reporting is never killed mid-way.
@@ -363,97 +357,55 @@ pub(super) fn reject_cancelled_command(
     }
 }
 
-/// Block until `child` exits, the `cancellation` token is tripped, or the
-/// child's tree has been silent for `timeout` (no output, trace2 event, or
-/// progress line on `liveness`), polling with [`git_command_wait_poll`]
-/// backoff. On cancellation or timeout the child is killed and reaped before
-/// returning. Callers drain stdout/stderr (typically via reader threads)
-/// *after* this returns and map `cancelled`/`timed_out` to their own error.
-///
-/// Single source of truth for the kill-then-wait / poll loop shared by every
-/// long-running git invocation, so the cancellation and timeout semantics can't
-/// drift between call sites.
-pub(super) fn wait_for_child_with_timeout(
-    child: &mut std::process::Child,
-    timeout: Duration,
-    liveness: &LivenessClock,
-    cancellation: Option<&CancellationToken>,
-    operation_cancellation: Option<&CancellationToken>,
-) -> Result<ChildWaitOutcome> {
-    let start = Instant::now();
-    let mut timed_out = false;
-    let mut cancelled = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if command_cancellation_requested(cancellation, operation_cancellation) {
-                    cancelled = true;
-                    match terminate_process_tree_and_wait(child) {
-                        Ok(status) => break status,
-                        Err(e) => return Err(Error::from(e)),
-                    }
-                }
-                let idle = liveness.idle();
-                if idle >= timeout {
-                    timed_out = true;
-                    match terminate_process_tree_and_wait(child) {
-                        Ok(status) => break status,
-                        Err(e) => return Err(Error::from(e)),
-                    }
-                }
-                if let Some(poll) =
-                    git_command_wait_poll(start.elapsed(), timeout.saturating_sub(idle))
-                {
-                    thread::sleep(poll);
-                }
+enum GitChild {
+    Process(std::process::Child),
+    #[cfg(windows)]
+    HookJob(Box<dyn process_wrap::std::ChildWrapper>),
+}
+
+impl GitChild {
+    fn spawn(mut command: Command, label: &str, mode: CommandMode) -> Result<Self> {
+        match mode {
+            // Assign Git to the job before its shell can start descendants.
+            // A later taskkill /T can miss them if an intermediate shell exits.
+            #[cfg(windows)]
+            CommandMode::FlowHook => {
+                use process_wrap::std::{CommandWrap, CreationFlags, JobObject};
+
+                let mut job = CommandWrap::from(command);
+                job.wrap(CreationFlags(gitcomet_core::process::CREATE_NO_WINDOW))
+                    .wrap(JobObject);
+                job.spawn().map(Self::HookJob).map_err(|error| {
+                    Error::from(error)
+                        .with_context(label, Some(Path::new(job.command().get_program())))
+                })
             }
-            Err(e) => return Err(Error::from(e)),
+            _ => command.spawn().map(Self::Process).map_err(|error| {
+                Error::from(error).with_context(label, Some(Path::new(command.get_program())))
+            }),
         }
-    };
-    Ok(ChildWaitOutcome {
-        status,
-        cancelled,
-        timed_out,
-    })
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct OutputDrainOutcome {
-    pub(super) cancelled: bool,
-    pub(super) timed_out: bool,
-}
-
-/// Keep ownership of the spawned process group until every worker consuming
-/// inherited pipes has finished. A Git leader may exit while a hook descendant
-/// remains alive with stdout/stderr open; Stop and timeout must still terminate
-/// that group instead of blocking forever in `JoinHandle::join`.
-pub(super) fn wait_for_output_workers(
-    child: &mut std::process::Child,
-    workers_finished: impl Fn() -> bool,
-    liveness: &LivenessClock,
-    timeout: Duration,
-    cancellation: Option<&CancellationToken>,
-    operation_cancellation: Option<&CancellationToken>,
-) -> Result<OutputDrainOutcome> {
-    while !workers_finished() {
-        if command_cancellation_requested(cancellation, operation_cancellation) {
-            terminate_process_tree_and_wait(child).map_err(Error::from)?;
-            return Ok(OutputDrainOutcome {
-                cancelled: true,
-                timed_out: false,
-            });
-        }
-        if liveness.idle() >= timeout {
-            terminate_process_tree_and_wait(child).map_err(Error::from)?;
-            return Ok(OutputDrainOutcome {
-                cancelled: false,
-                timed_out: true,
-            });
-        }
-        thread::sleep(GIT_COMMAND_WAIT_POLL_MAX);
     }
-    Ok(OutputDrainOutcome::default())
+
+    // Poll the leader on normal exit. Only cancellation and timeout need
+    // to wait for the whole job, including descendants holding output pipes.
+    fn leader(&mut self) -> &mut dyn process_wrap::std::ChildWrapper {
+        match self {
+            Self::Process(child) => child,
+            #[cfg(windows)]
+            Self::HookJob(job) => job.inner_mut(),
+        }
+    }
+
+    fn terminate_and_wait(&mut self) -> io::Result<ExitStatus> {
+        match self {
+            Self::Process(child) => terminate_process_tree_and_wait(child),
+            #[cfg(windows)]
+            Self::HookJob(job) => {
+                job.start_kill()?;
+                job.wait()
+            }
+        }
+    }
 }
 
 /// Report whether a process group still holds a member that can run.
@@ -569,10 +521,8 @@ pub(super) fn terminate_process_tree_and_wait(
 
     #[cfg(windows)]
     {
-        // Windows has no Unix-style process groups. `taskkill /T` walks the
-        // exact spawned Git process tree so a hook cannot keep running after
-        // the user confirms Stop. Fall back to killing Git itself if the tree
-        // walk races with process exit or is unavailable.
+        // For commands outside a job, try the process tree first and fall
+        // back to killing Git if the tree walk races with process exit.
         let _ = gitcomet_win32_window_utils::terminate_process_tree(child.id());
         let _ = child.kill();
         child.wait()
@@ -594,6 +544,32 @@ pub(super) fn run_command_with_timeout(
     run_command_with_timeout_auth(cmd, label, timeout, cancellation, true)
 }
 
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) struct GitPreviewBatch<'a> {
+    cancellation: &'a CancellationToken,
+    clock: LivenessClock,
+}
+
+impl<'a> GitPreviewBatch<'a> {
+    pub(crate) fn new(cancellation: &'a CancellationToken) -> Self {
+        Self {
+            cancellation,
+            clock: LivenessClock::new(),
+        }
+    }
+
+    pub(crate) fn run(&self, command: Command, label: &str) -> Result<GitOutput> {
+        self.cancellation.check_cancelled()?;
+        let Some(remaining) = PREVIEW_TIMEOUT.checked_sub(self.clock.idle()) else {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "{label} took too long to finish."
+            ))));
+        };
+        run_command_with_timeout_auth(command, label, remaining, Some(self.cancellation), false)
+    }
+}
+
 /// Read-only network probes must not open auth prompts or consume credentials
 /// staged for a user-initiated command.
 pub(crate) fn run_git_preview_output(
@@ -601,13 +577,7 @@ pub(crate) fn run_git_preview_output(
     label: &str,
     cancellation: &CancellationToken,
 ) -> Result<GitOutput> {
-    run_command_with_timeout_auth(
-        cmd,
-        label,
-        Duration::from_secs(30),
-        Some(cancellation),
-        false,
-    )
+    run_command_with_timeout_auth(cmd, label, PREVIEW_TIMEOUT, Some(cancellation), false)
 }
 
 /// Background reads leave credentials staged for a user-initiated command
@@ -653,6 +623,21 @@ pub(crate) fn run_git_background_output(
     run_command_with_timeout_auth(cmd, label, git_command_timeout(), Some(cancellation), false)
 }
 
+pub(crate) fn run_git_flow_hook_output(
+    cmd: Command,
+    label: &str,
+    cancellation: &CancellationToken,
+) -> Result<GitOutput> {
+    run_command_with_timeout_auth_activity(
+        cmd,
+        label,
+        git_command_timeout(),
+        Some(cancellation),
+        false,
+        CommandMode::FlowHook,
+    )
+}
+
 pub(crate) fn run_git_background_output_until_done(
     cmd: Command,
     label: &str,
@@ -674,7 +659,7 @@ pub(super) fn run_command_with_timeout_auth(
         timeout,
         cancellation,
         allow_auth,
-        CommandActivity::Report,
+        CommandMode::Standard,
     )
 }
 
@@ -713,9 +698,10 @@ impl AskpassContext {
     }
 }
 
-enum CommandActivity {
-    Report,
-    Silent,
+enum CommandMode {
+    Standard,
+    Metadata,
+    FlowHook,
 }
 
 fn run_command_with_timeout_auth_activity(
@@ -724,7 +710,7 @@ fn run_command_with_timeout_auth_activity(
     timeout: Duration,
     cancellation: Option<&CancellationToken>,
     allow_auth: bool,
-    activity: CommandActivity,
+    mode: CommandMode,
 ) -> Result<GitOutput> {
     let mut timing = crate::command_trace::CommandTimer::new(label);
     configure_background_command(&mut cmd);
@@ -736,9 +722,9 @@ fn run_command_with_timeout_auth_activity(
         operation.as_ref().map(GitOperationContext::cancellation),
     )?;
     let liveness = LivenessClock::new();
-    let activity = match activity {
-        CommandActivity::Report => operation.as_ref(),
-        CommandActivity::Silent => None,
+    let activity = match mode {
+        CommandMode::Standard | CommandMode::FlowHook => operation.as_ref(),
+        CommandMode::Metadata => None,
     };
     let trace2 = Trace2Monitor::start(&mut cmd, activity, &liveness);
     let lfs_progress = LfsProgressMonitor::start(&mut cmd, activity, &liveness);
@@ -749,21 +735,19 @@ fn run_command_with_timeout_auth_activity(
     let strip_progress = cmd.get_args().any(|arg| arg == "--progress");
 
     timing.stage("prepare");
-    let mut child = cmd.spawn().map_err(|error| {
-        Error::from(error).with_context(label, Some(Path::new(cmd.get_program())))
-    })?;
+    let mut child = GitChild::spawn(cmd, label, mode)?;
     timing.stage("spawn");
 
     let (activity_sender, activity_handle) = start_activity_output_aggregator(activity);
     let stdout_handle = spawn_read_pipe(
-        child.stdout.take(),
+        child.leader().stdout().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stdout)),
         liveness.clone(),
     );
     let stderr_handle = spawn_read_pipe(
-        child.stderr.take(),
+        child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
@@ -771,31 +755,19 @@ fn run_command_with_timeout_auth_activity(
     );
     drop(activity_sender);
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let stdout = stdout_handle.join().unwrap_or_default();
     let mut stderr = stderr_handle.join().unwrap_or_default();
@@ -851,7 +823,7 @@ pub(crate) fn run_git_metadata_output(cmd: Command, label: &str) -> Result<GitOu
         git_command_timeout(),
         None,
         false,
-        CommandActivity::Silent,
+        CommandMode::Metadata,
     )
 }
 
@@ -893,12 +865,10 @@ pub(crate) fn run_git_with_stdin_capture(
         .stderr(Stdio::piped());
 
     timing.stage("prepare");
-    let mut child = cmd.spawn().map_err(|error| {
-        Error::from(error).with_context(label, Some(Path::new(cmd.get_program())))
-    })?;
+    let mut child = GitChild::spawn(cmd, label, CommandMode::Standard)?;
     timing.stage("spawn");
 
-    let stdin = child.stdin.take();
+    let stdin = child.leader().stdin().take();
     let writer = thread::spawn(move || {
         if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(&input);
@@ -907,14 +877,14 @@ pub(crate) fn run_git_with_stdin_capture(
     });
     let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref());
     let stdout_handle = spawn_read_pipe(
-        child.stdout.take(),
+        child.leader().stdout().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stdout)),
         liveness.clone(),
     );
     let stderr_handle = spawn_read_pipe(
-        child.stderr.take(),
+        child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
@@ -922,31 +892,19 @@ pub(crate) fn run_git_with_stdin_capture(
     );
     drop(activity_sender);
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || writer.is_finished() && stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let _ = writer.join();
     let stdout = stdout_handle.join().unwrap_or_default();
@@ -1004,27 +962,6 @@ pub(crate) fn run_git_with_stdin_to_file(
             io::copy(&mut stdout, &mut output)?;
             Ok(())
         },
-    )
-}
-
-pub(crate) fn run_git_parsed_stdout<T, F>(
-    cmd: Command,
-    label: &str,
-    allow_exit_code_one: bool,
-    parse_stdout: F,
-) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(ActivityReader<ChildStdout>) -> Result<T> + Send + 'static,
-{
-    run_git_parsed_stdout_maybe_cancellable(
-        cmd,
-        label,
-        allow_exit_code_one,
-        None,
-        None,
-        git_command_timeout(),
-        parse_stdout,
     )
 }
 
@@ -1103,18 +1040,16 @@ where
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     timing.stage("prepare");
-    let mut child = cmd.spawn().map_err(|error| {
-        Error::from(error).with_context(label, Some(Path::new(cmd.get_program())))
-    })?;
+    let mut child = GitChild::spawn(cmd, label, CommandMode::Standard)?;
     timing.stage("spawn");
-    let stdout = child.stdout.take().ok_or_else(|| {
+    let stdout = child.leader().stdout().take().ok_or_else(|| {
         Error::new(ErrorKind::Backend(format!(
             "{label} did not provide piped stdout"
         )))
     })?;
     let (activity_sender, activity_handle) = start_activity_output_aggregator(operation.as_ref());
     let stderr_handle = spawn_read_pipe(
-        child.stderr.take(),
+        child.leader().stderr().take(),
         activity_sender
             .as_ref()
             .map(|sender| (sender.clone(), GitOutputStream::Stderr)),
@@ -1127,31 +1062,19 @@ where
     };
     let stdout_handle = thread::spawn(move || parse_stdout(stdout));
 
-    timing.stage("workers-start");
     let ChildWaitOutcome {
         status,
-        mut cancelled,
-        mut timed_out,
-    } = wait_for_child_with_timeout(
+        cancelled,
+        timed_out,
+    } = wait_for_completion(
         &mut child,
+        &mut timing,
         timeout,
         &liveness,
         cancellation,
         operation.as_ref().map(GitOperationContext::cancellation),
-    )?;
-
-    timing.stage("child-wait");
-    let drain = wait_for_output_workers(
-        &mut child,
         || stdout_handle.is_finished() && stderr_handle.is_finished(),
-        &liveness,
-        timeout,
-        cancellation,
-        operation.as_ref().map(GitOperationContext::cancellation),
     )?;
-    timing.stage("output-drain");
-    cancelled |= drain.cancelled;
-    timed_out |= drain.timed_out;
 
     let parsed_result = stdout_handle
         .join()

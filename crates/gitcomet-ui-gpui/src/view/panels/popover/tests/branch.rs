@@ -4,7 +4,7 @@ use gitcomet_core::domain::{
 };
 use gitcomet_core::error::{GitFailure, GitFailureId, WorktreeRemovalBlocker};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CommandOutput, PullMode};
+use gitcomet_core::services::{CommandOutput, MergeOptions, PullMode};
 use gitcomet_state::model::Loadable;
 use gitcomet_state::msg::{Msg, StoreEvent};
 use rustc_hash::FxHashMap;
@@ -28,11 +28,13 @@ pub(super) fn click_debug_selector(cx: &mut gpui::VisualTestContext, selector: &
 pub(super) struct TrackingRepo {
     spec: RepoSpec,
     branches: Arc<Mutex<Vec<String>>>,
+    pub(super) remotes: Vec<gitcomet_core::domain::Remote>,
     current_branch: Arc<Mutex<String>>,
     worktrees: Arc<Mutex<Vec<gitcomet_core::domain::Worktree>>>,
     pub(super) stashes: Arc<Mutex<Vec<StashEntry>>>,
     create_attempts: Arc<Mutex<Vec<String>>>,
     actions: Arc<Mutex<Vec<String>>>,
+    pub(super) wait_for_flow_cancellation: bool,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
 }
@@ -42,11 +44,13 @@ impl TrackingRepo {
         Self {
             spec: RepoSpec { workdir },
             branches: Arc::new(Mutex::new(vec!["main".to_string()])),
+            remotes: Vec::new(),
             current_branch: Arc::new(Mutex::new("main".to_string())),
             worktrees: Arc::new(Mutex::new(Vec::new())),
             stashes: Arc::default(),
             create_attempts: Arc::new(Mutex::new(Vec::new())),
             actions: Arc::new(Mutex::new(Vec::new())),
+            wait_for_flow_cancellation: false,
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
         }
@@ -75,7 +79,7 @@ impl TrackingRepo {
             .push(action);
     }
 
-    fn add_branch(&self, name: &str) {
+    pub(super) fn add_branch(&self, name: &str) {
         let mut branches = self
             .branches
             .lock()
@@ -198,10 +202,7 @@ impl GitRepository for TrackingRepo {
         cancellation: &gitcomet_core::services::CancellationToken,
     ) -> Result<Vec<gitcomet_core::domain::Remote>> {
         cancellation.check_cancelled()?;
-        let result: Result<Vec<gitcomet_core::domain::Remote>> = { Ok(Vec::new()) };
-        let result = result?;
-        cancellation.check_cancelled()?;
-        Ok(result)
+        Ok(self.remotes.clone())
     }
 
     fn list_remote_branches(
@@ -230,6 +231,50 @@ impl GitRepository for TrackingRepo {
         Err(Error::new(ErrorKind::Unsupported(
             "diffs are not needed in create-branch popover tests",
         )))
+    }
+
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        Ok(Default::default())
+    }
+
+    fn fetch_refspecs_with_output(&self, remote: &str, specs: &[String]) -> Result<CommandOutput> {
+        self.record(format!("fetch:{remote}:{}", specs.join(" ")));
+        Ok(CommandOutput::empty_success("git fetch"))
+    }
+
+    fn git_flow_preflight(
+        &self,
+        checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
+        cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
+        use gitcomet_core::git_flow::preflight::FlowPrediction;
+        if self.wait_for_flow_cancellation {
+            self.record(format!("check:{}", checks.len()));
+            wait_until("preflight cancellation", || cancellation.is_cancelled());
+            self.record("cancelled".into());
+        }
+        cancellation.check_cancelled()?;
+        Ok(vec![FlowPrediction::Clean; checks.len()])
+    }
+
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        use gitcomet_core::git_flow::settings::ConfigEdit;
+        let mut actions = self
+            .actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for edit in edits {
+            if let ConfigEdit::Set { key, value } = edit {
+                actions.push(format!("config:{key}={value}"));
+            }
+        }
+        Ok(())
     }
 
     fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
@@ -546,9 +591,12 @@ impl GitRepository for TrackingRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
-        self.record(format!("merge:{reference}:{}", fast_forward.git_flag()));
+        self.record(format!(
+            "merge:{reference}:{}",
+            options.fast_forward.git_flag()
+        ));
         Ok(CommandOutput::empty_success("git merge"))
     }
 
@@ -595,8 +643,7 @@ impl GitRepository for TrackingRepo {
         &self,
         name: &str,
         target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         self.actions
             .lock()
@@ -3020,6 +3067,14 @@ mod checkout_picker {
             "expected the plain delete list to render"
         );
     }
+
+    #[gpui::test]
+    fn filtered_branch_menu_enter_requires_a_highlighted_action(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        super::super::check_filtered_row_menu_enter("picker_prompt_item_1", &view, cx);
+    }
+
     /// Right-clicking a branch row floats the very menu that branch's sidebar row
     /// opens — asserted against that model rather than a copied list, so the two
     /// cannot drift apart.

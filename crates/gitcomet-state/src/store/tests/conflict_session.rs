@@ -4475,3 +4475,292 @@ fn conflict_manual_alignment_rejects_a_stale_revision() {
     );
     assert_eq!(state.repos[0].conflict_state.conflict_rev, current_rev);
 }
+
+#[test]
+fn confirmed_discard_reloads_only_the_named_opening_and_does_not_restore_choices() {
+    use crate::model::ConflictFileLoadMode;
+    use gitcomet_core::conflict_session::ConflictRegionResolution;
+    use gitcomet_core::filesystem::OperationId;
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = setup_two_conflict_file(&mut state, &mut repos, &ids);
+    let repo = &mut state.repos[0];
+    let lifetime = repo.lifetime();
+    let file = repo.conflict_state.conflict_file.ready().unwrap().clone();
+    repo.conflict_state
+        .conflict_session
+        .as_mut()
+        .unwrap()
+        .regions[1]
+        .resolution = ConflictRegionResolution::PickTheirs;
+    let id = OperationId::allocate();
+    for (path, stale) in [
+        ("other.txt", lifetime),
+        ("file.txt", lifetime.wrapping_add(1)),
+    ] {
+        assert!(
+            reduce(
+                &mut repos,
+                &ids,
+                &mut state,
+                Msg::LoadConflictFile {
+                    repo_id,
+                    path: path.into(),
+                    mode: ConflictFileLoadMode::ReloadFromDisk {
+                        lifetime: stale,
+                        id
+                    }
+                }
+            )
+            .is_empty()
+        );
+        assert!(state.repos[0].conflict_state.confirmed_reload().is_none());
+    }
+    let effect = begin_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        "file.txt",
+        ConflictFileLoadMode::ReloadFromDisk { lifetime, id },
+    );
+    assert!(matches!(
+        effect,
+        Effect::LoadConflictFile {
+            mode: ConflictFileLoadMode::Full,
+            ..
+        }
+    ));
+    complete_conflict_load(&mut repos, &ids, &mut state, &effect, Ok(file));
+    let conflict = &state.repos[0].conflict_state;
+    assert_eq!(conflict.confirmed_reload(), Some(id));
+    assert_eq!(
+        conflict.conflict_session.as_ref().unwrap().regions[1].resolution,
+        ConflictRegionResolution::Unresolved
+    );
+    begin_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        "file.txt",
+        ConflictFileLoadMode::Full,
+    );
+    assert!(state.repos[0].conflict_state.confirmed_reload().is_none());
+}
+
+#[test]
+fn confirmed_reload_after_staging_requires_the_same_opening_and_unstaged_target() {
+    use crate::model::ConflictFileLoadMode;
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    use gitcomet_core::filesystem::OperationId;
+
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = setup_two_conflict_file(&mut state, &mut repos, &ids);
+    let refresh = || {
+        Msg::Internal(crate::msg::InternalMsg::WorktreeStatusLoaded {
+            repo_id,
+            result: Ok(Vec::new()),
+        })
+    };
+    reduce(&mut repos, &ids, &mut state, refresh());
+    assert!(state.repos[0].conflict_state.conflict_file_path.is_none());
+    let lifetime = state.repos[0].lifetime();
+    let id = OperationId::allocate();
+    for (name, area, opening) in [
+        ("file.txt", DiffArea::Staged, lifetime),
+        ("other.txt", DiffArea::Unstaged, lifetime),
+        ("file.txt", DiffArea::Unstaged, lifetime.wrapping_add(1)),
+    ] {
+        state.repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(name.into(), area));
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::LoadConflictFile {
+                repo_id,
+                path: "file.txt".into(),
+                mode: ConflictFileLoadMode::ReloadFromDisk {
+                    lifetime: opening,
+                    id,
+                },
+            },
+        );
+        assert!(effects.is_empty());
+        assert!(state.repos[0].conflict_state.conflict_file_path.is_none());
+    }
+    state.repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(
+        "file.txt".into(),
+        DiffArea::Unstaged,
+    ));
+    let effect = begin_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        "file.txt",
+        ConflictFileLoadMode::ReloadFromDisk { lifetime, id },
+    );
+    reduce(&mut repos, &ids, &mut state, refresh());
+    complete_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        &effect,
+        Ok(Some(ConflictFile::empty(PathBuf::from("file.txt")))),
+    );
+    let conflict = &state.repos[0].conflict_state;
+    assert_eq!(conflict.confirmed_reload(), Some(id));
+    assert!(conflict.conflict_file_path.is_none());
+    assert!(conflict.conflict_session.is_none());
+}
+
+#[test]
+fn confirmed_reload_does_not_replace_a_draft_with_an_unverifiable_file() {
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = setup_two_conflict_file(&mut state, &mut repos, &ids);
+    let repo = &state.repos[0];
+    let lifetime = repo.lifetime();
+    let mut file = repo
+        .conflict_state
+        .conflict_file
+        .ready()
+        .unwrap()
+        .clone()
+        .unwrap();
+    file.disk_version = Err("File was replaced while reading".into());
+    let effect = begin_conflict_load(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        "file.txt",
+        crate::model::ConflictFileLoadMode::ReloadFromDisk {
+            lifetime,
+            id: gitcomet_core::filesystem::OperationId::allocate(),
+        },
+    );
+    complete_conflict_load(&mut repos, &ids, &mut state, &effect, Ok(Some(file)));
+    let conflict = &state.repos[0].conflict_state;
+    assert!(
+        matches!(&conflict.conflict_file, Loadable::Error(error) if error.contains("replaced"))
+    );
+    assert!(conflict.session_pending_restore.is_some());
+}
+
+#[test]
+fn watcher_refreshes_keep_a_pending_or_matching_confirmed_reload_only() {
+    use crate::model::ConflictFileLoadMode;
+    use crate::msg::RepoExternalChange;
+    use gitcomet_core::conflict_session::ConflictRegionResolution;
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    use gitcomet_core::filesystem::{DiskVersion, OperationId};
+
+    for order in [
+        "during",
+        "after",
+        "other version",
+        "after failure",
+        "still unreadable",
+    ] {
+        let mut repos = RepositoryRuntimes::default();
+        let ids = AtomicU64::new(1);
+        let mut state = AppState::test_default();
+        let repo_id = setup_two_conflict_file(&mut state, &mut repos, &ids);
+        let repo = &mut state.repos[0];
+        let lifetime = repo.lifetime();
+        repo.diff_state.diff_target = Some(DiffTarget::working_tree(
+            "file.txt".into(),
+            DiffArea::Unstaged,
+        ));
+        let mut file = repo
+            .conflict_state
+            .conflict_file
+            .ready()
+            .unwrap()
+            .clone()
+            .unwrap();
+        let id = OperationId::allocate();
+        let explicit = begin_conflict_load(
+            &mut repos,
+            &ids,
+            &mut state,
+            repo_id,
+            "file.txt",
+            ConflictFileLoadMode::ReloadFromDisk { lifetime, id },
+        );
+        if order != "during" {
+            let mut first = file.clone();
+            if matches!(order, "after failure" | "still unreadable") {
+                first.disk_version = Err("failed read".into());
+            }
+            complete_conflict_load(&mut repos, &ids, &mut state, &explicit, Ok(Some(first)));
+            if order == "after" {
+                // A later automatic refresh must restore these new choices.
+                state.repos[0]
+                    .conflict_state
+                    .conflict_session
+                    .as_mut()
+                    .unwrap()
+                    .regions[1]
+                    .resolution = ConflictRegionResolution::PickTheirs;
+            }
+        }
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::RepoExternallyChanged {
+                repo_id,
+                change: RepoExternalChange::worktree(),
+            },
+        );
+        let request = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::LoadSelectedConflictFile { request, .. } => Some(*request),
+                _ => None,
+            })
+            .expect("reload selected conflict");
+        if order == "during" {
+            complete_conflict_load(&mut repos, &ids, &mut state, &explicit, Ok(None));
+        }
+        if order == "other version" {
+            let path = tempfile::NamedTempFile::new().unwrap();
+            file.disk_version = Ok(Some(DiskVersion::read_file(path.path(), 128).unwrap()));
+        }
+        if order == "still unreadable" {
+            file.disk_version = Err("failed read".into());
+        }
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::Internal(crate::msg::InternalMsg::ConflictFileLoaded {
+                request,
+                repo_id,
+                path: "file.txt".into(),
+                result: Box::new(Ok(Some(file))),
+                conflict_session: None,
+            }),
+        );
+        let conflict = &state.repos[0].conflict_state;
+        let expected = matches!(order, "during" | "after" | "still unreadable").then_some(id);
+        assert_eq!(conflict.confirmed_reload(), expected, "{order}");
+        if order == "still unreadable" {
+            assert!(matches!(conflict.conflict_file, Loadable::Error(_)));
+            assert!(conflict.session_pending_restore.is_some());
+        }
+        if order == "after" {
+            assert_eq!(
+                conflict.conflict_session.as_ref().unwrap().regions[1].resolution,
+                ConflictRegionResolution::PickTheirs
+            );
+        }
+    }
+}

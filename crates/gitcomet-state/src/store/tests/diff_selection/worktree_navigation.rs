@@ -259,7 +259,10 @@ fn a_selection_on_a_worktree_that_went_clean_is_dropped() {
             Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(1),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result,
+                result: result.map(|dirty| crate::model::WorktreeDirtyScan {
+                    dirty,
+                    ..Default::default()
+                }),
             }),
         );
 
@@ -297,18 +300,21 @@ fn a_selection_on_a_still_dirty_worktree_survives_a_rescan() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![WorktreeDirtySummary {
-                path: selected.clone(),
-                head: Some(CommitId("tip".into())),
-                branch: None,
-                detached: true,
-                added: 0,
-                modified: 2,
-                deleted: 0,
-                staged: Vec::new(),
-                unstaged: Vec::new(),
-                line_stats: Default::default(),
-            }]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![WorktreeDirtySummary {
+                    path: selected.clone(),
+                    head: Some(CommitId("tip".into())),
+                    branch: None,
+                    detached: true,
+                    added: 0,
+                    modified: 2,
+                    deleted: 0,
+                    staged: Vec::new(),
+                    unstaged: Vec::new(),
+                    line_stats: Default::default(),
+                }],
+                ..Default::default()
+            }),
         }),
     );
 
@@ -442,7 +448,10 @@ fn a_rescan_re_resolves_an_open_worktree_diff_against_the_new_file_list() {
             Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(1),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(vec![summary(files)]),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: vec![summary(files)],
+                    ..Default::default()
+                }),
             }),
         );
     };
@@ -510,7 +519,10 @@ fn a_rescan_reloads_the_open_worktree_patch_even_when_nothing_moved() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![worktree_dirty_summary(&["a.rs"], "side")]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![worktree_dirty_summary(&["a.rs"], "side")],
+                ..Default::default()
+            }),
         }),
     );
 
@@ -557,7 +569,10 @@ fn a_rescan_that_moved_nothing_does_not_rebuild_the_worktree_entry_list() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![worktree_dirty_summary(&["a.rs", "b.rs"], "side")]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![worktree_dirty_summary(&["a.rs", "b.rs"], "side")],
+                ..Default::default()
+            }),
         }),
     );
 
@@ -579,10 +594,10 @@ fn a_rescan_that_moved_nothing_does_not_rebuild_the_worktree_entry_list() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![worktree_dirty_summary(
-                &["a.rs", "b.rs", "c.rs"],
-                "side",
-            )]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![worktree_dirty_summary(&["a.rs", "b.rs", "c.rs"], "side")],
+                ..Default::default()
+            }),
         }),
     );
     let inline = state.repos[0]
@@ -674,7 +689,10 @@ fn a_rescan_keeps_the_worktree_diff_on_the_half_it_was_opened_from() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![summary()]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![summary()],
+                ..Default::default()
+            }),
         }),
     );
 
@@ -713,7 +731,10 @@ fn a_rescan_refreshes_the_branch_the_worktree_diff_is_labelled_with() {
         Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
             repo_id: RepoId(1),
             scope: crate::model::WorktreeDirtyScope::All,
-            result: Ok(vec![worktree_dirty_summary(&["a.rs"], "other")]),
+            result: Ok(crate::model::WorktreeDirtyScan {
+                dirty: vec![worktree_dirty_summary(&["a.rs"], "other")],
+                ..Default::default()
+            }),
         }),
     );
 
@@ -850,7 +871,10 @@ fn every_way_out_of_a_worktree_selection_retires_its_inline_diff() {
             Msg::Internal(crate::msg::InternalMsg::WorktreeDirtyLoaded {
                 repo_id: RepoId(1),
                 scope: crate::model::WorktreeDirtyScope::All,
-                result: Ok(Vec::<WorktreeDirtySummary>::new()),
+                result: Ok(crate::model::WorktreeDirtyScan {
+                    dirty: Vec::<WorktreeDirtySummary>::new(),
+                    ..Default::default()
+                }),
             }),
         ),
         (

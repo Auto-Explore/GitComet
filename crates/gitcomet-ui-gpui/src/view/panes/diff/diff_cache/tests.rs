@@ -1041,7 +1041,7 @@ fn sync_and_background_installs_recolour_a_revived_map_entry(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn small_synchronous_click_installs_and_recolours_its_document(cx: &mut gpui::TestAppContext) {
+fn resident_click_uses_a_warm_document_and_defers_an_evicted_one(cx: &mut gpui::TestAppContext) {
     with_syntax_cache_renderer(cx, |pane, _| {
         configure_syntax_cache_test_file(pane);
         let data = syntax_cache_test_document();
@@ -1049,19 +1049,15 @@ fn small_synchronous_click_installs_and_recolours_its_document(cx: &mut gpui::Te
         let key =
             syntax_cache_test_key("fixture.rs", 1, PreparedSyntaxViewMode::FileDiffSplitRight);
         pane.insert_prepared_syntax_document(key, document);
+        let side = DiffTextRegion::SplitRight;
+        assert_eq!(
+            pane.file_diff_pair_syntax_document(side, None),
+            Some(document)
+        );
         evict_syntax_cache_test_documents();
-        let before = pane.file_diff_split_style_cache_epoch(DiffTextRegion::SplitRight);
-        let prepared = pane
-            .file_diff_pair_syntax_document(DiffTextRegion::SplitRight)
-            .expect("small click prepares synchronously");
-        assert_eq!(
-            pane.file_diff_split_prepared_syntax_document(DiffTextRegion::SplitRight),
-            Some(prepared)
-        );
-        assert_eq!(
-            pane.file_diff_split_style_cache_epoch(DiffTextRegion::SplitRight),
-            before + 1
-        );
+        let before = pane.file_diff_split_style_cache_epoch(side);
+        assert!(pane.file_diff_pair_syntax_document(side, None).is_none());
+        assert_eq!(pane.file_diff_split_style_cache_epoch(side), before);
     });
 }
 
@@ -1087,5 +1083,29 @@ fn mixed_resident_and_source_sides_do_not_parse_the_source_placeholder(
                 .is_none()
         );
         assert!(pane.file_diff_click_syntax_inflight.is_empty());
+    });
+}
+
+#[gpui::test]
+fn a_cold_resident_click_joins_the_running_parse_and_expires_on_file_switch(
+    cx: &mut gpui::TestAppContext,
+) {
+    with_syntax_cache_renderer(cx, |pane, cx| {
+        configure_syntax_cache_test_file(pane);
+        let side = DiffTextRegion::SplitRight;
+        let pos = DiffTextPos {
+            source_visible_ix: 0,
+            region: side,
+            offset: 23,
+        };
+        pane.syntax_clicks.defer(pos, side);
+        pane.diff_text_head = Some(pos);
+        pane.file_diff_resident_syntax_inflight = true;
+        pane.request_file_diff_click_syntax_document(side, cx);
+        assert!(pane.file_diff_click_syntax_inflight.is_empty());
+        assert!(pane.syntax_clicks.pending_for(side).is_some());
+        pane.reset_file_diff_cache_data();
+        assert!(pane.syntax_clicks.pending.is_none());
+        assert!(!pane.file_diff_resident_syntax_inflight);
     });
 }

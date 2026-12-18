@@ -148,7 +148,7 @@ impl DiffRenderer {
             &self.conflict_resolver.marker_segments,
             output_text,
             output_line_ix,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         ) else {
             return fallback_conflict_ix;
         };
@@ -156,7 +156,7 @@ impl DiffRenderer {
         let marker_count_for_conflict = resolved_output_markers_for_text(
             &self.conflict_resolver.marker_segments,
             output_text,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         )
         .iter()
         .flatten()
@@ -180,7 +180,7 @@ impl DiffRenderer {
             &self.conflict_resolver.marker_segments,
             output_text,
             output_line_ix,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
         )
         .map(|m| m.conflict_ix)
         .unwrap_or(target_conflict_ix)
@@ -320,7 +320,9 @@ impl DiffRenderer {
         } else if self.conflict_resolved_output_is_streamed() {
             let output_path = self.conflict_resolver.path.clone();
             self.refresh_streamed_resolved_output_preview_from_markers(output_path.as_ref());
-            self.conflict_resolved_output_projection
+            self.conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .and_then(|projection| projection.conflict_line_range(selected_conflict_ix))
                 .map(|range| range.start)
@@ -617,7 +619,7 @@ impl DiffRenderer {
         let Some(updates) = conflict_resolver::derive_region_resolution_updates_from_output(
             &self.conflict_resolver.marker_segments,
             &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
             output_text,
         ) else {
             return false;
@@ -633,6 +635,53 @@ impl DiffRenderer {
             &self.conflict_resolver.conflict_region_indices,
         );
         self.conflict_resolver_dispatch_session_resolution_updates(updates)
+    }
+
+    /// Restore the draft's choices only to the same set of source regions.
+    /// The editor keeps its own text (including edits inside picked blocks).
+    pub(super) fn rejoin_conflict_choices(&self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let Some(path) = self.conflict_resolver.dispatch_path() else {
+            return;
+        };
+        let Some(origin) = self.conflict_resolver.region_origin.clone() else {
+            return;
+        };
+        let Some(session) = repo
+            .conflict_state
+            .conflict_session
+            .as_ref()
+            .filter(|s| s.path == path.as_path() && origin.matches_session(s))
+        else {
+            return;
+        };
+        let displayed = conflict_resolver::derive_region_resolution_updates_from_segments(
+            &self.conflict_resolver.marker_segments,
+            &self.conflict_resolver.conflict_region_indices,
+        );
+        let updates: Vec<_> = group_displayed_resolutions(displayed)
+            .into_iter()
+            .filter_map(|(region_index, choices)| {
+                let resolution = whole_region_resolution(&choices)?;
+                let region = session.regions.get(region_index)?;
+                (region.resolution != *resolution).then(|| {
+                    gitcomet_state::msg::ConflictRegionResolutionUpdate {
+                        region_index,
+                        resolution: resolution.clone(),
+                    }
+                })
+            })
+            .collect();
+        if !updates.is_empty() {
+            self.store.dispatch(Msg::ConflictSyncRegionResolutions {
+                repo_id: repo.id,
+                path,
+                origin,
+                updates,
+            });
+        }
     }
 
     fn conflict_resolver_dispatch_session_resolution_updates(
@@ -768,7 +817,7 @@ impl DiffRenderer {
         conflict_resolver::derive_region_resolution_updates_from_output(
             &self.conflict_resolver.marker_segments,
             &self.conflict_resolver.conflict_region_indices,
-            &self.conflict_resolved_output_block_map,
+            &self.conflict_edits.blocks,
             self.conflict_resolver_input.read(cx).text(),
         )
     }
@@ -927,7 +976,9 @@ impl DiffRenderer {
             let output_path = self.conflict_resolver.path.clone();
             self.refresh_streamed_resolved_output_preview_from_markers(output_path.as_ref());
             if let Some(target_line_ix) = self
-                .conflict_resolved_output_projection
+                .conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .and_then(|projection| projection.conflict_line_range(conflict_ix))
                 .map(|range| range.start)

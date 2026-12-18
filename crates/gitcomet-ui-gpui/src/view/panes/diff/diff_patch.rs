@@ -170,9 +170,9 @@ impl DiffRenderer {
         }
         .unwrap_or_default();
         blocks
-            .into_iter()
+            .iter()
             .find(|block| block.contains(&row))
-            .map(|block| self.structural_source_lines(block, None))
+            .map(|block| self.structural_source_lines(block.clone(), None))
     }
 
     fn open_structural_menu(
@@ -321,29 +321,31 @@ impl DiffRenderer {
             self.toast_stale_patch(cx);
             return;
         }
-        let store = self.store.clone();
+        let request = self.store.repository_read(origin.repo_id, origin.lifetime);
         let cancellation = self.patch_cancellation.clone();
         let old = self.file_diff_old_text.clone();
         let new = self.file_diff_new_text.clone();
         cx.spawn(async move |weak, cx| {
             let prepare_origin = origin.clone();
-            let result = crate::ui_runtime::background_compute(move || {
-                let repo = store
-                    .repository(prepare_origin.repo_id, prepare_origin.lifetime)
-                    .ok_or_else(|| {
+            let Some(result) = request
+                .run(cancellation, move |repo, cancellation| {
+                    let repo = repo.ok_or_else(|| {
                         "The repository was closed. Open a new comparison.".to_owned()
                     })?;
-                repo.prepare_diff_patch(
-                    &prepare_origin.target,
-                    prepare_origin.operation,
-                    &selection,
-                    &old,
-                    &new,
-                    &cancellation,
-                )
-                .map_err(|error| error.to_string())
-            })
-            .await;
+                    repo.prepare_diff_patch(
+                        &prepare_origin.target,
+                        prepare_origin.operation,
+                        &selection,
+                        &old,
+                        &new,
+                        cancellation,
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await
+            else {
+                return;
+            };
             let _ = weak.update(cx, |this, cx| {
                 this.apply_structural_patch(origin, result, cx)
             });

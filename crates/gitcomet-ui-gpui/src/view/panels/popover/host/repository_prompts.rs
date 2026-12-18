@@ -406,11 +406,7 @@ impl PopoverHost {
         if self.suppress_worktree_submit_after_ref_enter {
             return;
         }
-        let Some(PopoverKind::Repo {
-            repo_id,
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-        }) = self.popover
-        else {
+        let Some(repo_id) = self.worktree_add_repo_id() else {
             return;
         };
         match self.worktree_add_request(repo_id, cx) {

@@ -182,12 +182,7 @@ fn a_save_receipt_before_the_discard_read_cannot_turn_the_placeholder_into_an_ed
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.save_file_editor_buffer(cx);
-            let operation = pane.editor_documents.pending()[0]
-                .read()
-                .saving()
-                .as_ref()
-                .unwrap()
-                .operation;
+            let operation = *pane.editor_documents.pending().keys().next().unwrap();
             pane.discard_file_editor_buffer(cx);
             let generation = pane.file_editor_reread_seq();
             let mut state = (*pane.store.snapshot().expect("window store")).clone();

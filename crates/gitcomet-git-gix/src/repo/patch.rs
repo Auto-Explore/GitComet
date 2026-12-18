@@ -30,7 +30,16 @@ pub(super) fn write_pathspec_file<'a>(
     write_patch_file(&bytes)
 }
 
-fn patch_staging_file(dest: &Path) -> std::io::Result<NamedTempFile> {
+pub(super) fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = destination_staging_file(dest)?;
+    file.write_all(bytes)?;
+    file.persist(dest).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Stage beside the destination so persisting the file replaces a symlink
+/// at that path without writing through it to its target.
+fn destination_staging_file(dest: &Path) -> std::io::Result<NamedTempFile> {
     let dir = dest
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -170,7 +179,7 @@ impl GixRepo {
             "--no-zero-commit",
         ]);
         let io_error = |error| Error::from(error).with_context("export patch", Some(dest));
-        let file = patch_staging_file(dest).map_err(io_error)?;
+        let file = destination_staging_file(dest).map_err(io_error)?;
         let output = file.as_file().try_clone().map_err(io_error)?;
         let input = write_patch_file(&input)?;
         run_git_with_stdin_to_file(cmd, input.reopen()?, output, "git format-patch --stdout")?;

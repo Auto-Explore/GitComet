@@ -176,7 +176,10 @@ fn change_and_search_keys_use_their_own_window(cx: &mut gpui::TestAppContext) {
     let anchor =
         |cx: &mut gpui::VisualTestContext| cx.update(|_, app| diff.read(app).diff_selection_anchor);
     let changes = external.update(|_, app| diff.read(app).diff_nav_entries());
-    let [first, second]: [usize; 2] = changes.try_into().expect("two visible change blocks");
+    let [first, second]: [usize; 2] = changes
+        .as_ref()
+        .try_into()
+        .expect("two visible change blocks");
 
     external.simulate_keystrokes("f3 f2");
     assert_eq!(anchor(&mut external), Some(first));

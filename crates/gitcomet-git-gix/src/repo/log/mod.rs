@@ -9,8 +9,8 @@ use super::history::gix_head_id_or_none;
 use super::{GixRepo, ShallowSnapshot, bstr_to_arc_str, object_id_from_commit_id, oid_to_arc_str};
 use crate::util::{
     bytes_to_text_preserving_utf8, parse_git_log_pretty_records_from_reader,
-    path_buf_from_git_bytes, run_git_capture, run_git_parsed_stdout, unix_seconds_to_system_time,
-    unix_seconds_to_system_time_or_epoch,
+    path_buf_from_git_bytes, run_git_capture, run_git_parsed_stdout_cancellable,
+    unix_seconds_to_system_time, unix_seconds_to_system_time_or_epoch,
 };
 use gitcomet_core::domain::{
     Commit, CommitDetails, CommitFileChange, CommitId, CommitParentIds, HistoryFocus,

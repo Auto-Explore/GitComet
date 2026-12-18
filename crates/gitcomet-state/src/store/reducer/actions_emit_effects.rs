@@ -1,9 +1,11 @@
 use super::conflict_load::{start_conflict_target_reload, start_current_conflict_target_reload};
+use super::git_flow;
 use super::util::{
     DiffReloadMode, SelectedConflictTarget, apply_selected_diff_load_plan_state,
     apply_selected_diff_load_plan_state_with_reload_mode, diff_reload_effects,
-    format_failure_summary, push_action_log, push_command_log, refresh_full_effects,
-    refresh_primary_effects, selected_conflict_target, selected_diff_load_plan,
+    format_failure_summary, push_action_log, push_command_log, push_failed_command_log,
+    refresh_full_effects, refresh_primary_effects, selected_conflict_target,
+    selected_diff_load_plan,
 };
 use crate::model::{
     AppState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoId,
@@ -72,8 +74,12 @@ pub(super) fn rename_branch(
     }]
 }
 
-pub(super) fn delete_branch(repo_id: RepoId, name: String) -> Vec<Effect> {
-    vec![Effect::DeleteBranch { repo_id, name }]
+pub(super) fn delete_branch(repo_id: RepoId, name: String, force: bool) -> Vec<Effect> {
+    vec![Effect::DeleteBranch {
+        repo_id,
+        name,
+        force,
+    }]
 }
 
 pub(super) fn add_submodule(
@@ -197,7 +203,7 @@ fn run_large_file_command_with_auth(
     command: gitcomet_core::large_files::LargeFileCommand,
     auth: Option<StagedGitAuth>,
 ) -> Vec<Effect> {
-    if command.repository_requirement() == gitcomet_core::domain::RepositoryRequirement::WorkingTree
+    if command.repository_requirement().needs_working_tree()
         && super::refuse_bare_worktree_action(state, repo_id)
     {
         return Vec::new();
@@ -367,15 +373,30 @@ pub(super) fn pull_branch(
 }
 
 pub(super) fn push_with_tags(
+    inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     repo_id: RepoId,
-    request: gitcomet_core::tag_push::TagPushRequest,
+    push: crate::msg::TagPushCommand,
 ) -> Vec<Effect> {
+    if let Some(effects) = super::annex_adjusted_refusal(inputs, state, repo_id, "Push with tags") {
+        return effects;
+    }
+    let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+        return Vec::new();
+    };
+    if repo.lifetime_id() != push.opening || repo.open.ready().is_none() {
+        return Vec::new();
+    }
+    if !repo.matches_tag_destination(&push.request) {
+        repo.feedback_mut().last_error =
+            Some("The push destinations changed. Open Push again to confirm them.".into());
+        return Vec::new();
+    }
     bump_in_flight(repos, state, repo_id, InFlightKind::Push);
     vec![Effect::RepoCommand(RepoCommandEffect::PushWithTags {
         repo_id,
-        request,
+        push,
         auth: None,
     })]
 }
@@ -794,6 +815,7 @@ pub(super) fn safe_push_after_commit_finished(
 /// commands that change none of those skip it.
 fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
+        RepoCommandKind::GitFlow(command) => command.changes_head(),
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
             match command {
@@ -898,6 +920,7 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::MergeAbort
             | RepoCommandKind::CreateTag { .. }
             | RepoCommandKind::DeleteTag { .. }
+            | RepoCommandKind::GitFlow(_)
             | RepoCommandKind::AddRemote { .. }
             | RepoCommandKind::RemoveRemote { .. }
             | RepoCommandKind::SetRemoteUrl { .. }
@@ -1272,15 +1295,7 @@ pub(super) fn repo_command_finished(
             push_command_log(inputs, repo_state, true, &command, &output, None, false);
         }
         Err(e) => {
-            push_command_log(
-                inputs,
-                repo_state,
-                false,
-                &command,
-                &CommandOutput::default(),
-                Some(&e),
-                handled_by_prompt,
-            );
+            push_failed_command_log(inputs, repo_state, &command, &e, handled_by_prompt);
             if !handled_by_prompt {
                 repo_state.feedback_mut().last_error = repo_state
                     .feedback
@@ -1311,60 +1326,14 @@ pub(super) fn repo_command_finished(
         repo_state.bump_diff_state_rev();
         extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
     }
-    if command_succeeded
-        && command_may_change_large_file_support(&command)
-        && let Some(effect) = super::effects::request_large_file_support_effect(repo_state)
-    {
-        extra_effects.push(effect);
-    }
-    if command_succeeded
-        && let RepoCommandKind::LargeFile { command } = &command
-        && command.is_annex()
-        && (command.changes_object_store()
-            || matches!(
-                command,
-                gitcomet_core::large_files::LargeFileCommand::AnnexTrust { .. }
-                    | gitcomet_core::large_files::LargeFileCommand::AnnexDescribe { .. }
-            ))
-    {
-        for key in repo_state.annex_whereis.keys().cloned().collect::<Vec<_>>() {
-            repo_state.set_annex_whereis(key.clone(), Loadable::Loading);
-            extra_effects.push(Effect::LoadAnnexWhereis { repo_id, key });
-        }
-    }
-    // A listing that was shown is stale once content moved.
-    if matches!(&command, RepoCommandKind::LargeFile { command } if command.is_annex() && command.changes_object_store())
-        && !matches!(repo_state.annex_unused, Loadable::NotLoaded)
-    {
-        extra_effects.extend(super::effects::request_annex_unused_effect(repo_state));
-    }
-    // Lock and unlock change server state the rows show.
-    if matches!(&command, RepoCommandKind::LargeFile { command } if command.changes_locks())
-        && let Some(effect) = super::effects::request_lfs_locks_effect(repo_state)
-    {
-        extra_effects.push(effect);
-    }
-    // Object-store changes do not modify Git history, but do change the
-    // contents and presence metadata of an already selected historical diff.
-    // A batch can fetch some keys and still fail overall.
-    if matches!(
+    let flow = git_flow::after_command(repo_state, &command, command_succeeded, handled_by_prompt);
+    extra_effects.extend(flow);
+    extra_effects.extend(large_file_reload_effects(
+        inputs,
+        repo_state,
         &command,
-        RepoCommandKind::LargeFile { command } if command.changes_object_store()
-    ) {
-        if let Some(target) = repo_state.diff_state.diff_target.clone() {
-            let load_plan = selected_diff_load_plan(inputs, repo_state, &target);
-            apply_selected_diff_load_plan_state_with_reload_mode(
-                repo_state,
-                load_plan,
-                DiffReloadMode::KeepLoaded,
-            );
-            repo_state.bump_diff_state_rev();
-            extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
-        }
-        if let Some(commit_id) = repo_state.history_state.selected_commit.clone() {
-            extra_effects.push(Effect::LoadCommitDetails { repo_id, commit_id });
-        }
-    }
+        command_succeeded,
+    ));
     if command_succeeded && matches!(command, RepoCommandKind::AppendGitattributesRule { .. }) {
         // A root rule can be shadowed by deeper attributes or info/attributes.
         // Keep the user's choice for this open file; Auto-detect or selecting
@@ -1417,6 +1386,72 @@ fn reselect_rewritten_commit(
         selection.anchor_index = None;
         selection.anchor_log_rev = None;
         repo.set_commit_multi_selection(selection);
+    }
+    effects
+}
+
+/// Reloads of large-file state a finished command may have changed.
+fn large_file_reload_effects(
+    inputs: &ReducerInputs,
+    repo_state: &mut RepoState,
+    command: &RepoCommandKind,
+    command_succeeded: bool,
+) -> Vec<Effect> {
+    let repo_id = repo_state.id;
+    let mut effects = Vec::new();
+    if command_succeeded
+        && command_may_change_large_file_support(command)
+        && let Some(effect) = super::effects::request_large_file_support_effect(repo_state)
+    {
+        effects.push(effect);
+    }
+    if command_succeeded
+        && let RepoCommandKind::LargeFile { command } = command
+        && command.is_annex()
+        && (command.changes_object_store()
+            || matches!(
+                command,
+                gitcomet_core::large_files::LargeFileCommand::AnnexTrust { .. }
+                    | gitcomet_core::large_files::LargeFileCommand::AnnexDescribe { .. }
+            ))
+    {
+        for key in repo_state.annex_whereis.keys().cloned().collect::<Vec<_>>() {
+            repo_state.set_annex_whereis(key.clone(), Loadable::Loading);
+            effects.push(Effect::LoadAnnexWhereis { repo_id, key });
+        }
+    }
+    // A listing that was shown is stale once content moved.
+    if matches!(command, RepoCommandKind::LargeFile { command } if command.is_annex() && command.changes_object_store())
+        && !matches!(repo_state.annex_unused, Loadable::NotLoaded)
+    {
+        effects.extend(super::effects::request_annex_unused_effect(repo_state));
+    }
+    // Lock and unlock change server state the rows show.
+    if matches!(command, RepoCommandKind::LargeFile { command } if command.changes_locks())
+        && let Some(effect) = super::effects::request_lfs_locks_effect(repo_state)
+    {
+        effects.push(effect);
+    }
+    // Object-store changes do not modify Git history, but do change the
+    // contents and presence metadata of an already selected historical diff.
+    // A batch can fetch some keys and still fail overall.
+    if matches!(
+        command,
+        RepoCommandKind::LargeFile { command } if command.changes_object_store()
+    ) {
+        if let Some(target) = repo_state.diff_state.diff_target.clone() {
+            let load_plan = selected_diff_load_plan(inputs, repo_state, &target);
+            apply_selected_diff_load_plan_state_with_reload_mode(
+                repo_state,
+                load_plan,
+                DiffReloadMode::KeepLoaded,
+            );
+            repo_state.bump_diff_state_rev();
+            effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
+        }
+        if let Some(commit_id) = repo_state.history_state.selected_commit.clone() {
+            effects.push(Effect::LoadCommitDetails { repo_id, commit_id });
+        }
     }
     effects
 }

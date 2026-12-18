@@ -922,62 +922,15 @@ fn yaml_commit_patch_diff_matches_commit_file_diff_for_build_release_artifacts(
     use gitcomet_core::domain::DiffLineKind;
     use std::collections::{BTreeMap, BTreeSet};
 
-    fn parse_hunk_start(text: &str) -> Option<(u32, u32)> {
-        let text = text.strip_prefix("@@")?.trim_start();
-        let text = text.split("@@").next()?.trim();
-        let mut parts = text.split_whitespace();
-        let old = parts.next()?.strip_prefix('-')?;
-        let new = parts.next()?.strip_prefix('+')?;
-        let old_start = old.split(',').next()?.parse::<u32>().ok()?;
-        let new_start = new.split(',').next()?.parse::<u32>().ok()?;
-        Some((old_start, new_start))
-    }
-
     fn patch_visible_line_numbers(
         diff: &gitcomet_core::domain::Diff,
     ) -> (BTreeSet<u32>, BTreeSet<u32>) {
         let mut old_lines = BTreeSet::new();
         let mut new_lines = BTreeSet::new();
-        let mut old_line = None;
-        let mut new_line = None;
-
-        for line in &diff.lines {
-            match line.kind {
-                DiffLineKind::Header => {}
-                DiffLineKind::Hunk => {
-                    if let Some((old_start, new_start)) = parse_hunk_start(line.text.as_ref()) {
-                        old_line = Some(old_start);
-                        new_line = Some(new_start);
-                    } else {
-                        old_line = None;
-                        new_line = None;
-                    }
-                }
-                DiffLineKind::Context => {
-                    if let Some(line_no) = old_line {
-                        old_lines.insert(line_no);
-                        old_line = Some(line_no.saturating_add(1));
-                    }
-                    if let Some(line_no) = new_line {
-                        new_lines.insert(line_no);
-                        new_line = Some(line_no.saturating_add(1));
-                    }
-                }
-                DiffLineKind::Remove => {
-                    if let Some(line_no) = old_line {
-                        old_lines.insert(line_no);
-                        old_line = Some(line_no.saturating_add(1));
-                    }
-                }
-                DiffLineKind::Add => {
-                    if let Some(line_no) = new_line {
-                        new_lines.insert(line_no);
-                        new_line = Some(line_no.saturating_add(1));
-                    }
-                }
-            }
+        for row in gitcomet_core::diff::annotate_unified(diff) {
+            old_lines.extend(row.old_line);
+            new_lines.extend(row.new_line);
         }
-
         (old_lines, new_lines)
     }
 

@@ -10,7 +10,10 @@ pub use engine::{
     Filesystem, cleanup_on_shutdown, configure_journal_storage, global,
     sweep_leaked_journal_storage,
 };
-pub use io::{DiskVersion, absolute_identity, validate_name};
+pub use io::{
+    DiskVersion, absolute_identity, open_regular_file, open_regular_read_source,
+    read_worktree_file_if_present, validate_name,
+};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -66,6 +69,12 @@ pub enum TransferIntent {
 }
 
 #[derive(Clone, Debug)]
+pub enum MergeOutput {
+    Write(Arc<[u8]>),
+    Delete,
+}
+
+#[derive(Clone, Debug)]
 pub enum Operation {
     CompleteOutbound {
         receipt: OutboundReceipt,
@@ -80,6 +89,12 @@ pub enum Operation {
         contents: Arc<[u8]>,
         expected: Option<DiskVersion>,
         overwrite: bool,
+    },
+    ResolveConflict {
+        path: PathBuf,
+        worktree: PathBuf,
+        output: MergeOutput,
+        expected: Option<DiskVersion>,
     },
     CreateFile {
         path: PathBuf,
@@ -117,6 +132,11 @@ pub enum Operation {
 impl Operation {
     pub fn sources(&self) -> &[PathBuf] {
         match self {
+            Self::ResolveConflict {
+                path,
+                output: MergeOutput::Delete,
+                ..
+            } => std::slice::from_ref(path),
             Self::Transfer { sources, .. }
             | Self::Duplicate { sources }
             | Self::Trash { sources }
@@ -133,6 +153,10 @@ impl Operation {
             self,
             Self::Trash { .. }
                 | Self::TrashWorktreeFiles { .. }
+                | Self::ResolveConflict {
+                    output: MergeOutput::Delete,
+                    ..
+                }
                 | Self::DeletePermanently { .. }
                 | Self::CompleteOutbound {
                     intent: Some(TransferIntent::Move),
@@ -173,7 +197,10 @@ pub struct Request {
 
 impl Request {
     pub fn new(operation: Operation) -> Self {
-        let id = OperationId::allocate();
+        Self::with_id(OperationId::allocate(), operation)
+    }
+
+    pub fn with_id(id: OperationId, operation: Operation) -> Self {
         Self {
             id,
             logical_id: id,

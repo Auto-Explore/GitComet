@@ -9,6 +9,11 @@ pub(super) trait PickerNavRows: 'static {
         self.len() == 0
     }
 
+    // Keep Enter aligned with the highlighted row after a search shrinks the list.
+    fn selected(&self, index: Option<usize>) -> Option<Self::Item> {
+        self.get(index?.min(self.len().checked_sub(1)?))
+    }
+
     #[cfg(test)]
     fn to_vec(&self) -> Vec<Self::Item> {
         (0..self.len())
@@ -17,13 +22,13 @@ pub(super) trait PickerNavRows: 'static {
     }
 }
 
-impl<T: Clone + 'static> PickerNavRows for Vec<T> {
+impl<T: Clone + 'static> PickerNavRows for std::rc::Rc<super::rows_cache::CachedRows<T>> {
     type Item = T;
     fn len(&self) -> usize {
-        Vec::len(self)
+        self.filtered_len()
     }
     fn get(&self, index: usize) -> Option<T> {
-        self.as_slice().get(index).cloned()
+        self.filtered_payload(index).cloned()
     }
 }
 

@@ -13,7 +13,12 @@ use tooltip::clear_visible_tooltip_text_for_test;
 impl GitCometView {
     fn popover_and_toast_layers(&self, cx: &gpui::App) -> [AnyElement; 2] {
         let popover = stable_overlay_view(self.popover_host.clone()).into_any_element();
-        let toasts = stable_cached_overlay_view(self.toast_host.clone()).into_any_element();
+        let toasts = stable_cached_overlay_view(self.toast_host.clone())
+            .when(
+                self.view_mode == GitCometViewMode::FocusedMergetool,
+                |layer| layer.bottom(ui_scale::scaler(self.ui_scale_percent)(80.0)),
+            )
+            .into_any_element();
         if self.popover_host.read(cx).has_anchored_overlay() {
             [toasts, popover]
         } else {
@@ -67,9 +72,6 @@ impl Render for GitCometView {
             self.action_bar.update(cx, |_bar, cx| cx.notify());
         }
         self.clamp_pane_widths_to_window();
-        if self.last_window_size != self.ui_window_size_last_seen {
-            self.ui_window_size_last_seen = self.last_window_size;
-        }
         let ui_scale_percent = self.ui_scale_percent;
 
         if self
@@ -744,18 +746,7 @@ impl Render for GitCometView {
 
         let framed_content = div().relative().size_full().child(body);
 
-        let frame_overlay = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
-            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
-            .child(self.command_palette.clone())
-            .child(self.document_picker.clone())
-            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
-            .children(self.popover_and_toast_layers(cx))
-            .child(stable_overlay_view(self.tooltip_host.clone()));
+        let frame_overlay = self.frame_overlay(cx);
 
         root = root.child(crate::kit::window_chrome::window_frame(
             theme,
@@ -795,6 +786,21 @@ enum PaneDivider {
 }
 
 impl GitCometView {
+    fn frame_overlay(&self, cx: &gpui::App) -> gpui::Div {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
+            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
+            .child(self.command_palette.clone())
+            .child(self.document_picker.clone())
+            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
+            .children(self.popover_and_toast_layers(cx))
+            .child(stable_overlay_view(self.tooltip_host.clone()))
+    }
+
     pub(super) fn with_mouse_navigation<E: gpui::InteractiveElement>(
         element: E,
         root: WeakEntity<Self>,
@@ -930,7 +936,7 @@ impl GitCometView {
                 .is_some(),
         };
         if finished {
-            self.schedule_ui_settings_persist(cx);
+            self.schedule_layout_persist(cx);
             cx.notify();
         }
     }

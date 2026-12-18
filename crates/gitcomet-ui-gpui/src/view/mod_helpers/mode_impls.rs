@@ -609,6 +609,45 @@ pub(crate) enum RepoPopoverKind {
     Worktree(WorktreePopoverKind),
     Submodule(SubmodulePopoverKind),
     Annex(AnnexPopoverKind),
+    GitFlow(GitFlowPopoverKind),
+}
+
+/// Git Flow's dialogs and the badge's menu.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum GitFlowPopoverKind {
+    /// Opens on a branch type with a start point and the name typed so far.
+    Start {
+        type_id: String,
+        start_point: String,
+        name: String,
+    },
+    Finish {
+        branch: String,
+    },
+    /// Update a topic branch from its parent.
+    Update {
+        branch: String,
+    },
+    /// Integrate a base branch into its parent.
+    Integrate {
+        branch: String,
+    },
+    /// Abort the paused command, or discard its unreadable record.
+    AbortConfirm,
+    /// Undo the last finish in this worktree.
+    UndoConfirm,
+    NextActionMenu,
+}
+
+impl GitFlowPopoverKind {
+    /// The Start dialog on `topic`'s start point with `name` typed.
+    pub(crate) fn start(topic: &gitcomet_core::git_flow::config::TopicType, name: String) -> Self {
+        Self::Start {
+            type_id: topic.id.clone(),
+            start_point: topic.start_point.clone(),
+            name,
+        }
+    }
 }
 
 /// The git-annex sidebar section's menus and its one text prompt.
@@ -742,6 +781,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Annex(kind),
+        }
+    }
+
+    pub(crate) fn git_flow(repo_id: RepoId, kind: GitFlowPopoverKind) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::GitFlow(kind),
         }
     }
 }
@@ -977,11 +1023,6 @@ pub(crate) fn focused_mergetool_target_path(
     }
 
     if let Ok(relative) = conflicted_file_path.strip_prefix(repo_path) {
-        return relative.to_path_buf();
-    }
-
-    let normalized_conflicted = canonicalize_path(conflicted_file_path.to_path_buf());
-    if let Ok(relative) = normalized_conflicted.strip_prefix(repo_path) {
         return relative.to_path_buf();
     }
 

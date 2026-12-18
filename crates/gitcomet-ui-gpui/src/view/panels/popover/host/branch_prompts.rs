@@ -316,12 +316,7 @@ impl PopoverHost {
         let Some(PopoverKind::StashBranchPrompt { repo_id, stash }) = self.popover.as_ref() else {
             return Err("Select a stash.");
         };
-        let repo = self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == *repo_id)
-            .ok_or(OPEN_REPO_REASON)?;
+        let repo = self.stash_repository(*repo_id)?;
         let target = repo.resolve_stash(stash).ok_or(match &repo.stashes {
             Loadable::Loading | Loadable::NotLoaded => "Wait for the stash list to load.",
             Loadable::Error(_) => "The stash list could not be loaded.",
@@ -353,12 +348,11 @@ impl PopoverHost {
         if !is_submittable_branch_name(&name) {
             return;
         }
-        self.dismiss_inline_popover(window, cx);
-        self.store.dispatch(Msg::StashBranch {
-            repo_id,
-            name,
-            stash,
-        });
+        if let stash_actions::Outcome::Submitted =
+            self.act_on_stash(repo_id, &stash, stash_actions::Intent::Branch(name), cx)
+        {
+            self.dismiss_inline_popover(window, cx);
+        }
     }
 
     pub(in crate::view::panels::popover) fn can_submit_checkout_remote_branch(

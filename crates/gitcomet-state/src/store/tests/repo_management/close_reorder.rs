@@ -59,10 +59,13 @@ fn recent_repo_effect_workdirs(effects: &[Effect]) -> Vec<PathBuf> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Persistence(PersistenceEffect::PersistRecentRepo { workdir, .. }) => {
-                Some(workdir.clone())
-            }
+            Effect::Persistence(PersistenceEffect::PersistSession { recent, .. }) => Some(recent),
             _ => None,
+        })
+        .flatten()
+        .filter_map(|change| match change {
+            crate::session::RecentRepoChange::Promote(path) => Some(path.clone()),
+            crate::session::RecentRepoChange::Remove(_) => None,
         })
         .collect()
 }

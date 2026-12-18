@@ -53,18 +53,6 @@ fn caret_quad(origin: Point<Pixels>, line_height: Pixels, color: Rgba) -> PaintQ
     .background(color)
 }
 
-fn wrapped_height_rows(input: &TextInput) -> Option<usize> {
-    if input.multiline && input.soft_wrap {
-        input
-            .wrap
-            .cache
-            .map(|cache| cache.rows)
-            .or(input.wrap.last_rows)
-    } else {
-        None
-    }
-}
-
 /// Rows shaped past the viewport. During a drag the text can scroll by one
 /// autoscroll step before the next paint, and the head must still land on a
 /// shaped row there.
@@ -192,13 +180,7 @@ impl Element for TextElement {
             // A placeholder or masked rendering is a synthesized string that is
             // not the document; everything else reads through the model.
             let substitute_text = input.substitute_display_text(&content);
-            let text_color = if content.is_empty() {
-                style_colors.placeholder
-            } else if input.display_text {
-                style.color
-            } else {
-                style_colors.text
-            };
+            let text_color = input.text_color(content.is_empty(), style.color);
 
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line_height = input.effective_line_height(window);
@@ -478,24 +460,12 @@ impl Element for TextElement {
 
             let wrap_width = bounds.size.width.max(px(0.0));
             let rounded_wrap_width = wrap_width.round();
-            if input.wrap.row_counts.len() != line_count {
-                input.wrap.row_counts.resize(line_count, 1);
-                input.wrap.row_counts_current.resize(line_count, false);
-                input.request_wrap_recompute();
-            }
-            let wrap_font = (base_font.clone(), font_size);
-            if input.wrap.row_counts_width != Some(rounded_wrap_width)
-                || input.wrap.row_counts_font.as_ref() != Some(&wrap_font)
-            {
-                input.wrap.row_counts_width = Some(rounded_wrap_width);
-                input.wrap.row_counts_font = Some(wrap_font);
-                input.wrap.row_counts_current.fill(false);
-                input.wrap.pending_job = None;
-                input.request_wrap_recompute();
-            }
-            for rows in &mut input.wrap.row_counts {
-                *rows = (*rows).max(1);
-            }
+            input.prepare_wrap_measurements(
+                line_count,
+                rounded_wrap_width,
+                base_font.clone(),
+                font_size,
+            );
             let dirty_ranges = input.take_normalized_wrap_dirty_ranges(line_count);
             let dirty_line_count = dirty_ranges.iter().map(Range::len).sum::<usize>();
             let mut pending_lines = Vec::new();
@@ -529,25 +499,17 @@ impl Element for TextElement {
 
             let cursor_line_ix = line_index_for_offset(&line_starts, cursor, line_count);
             pending_lines.push(cursor_line_ix);
-            let mut y_offsets = vec![Pixels::ZERO; line_count];
-            let mut lines = (0..line_count)
-                .map(|_| EditorLine::default())
-                .collect::<Vec<_>>();
-            let mut shaped_mask = vec![false; line_count];
+            let mut y_offsets;
+            let mut lines = WrappedLines::new(line_count);
             let wrapped_line_source = match substitute_text.as_deref() {
                 Some(text) => LineTextSource::whole(text, &line_starts),
                 None => LineTextSource::Document(&content),
             };
             let mut visible_line_range;
             loop {
-                let mut y = Pixels::ZERO;
-                for (ix, rows) in input.wrap.row_counts.iter().enumerate() {
-                    y_offsets[ix] = y;
-                    y += line_height * *rows as f32;
-                }
+                y_offsets = input.wrap.offsets(line_height);
                 visible_line_range = visible_wrapped_line_range(
                     &y_offsets,
-                    &input.wrap.row_counts,
                     line_height,
                     visible_top,
                     visible_bottom,
@@ -562,7 +524,7 @@ impl Element for TextElement {
                 pending_lines.extend(visible_line_range.clone());
                 let mut rows_changed = false;
                 for line_ix in pending_lines.drain(..) {
-                    if shaped_mask[line_ix] {
+                    if lines.is_shaped(line_ix) {
                         continue;
                     }
                     let line_start = line_starts.line_start(line_ix).unwrap_or(0);
@@ -608,8 +570,7 @@ impl Element for TextElement {
                         window,
                     );
                     rows_changed |= input.set_measured_wrap_rows(line_ix, wrapped.line_count());
-                    lines[line_ix] = wrapped;
-                    shaped_mask[line_ix] = true;
+                    lines.insert(line_ix, wrapped);
                 }
                 if !rows_changed {
                     break;
@@ -619,7 +580,7 @@ impl Element for TextElement {
                 // logical line shaped at most once in this frame.
             }
 
-            let total_rows = total_wrap_rows(input.wrap.row_counts.as_slice());
+            let total_rows = input.wrap.projection().total_rows().max(1);
             let wrap_cache = Some(WrapCache {
                 width: rounded_wrap_width,
                 rows: total_rows,
@@ -666,11 +627,7 @@ impl Element for TextElement {
             };
 
             PrepaintState {
-                layout: Some(TextInputLayout::Wrapped {
-                    lines,
-                    y_offsets,
-                    row_counts: input.wrap.row_counts.clone(),
-                }),
+                layout: Some(TextInputLayout::Wrapped { lines, y_offsets }),
                 cursor: cursor_quad,
                 selections,
                 line_starts: Some(line_starts),
@@ -870,7 +827,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = wrapped_height_rows(input);
+            let prev_height_rows = input.wrapped_height_rows();
             let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
             input.layout.last = prepaint.layout.take();
             input.layout.line_starts = prepaint.line_starts.clone();
@@ -894,7 +851,7 @@ impl Element for TextElement {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != wrapped_height_rows(input);
+                || prev_height_rows != input.wrapped_height_rows();
             if rows_changed {
                 // Re-render ancestors with the measured rows next frame.
                 cx.notify();

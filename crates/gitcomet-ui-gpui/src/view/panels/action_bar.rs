@@ -13,6 +13,9 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod git_flow_badge;
+mod operation_controls;
+
 const ACTION_BAR_HEIGHT_PX: f32 = components::CONTROL_HEIGHT_PX + 12.0;
 
 // The main window supports widths down to 820 design pixels. At that size the
@@ -124,46 +127,6 @@ const BADGE_LABEL_MAX_CHARS: usize = 28;
 const CONDENSED_BADGE_LABEL_MAX_CHARS: usize = 16;
 const COMPACT_BADGE_LABEL_MAX_CHARS: usize = 10;
 
-/// Label and control ids for a paused rebase, apply, cherry-pick, or revert.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct SequencerBanner {
-    label: &'static str,
-    abort_id: &'static str,
-    continue_id: &'static str,
-    continue_tooltip: &'static str,
-}
-
-fn sequencer_banner(state: gitcomet_core::services::SequencerState) -> Option<SequencerBanner> {
-    use gitcomet_core::services::SequencerState;
-    let (label, abort_id, continue_id, continue_tooltip) = match state {
-        SequencerState::None => return None,
-        SequencerState::RebaseOrApply => (
-            "APPLY/REBASE",
-            "abort_rebase_or_apply",
-            "continue_rebase_or_apply",
-            "Continue the in-progress rebase or apply",
-        ),
-        SequencerState::CherryPick => (
-            "CHERRY-PICKING",
-            "abort_cherry_pick",
-            "continue_cherry_pick",
-            "Continue the in-progress cherry-pick",
-        ),
-        SequencerState::Revert => (
-            "REVERTING",
-            "abort_revert",
-            "continue_revert",
-            "Continue the in-progress revert",
-        ),
-    };
-    Some(SequencerBanner {
-        label,
-        abort_id,
-        continue_id,
-        continue_tooltip,
-    })
-}
-
 fn truncate_badge_label_to(label: &str, max_chars: usize) -> SharedString {
     let mut chars = label.chars();
     let head: String = chars.by_ref().take(max_chars).collect();
@@ -232,11 +195,9 @@ fn file_browsing_badge(repo: &RepoState) -> Option<(SharedString, SharedString)>
 }
 
 fn head_branch_tracking_upstream_name(
-    head_branch: &Loadable<String>,
-    branches: &Loadable<Arc<Vec<Branch>>>,
+    upstream: Option<&gitcomet_core::domain::Upstream>,
 ) -> Option<String> {
-    head_branch_upstream(head_branch, branches)
-        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
+    upstream.map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
 }
 
 /// Returns the local branch that owns the upstream badge and its optional
@@ -245,7 +206,7 @@ fn head_branch_tracking_upstream_name(
 /// state in which the badge offers to configure one, not a reason to hide it.
 fn upstream_badge_state<'a>(
     head_branch: &'a Loadable<String>,
-    branches: &Loadable<Arc<Vec<Branch>>>,
+    upstream: Option<&gitcomet_core::domain::Upstream>,
 ) -> Option<(&'a str, Option<String>)> {
     let Loadable::Ready(branch) = head_branch else {
         return None;
@@ -255,7 +216,7 @@ fn upstream_badge_state<'a>(
     }
     Some((
         branch.as_str(),
-        head_branch_tracking_upstream_name(head_branch, branches),
+        head_branch_tracking_upstream_name(upstream),
     ))
 }
 
@@ -350,6 +311,8 @@ impl ActionBarView {
             repo.merge_message_rev.hash(&mut hasher);
             repo.ops_rev.hash(&mut hasher);
             repo.status_cache_rev().hash(&mut hasher);
+            // The Git Flow badge shows only with settings, and names their types.
+            repo.git_flow_rev.hash(&mut hasher);
             // The historical-browse badge keys off the file browser source. Not
             // `file_browser_rev`: that moves on every sidebar search keystroke.
             repo.file_browser.active.hash(&mut hasher);
@@ -662,8 +625,58 @@ impl ActionBarView {
         self.state.active_repo
     }
 
+    fn branch_actions(&self) -> Option<crate::view::BranchActions<'_>> {
+        self.active_repo()
+            .map(|repo| crate::view::BranchActions::new(repo, &self.state.large_file_settings))
+    }
+
     fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
+    }
+
+    /// "Git Bare" in a bare repository; it opens the repository mode menu.
+    fn repository_mode_badge(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let repo = self.active_repo().filter(|repo| repo.is_bare())?;
+        let theme = AppTheme::current(cx);
+        let repo_id = repo.id;
+        let busy = repo.bare_mode_conversion.is_busy();
+        let invoker: SharedString = "repository_mode_badge".into();
+        let is_active = self.active_context_menu_invoker.as_deref() == Some(invoker.as_ref());
+        Some(
+            components::Button::new("repository_mode_badge", "Git Bare")
+                .style(components::ButtonStyle::Subtle)
+                .open(is_active)
+                .selected_bg(components::control_open_background(theme))
+                .busy(busy)
+                .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
+                    let kind = if this
+                        .active_repo()
+                        .is_some_and(|repo| repo.bare_mode_conversion.is_busy())
+                    {
+                        RepoPopoverKind::DisableBareModeConfirm
+                    } else {
+                        RepoPopoverKind::RepositoryModeMenu
+                    };
+                    this.open_popover_for_bounds(
+                        PopoverKind::Repo { repo_id, kind }.invoked_by(invoker.clone()),
+                        bounds,
+                        window,
+                        cx,
+                    );
+                })
+                .debug_selector(|| "repository_mode_badge".to_owned())
+                .gitcomet_tooltip(
+                    theme,
+                    if busy {
+                        "Disabling bare mode; waiting for verified reopening.".into()
+                    } else {
+                        super::popover::bare_mode::BARE_MODE_TOOLTIP.into()
+                    },
+                ),
+        )
     }
 
     /// The branch and worktree pickers represent the same history lane.
@@ -767,11 +780,6 @@ impl BarItemOwner for ActionBarView {
         // Text in the three picker badges gives way before actions do. Keep
         // enough room for the icon and an ellipsis even at the narrowest size.
         let badge_min_width = scaled_px(theme.metrics.row_height(22.0, 32.0) + 28.0);
-        let merge_abort_label = if dense_spacing {
-            "Abort"
-        } else {
-            "Abort merge"
-        };
         let icon_primary = theme.colors.accent.foreground;
         let head_icon_color = self.head_icon_color(theme, cx);
         let icon_muted = with_alpha(
@@ -831,21 +839,6 @@ impl BarItemOwner for ActionBarView {
                     .gitcomet_tooltip(theme, tooltip)
             });
 
-        let is_merging = self.active_repo().is_some_and(merge_in_progress);
-        let sequencer_banner = self
-            .active_repo()
-            .map(active_sequencer_state)
-            .and_then(sequencer_banner);
-        let rebase_has_unstaged_conflicts =
-            self.active_repo().is_some_and(|r| r.has_unstaged_conflicts);
-        // A revert shows REVERT_HEAD while its commit step still runs; the
-        // reducer also refuses Continue/Abort until it finishes. A merge tool
-        // or submodule clone does not count.
-        let sequencer_step_busy = self
-            .active_repo()
-            .is_some_and(|r| r.sequencer_actions_in_flight > 0);
-        const SEQUENCER_BUSY_TOOLTIP: &str = "Wait for the running Git operation to finish";
-
         let (pull_count, push_count) = self
             .active_repo()
             .and_then(|r| match &r.upstream_divergence {
@@ -857,14 +850,11 @@ impl BarItemOwner for ActionBarView {
             .active_repo()
             .map(|r| (r.pull_in_flight > 0, r.push_in_flight > 0))
             .unwrap_or((false, false));
-        let tracking_branch_name = self
-            .active_repo()
-            .and_then(|repo| head_branch_tracking_upstream_name(&repo.head_branch, &repo.branches));
+        let actions = self.branch_actions();
+        let upstream = actions.as_ref().and_then(|actions| actions.upstream());
+        let tracking_branch_name = head_branch_tracking_upstream_name(upstream);
         let active_repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let is_bare = self.active_repo().is_some_and(RepoState::is_bare);
-        let bare_reason = is_bare.then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
-        let sequencer_reason =
-            bare_reason.or(sequencer_step_busy.then_some(SEQUENCER_BUSY_TOOLTIP));
 
         // Global back/forward navigation, mirroring the mouse side-buttons and
         // Alt+Left / Alt+Right (Option on macOS). Sits at the very start of the action bar.
@@ -999,7 +989,7 @@ impl BarItemOwner for ActionBarView {
         });
 
         let upstream_badge = self.active_repo().and_then(|repo| {
-            let (branch, upstream) = upstream_badge_state(&repo.head_branch, &repo.branches)?;
+            let (branch, upstream) = upstream_badge_state(&repo.head_branch, upstream)?;
             let has_upstream = upstream.is_some();
             let repo_id = repo.id;
             let local_branch = branch.to_string();
@@ -1085,9 +1075,10 @@ impl BarItemOwner for ActionBarView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == pull_picker_invoker.as_ref());
-        let pull_unavailable = self.active_repo().map_or(Some(OPEN_REPO_REASON), |repo| {
-            pull_unavailable_reason(repo, &self.state.large_file_settings)
-        });
+        let pull_unavailable = actions.as_ref().map_or(
+            Some(OPEN_REPO_REASON),
+            crate::view::BranchActions::pull_unavailable,
+        );
         let pull_menu_icon_color = if pull_picker_active {
             theme.colors.accent.foreground
         } else {
@@ -1164,8 +1155,8 @@ impl BarItemOwner for ActionBarView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == push_picker_invoker.as_ref());
-        let push_unavailable = self.active_repo().map_or(Some(OPEN_REPO_REASON), |repo| {
-            push_request(repo, &self.state.large_file_settings).unavailable_reason()
+        let push_unavailable = actions.as_ref().map_or(Some(OPEN_REPO_REASON), |actions| {
+            actions.push().unavailable_reason()
         });
         let push_menu_icon_color = if push_picker_active {
             theme.colors.accent.foreground
@@ -1206,7 +1197,7 @@ impl BarItemOwner for ActionBarView {
                             PushRequest::SetUpstream { remote } => this.open_popover_at(
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
-                                    remote,
+                                    remote: remote.to_owned(),
                                     configure_only_for: None,
                                 },
                                 e.position(),
@@ -1315,45 +1306,8 @@ impl BarItemOwner for ActionBarView {
         {
             items.push(BuiltinBarItem::Worktree, badge);
         }
-        if let Some(repo) = self.active_repo().filter(|repo| repo.is_bare()) {
-            let repo_id = repo.id;
-            let busy = repo.bare_mode_conversion.is_busy();
-            let invoker: SharedString = "repository_mode_badge".into();
-            let is_active = active_invoker.as_deref() == Some(invoker.as_ref());
-            items.push(
-                BuiltinBarItem::RepositoryMode,
-                components::Button::new("repository_mode_badge", "Git Bare")
-                    .style(components::ButtonStyle::Subtle)
-                    .open(is_active)
-                    .selected_bg(menu_selected_bg)
-                    .busy(busy)
-                    .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
-                        let kind = if this
-                            .active_repo()
-                            .is_some_and(|repo| repo.bare_mode_conversion.is_busy())
-                        {
-                            RepoPopoverKind::DisableBareModeConfirm
-                        } else {
-                            RepoPopoverKind::RepositoryModeMenu
-                        };
-                        this.open_popover_for_bounds(
-                            PopoverKind::Repo { repo_id, kind }.invoked_by(invoker.clone()),
-                            bounds,
-                            window,
-                            cx,
-                        );
-                    })
-                    .debug_selector(|| "repository_mode_badge".to_owned())
-                    .gitcomet_tooltip(
-                        theme,
-                        if busy {
-                            "Disabling bare mode; waiting for verified reopening.".into()
-                        } else {
-                            super::popover::bare_mode::BARE_MODE_TOOLTIP.into()
-                        },
-                    ),
-            );
-        }
+        let repository_mode = self.repository_mode_badge(cx);
+        items.push_some(BuiltinBarItem::RepositoryMode, repository_mode);
         // The selected view owns its context and visibility, in either bar.
         if self.extension_view_selected() {
             if let Some(slot) = self.extension_slot.clone() {
@@ -1370,93 +1324,13 @@ impl BarItemOwner for ActionBarView {
             }
         } else {
             items.push(BuiltinBarItem::Tracking, tracking_actions);
+            let git_flow = self.git_flow_badge(cx);
+            items.push_some(BuiltinBarItem::GitFlow, git_flow);
             if let Some(badge) = historical_badge {
                 items.push(BuiltinBarItem::HistoricalBrowse, badge);
             }
-            let operation_controls = div()
-                .flex()
-                .items_center()
-                .gap(action_group_gap)
-                .when(is_merging, |d| {
-                    d.child(
-                        div()
-                            .debug_selector(|| "merge_controls".to_string())
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(theme.ui_text(12.0))
-                                    .text_color(theme.colors.status.warning.foreground)
-                                    .font_weight(FontWeight::BOLD)
-                                    .child("MERGING"),
-                            )
-                            .child(
-                                components::Button::new("abort_merge", merge_abort_label)
-                                    .style(components::ButtonStyle::Danger)
-                                    .disabled_reason(bare_reason)
-                                    .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
-                                        if let Some(repo_id) = this.active_repo_id() {
-                                            this.open_popover_at(
-                                                PopoverKind::MergeAbortConfirm { repo_id },
-                                                e.position(),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                            ),
-                    )
-                })
-                .when_some(sequencer_banner.filter(|_| !is_merging), |d, banner| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(theme.ui_text(12.0))
-                                    .text_color(theme.colors.status.warning.foreground)
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(banner.label),
-                            )
-                            .child(
-                                components::Button::new(banner.abort_id, "Abort")
-                                    .style(components::ButtonStyle::Danger)
-                                    .disabled_reason(sequencer_reason)
-                                    .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
-                                        if let Some(repo_id) = this.active_repo_id() {
-                                            this.open_popover_at(
-                                                PopoverKind::MergeAbortConfirm { repo_id },
-                                                e.position(),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                            )
-                            .child(
-                                components::Button::new(banner.continue_id, "Continue")
-                                    .style(components::ButtonStyle::Outlined)
-                                    .disabled_reason(
-                                        sequencer_reason.or(rebase_has_unstaged_conflicts
-                                            .then_some("Resolve all conflicts before continuing")),
-                                    )
-                                    .tooltip(banner.continue_tooltip)
-                                    .on_click(theme, cx, |this, _e, _w, _cx| {
-                                        if let Some(repo_id) = this.active_repo_id() {
-                                            this.store.dispatch(Msg::RebaseContinue { repo_id });
-                                        }
-                                    }),
-                            ),
-                    )
-                });
-            if is_merging || sequencer_banner.is_some() {
-                items.push(BuiltinBarItem::OperationControls, operation_controls);
-            }
+            let controls = self.operation_controls(dense_spacing, action_group_gap, cx);
+            items.push_some(BuiltinBarItem::OperationControls, controls);
         }
 
         // The repository's views lead the right group, a divider apart from
@@ -1577,39 +1451,6 @@ mod tests {
     use gitcomet_core::domain::RepoSpec;
     use gitcomet_core::domain::Upstream;
     use std::path::PathBuf;
-
-    #[test]
-    fn sequencer_banner_names_each_paused_operation() {
-        use gitcomet_core::services::SequencerState;
-
-        assert_eq!(sequencer_banner(SequencerState::None), None);
-        for (state, label, abort_id, continue_id) in [
-            (
-                SequencerState::RebaseOrApply,
-                "APPLY/REBASE",
-                "abort_rebase_or_apply",
-                "continue_rebase_or_apply",
-            ),
-            (
-                SequencerState::CherryPick,
-                "CHERRY-PICKING",
-                "abort_cherry_pick",
-                "continue_cherry_pick",
-            ),
-            (
-                SequencerState::Revert,
-                "REVERTING",
-                "abort_revert",
-                "continue_revert",
-            ),
-        ] {
-            let banner = sequencer_banner(state).expect("paused operation has a banner");
-            assert_eq!(
-                (banner.label, banner.abort_id, banner.continue_id),
-                (label, abort_id, continue_id)
-            );
-        }
-    }
 
     #[test]
     fn file_browsing_badge_stays_available_on_the_working_tree_until_exit() {
@@ -1759,7 +1600,7 @@ mod tests {
         let branches = Loadable::Ready(Arc::new(vec![test_branch("feat/no-upstream", None)]));
 
         assert_eq!(
-            upstream_badge_state(&head_branch, &branches),
+            upstream_badge_state(&head_branch, head_branch_upstream(&head_branch, &branches)),
             Some(("feat/no-upstream", None))
         );
     }
@@ -1769,7 +1610,10 @@ mod tests {
         let head_branch = Loadable::Ready("feat/no-upstream".to_string());
 
         assert_eq!(
-            upstream_badge_state(&head_branch, &Loadable::Loading),
+            upstream_badge_state(
+                &head_branch,
+                head_branch_upstream(&head_branch, &Loadable::Loading)
+            ),
             Some(("feat/no-upstream", None))
         );
     }
@@ -1786,7 +1630,8 @@ mod tests {
         )]));
 
         assert_eq!(
-            head_branch_tracking_upstream_name(&head_branch, &branches).as_deref(),
+            head_branch_tracking_upstream_name(head_branch_upstream(&head_branch, &branches))
+                .as_deref(),
             Some("origin/feature/tooltip")
         );
     }
@@ -1835,6 +1680,26 @@ mod tests {
         let after = ActionBarView::notify_fingerprint(&state);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn notify_fingerprint_changes_when_the_git_flow_snapshot_changes() {
+        let repo_id = RepoId(1);
+        let mut state = AppState {
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        };
+        state.repos.push(RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/repo"),
+            },
+        ));
+
+        let before = ActionBarView::notify_fingerprint(&state);
+        state.repos[0].git_flow_rev = state.repos[0].git_flow_rev.wrapping_add(1);
+
+        assert_ne!(before, ActionBarView::notify_fingerprint(&state));
     }
 
     #[test]

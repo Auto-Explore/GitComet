@@ -18,8 +18,9 @@ use super::*;
 use crate::kit::rope::Rope;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
-use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit};
+use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
+use crate::view::documents::gutter;
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -1186,14 +1187,17 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<gitcomet_core::filesystem::OperationId> {
         let mut completed = Vec::new();
+        let mut pending = None;
+        let mut handled_document = false;
         for result in &state.filesystem.completed {
-            let Some(document) = self.editor_documents.pending().into_iter().find(|buffer| {
-                buffer
-                    .read()
-                    .saving()
-                    .as_ref()
-                    .is_some_and(|save| save.operation == result.id)
-            }) else {
+            if self.finish_focused_save(result, cx) {
+                completed.push(result.id);
+                continue;
+            }
+            let Some(document) = pending
+                .get_or_insert_with(|| self.editor_documents.pending())
+                .remove(&result.id)
+            else {
                 continue;
             };
             let key = document.read().identity().clone();
@@ -1207,23 +1211,9 @@ impl DiffRenderer {
                     cx,
                 );
             }
-            let outcome = if result.succeeded() {
-                Ok(result.saved_version.clone())
-            } else {
-                Err(result
-                    .items
-                    .iter()
-                    .filter_map(|item| match &item.outcome {
-                        gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                            Some(message.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into())
-            };
+            let outcome = save_outcome(result);
             document.finish_save(result.id, outcome.clone(), cx);
+            handled_document = true;
             completed.push(result.id);
             match outcome {
                 Ok(_) => {
@@ -1255,6 +1245,8 @@ impl DiffRenderer {
                     );
                 }
             }
+        }
+        if handled_document {
             self.editor_documents.release_inactive_clean();
             self.prune_orphaned_file_editor_stash(cx);
             cx.notify();
@@ -1340,7 +1332,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.editor_documents.pending().is_empty() || self.editor_documents.paused() {
+        if self.editor_documents.has_pending() || self.editor_documents.paused() {
             return;
         }
         self.stash_current_file_editor_buffer(cx);
@@ -2077,20 +2069,17 @@ impl DiffRenderer {
         };
         self.file_editor_blame = blame_ctx;
         self.file_editor_blame_width = blame_width;
-        let gutter_width = file_editor_gutter_width(
+        let gutter_width = gutter::width(
             line_count,
             show_line_numbers,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
         ) + blame_width;
         self.file_editor_gutter_row_height = row_height;
 
-        // A wrapped line owns several rows in the buffer and must own the same
-        // several in the gutter, with its number on the first — the shape the
-        // read-only text view already uses. The projection is a prefix sum over
-        // the buffer's own per-line row counts, so the two cannot drift; it is
-        // rebuilt each frame into a retained buffer rather than cached, because
-        // the element rebuilds its y-offsets from the same array just as often.
-        let gutter_rows = self.rebuild_file_editor_wrap_row_starts(line_count, cx);
+        // Share the buffer's measured rows. Only the first visual row of
+        // each logical line carries a number.
+        self.file_editor_wrap = self.file_editor_input.read(cx).wrap_projection(line_count);
+        let gutter_rows = self.file_editor_wrap.total_rows();
 
         let annotate_handle = (blame_width > px(0.0))
             .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
@@ -2169,22 +2158,7 @@ impl DiffRenderer {
                         .bg(theme.colors.editor.gutter_background)
                         .border_r_1()
                         .border_color(theme.colors.editor.indent_guide)
-                        // A wheel over the numbers has to move the code, not
-                        // scroll the gutter out of step with it.
-                        .on_scroll_wheel({
-                            let editor_scroll = editor_scroll.clone();
-                            cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                                let delta = event.delta.pixel_delta(window.line_height());
-                                let offset = editor_scroll.offset();
-                                let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                                let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                                if next_y != offset.y {
-                                    editor_scroll.set_offset(point(offset.x, next_y));
-                                    cx.notify();
-                                }
-                                cx.stop_propagation();
-                            })
-                        })
+                        .on_scroll_wheel(gutter::scroll_editor(&editor_scroll, cx))
                         .child(gutter),
                 )
             })
@@ -2280,12 +2254,9 @@ impl DiffRenderer {
         });
         let entity = cx.entity();
 
-        let wrap_row_starts = std::mem::take(&mut this.file_editor_wrap_row_starts);
-
-        let elements = range
+        range
             .map(|visual_ix| {
-                let (ix, is_continuation) =
-                    file_editor_line_for_visual_row(&wrap_row_starts, visual_ix);
+                let (ix, is_continuation) = this.file_editor_wrap.line_for_visual_row(visual_ix);
 
                 let blame_line =
                     file_editor_blame_line_for_editor_line(ix, first_dirty_line, blame_line_delta);
@@ -2337,56 +2308,7 @@ impl DiffRenderer {
                     })
                     .into_any_element()
             })
-            .collect();
-
-        this.file_editor_wrap_row_starts = wrap_row_starts;
-        elements
-    }
-
-    /// Refresh the visual-row projection and return how many rows the gutter
-    /// has: one per line when the buffer is not wrapping, one per wrapped row
-    /// when it is.
-    ///
-    /// Returns `line_count` unchanged whenever the buffer's row counts are not
-    /// yet in step with the text — before the first prepaint, or in the frame
-    /// between an edit and the wrap pass — so the gutter falls back to the
-    /// unwrapped mapping rather than to a stale one.
-    fn rebuild_file_editor_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        // Taken out so the prefix sum can be written straight into the retained
-        // buffer while the input is borrowed — no per-frame allocation, and no
-        // copy of the row counts.
-        let mut starts = std::mem::take(&mut self.file_editor_wrap_row_starts);
-        starts.clear();
-
-        let total = self.file_editor_input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            starts.reserve(line_count);
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-
-        match total {
-            Some(total) => {
-                self.file_editor_wrap_row_starts = starts;
-                total
-            }
-            None => {
-                starts.clear();
-                self.file_editor_wrap_row_starts = starts;
-                line_count
-            }
-        }
+            .collect()
     }
 }
 
@@ -2430,41 +2352,4 @@ pub(in crate::view) fn file_editor_blame_line_for_editor_line(
         return None;
     }
     u32::try_from(mapped).ok()
-}
-
-/// Map a gutter row to its logical line and whether it is a continuation of the
-/// line above.
-///
-/// `starts[line]` is the first gutter row that line owns; an empty `starts`
-/// means the buffer is not wrapping, where the two spaces coincide.
-pub(in crate::view) fn file_editor_line_for_visual_row(
-    starts: &[usize],
-    visual_ix: usize,
-) -> (usize, bool) {
-    if starts.is_empty() {
-        return (visual_ix, false);
-    }
-    // The last line whose first row is at or before this one.
-    let line_ix = starts.partition_point(|&start| start <= visual_ix).max(1) - 1;
-    (line_ix, starts[line_ix] != visual_ix)
-}
-
-/// Width of the editor's line-number gutter: the number cell plus the row's
-/// `px_2` padding, so the container hugs its content and the divider sits right
-/// against the code. The blame column, when shown, is added on top of this.
-pub(in crate::view) fn file_editor_gutter_width(
-    line_count: usize,
-    show_line_numbers: bool,
-    scale: impl Into<ui_scale::UiScale>,
-) -> Pixels {
-    let scale = scale.into();
-    let ui_scale_percent = scale.percent();
-    if !show_line_numbers {
-        return px(0.0);
-    }
-    // `px_2` on each side, scaled with everything else so the number cell is not
-    // clipped once the digits grow with the UI. The digit width itself is already
-    // scaled by `resolved_output_line_no_width`.
-    let padding = ui_scale::design_px_from_percent(8.0 + 8.0, ui_scale_percent);
-    rows::resolved_output_line_no_width(line_count, scale) + padding
 }

@@ -3,7 +3,7 @@ use gitcomet_core::error::WorktreeRemovalBlocker;
 use gitcomet_state::model::ForceRemoveWorktreePrompt;
 
 pub(super) fn panel(
-    _this: &mut PopoverHost,
+    this: &mut PopoverHost,
     prompt: ForceRemoveWorktreePrompt,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
@@ -35,31 +35,36 @@ pub(super) fn panel(
         None => reason.into(),
     };
 
-    ConfirmDialog::new(header, DIALOG_460_WIDTH)
+    let stale = worktree_remove_confirm::stale(this, repo_id, &path);
+    let mut dialog = ConfirmDialog::new(header, DIALOG_460_WIDTH)
         .text(theme, description)
         .mono_value(theme, path.display().to_string())
         .command(
             theme,
             format!("git worktree remove --force {}", path.display()),
-        )
-        .render(
+        );
+    if stale {
+        dialog = dialog.note(theme, worktree_remove_confirm::STALE_STATUS);
+    }
+    dialog.render(
+        theme,
+        dialog_cancel_button(
+            "force_remove_worktree_cancel",
+            "force_remove_worktree_cancel_hint",
             theme,
-            dialog_cancel_button(
-                "force_remove_worktree_cancel",
-                "force_remove_worktree_cancel_hint",
-                theme,
-                cx,
-            ),
-            components::Button::new("force_remove_worktree_go", "Delete anyway")
-                .style(components::ButtonStyle::Danger)
-                .on_click(theme, cx, move |this, _e, _w, cx| {
-                    this.store.dispatch(Msg::ForceRemoveWorktree {
-                        repo_id,
-                        path: path.clone(),
-                        delete_branch: delete_branch.clone(),
-                    });
-                    this.close_resolved_popover(cx);
-                }),
             cx,
-        )
+        ),
+        components::Button::new("force_remove_worktree_go", "Delete anyway")
+            .style(components::ButtonStyle::Danger)
+            .disabled_when(stale, worktree_remove_confirm::STALE_STATUS)
+            .on_click(theme, cx, move |this, _e, _w, cx| {
+                this.store.dispatch(Msg::ForceRemoveWorktree {
+                    repo_id,
+                    path: path.clone(),
+                    delete_branch: delete_branch.clone(),
+                });
+                this.close_resolved_popover(cx);
+            }),
+        cx,
+    )
 }

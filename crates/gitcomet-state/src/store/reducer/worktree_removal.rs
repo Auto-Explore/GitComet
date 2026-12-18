@@ -1,17 +1,58 @@
 //! What follows a worktree removal: the force prompt a refusal calls for, and
 //! deleting the branch the user asked to remove with the worktree.
 
+use super::prepared::ReducerInputs;
 use crate::model::{AppState, ForceRemoveWorktreePrompt, RepoId};
-use crate::msg::RepoCommandKind;
+use crate::msg::{Effect, RepoCommandEffect, RepoCommandKind, WorktreeRemoval};
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
 use gitcomet_core::services::CommandOutput;
-use std::path::Path;
+use std::path::PathBuf;
 
-pub(super) fn start(state: &mut AppState, repo_id: RepoId, path: &Path) {
-    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-        repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
-        repo.worktree_removals_in_flight.push(path.to_owned());
+pub(super) fn request(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: PathBuf,
+    delete_branch: Option<String>,
+    force: bool,
+) -> Vec<Effect> {
+    if force
+        && state
+            .force_remove_worktree_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.repo_id == repo_id && prompt.path == path)
+    {
+        state.force_remove_worktree_prompt = None;
     }
+    let mut missing = false;
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        if repo.worktree_status_is_stale(&path) {
+            let refresh = super::effects::request_worktree_dirty_path_effect(repo, path);
+            super::util::push_notification(
+                inputs,
+                state,
+                crate::model::AppNotificationKind::Warning,
+                "Worktree status is unavailable. Refresh before removing it.".into(),
+            );
+            return refresh.into_iter().collect();
+        }
+        missing = repo.worktree_is_missing(&path);
+        repo.worktrees_in_flight = repo.worktrees_in_flight.saturating_add(1);
+        repo.worktree_removals_in_flight.push(path.clone());
+    }
+    let removal = if missing {
+        WorktreeRemoval::UnregisterMissing
+    } else if force {
+        WorktreeRemoval::Force
+    } else {
+        WorktreeRemoval::Normal
+    };
+    vec![Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
+        repo_id,
+        path,
+        delete_branch,
+        removal,
+    })]
 }
 
 /// A plain removal Git refused for a reason `--force` overrides.

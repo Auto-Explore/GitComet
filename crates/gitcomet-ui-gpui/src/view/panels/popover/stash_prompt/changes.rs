@@ -85,21 +85,24 @@ impl PopoverHost {
         if draft.watch.notice.is_some() {
             cx.notify();
         }
-        let repository = self.store.repository(state.repo_id, state.lifetime);
+        let request = self.store.repository_read(state.repo_id, state.lifetime);
         let cancellation = state.cancellation.clone();
         let previous = Arc::clone(&draft.snapshot);
         cx.spawn(async move |host, cx| {
-            let token = cancellation.clone();
-            let notice = crate::ui_runtime::background_compute(move || {
-                let Some(repo) = repository else {
-                    return Some(Notice::Unavailable("Repository unavailable.".into()));
-                };
-                match repo.stash_snapshot(&token) {
-                    Ok(snapshot) => Notice::compare(&previous, snapshot),
-                    Err(error) => Some(Notice::Unavailable(error.to_string())),
-                }
-            })
-            .await;
+            let Some(notice) = request
+                .run(cancellation.clone(), move |repository, token| {
+                    let Some(repo) = repository else {
+                        return Some(Notice::Unavailable("Repository unavailable.".into()));
+                    };
+                    match repo.stash_snapshot(token) {
+                        Ok(snapshot) => Notice::compare(&previous, snapshot),
+                        Err(error) => Some(Notice::Unavailable(error.to_string())),
+                    }
+                })
+                .await
+            else {
+                return;
+            };
             let _ = host.update(cx, |host, cx| {
                 if cancellation.is_cancelled() {
                     return;
@@ -126,7 +129,11 @@ impl PopoverHost {
         .detach();
     }
 
-    fn refresh_stash(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(in super::super) fn refresh_stash(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(state) = self.stash_prompt.as_mut() else {
             return;
         };

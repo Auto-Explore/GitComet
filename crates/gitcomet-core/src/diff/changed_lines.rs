@@ -1,5 +1,7 @@
-use super::{unified_diff_file_path, unquote_git_path};
-use crate::domain::{Diff, DiffLine, DiffLineKind, UnifiedHunkRange, parse_unified_hunk_header};
+use super::{
+    UnifiedHunkRange, parse_unified_hunk_header, unified_diff_file_path, unquote_git_path,
+};
+use crate::domain::{Diff, DiffLine, DiffLineKind};
 
 const INVALID: &str = "Git returned an incomplete or unsupported diff.";
 
@@ -86,13 +88,12 @@ fn range(start: u64, count: u64) -> String {
 
 fn append_hunk(text: &mut String, hunk: &[DiffLine]) -> Result<(), &'static str> {
     let (header, mut lines) = hunk.split_first().ok_or(INVALID)?;
-    let header = parse_unified_hunk_header(header.text.as_bytes()).ok_or(INVALID)?;
-    let [base] = header.parents.as_slice() else {
-        return Err(INVALID);
-    };
-    let first = |side: UnifiedHunkRange| u64::from(side.start) + u64::from(side.count == 0);
-    let mut old = first(*base);
-    let mut new = first(header.result);
+    let [base, result] = parse_unified_hunk_header(header.text.raw_bytes())
+        .and_then(|header| header.two_way())
+        .ok_or(INVALID)?;
+    let first = |side: UnifiedHunkRange<'_>| u64::from(side.start) + u64::from(side.count == 0);
+    let mut old = first(base);
+    let mut new = first(result);
     while let Some((line, tail)) = lines.split_first() {
         if line.kind == DiffLineKind::Context {
             if !line.text.starts_with("\\") {
@@ -124,8 +125,7 @@ fn append_hunk(text: &mut String, hunk: &[DiffLine]) -> Result<(), &'static str>
         }
         lines = tail;
     }
-    if old != first(*base) + u64::from(base.count)
-        || new != first(header.result) + u64::from(header.result.count)
+    if old != first(base) + u64::from(base.count) || new != first(result) + u64::from(result.count)
     {
         return Err(INVALID);
     }

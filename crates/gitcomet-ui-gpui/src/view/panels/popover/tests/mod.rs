@@ -46,6 +46,49 @@ pub(super) fn simulate_key_press(cx: &mut gpui::VisualTestContext, key: &str) {
     cx.run_until_parked();
 }
 
+/// Both checkout pickers fall back to their create row on typed Enter.
+fn check_filtered_row_menu_enter(
+    selector: &'static str,
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    use crate::view::test_support::redraw;
+
+    cx.simulate_input("badg");
+    redraw(cx);
+    let at = cx
+        .debug_bounds(selector)
+        .expect("filtered checkout")
+        .center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    let highlighted = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            host.update(app, |host, _| {
+                assert!(
+                    host.picker_row_menu.is_some(),
+                    "the row menu must still own Enter"
+                );
+                *host.open_picker_selected_index().unwrap()
+            })
+        })
+    };
+    assert_eq!(highlighted(cx), None);
+    simulate_key_press(cx, "enter");
+    redraw(cx);
+    assert_eq!(highlighted(cx), None);
+    simulate_key_press(cx, "down");
+    redraw(cx);
+    assert_eq!(highlighted(cx), Some(0));
+    simulate_key_press(cx, "enter");
+    redraw(cx);
+    assert!(cx.update(|_, app| host.read(app).picker_row_menu.is_none()));
+}
+
 pub(super) use crate::view::test_support::TestBackend;
 
 mod add_repo_menu;
@@ -58,12 +101,17 @@ mod cherry_pick;
 mod clone;
 mod commit;
 mod context_shortcuts;
+mod deferred_requests;
 mod dialog;
 mod export;
 mod external_diff;
 mod file_actions;
 mod file_history_file_picker;
 mod focus;
+mod git_flow;
+mod git_flow_finish;
+mod git_flow_undo;
+mod git_flow_update;
 mod interaction;
 mod layout;
 mod menu_models;

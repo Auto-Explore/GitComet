@@ -123,6 +123,23 @@ impl ContextMenuAction {
     }
 }
 
+/// How a paused Git Flow finish goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum GitFlowResume {
+    Continue,
+    /// Every local step is done; push again.
+    RetryPush,
+}
+
+impl GitFlowResume {
+    pub(in crate::view) fn message(self, repo_id: RepoId) -> gitcomet_state::msg::GitFlowMsg {
+        match self {
+            Self::Continue => gitcomet_state::msg::GitFlowMsg::Continue { repo_id },
+            Self::RetryPush => gitcomet_state::msg::GitFlowMsg::RetryPush { repo_id },
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
     /// Go to a place Back (or Forward) leads to.
@@ -465,6 +482,11 @@ pub(in crate::view) enum ContextMenuAction {
     },
     /// The message itself: the store filters the history as asked.
     HistoryFilter(gitcomet_state::history_filter::HistoryFilterMsg),
+    /// Continue a paused Git Flow finish or retry its push.
+    GitFlow {
+        repo_id: RepoId,
+        resume: GitFlowResume,
+    },
     SetCommitFileSort {
         list: crate::view::rows::FileListId,
         sort: crate::view::rows::CommitFileSort,
@@ -615,15 +637,8 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         reference: String,
     },
-    ApplyStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    PopStash {
-        repo_id: RepoId,
-        stash: StashTarget,
-    },
-    DropStashConfirm {
+    Stash {
+        purpose: StashPickerPurpose,
         repo_id: RepoId,
         stash: StashTarget,
     },

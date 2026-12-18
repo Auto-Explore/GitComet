@@ -1,5 +1,7 @@
 use super::*;
 
+mod paged_growth;
+
 #[test]
 fn a_focused_walk_does_not_infer_detached_head_from_its_first_commit() {
     use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
@@ -131,7 +133,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             .iter()
             .map(|commit| HistoryAuthorRunRow {
                 commit,
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: false,
             })
             .collect::<Vec<_>>();
@@ -147,7 +149,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
             2..2,
             (1..gap).map(|_| HistoryAuthorRunRow {
                 commit: &commits[2],
-                graph: &graph,
+                lane: graph.author_lane(),
                 is_stash: true,
             }),
         );
@@ -251,7 +253,7 @@ fn the_base_cache_indexes_every_visible_commit_by_id() {
 fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppContext) {
     use gitcomet_core::history_index::HISTORY_BLOCK_SIZE;
 
-    let (index, commits) = super::refresh::indexed_fixture(3 * HISTORY_BLOCK_SIZE);
+    let (index, commits) = super::refresh::indexed_fixture(4 * HISTORY_BLOCK_SIZE);
     let (view, cx, mut state, store) =
         super::refresh::mount(cx, Arc::new(log_page(commits.clone(), None)));
     install_index(&mut state, index.clone());
@@ -307,9 +309,13 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
             )
         })
     };
-    let first = HISTORY_BLOCK_SIZE;
-    // One row above the block boundary loads the previous block too.
-    assert_eq!(interior_at(cx, first - 1, first), (0, true));
+    // Use an interior boundary. Dropping the preceding block must also
+    // change the padded context so a wider window cannot serve both views.
+    let first = 2 * HISTORY_BLOCK_SIZE;
+    assert_eq!(
+        interior_at(cx, first - 1, first),
+        (first - HISTORY_BLOCK_SIZE, true)
+    );
     // The boundary row is now the window's first row; its child is outside.
     let (start, interior) = interior_at(cx, first, first);
     assert_eq!(start, first);
@@ -320,8 +326,8 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
         let scroll = history.scroll_interaction.borrow();
         scroll.logical.as_ref().unwrap().visible_range().len()
     });
-    let top = 2 * HISTORY_BLOCK_SIZE - rows;
-    let last = 2 * HISTORY_BLOCK_SIZE - 1;
+    let top = first + HISTORY_BLOCK_SIZE - rows;
+    let last = first + HISTORY_BLOCK_SIZE - 1;
     let (start, interior) = interior_at(cx, top, last);
     assert_eq!(start, first);
     assert!(interior, "the last row of a window lost its run neighbour");

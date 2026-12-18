@@ -542,6 +542,75 @@ fn announced_command(summary: &str) -> gitcomet_state::model::CommandLogEntry {
 }
 
 #[gpui::test]
+fn git_flow_replaces_only_the_current_worktrees_pause_as_the_workflow_advances(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::error::GitFailureId;
+    use gitcomet_state::model::{CommandLogEntry, CommandLogKind};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.run_until_parked();
+    let pause = |message| CommandLogEntry {
+        ok: false,
+        kind: CommandLogKind::GitFlow,
+        failure_id: Some(GitFailureId::StoppedAtConflicts),
+        ..announced_command(message)
+    };
+    let mut first = open_repo_state_with_workdir("/tmp/flow-primary");
+    let mut second = open_repo_state_with_workdir("/tmp/flow-linked");
+    second.id = RepoId(2);
+    first.feedback_mut().push_command_result(CommandLogEntry {
+        kind: CommandLogKind::Other,
+        ..pause("Unrelated merge")
+    });
+    for repo in [&mut first, &mut second] {
+        repo.feedback_mut()
+            .push_command_result(pause("Conflict in develop"));
+    }
+    let mut state = AppState {
+        active_repo: Some(first.id),
+        repos: vec![first, second],
+        ..AppState::test_default()
+    };
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(error_toasts(cx, &view).len(), 3);
+
+    state.repos[0]
+        .feedback_mut()
+        .push_command_result(pause("Conflict in release/2"));
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(
+        error_toasts(cx, &view),
+        vec![
+            (Some(RepoId(1)), "Conflict in release/2".into()),
+            (Some(RepoId(2)), "Conflict in develop".into()),
+            (Some(RepoId(1)), "Unrelated merge".into()),
+        ]
+    );
+
+    let feedback = state.repos[0].feedback_mut();
+    feedback.push_command_result(CommandLogEntry {
+        kind: CommandLogKind::GitFlowPushFailed,
+        ok: false,
+        ..announced_command("Push rejected")
+    });
+    feedback.push_command_result(CommandLogEntry {
+        kind: CommandLogKind::GitFlow,
+        ..announced_command("Continued")
+    });
+    apply_notification_snapshot(cx, &view, &state);
+    assert_eq!(
+        error_toasts(cx, &view),
+        vec![
+            (Some(RepoId(2)), "Conflict in develop".into()),
+            (Some(RepoId(1)), "Unrelated merge".into()),
+        ]
+    );
+}
+
+#[gpui::test]
 fn automatic_fetch_results_are_reported_to_consumers_without_notifications(
     cx: &mut gpui::TestAppContext,
 ) {

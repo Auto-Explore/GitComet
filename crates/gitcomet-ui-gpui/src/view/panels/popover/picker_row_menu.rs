@@ -124,15 +124,10 @@ impl PickerRowMenuTarget {
     fn row_position(&self, this: &PopoverHost, query: &str) -> Option<usize> {
         match self {
             Self::StashFiles(_) | Self::StashDiff { .. } => None,
-            Self::Repo(entry) => repo_picker::filtered_layout(this, query)
-                .0
-                .iter()
-                .position(|candidate| candidate == entry),
+            Self::Repo(entry) => repo_picker::cached(this, query).position(entry),
             Self::Branch { row, .. } => branch_picker::cached(this, query).position(row),
             Self::Worktree { repo_id, row } => {
-                worktree_badge_picker::nav_targets(this, *repo_id, query)
-                    .iter()
-                    .position(|candidate| candidate == row)
+                worktree_badge_picker::cached(this, *repo_id, query).position(row)
             }
         }
     }

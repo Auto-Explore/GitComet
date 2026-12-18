@@ -17,7 +17,8 @@ pub(super) fn row_model(
         .as_ref()
         .filter(|(cached_path, _)| cached_path == path)
         .and_then(|(_, available)| *available);
-    let branch = branch.map(|name| {
+    let stale = worktree_remove_confirm::stale(this, repo_id, path);
+    let branch = branch.filter(|_| !stale).map(|name| {
         (
             name,
             super::branch::worktree_submenu(this, repo_id, name, path),
@@ -29,6 +30,7 @@ pub(super) fn row_model(
         branch,
         this.external_editor_available(),
         location_available,
+        stale,
     )
 }
 
@@ -38,6 +40,7 @@ fn model(
     branch: Option<(&str, ContextMenuModel)>,
     editor_available: bool,
     location_available: Option<bool>,
+    stale: bool,
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header("Worktree".into())];
     items.push(ContextMenuItem::Label(
@@ -98,7 +101,7 @@ fn model(
         label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled_reason: None,
+        disabled_reason: stale.then(|| worktree_remove_confirm::STALE_STATUS.into()),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::worktree(
                 repo_id,
@@ -205,7 +208,7 @@ mod tests {
     fn folder_location_uses_cached_availability_without_checking_disk() {
         let path = std::path::Path::new("/unavailable/checkout");
         for available in [false, true] {
-            let menu = model(RepoId(1), path, None, false, Some(available));
+            let menu = model(RepoId(1), path, None, false, Some(available), false);
             let disabled = menu.items.iter().find_map(|item| match item {
                 ContextMenuItem::Entry {
                     action,
@@ -228,9 +231,10 @@ mod tests {
     fn extension_entries_sit_above_remove() {
         use gitcomet_extension_api::{HostedAction, HostedMenuItem};
         let path = std::path::Path::new("/tmp/worktree");
-        let menu = model(RepoId(1), path, None, false, Some(true)).with_extension_entries(vec![
-            HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
-        ]);
+        let menu =
+            model(RepoId(1), path, None, false, Some(true), false).with_extension_entries(vec![
+                HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
+            ]);
         assert_eq!(
             menu.entry_labels(),
             [
@@ -253,10 +257,35 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_worktree_keeps_open_available_and_disables_removal() {
+        let menu = model(
+            RepoId(1),
+            std::path::Path::new("/work"),
+            None,
+            false,
+            Some(false),
+            true,
+        );
+        for (entry, reason) in [
+            (
+                "Remove worktree",
+                Some(worktree_remove_confirm::STALE_STATUS),
+            ),
+            ("Open in new tab", None),
+        ] {
+            let index = menu.items.iter().position(|item| {
+                matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == entry)
+            }).expect("worktree action");
+            assert_eq!(menu.is_selectable(index), reason.is_none());
+            assert_eq!(menu.tooltip(index).map(AsRef::as_ref), reason);
+        }
+    }
+
+    #[test]
     fn model_includes_open_in_new_tab() {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
-        let model = model(repo_id, &path, None, false, Some(true));
+        let model = model(repo_id, &path, None, false, Some(true), false);
 
         let open_action = model
             .items
@@ -282,7 +311,7 @@ mod tests {
         let repo_id = RepoId(1);
         let path = std::path::PathBuf::from("/tmp/worktree");
         let branch = ("feature/workspace", ContextMenuModel::new(Vec::new()));
-        let model = model(repo_id, &path, Some(branch), false, Some(true));
+        let model = model(repo_id, &path, Some(branch), false, Some(true), false);
 
         let remove_action = model
             .items
@@ -315,7 +344,7 @@ mod tests {
     fn window_editor_override_exposes_the_worktree_action() {
         let path = std::path::Path::new("/tmp/worktree");
         let has_editor = |available| {
-            model(RepoId(1), path, None, available, Some(true))
+            model(RepoId(1), path, None, available, Some(true), false)
                 .items
                 .iter()
                 .any(|item| {

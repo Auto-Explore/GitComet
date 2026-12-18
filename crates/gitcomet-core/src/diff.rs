@@ -1,7 +1,9 @@
 mod changed_lines;
+mod hunk;
 
-use crate::domain::{Diff, DiffLineKind, SharedLineText, parse_unified_hunk_header};
+use crate::domain::{Diff, DiffLine, DiffLineKind, SharedLineText};
 pub use changed_lines::changed_lines_text;
+pub use hunk::{UnifiedHunkHeader, UnifiedHunkRange, parse_unified_hunk_header};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AnnotatedDiffLine {
@@ -11,90 +13,63 @@ pub struct AnnotatedDiffLine {
     pub new_line: Option<u32>,
 }
 
-pub fn annotate_unified(diff: &Diff) -> Vec<AnnotatedDiffLine> {
-    let mut old_line: Option<u32> = None;
-    let mut new_line: Option<u32> = None;
+/// Convert the two ranges of an ordinary Git hunk into zero-based slices.
+pub fn two_way_hunk_ranges(raw: &[u8]) -> Option<[std::ops::Range<usize>; 2]> {
+    let [old, new] = parse_unified_hunk_header(raw)?.two_way()?;
+    Some([old.line_range()?, new.line_range()?])
+}
 
-    let mut out = Vec::with_capacity(diff.lines.len());
-    for line in &diff.lines {
+/// Cursor shared by eager numbering and the start of each lazy patch page.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnifiedLineNumbers {
+    old_line: Option<u32>,
+    new_line: Option<u32>,
+}
+
+impl UnifiedLineNumbers {
+    /// Advance without cloning text when skipping to a page boundary.
+    pub fn advance(&mut self, line: &DiffLine) -> (Option<u32>, Option<u32>) {
+        fn take_number(next: &mut Option<u32>) -> Option<u32> {
+            let current = (*next)?;
+            *next = current.checked_add(1);
+            Some(current)
+        }
+
         if line.text.raw_bytes().starts_with(b"\\") {
-            out.push(AnnotatedDiffLine {
-                kind: line.kind,
-                text: line.text.clone(),
-                old_line: None,
-                new_line: None,
-            });
-            continue;
+            return (None, None);
         }
         match line.kind {
             DiffLineKind::Hunk => {
-                if let Some(header) = parse_unified_hunk_header(line.text.as_bytes())
-                    && let [old] = header.parents.as_slice()
-                {
-                    old_line = Some(old.start);
-                    new_line = Some(header.result.start);
-                } else {
-                    old_line = None;
-                    new_line = None;
-                }
-
-                out.push(AnnotatedDiffLine {
-                    kind: line.kind,
-                    text: line.text.clone(),
-                    old_line: None,
-                    new_line: None,
-                });
+                let ranges =
+                    parse_unified_hunk_header(line.text.raw_bytes()).and_then(|h| h.two_way());
+                self.old_line = ranges.map(|[old, _]| old.start);
+                self.new_line = ranges.map(|[_, new]| new.start);
+                (None, None)
             }
-            DiffLineKind::Context => {
-                let current_old = old_line;
-                let current_new = new_line;
-                if let Some(v) = old_line.as_mut() {
-                    *v += 1;
-                }
-                if let Some(v) = new_line.as_mut() {
-                    *v += 1;
-                }
-                out.push(AnnotatedDiffLine {
-                    kind: line.kind,
-                    text: line.text.clone(),
-                    old_line: current_old,
-                    new_line: current_new,
-                });
-            }
-            DiffLineKind::Remove => {
-                let current_old = old_line;
-                if let Some(v) = old_line.as_mut() {
-                    *v += 1;
-                }
-                out.push(AnnotatedDiffLine {
-                    kind: line.kind,
-                    text: line.text.clone(),
-                    old_line: current_old,
-                    new_line: None,
-                });
-            }
-            DiffLineKind::Add => {
-                let current_new = new_line;
-                if let Some(v) = new_line.as_mut() {
-                    *v += 1;
-                }
-                out.push(AnnotatedDiffLine {
-                    kind: line.kind,
-                    text: line.text.clone(),
-                    old_line: None,
-                    new_line: current_new,
-                });
-            }
-            DiffLineKind::Header => out.push(AnnotatedDiffLine {
-                kind: line.kind,
-                text: line.text.clone(),
-                old_line: None,
-                new_line: None,
-            }),
+            DiffLineKind::Context => (
+                take_number(&mut self.old_line),
+                take_number(&mut self.new_line),
+            ),
+            DiffLineKind::Remove => (take_number(&mut self.old_line), None),
+            DiffLineKind::Add => (None, take_number(&mut self.new_line)),
+            DiffLineKind::Header => (None, None),
         }
     }
 
-    out
+    pub fn annotate(&mut self, line: &DiffLine) -> AnnotatedDiffLine {
+        let (old_line, new_line) = self.advance(line);
+        AnnotatedDiffLine {
+            kind: line.kind,
+            text: line.text.clone(),
+            old_line,
+            new_line,
+        }
+    }
+}
+
+pub fn annotate_unified(diff: &Diff) -> Vec<AnnotatedDiffLine> {
+    let mut state = UnifiedLineNumbers::default();
+    diff.lines.iter().map(|line| state.annotate(line)).collect()
 }
 
 /// Post-image path of the file section whose `diff --git` line is the first of

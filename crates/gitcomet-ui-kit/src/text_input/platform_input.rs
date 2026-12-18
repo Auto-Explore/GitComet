@@ -221,12 +221,8 @@ impl EntityInputHandler for TextInput {
             TextInputLayout::TruncatedSingleLine(line) => Some(self.offset_to_utf16(
                 truncated_line_source_offset_for_x(line, local.x).min(self.content.len()),
             )),
-            TextInputLayout::Wrapped {
-                lines,
-                y_offsets,
-                row_counts,
-            } => {
-                let line_ix = wrapped_line_index_for_y(y_offsets, row_counts, line_height, local.y);
+            TextInputLayout::Wrapped { lines, y_offsets } => {
+                let line_ix = wrapped_line_index_for_y(y_offsets, local.y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 let line = lines.get(line_ix)?;
                 let local_y = local.y - y_offsets.get(line_ix).copied().unwrap_or(Pixels::ZERO);

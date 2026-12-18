@@ -490,6 +490,7 @@ impl Draft {
             engine_override: None,
             preview: Loadable::NotLoaded,
             preview_cancel: CancellationToken::new().with_parent(cancel.clone()),
+            preview_queue: Default::default(),
         };
         draft.set_sections(host.change_tracking_view, &host.details_pane, repo_id, cx);
         draft

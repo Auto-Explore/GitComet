@@ -1015,13 +1015,17 @@ fn every_pull_and_push_path_on_an_adjusted_branch_avoids_plain_git() {
         },
         Msg::PushWithTags {
             repo_id,
-            request: gitcomet_core::tag_push::TagPushRequest {
-                mode: gitcomet_core::tag_push::TagPushMode::All,
-                remote: "origin".into(),
-                branch: "adjusted/main(unlocked)".into(),
-                local_branch: "adjusted/main(unlocked)".into(),
-                head: CommitId("2222222222222222222222222222222222222222".into()),
-                set_upstream: true,
+            push: crate::msg::TagPushCommand {
+                opening: state.repos[0].lifetime_id(),
+                request: gitcomet_core::tag_push::TagPushRequest {
+                    expected_destinations: None,
+                    mode: gitcomet_core::tag_push::TagPushMode::All,
+                    remote: "origin".into(),
+                    branch: "adjusted/main(unlocked)".into(),
+                    local_branch: "adjusted/main(unlocked)".into(),
+                    head: CommitId("2222222222222222222222222222222222222222".into()),
+                    set_upstream: true,
+                },
             },
         },
     ] {

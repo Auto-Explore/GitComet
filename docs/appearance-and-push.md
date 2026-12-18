@@ -518,6 +518,10 @@ The Push dropdown has two additional actions:
 - **Push with all tags** pushes the current branch and all local tags, including
   lightweight tags and tags outside that branch (`--tags`).
 
+Both actions become available when GitComet loads the destination remote.
+If the branch has an upstream, that remote must still be configured. You can
+push a new branch before its remote tracking ref exists.
+
 Both show a background preview of new tags for the selected destination.
 The count excludes up-to-date tags. Hover to see up to 20 new tag names and
 up to 20 conflicting tag names. GitComet checks all push URLs and counts each
@@ -529,7 +533,14 @@ dialogs. If a preview needs credentials or cannot reach the remote, it shows
 authentication, hooks and signing, and keeps the chosen tag option when setting
 an upstream or retrying authentication. The option applies to that push only.
 
-The remote can change after a preview. Conflicting tags are not force-updated.
+If the selected remote disappears or its URLs change while you are setting an
+upstream, select a destination again. GitComet checks the current branch, its
+tip and the configured push URLs before running the tag push, including on an
+authentication retry. Reopen **Push** if these have changed. A repository that
+reopens during a conversion needs a new request.
+
+Tags on the remote can change after a preview. GitComet leaves conflicting
+tags untouched.
 
 ## Skip Git hooks
 

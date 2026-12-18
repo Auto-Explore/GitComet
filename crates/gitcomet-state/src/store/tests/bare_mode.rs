@@ -475,6 +475,39 @@ fn queued_stage_rechecks_native_mode_before_touching_index() {
 }
 
 #[test]
+fn rejected_worktree_saves_deliver_a_failure_without_starting_an_action() {
+    for mode in [RepositoryMode::Bare, RepositoryMode::WorkingTree] {
+        let (mut repos, ids, mut state, repo_id) = fixture(mode);
+        if mode == RepositoryMode::WorkingTree {
+            state.git_runtime.availability =
+                gitcomet_core::process::GitExecutableAvailability::Unavailable {
+                    detail: "git missing".into(),
+                };
+        }
+        let (completion, saved) = smol::channel::bounded(1);
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::SaveWorktreeFile {
+                repo_id,
+                path: "tracked".into(),
+                contents: "content".into(),
+                expected_contents: crate::msg::WorktreeSaveBaseline::Absent,
+                stage: true,
+                completion: Some(completion),
+            },
+        );
+        assert!(effects.is_empty());
+        assert_eq!(state.repos[0].local_actions_in_flight, 0);
+        assert_eq!(
+            saved.try_recv(),
+            Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+        );
+    }
+}
+
+#[test]
 fn queued_editor_save_rechecks_live_bare_handle_before_filesystem_write() {
     let dir = tempfile::tempdir().unwrap();
     run_git(dir.path(), &["init", "-q", "-b", "main"]);
@@ -518,7 +551,10 @@ fn queued_editor_save_rechecks_live_bare_handle_before_filesystem_write() {
         result.unwrap_err().kind(),
         ErrorKind::BareUnsupported
     ));
-    assert!(!saved.try_recv().unwrap());
+    assert_eq!(
+        saved.try_recv().unwrap(),
+        crate::msg::WorktreeSaveOutcome::WriteFailed
+    );
 }
 
 #[test]
@@ -1116,6 +1152,49 @@ fn filesystem_mutations_resolve_only_the_cold_innermost_repository_and_preserve_
         assert_eq!(source.exists(), bare || fail_open);
         assert_eq!(nested.join("renamed.txt").exists(), !bare && !fail_open);
     }
+}
+
+#[test]
+fn standalone_saves_still_observe_the_owner_after_selection_only_dispatches() {
+    use gitcomet_core::filesystem::{DiskVersion, Operation};
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonicalize_or_original(directory.path().to_owned());
+    run_git(&root, &["init", "-q", "-b", "main"]);
+    let path = root.join("document.txt");
+    fs::write(&path, "original").unwrap();
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let (owner, _events) = AppStore::new_test(Arc::clone(&backend));
+    let (editor, _editor_events) = AppStore::new_test(backend);
+    owner.disable_repo_monitors_for_test();
+    let repo_id = super::worktree_redirect::open_repo_and_wait(&owner, &root);
+    let save = |bytes: &'static [u8]| {
+        filesystem_result(
+            &editor,
+            Operation::Save {
+                path: path.clone(),
+                worktree: None,
+                contents: Arc::from(bytes),
+                expected: Some(DiskVersion::read_file(&path, 128).unwrap()),
+                overwrite: false,
+            },
+        )
+    };
+    assert!(save(b"first").succeeded());
+    run_git(&root, &["config", "core.bare", "true"]);
+    owner.dispatch(Msg::ClearCommitSelection {
+        repo_id,
+        request_id: Some(19),
+        close_diff: false,
+    });
+    owner.barrier_for_test().recv().unwrap();
+    assert_eq!(
+        owner.snapshot().repos[0].history_state.selection_ack,
+        Some(19)
+    );
+    assert!(!save(b"second").succeeded());
+    assert_eq!(fs::read(path).unwrap(), b"first");
+    owner.shutdown_for_test().recv().unwrap();
+    editor.shutdown_for_test().recv().unwrap();
 }
 
 #[test]

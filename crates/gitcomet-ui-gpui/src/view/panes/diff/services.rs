@@ -30,7 +30,7 @@ pub(in crate::view) enum DiffPopoverAnchor {
 }
 
 pub(in crate::view) enum DiffCommand {
-    PersistSettings,
+    SaveMergeSetting(crate::view::preferences::patch::MergeSetting),
     Preference(DiffPreference),
     Error(ErrorReport),
     Toast(components::ToastKind, SharedString),
@@ -94,7 +94,8 @@ pub(in crate::view) trait DiffNavigation {
     fn can_focus_review_files(&self, _window: &gpui::Window, _cx: &App) -> bool {
         false
     }
-    fn layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)>;
+    /// The width the sidebar and details panes take beside the main pane.
+    fn side_panes_width(&self, cx: &App) -> Option<Pixels>;
     fn selected_paths(
         &self,
         repo: RepoId,

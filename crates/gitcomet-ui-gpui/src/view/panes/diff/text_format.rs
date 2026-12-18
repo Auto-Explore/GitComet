@@ -135,12 +135,9 @@ impl DiffRenderer {
     /// Encoding for the resolver output, independent of a mixed marker file.
     pub(in crate::view) fn conflict_output_text_format(&self) -> Option<SideTextFormat> {
         let stored = self
-            .active_repo()?
-            .conflict_state
-            .conflict_session
-            .as_ref()
-            .and_then(|session| session.output_format.or(session.current_format));
-        let stored = self.conflict_resolver.output_saved_format.or(stored);
+            .conflict_resolver
+            .output_saved_format
+            .or(self.conflict_edits.source_format);
         let Some(chosen) = self.conflict_resolver.output_save_format else {
             return stored;
         };
@@ -384,9 +381,9 @@ impl DiffRenderer {
         self.clear_worktree_preview_segments_cache();
         self.worktree_preview_style_cache_epoch =
             self.worktree_preview_style_cache_epoch.wrapping_add(1);
-        self.diff_wrap_visible_cache_key = None;
-        self.diff_wrap_visible_rows = Arc::from([]);
-        self.diff_scrollbar_markers_cache.clear();
+        // Plain markers depend only on source rows. Wrapped markers are
+        // rebuilt with the new width before the next frame is painted.
+        self.invalidate_diff_wrap_visible_cache();
         self.diff_search_inline_patch_trigram_index = None;
         if self.diff_search_active && !self.diff_search_query.is_empty() {
             self.diff_search_recompute_matches_preserving_current();
@@ -524,6 +521,10 @@ impl DiffRenderer {
                 .text_override_for(&path)
                 .unwrap_or_default()
         };
+        if self.conflict_resolver.matches_target(repo_id, &path) {
+            self.conflict_resolver.output_saved_format = None;
+            self.conflict_edits.superseded = None;
+        }
         self.store.dispatch(Msg::SetTextOverride {
             repo_id,
             path,
@@ -675,7 +676,8 @@ impl DiffRenderer {
         action: &ErrorAction,
     ) -> Option<&'static str> {
         match action {
-            ErrorAction::ReviewLocalChanges { repo_id } => self
+            ErrorAction::ReviewLocalChanges { repo_id }
+            | ErrorAction::RetryGitFlowPush { repo_id } => self
                 .input
                 .repository_state()
                 .is_none_or(|state| !state.repos.iter().any(|repo| repo.id == *repo_id))

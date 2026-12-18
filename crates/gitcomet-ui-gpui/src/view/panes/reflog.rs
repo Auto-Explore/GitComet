@@ -603,15 +603,11 @@ impl ReflogPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ =
-                    root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     /// The panel's own header row, shaped like the terminal panel's

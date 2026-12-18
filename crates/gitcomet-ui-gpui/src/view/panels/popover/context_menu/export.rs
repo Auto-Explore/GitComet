@@ -101,7 +101,7 @@ impl PopoverHost {
             return;
         };
         let lifetime = repo.lifetime();
-        let store = self.store.clone();
+        let request = self.store.repository_read(repo_id, lifetime);
         let cancellation = CancellationToken::new();
         let on_close = cx.on_release(|_, cx| {
             cx.remove_global::<PendingCommitCopy>();
@@ -112,17 +112,14 @@ impl PopoverHost {
         });
         let clipboard_before = crate::clipboard::snapshot(cx);
         cx.spawn(async move |host, cx| {
-            let worker = cancellation.clone();
-            let read = move || {
-                let repo = store
-                    .repository(repo_id, lifetime)
-                    .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                read_changes(repo.as_ref(), &commit_id, &worker)
-            };
-            let result = if crate::ui_runtime::current().uses_background_compute() {
-                smol::unblock(read).await
-            } else {
-                read()
+            let Some(result) = request
+                .run(cancellation.clone(), move |repo, token| {
+                    let repo = repo.ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                    read_changes(repo, &commit_id, token)
+                })
+                .await
+            else {
+                return;
             };
             let _ = host.update(cx, |host, cx| {
                 if cancellation.is_cancelled() {

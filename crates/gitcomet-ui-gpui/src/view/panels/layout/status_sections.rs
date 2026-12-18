@@ -629,7 +629,7 @@ impl DetailsPaneView {
     ) -> bool {
         if self.status_section_resize.take().is_some() {
             let pane = cx.entity();
-            self.schedule_ui_settings_persist(cx);
+            self.schedule_layout_persist(cx);
             cx.notify();
             cx.defer(move |cx| {
                 pane.update(cx, |_this, cx| {

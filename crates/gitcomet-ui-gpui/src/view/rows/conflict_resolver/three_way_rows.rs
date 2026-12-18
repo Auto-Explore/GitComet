@@ -5,7 +5,7 @@ use super::{
     DiffSearchMatchEmphasis, DiffSyntaxConfig, DiffSyntaxMode, MouseButton, MouseDownEvent,
     MouseMoveEvent, PreparedDiffSyntaxLine, Range, SharedString, ThreeWayColumn, ViewPerfSpan,
     Window, build_cached_diff_styled_text_for_prepared_document_line_nonblocking,
-    build_conflict_cached_diff_styled_text, collapsed_block_summary, conflict_canvas,
+    build_conflict_cached_diff_styled_text, collapsed_row, conflict_canvas,
     conflict_diff_line_number_cell, conflict_diff_text_cell, conflict_display_text,
     conflict_input_row_min_width, conflict_resolver, conflict_scaled_px, div, line_number_string,
     perf, three_way_input_row_menu_targets, with_alpha,
@@ -226,82 +226,13 @@ impl DiffRenderer {
 
             match visible_item {
                 conflict_resolver::ThreeWayVisibleItem::CollapsedBlock(range_ix) => {
-                    let label: SharedString = if matches!(column, ThreeWayColumn::Base) {
-                        format!("  {}", collapsed_block_summary(conflict_choices, range_ix)).into()
-                    } else {
-                        "".into()
-                    };
-                    let has_base = this
-                        .conflict_resolver
-                        .conflict_has_base
-                        .get(range_ix)
-                        .copied()
-                        .unwrap_or(false);
-                    let selected_choices =
-                        this.conflict_resolver_selected_choices_for_conflict_ix(range_ix);
-                    let collapsed = div()
-                        .id((div_id_prefix, vi))
-                        .relative()
-                        .w_full()
-                        .h(theme.editor_row_height(ui_scale_percent))
-                        .flex()
-                        .items_center()
-                        .bg(with_alpha(
-                            theme.colors.status.success.foreground,
-                            if theme.is_dark { 0.08 } else { 0.06 },
-                        ))
-                        .when(
-                            Some(range_ix) == this.conflict_resolver.active_conflict,
-                            |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top_0()
-                                        .bottom_0()
-                                        .w(conflict_scaled_px(
-                                            CONFLICT_ROW_ACCENT_BAR_WIDTH_PX,
-                                            ui_scale_percent,
-                                        ))
-                                        .bg(theme.colors.accent.foreground),
-                                )
-                            },
-                        )
-                        .px_2()
-                        .text_size(theme.editor_font_size(ui_scale_percent))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(label)
-                        .cursor(CursorStyle::PointingHand)
-                        .on_pointer_click(
-                            MouseButton::Left,
-                            cx.listener(move |this, _e: &MouseDownEvent, _window, cx| {
-                                // Clicking a conflict block body selects it.
-                                this.conflict_resolver_select_conflict(range_ix, cx);
-                            }),
-                        )
-                        .on_pointer_click(
-                            MouseButton::Right,
-                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                let invoker: SharedString = format!(
-                                    "resolver_three_way_collapsed_chunk_menu_{}_{}",
-                                    range_ix, vi
-                                )
-                                .into();
-                                this.open_conflict_resolver_chunk_context_menu(
-                                    invoker,
-                                    range_ix,
-                                    has_base,
-                                    true,
-                                    selected_choices.clone(),
-                                    None,
-                                    e.position,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        );
-                    elements.push(collapsed.into_any_element());
+                    elements.push(this.collapsed_conflict_row(
+                        collapsed_row::Column::ThreeWay(column),
+                        range_ix,
+                        vi,
+                        ui_scale_percent,
+                        cx,
+                    ));
                 }
                 conflict_resolver::ThreeWayVisibleItem::CollapsedContext {
                     source_line_start,

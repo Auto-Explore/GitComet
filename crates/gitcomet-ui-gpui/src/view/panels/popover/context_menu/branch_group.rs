@@ -100,52 +100,8 @@ pub(super) fn model(
     }
 
     // Focus sits with the other view-shaping entries, above the actions that
-    // change the repository. A partly focused group offers both directions.
-    let focus_state = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| {
-            branch_sidebar::group_focus_state(repo, &this.branch_search, section, remote, path)
-        })
-        .unwrap_or_default();
-    if focus_state.members > 0 {
-        items.push(ContextMenuItem::Separator);
-        for (label, icon, focused, offered) in [
-            (
-                "Focus group",
-                "icons/eye.svg",
-                true,
-                focus_state.focused < focus_state.members,
-            ),
-            (
-                "Stop focusing group",
-                "icons/eye_off.svg",
-                false,
-                focus_state.focused > 0,
-            ),
-        ] {
-            if !offered {
-                continue;
-            }
-            items.push(ContextMenuItem::Entry {
-                label: label.into(),
-                icon: Some(icon.into()),
-                shortcut: None,
-                disabled_reason: None,
-                // Resolved on activation, like the delete below: the member list
-                // is only needed once, not on every repaint of the open menu.
-                action: Box::new(ContextMenuAction::SetBranchGroupFocus {
-                    repo_id,
-                    section,
-                    remote: remote.map(ToOwned::to_owned),
-                    path: path.to_owned(),
-                    focused,
-                }),
-            });
-        }
-    }
+    // change the repository.
+    items.extend(focus_entries(this, repo_id, section, remote, path));
 
     // A remote group holds remote-tracking refs, which cannot be created
     // locally — so this is a local-only offer.
@@ -165,6 +121,9 @@ pub(super) fn model(
                 },
             }),
         });
+        if let Some(entry) = super::git_flow::folder_start_entry(this, repo_id, path) {
+            items.push(entry);
+        }
     }
 
     // While a filter is live the group shows only its matches, so the entry
@@ -215,6 +174,64 @@ fn delete_group_entry(
             group_label,
         }),
     }
+}
+
+/// "Focus group" and "Stop focusing group", each when it would change
+/// something; a partly focused group offers both.
+fn focus_entries(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    section: BranchSection,
+    remote: Option<&str>,
+    path: &str,
+) -> Vec<ContextMenuItem> {
+    let focus_state = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .map(|repo| {
+            branch_sidebar::group_focus_state(repo, &this.branch_search, section, remote, path)
+        })
+        .unwrap_or_default();
+    let mut items = Vec::new();
+    if focus_state.members > 0 {
+        items.push(ContextMenuItem::Separator);
+        for (label, icon, focused, offered) in [
+            (
+                "Focus group",
+                "icons/eye.svg",
+                true,
+                focus_state.focused < focus_state.members,
+            ),
+            (
+                "Stop focusing group",
+                "icons/eye_off.svg",
+                false,
+                focus_state.focused > 0,
+            ),
+        ] {
+            if !offered {
+                continue;
+            }
+            items.push(ContextMenuItem::Entry {
+                label: label.into(),
+                icon: Some(icon.into()),
+                shortcut: None,
+                disabled_reason: None,
+                // Resolved on activation, like the group delete: the member list
+                // is only needed once, not on every repaint of the open menu.
+                action: Box::new(ContextMenuAction::SetBranchGroupFocus {
+                    repo_id,
+                    section,
+                    remote: remote.map(ToOwned::to_owned),
+                    path: path.to_owned(),
+                    focused,
+                }),
+            });
+        }
+    }
+    items
 }
 
 fn branch_count_label(count: usize) -> String {

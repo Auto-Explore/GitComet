@@ -13,8 +13,8 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
-    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode, RemoteUrlKind,
+    ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -63,10 +63,13 @@ mod diff;
 mod difftool;
 mod discard;
 mod file_browser;
+mod git_flow;
+mod git_flow_preflight;
 mod git_ops;
 mod history;
 mod history_rebase;
 mod history_transaction;
+mod hooks;
 mod large_files;
 mod lfs;
 mod line_stats;
@@ -108,7 +111,7 @@ struct RepoFileStamp {
     /// content-exact. `None` for files where no fingerprint is read, and also when
     /// the trailer is the null hash (`index.skipHash`/`feature.manyFiles` write a
     /// null trailer regardless of content, so it cannot distinguish index states —
-    /// the stat discriminators below cover that case instead).
+    /// each such read gets its own uncacheable stamp).
     content_id: Option<gix::ObjectId>,
     /// Inode of `.git/index` (Unix only). Git rewrites the index atomically via a
     /// lock file + rename, so every rewrite yields a fresh inode. This detects index
@@ -123,8 +126,8 @@ struct RepoFileStamp {
     /// `.git/index` exists but is momentarily unreadable (a permission flip, or a Windows sharing
     /// / AV lock). A fresh value on every such call guarantees two of these stamps never compare
     /// equal, forcing a cache miss (a fresh read) instead of risking a stale cache hit from a weak
-    /// length+mtime stamp that could collide with an atomic rewrite. `None` for every normally
-    /// computed stamp.
+    /// length+mtime stamp that could collide with an atomic rewrite. Checksumless
+    /// indexes also receive a nonce even if all the stat fields were available.
     uncacheable_nonce: Option<u64>,
 }
 
@@ -1021,7 +1024,19 @@ impl GitRepository for GixRepo {
     ) -> Result<std::sync::Arc<LogPage>> {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
-        self.log_file_page_impl(path, limit, cursor)
+        self.log_file_page_impl(path, limit, cursor, &CancellationToken::new())
+    }
+
+    fn log_file_page_cancellable(
+        &self,
+        path: &Path,
+        limit: usize,
+        cursor: Option<&LogCursor>,
+        cancellation: &CancellationToken,
+    ) -> Result<std::sync::Arc<LogPage>> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::LogWalk);
+        self.log_file_page_impl(path, limit, cursor, cancellation)
     }
 
     fn commit_details(&self, id: &CommitId) -> Result<CommitDetails> {
@@ -1087,6 +1102,143 @@ impl GitRepository for GixRepo {
         self.large_file_support_impl(cancellation)
     }
 
+    fn git_flow_inputs(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        let _operation = self.operation_lease()?;
+        self.git_flow_inputs_impl(cancellation)
+    }
+
+    fn acquire_git_flow_lease(&self) -> Result<gitcomet_core::services::RepositoryOperationLease> {
+        let operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        Ok(gitcomet_core::services::RepositoryOperationLease::new((
+            operation,
+            self.lock_git_flow()?,
+        )))
+    }
+
+    fn git_flow_merge(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.merge_ref_with_output_impl(reference, options, true)
+    }
+
+    fn git_flow_pending(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::record::PendingGit> {
+        let _operation = self.operation_lease()?;
+        cancellation.check_cancelled()?;
+        self.git_flow_pending_impl()
+    }
+
+    fn git_flow_squash_tree(&self, commit: Option<&CommitId>) -> Result<CommitId> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.git_flow_squash_tree_impl(commit)
+    }
+
+    fn git_flow_abort_squash(&self) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        let mut command = self.git_workdir_cmd();
+        command.args(["reset", "--merge", "HEAD"]);
+        crate::util::run_git_with_output(command, "git reset --merge HEAD")
+    }
+
+    fn git_flow_tag_object(&self, tag: &str) -> Result<Option<CommitId>> {
+        let _operation = self.operation_lease()?;
+        let repo = self.repo();
+        Ok(
+            crate::refs::find_exact(&repo, format!("refs/tags/{tag}"))?.and_then(|reference| {
+                reference
+                    .target()
+                    .try_id()
+                    .map(|id| CommitId(oid_to_arc_str(id)))
+            }),
+        )
+    }
+
+    fn delete_git_flow_tag(&self, tag: &str, expected: &CommitId) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        let repo = self.repo();
+        let Some(reference) = crate::refs::find_exact(&repo, format!("refs/tags/{tag}"))? else {
+            return Ok(false);
+        };
+        let Some(expected) = object_id_from_commit_id(expected, repo.object_hash()) else {
+            return Ok(false);
+        };
+        if reference.target().try_id() != Some(&expected) {
+            return Ok(false);
+        }
+        crate::refs::delete(reference)?;
+        Ok(true)
+    }
+
+    fn git_flow_rebase(&self, onto: &str) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.rebase_with_output_impl(onto, false)
+    }
+
+    fn git_flow_preflight(
+        &self,
+        checks: &[gitcomet_core::git_flow::preflight::FlowCheck],
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<gitcomet_core::git_flow::preflight::FlowPrediction>> {
+        let _operation = self.operation_lease()?;
+        self.check_flow_plan(checks, cancellation)
+    }
+
+    fn store_git_flow_operation(&self, record: Option<&str>) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.store_git_flow_operation_impl(record)
+    }
+
+    fn clear_foreign_git_flow_state(
+        &self,
+        files: &[gitcomet_core::git_flow::inputs::ForeignStateFile],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.clear_foreign_git_flow_state_impl(files)
+    }
+
+    fn write_git_flow_shared_file(
+        &self,
+        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.write_git_flow_shared_file_impl(entries)
+    }
+
+    fn read_git_flow_message_file(&self, path: &Path) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        let path = self.spec.workdir.join(path);
+        std::fs::read_to_string(&path).map_err(|error| {
+            gitcomet_core::error::Error::from(error)
+                .with_context("read a Git Flow message file", Some(&path))
+        })
+    }
+
+    fn run_git_flow_hook(
+        &self,
+        request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+        cancellation: &CancellationToken,
+    ) -> Result<Option<CommandOutput>> {
+        let _operation = self.operation_lease()?;
+        self.run_git_flow_hook_impl(request, cancellation)
+    }
+
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.apply_git_flow_config_impl(edits)
+    }
+
     fn uncommitted_large_files_for_status(
         &self,
         status: &RepoStatus,
@@ -1102,9 +1254,7 @@ impl GitRepository for GixRepo {
         command: &gitcomet_core::large_files::LargeFileCommand,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        if command.repository_requirement()
-            == gitcomet_core::domain::RepositoryRequirement::WorkingTree
-        {
+        if command.repository_requirement().needs_working_tree() {
             self.require_working_tree()?;
         }
         self.run_large_file_command_impl(command)
@@ -1198,6 +1348,18 @@ impl GitRepository for GixRepo {
         Ok(remotes)
     }
 
+    fn list_remotes_with_push_destinations(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::tag_push::RemoteListing> {
+        let _operation = self.operation_lease()?;
+        let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
+        cancellation.check_cancelled()?;
+        let listing = self.remote_listing_with_push_destinations()?;
+        cancellation.check_cancelled()?;
+        Ok(listing)
+    }
+
     fn list_remote_branches(&self, cancellation: &CancellationToken) -> Result<Vec<RemoteBranch>> {
         let _operation = self.operation_lease()?;
         let _scope = git_ops_trace::scope(GitOpTraceKind::RefEnumerate);
@@ -1262,17 +1424,23 @@ impl GitRepository for GixRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.merge_ref_with_output_impl(reference, fast_forward)
+        self.merge_ref_with_output_impl(reference, options, false)
     }
 
     fn squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.squash_ref_with_output_impl(reference)
+    }
+
+    fn prepared_squash_message(&self) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.prepared_squash_message_impl()
     }
 
     fn squash_message_preview(&self, oldest: &CommitId, head: &CommitId) -> Result<String> {
@@ -1794,7 +1962,7 @@ impl GitRepository for GixRepo {
     fn rebase_with_output(&self, onto: &str) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.rebase_with_output_impl(onto)
+        self.rebase_with_output_impl(onto, true)
     }
 
     fn rebase_continue_with_output(&self) -> Result<CommandOutput> {
@@ -1892,15 +2060,29 @@ impl GitRepository for GixRepo {
         Ok(message)
     }
 
+    fn commit_is_ancestor(&self, ancestor: &CommitId, descendant: &CommitId) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        self.commit_is_ancestor_impl(ancestor, descendant)
+    }
+
+    fn ref_divergence(
+        &self,
+        left: &CommitId,
+        right: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        let _operation = self.operation_lease()?;
+        self.ref_divergence_impl(left, right, cancellation)
+    }
+
     fn create_tag_with_output(
         &self,
         name: &str,
         target: &str,
-        message: Option<&str>,
-        annotated: bool,
+        kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        self.create_tag_with_output_impl(name, target, message, annotated)
+        self.create_tag_with_output_impl(name, target, kind)
     }
 
     fn delete_tag_with_output(&self, name: &str) -> Result<CommandOutput> {
@@ -2125,9 +2307,29 @@ impl GitRepository for GixRepo {
         self.remove_worktree_with_output_impl(path)
     }
 
+    fn unregister_missing_worktree(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.unregister_missing_worktree_impl(path)
+    }
+
     fn force_remove_worktree_with_output(&self, path: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.force_remove_worktree_with_output_impl(path)
+    }
+
+    fn worktree_path_available(&self, path: &Path) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        worktrees::worktree_path_available(path)
+    }
+
+    fn detach_worktree_head(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.detach_worktree_head_impl(path)
+    }
+
+    fn open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        let _operation = self.operation_lease()?;
+        self.open_worktree_impl(path)
     }
 
     fn list_submodules(&self, cancellation: &CancellationToken) -> Result<Vec<Submodule>> {

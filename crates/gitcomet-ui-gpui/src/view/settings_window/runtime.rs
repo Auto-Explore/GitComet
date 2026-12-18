@@ -106,8 +106,7 @@ impl SettingsWindowView {
         self.large_file_tools_cancellation.cancel();
         self.large_file_tools_probe = None;
         self.runtime_info.large_file_tools = Some(Default::default());
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::GitRuntime(runtime), cx);
+        self.save_and_broadcast(PreferenceChange::GitRuntime(runtime), cx);
         cx.notify();
     }
 

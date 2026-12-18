@@ -6,12 +6,14 @@ mod control;
 mod diff_session;
 mod file_history;
 mod filesystem_targets;
+mod git_flow;
 mod history_authors;
 mod history_find;
 mod indexed_history;
 mod load_tokens;
 mod open_repo;
 mod persistence;
+pub(super) use persistence::forget_recent;
 mod references;
 mod repo_actions;
 mod repo_commands;
@@ -24,12 +26,20 @@ pub(super) mod worktree_list;
 /// Releases one runtime's ownership without disturbing other stores or tabs.
 pub(super) use repo_load::{release_all_worktree_scan_handles, release_worktree_scan_handles};
 
+/// Concurrent fetch tests can evict the entire process cache between a
+/// completed scan and a lifecycle test's assertion about that scan.
+#[cfg(test)]
+pub(super) fn worktree_eviction_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 use crate::model::AppState;
+use crate::msg::StashAction;
 use crate::msg::{Effect, Msg};
 use gitcomet_core::domain::DiffTarget;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, GitBackend};
-use repo_actions::StashAction;
 use std::sync::{Arc, RwLock};
 
 use super::RepoId;
@@ -219,6 +229,9 @@ pub(super) fn schedule_effect(
             msg_tx,
             work,
         ),
+        Effect::GitFlow(work) => {
+            git_flow::schedule(metadata_executor, thread_state, repos, msg_tx, work)
+        }
         Effect::RepoCommand(work) => repo_commands::schedule(
             executor,
             filesystem_executor,
@@ -482,27 +495,8 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadFileHistory {
-            request,
-            repo_id,
-            path,
-            limit,
-            cursor,
-        } => {
-            if let Some((msg_tx, _)) = repo_load_context(thread_state, repos, msg_tx, repo_id) {
-                file_history::schedule_load_file_history(
-                    executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    file_history::FileHistoryPageRequest {
-                        request,
-                        path,
-                        limit,
-                        cursor,
-                    },
-                );
-            }
+        Effect::LoadFileHistory(page) => {
+            file_history::schedule(executor, thread_state, repos, msg_tx, page);
         }
         Effect::LoadBlame {
             repo_id,
@@ -565,19 +559,13 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadLargeFileSupport { repo_id } => {
-            if let Some((msg_tx, cancellation)) =
-                repo_load_context(thread_state, repos, msg_tx, repo_id)
-            {
-                repo_load::schedule_load_large_file_support(
-                    metadata_executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    cancellation,
-                );
-            }
-        }
+        Effect::LoadLargeFileSupport { repo_id } => repo_load::schedule_load_large_file_support(
+            metadata_executor,
+            thread_state,
+            repos,
+            msg_tx,
+            repo_id,
+        ),
         Effect::LoadFileBrowser { repo_id, source } => {
             if let Some((msg_tx, cancellation)) =
                 load_tokens::file_browser_load_context(thread_state, repos, msg_tx, repo_id)
@@ -987,12 +975,11 @@ pub(super) fn schedule_effect(
                 force,
             );
         }
-        Effect::DeleteBranch { repo_id, name } => {
-            repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
-        Effect::ForceDeleteBranch { repo_id, name } => {
-            repo_actions::schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
+        Effect::DeleteBranch {
+            repo_id,
+            name,
+            force,
+        } => repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name, force),
         Effect::DeleteBranches {
             repo_id,
             names,

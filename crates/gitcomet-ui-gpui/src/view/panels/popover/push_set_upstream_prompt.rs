@@ -21,6 +21,15 @@ pub(super) fn selected_remote(repo: &RepoState, preferred: &str) -> Option<Strin
         .cloned()
 }
 
+fn missing_remote_label(repo: Option<&RepoState>) -> &'static str {
+    match repo.map(|r| &r.remotes) {
+        None => OPEN_REPO_REASON,
+        Some(Loadable::NotLoaded | Loadable::Loading) => "Loading remotes…",
+        Some(Loadable::Error(_)) => "Remotes could not be loaded",
+        Some(Loadable::Ready(_)) => "No remotes configured",
+    }
+}
+
 fn prompt_remote_names(this: &PopoverHost) -> Vec<String> {
     let Some(PopoverKind::PushSetUpstreamPrompt { repo_id, .. }) = this.popover.as_ref() else {
         return Vec::new();
@@ -35,7 +44,7 @@ fn prompt_remote_names(this: &PopoverHost) -> Vec<String> {
 
 fn open_remote_menu(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     let selected = this.selected_push_upstream_remote();
@@ -63,7 +72,7 @@ fn move_remote_selection(
     cx: &mut gpui::Context<PopoverHost>,
 ) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     if !this.push_upstream_remote_menu_open {
@@ -104,7 +113,6 @@ fn commit_or_open_remote_selection(this: &mut PopoverHost, cx: &mut gpui::Contex
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
-    remote: String,
     configure_only_for: Option<String>,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
@@ -113,13 +121,14 @@ pub(super) fn panel(
     let configure_only = configure_only_for.is_some();
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let remotes = repo.map(remote_names).unwrap_or_default();
-    let selected_remote = repo.and_then(|repo| selected_remote(repo, &remote));
+    let selected_remote = this.selected_push_upstream_remote();
     let scaled_px = super::popover_scaled_px_fn(cx);
 
-    let remote_control = if remotes.len() > 1 {
+    let remote_control = if remotes.len() > 1 || (!remotes.is_empty() && selected_remote.is_none())
+    {
         let selected_label: SharedString = selected_remote
             .clone()
-            .unwrap_or_else(|| "No remotes".to_string())
+            .unwrap_or_else(|| "Select remote".to_string())
             .into();
         let picker_open = this.push_upstream_remote_menu_open;
         let mut selector = div().flex().flex_col().gap_1().child(
@@ -222,15 +231,7 @@ pub(super) fn panel(
         }
         div().px_2().pb_1().w_full().min_w(px(0.0)).child(selector)
     } else {
-        let label = selected_remote.unwrap_or_else(|| {
-            match repo.map(|r| &r.remotes) {
-                None => OPEN_REPO_REASON,
-                Some(Loadable::NotLoaded | Loadable::Loading) => "Loading remotes…",
-                Some(Loadable::Error(_)) => "Remotes could not be loaded",
-                Some(Loadable::Ready(_)) => "No remotes configured",
-            }
-            .to_string()
-        });
+        let label = selected_remote.unwrap_or_else(|| missing_remote_label(repo).to_owned());
         div()
             .debug_selector(|| "push_upstream_remote_static".to_string())
             .px_2()

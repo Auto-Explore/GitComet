@@ -115,7 +115,7 @@ fn large_conflict_bootstrap_trace_records_stage_counts(cx: &mut gpui::TestAppCon
                     .map(|index| index.total_rows())
                     .unwrap_or_default(),
                 pane.conflict_resolver.two_way_split_visible_len(),
-                pane.conflict_resolved_preview_path,
+                pane.conflict_output_preview().path,
             )
         },
     );
@@ -1603,7 +1603,7 @@ fn very_large_whole_file_conflict_bootstrap_manual_regression_stays_streamed(
                 && pane.conflict_resolver.rendering_mode()
                     == crate::view::conflict_resolver::ConflictRenderingMode::StreamedLargeFile
                 && pane.conflict_resolver.split_row_index().is_some()
-                && pane.conflict_resolved_output_projection.is_some()
+                && pane.conflict_resolved_output_is_streamed()
         },
         |pane| {
             format!(
@@ -1615,7 +1615,7 @@ fn very_large_whole_file_conflict_bootstrap_manual_regression_stays_streamed(
                     .map(|index| index.total_rows())
                     .unwrap_or_default(),
                 pane.conflict_resolver.split_row_index().is_some(),
-                pane.conflict_resolved_output_projection.is_some(),
+                pane.conflict_resolved_output_is_streamed(),
                 pane.conflict_resolver.three_way_len,
             )
         },
@@ -1626,7 +1626,7 @@ fn very_large_whole_file_conflict_bootstrap_manual_regression_stays_streamed(
             this.diff_renderer.update(_cx, |pane, _cx| {
                 assert_streamed_whole_file_two_way_state(pane, fixture.line_count);
                 assert!(
-                    pane.conflict_resolved_output_projection.is_some(),
+                    pane.conflict_resolved_output_is_streamed(),
                     "500k-line whole-file bootstrap should keep resolved output streamed",
                 );
             });

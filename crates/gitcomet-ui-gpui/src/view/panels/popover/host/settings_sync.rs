@@ -104,7 +104,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_date_time_format(next, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_timezone(&mut self, next: Timezone, cx: &mut gpui::Context<Self>) {
@@ -116,7 +115,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_timezone(next, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_show_timezone(
@@ -132,7 +130,6 @@ impl PopoverHost {
             .update(cx, |pane, cx| pane.set_show_timezone(enabled, cx));
         self.sync_pane_date_settings(cx);
         cx.notify();
-        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn set_history_relative_dates(
@@ -161,40 +158,6 @@ impl PopoverHost {
         self.sidebar_pane.update(cx, |pane, cx| {
             pane.set_date_settings(format, timezone, show_timezone, cx);
         });
-    }
-
-    /// Track the global theme preference, which `schedule_ui_settings_persist`
-    /// writes back. The visual theme is the window's, read when a popover draws.
-    pub(in crate::view) fn sync_global_theme_mode(&mut self, next: ThemeMode) {
-        self.theme_mode = next;
-    }
-
-    pub(in crate::view::panels::popover) fn schedule_ui_settings_persist(
-        &mut self,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let mode = self.theme_mode.clone();
-        let fmt = self.date_time_format;
-        let tz = self.timezone;
-        let show_tz = self.show_timezone;
-        let root_view = self.root_view.clone();
-        cx.spawn(
-            async move |_host: WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                cx.update(|cx| {
-                    root_view.request(
-                        RootRequest::PersistDisplayPreferences {
-                            theme_mode: mode,
-                            date_time_format: fmt,
-                            timezone: tz,
-                            show_timezone: show_tz,
-                        },
-                        None,
-                        cx,
-                    )
-                });
-            },
-        )
-        .detach();
     }
 
     pub(in crate::view) fn sync_change_tracking_view(

@@ -1217,3 +1217,78 @@ fn save_completion_after_navigation(cx: &mut gpui::TestAppContext, autosave: boo
         assert!(pane.read(app).file_editor_error().is_none());
     });
 }
+
+#[gpui::test]
+fn editor_matches_a_batch_of_completed_saves_to_their_original_buffers(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::documents::buffers::BufferSave;
+    use gitcomet_core::filesystem::{
+        DocumentIdentity, ItemOutcome, ItemResult, OperationId, OperationResult,
+    };
+    use gitcomet_state::model::{AppState, RepoId};
+    cx.skip_drawing();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let dir = tempfile::tempdir().unwrap();
+    let repo_id = RepoId(89272);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(
+                view,
+                editor_state(repo_id, dir.path(), Path::new("other.txt")),
+                cx,
+            );
+        })
+    });
+    let pane = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.auto_save_file_edits = false;
+            let [first, second, unrelated] = std::array::from_fn(|_| OperationId::allocate());
+            let [a, b] = [(first, "a"), (second, "b")].map(|(id, name)| {
+                let path = dir.path().join(name);
+                pane.editor_documents
+                    .activate(DocumentIdentity(path.clone()), repo_id, cx);
+                let doc = pane.editor_documents.active().unwrap().clone();
+                doc.seat_text(1, None, cx);
+                doc.edit(2, None, cx);
+                doc.retain_text("draft".into(), 0, 2);
+                assert!(doc.begin_save(BufferSave::new(id, path, 2), "draft".into(), cx));
+                doc
+            });
+            pane.editor_documents.deactivate();
+            let mut state = AppState::test_default();
+            let result = |id, outcome| OperationResult {
+                id,
+                saved_version: None,
+                moved_versions: Default::default(),
+                items: vec![ItemResult {
+                    source: dir.path().to_path_buf(),
+                    destination: None,
+                    outcome,
+                }],
+                changes: Vec::new(),
+                journal: None,
+                undo_available: false,
+                redo_available: false,
+            };
+            state.filesystem.completed.extend([
+                result(second, ItemOutcome::Failed("write failed".into())),
+                result(unrelated, ItemOutcome::Completed),
+                result(first, ItemOutcome::Completed),
+                result(second, ItemOutcome::Completed),
+            ]);
+            assert_eq!(pane.process_file_editor_saves(&state, cx), [second, first]);
+            assert!(!a.read().dirty());
+            assert!(b.read().dirty());
+            assert_eq!(
+                b.read().error().map(|message| message.as_str()),
+                Some("write failed")
+            );
+            assert!(!pane.editor_documents.has_pending());
+            assert!(pane.process_file_editor_saves(&state, cx).is_empty());
+        })
+    });
+}

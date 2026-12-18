@@ -4,7 +4,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
-use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice, FileList};
+use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice};
 use gpui::Focusable;
 
 /// The search input's line height; it grows to three lines as newlines are
@@ -619,11 +619,9 @@ impl DiffRenderer {
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && !self.bound_diff_state(repo).content_preview
-            && let Some(diff_target) = self.file_action_target(cx).cloned()
-            && let DiffTarget::WorkingTree { path, area, .. } = &diff_target
+            && let Some(DiffTarget::WorkingTree { path, area, .. }) =
+                self.file_action_target(cx).cloned()
         {
-            let path = path.clone();
-            let area = *area;
             match key {
                 "s" if area == DiffArea::Unstaged && !mods.shift => {
                     handled = self.toggle_stage_shown_file(window, cx);
@@ -2178,12 +2176,8 @@ impl DiffRenderer {
             }
 
             if !is_image_diff_view && !is_diagram_preview_view {
-                let nav_entries = self.diff_nav_entries();
                 // The stream steps on into the next file.
-                let can_nav_prev =
-                    stream.is_some() || self.diff_nav_prev_target_ix(&nav_entries).is_some();
-                let can_nav_next =
-                    stream.is_some() || self.diff_nav_next_target_ix(&nav_entries).is_some();
+                let (can_nav_prev, can_nav_next) = self.change_arrow_states(stream.is_some());
 
                 // The same arrows as the bottom bar's, stepping changes.
                 let prev_hunk_btn = components::nav_arrow_button(
@@ -2614,17 +2608,8 @@ impl DiffRenderer {
                                     .into_any_element(),
                             )
                         } else {
-                            // Word wrap turns one line into several rows, so the
-                            // projection has to be built before the list is
-                            // asked how long it is.
-                            self.ensure_diff_wrap_visible_rows(window, cx);
-                            let row_count = self
-                                .worktree_preview_visible_len()
-                                .unwrap_or(line_count)
-                                .max(1);
-                            self.file_scroll.preview_list =
-                                self.list_built_now(row_count, window, cx);
-                            self.apply_held_list_place(FileList::Preview, row_count);
+                            let row_count =
+                                self.layout_worktree_preview_rows(line_count, window, cx);
                             let wrapped = self.worktree_preview_wrap_active();
                             let list = uniform_list(
                                 "worktree_preview_list",

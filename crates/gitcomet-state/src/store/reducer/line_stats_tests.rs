@@ -369,8 +369,10 @@ fn worktree_only_change_updates_counts_and_failed_lane_never_uses_combined_fallb
     state.repos[0].set_uncommitted_line_stats(Loadable::Ready(Arc::clone(&previous_counts)));
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(902);
+    // A watcher event that names its file reloads status alone.
     let change = crate::msg::RepoExternalChange {
         worktree: true,
+        paths: crate::msg::ChangedPaths::known(vec!["a.txt".into()]),
         ..Default::default()
     };
     let requested = reduce(

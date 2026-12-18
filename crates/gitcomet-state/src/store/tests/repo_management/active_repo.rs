@@ -1861,6 +1861,15 @@ fn acknowledging_navigation_publishes_the_request() {
 
 #[test]
 fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection() {
+    check_cancelled_history_activation(false);
+}
+
+#[test]
+fn set_active_repo_restarts_an_interrupted_file_history_continuation() {
+    check_cancelled_history_activation(true);
+}
+
+fn check_cancelled_history_activation(continuation: bool) {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -1871,6 +1880,7 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
     let repo1 = RepoId(1);
     let repo2 = RepoId(2);
     let history_path = PathBuf::from("src/lib.rs");
+    let opening = gitcomet_core::services::CancellationToken::new();
     let blame_path = PathBuf::from("src/main.rs");
     let selected_commit = CommitId("deadbeef".into());
 
@@ -1901,8 +1911,20 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
             .iter_mut()
             .find(|repo| repo.id == repo1)
             .expect("repo1 exists");
-        repo1_state.history_state.file_history_path = Some(history_path.clone());
-        repo1_state.history_state.file_history = Loadable::Loading;
+        repo1_state
+            .history_state
+            .begin_file_history(history_path.clone(), opening.clone());
+        if continuation {
+            repo1_state.history_state.file_history =
+                Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+                    commits: vec![],
+                    next_cursor: Some(gitcomet_core::domain::LogCursor {
+                        last_seen: CommitId("first".into()),
+                        resume_from: None,
+                        resume_token: None,
+                    }),
+                }));
+        }
         repo1_state.diff_state.blame_path = Some(blame_path.clone());
         repo1_state.diff_state.blame_source = Some(gitcomet_core::domain::BlameSource::Revision(
             Some("HEAD~1".to_string()),
@@ -1966,13 +1988,15 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
 
     assert!(reactivate_effects.iter().any(|effect| matches!(
         effect,
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+            cancellation,
             request: _,
             repo_id,
             path,
             limit: 200,
             cursor: None,
-        } if *repo_id == repo1 && path == &history_path
+        }) if *repo_id == repo1 && path == &history_path && opening.same_request(cancellation)
+            && !cancellation.is_cancelled()
     )));
     assert!(reactivate_effects.iter().any(|effect| matches!(
         effect,

@@ -194,11 +194,7 @@ impl PopoverHost {
                     {
                         return;
                     }
-                    let payload = selected
-                        .filter(|_| !list.is_empty())
-                        .map(|sel| sel.min(list.len() - 1))
-                        .and_then(|sel| list.get(sel));
-                    on_enter(this, payload, query, window, cx);
+                    on_enter(this, list.selected(selected), query, window, cx);
                 }
                 PickerNavOutcome::Idle => {}
             }
@@ -425,7 +421,7 @@ impl PopoverHost {
             cx,
         );
         input.update(cx, |input, cx| {
-            input.set_chromeless(false, cx);
+            input.set_chrome(components::TextInputChrome::Field, cx);
             input.set_leading_icon(None, cx);
         });
         if self._branch_picker_search_input_subscription.is_none() {
@@ -587,9 +583,7 @@ impl PopoverHost {
                     |this| &mut this.worktree_picker_selected_index,
                     |this, query, _cx| {
                         let (repo_id, is_remove) = worktree_picker_state(this)?;
-                        Some(worktree_picker::nav_targets(
-                            this, repo_id, is_remove, query,
-                        ))
+                        Some(worktree_picker::cached(this, repo_id, is_remove, query))
                     },
                     |this, cx| this.close_popover(cx),
                     |this, sel, cx| {
@@ -651,17 +645,8 @@ impl PopoverHost {
                         // A menu floating over a row takes the arrow keys, and an
                         // edit to the filter dismisses it.
                         picker_row_menu::close_on_query_change(this, query, cx);
-                        if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
-                            return Some(
-                                (0..nav_len)
-                                    .map(worktree_badge_picker::WorktreeBadgeRow::RowAction)
-                                    .collect::<Vec<_>>(),
-                            );
-                        }
                         let repo_id = worktree_badge_picker_state(this)?;
-                        // Layout-driven so Enter can never land on a different
-                        // row than the highlighted one.
-                        Some(worktree_badge_picker::nav_targets(this, repo_id, query))
+                        Some(worktree_badge_picker::nav_targets(this, repo_id, query, cx))
                     },
                     |this, cx| {
                         // Escape backs out of the menu before it closes the picker.
@@ -710,9 +695,8 @@ impl PopoverHost {
                         let row = payload.or_else(|| {
                             (!query.trim().is_empty())
                                 .then(|| {
-                                    worktree_badge_picker::nav_targets(this, repo_id, query.trim())
-                                        .into_iter()
-                                        .next()
+                                    worktree_badge_picker::cached(this, repo_id, query.trim())
+                                        .get(0)
                                 })
                                 .flatten()
                         });
@@ -749,7 +733,7 @@ impl PopoverHost {
                     |this| &mut this.submodule_picker_selected_index,
                     |this, query, _cx| {
                         let (repo_id, _) = submodule_picker_state(this)?;
-                        Some(submodule_picker::nav_targets(this, repo_id, query))
+                        Some(submodule_picker::cached(this, repo_id, query))
                     },
                     |this, cx| this.close_popover(cx),
                     |this, sel, cx| {
@@ -805,7 +789,7 @@ impl PopoverHost {
                 cx,
                 |this| matches!(this.popover, Some(PopoverKind::StashPickerPrompt { .. })),
                 |this| &mut this.stash_picker_prompt_selected_index,
-                |this, query, _cx| Some(stash_picker_prompt::nav_targets(this, query)),
+                |this, query, _cx| Some(stash_picker_prompt::cached(this, query)),
                 |this, cx| this.close_popover(cx),
                 |this, sel, cx| {
                     let query = this
@@ -867,7 +851,7 @@ impl PopoverHost {
                     },
                     |this| &mut this.file_history_file_picker_selected_index,
                     |this, query, _cx| {
-                        let targets = file_history_file_picker::nav_targets(this, query);
+                        let targets = file_history_file_picker::cached(this, query);
                         if this.file_history_file_picker_query != query {
                             this.file_history_file_picker_query = query.to_string();
                             // A new search starts at its first match, scrolled to the top.

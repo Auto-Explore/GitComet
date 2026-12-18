@@ -6,7 +6,7 @@ use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow, layout_path};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::{ContextMenuAction, ShaKind};
 use super::worktree_checkouts::WorktreeCheckouts;
-use super::{PopoverKind, WorktreePopoverKind, repo_open};
+use super::{PopoverKind, StashPickerPurpose, WorktreePopoverKind, repo_open};
 use gitcomet_core::domain::CommitId;
 use gitcomet_core::domain::SubmoduleStatus;
 use gitcomet_state::model::{Loadable, RepoId, RepoState, StashTarget};
@@ -357,8 +357,16 @@ impl DetailAction {
                     branch,
                 },
             },
-            Self::ApplyStash(stash) => ContextMenuAction::ApplyStash { repo_id, stash },
-            Self::PopStash(stash) => ContextMenuAction::PopStash { repo_id, stash },
+            Self::ApplyStash(stash) => ContextMenuAction::Stash {
+                purpose: StashPickerPurpose::Apply,
+                repo_id,
+                stash,
+            },
+            Self::PopStash(stash) => ContextMenuAction::Stash {
+                purpose: StashPickerPurpose::Pop,
+                repo_id,
+                stash,
+            },
             Self::LoadSubmodule(path) | Self::CheckOutRecordedCommit(path) => {
                 ContextMenuAction::LoadSubmodule { repo_id, path }
             }

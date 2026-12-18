@@ -4,9 +4,16 @@ use super::super::{
 };
 use super::*;
 use crate::view::test_support::{click_with, redraw};
+use gitcomet_state::session;
 use gpui::size;
 use std::ops::Deref;
 use std::sync::Arc;
+
+mod git_flow;
+
+fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
+    show_section(settings, target, RepositorySection::General, cx)
+}
 
 fn windows(cx: &App) -> Vec<gpui::WindowHandle<RepositoryWindow>> {
     cx.windows()
@@ -357,6 +364,50 @@ fn temporarily_unavailable_checkout_keeps_the_draft_for_retry(cx: &mut gpui::Tes
             .as_deref(),
         Some("Draft")
     );
+}
+
+#[gpui::test]
+fn git_flow_is_a_searchable_repository_section_even_before_the_first_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = fixture();
+    cx.update(|app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        show(settings, target, app);
+    });
+    let handle = cx.update(|app| windows(app)[0]);
+    let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
+    editor.update(|window, _| window.activate());
+    editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
+    redraw(&mut editor);
+    assert!(
+        editor
+            .debug_bounds("settings_window_nav_git_flow")
+            .is_some()
+    );
+    click_with(
+        &mut editor,
+        "repository_name_input",
+        gpui::Modifiers::default(),
+    );
+    editor.simulate_keystrokes("d r a f t");
+    click_with(
+        &mut editor,
+        "settings_window_nav_search",
+        gpui::Modifiers::default(),
+    );
+    editor.simulate_keystrokes("g i t f l o w");
+    editor.run_until_parked();
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("settings_window_nav_general").is_none());
+    assert!(editor.debug_bounds("repository_git_flow").is_some());
+    assert!(editor.debug_bounds("git_flow_no_commits").is_some());
+    assert!(editor.debug_bounds("git_flow_setup_submit").is_none());
+    handle
+        .read_with(cx, |view, app| {
+            assert_eq!(view.input.read(app).text(), "draft");
+        })
+        .unwrap();
 }
 
 #[gpui::test]

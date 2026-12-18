@@ -18,25 +18,6 @@ pub(in crate::view) struct SelectedBranch {
     pub(in crate::view) target: BranchMenuTarget,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::view) enum PushRequest {
-    Push,
-    SetUpstream { remote: String },
-    NoRemotes,
-    NotReady,
-}
-
-impl PushRequest {
-    /// Why Push cannot start, or `None` when it can.
-    pub(in crate::view) fn unavailable_reason(&self) -> Option<&'static str> {
-        match self {
-            Self::NotReady => Some(REPOSITORY_LOADING_REASON),
-            Self::NoRemotes => Some("Add a remote to push to first"),
-            Self::Push | Self::SetUpstream { .. } => None,
-        }
-    }
-}
-
 pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
 pub(in crate::view) const ENCODING_READ_ONLY: &str =
     "This file is read-only because the editor cannot write its encoding.";
@@ -64,6 +45,7 @@ pub(in crate::view) fn file_status_unavailable_reason(repo: &RepoState) -> &'sta
     }
 }
 
+/// Why an action waits on repository data that has not loaded.
 pub(in crate::view) const REPOSITORY_LOADING_REASON: &str = "The repository is still loading";
 
 /// What opening the repository's remote in a web browser should do.
@@ -109,12 +91,9 @@ pub(in crate::view) fn head_branch_upstream<'a>(
     head_branch: &Loadable<String>,
     branches: &'a Loadable<Arc<Vec<Branch>>>,
 ) -> Option<&'a gitcomet_core::domain::Upstream> {
-    let head = head_branch.ready()?;
-    branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == *head)
-        .and_then(|branch| branch.upstream.as_ref())
+    super::branch_actions::local_branch(head_branch, branches)?
+        .upstream
+        .as_ref()
 }
 
 /// The lease a force push confirmed now holds: a pending published-amend
@@ -127,11 +106,7 @@ pub(in crate::view) fn force_push_lease(
         return Some(lease.clone());
     }
     let local_branch = repo.head_branch.ready()?;
-    let branch = repo
-        .branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == *local_branch)?;
+    let branch = super::branch_actions::local_branch(&repo.head_branch, &repo.branches)?;
     let upstream = branch.upstream.as_ref()?;
     let remote_tip = repo.remote_branches.ready()?.iter().find(|candidate| {
         candidate.remote == upstream.remote && candidate.name == upstream.branch
@@ -149,15 +124,10 @@ pub(in crate::view) fn force_push_lease(
 /// upstream. This remains false until the remote-branch list is loaded, and a
 /// detached HEAD carries no branch to hold one.
 pub(in crate::view) fn head_branch_has_live_upstream(repo: &RepoState) -> bool {
-    let Some(upstream) = head_branch_upstream(&repo.head_branch, &repo.branches) else {
-        return false;
-    };
-    let Some(remote_branches) = repo.remote_branches.ready() else {
-        return false;
-    };
-    remote_branches
-        .iter()
-        .any(|candidate| candidate.remote == upstream.remote && candidate.name == upstream.branch)
+    super::branch_actions::upstream_is_live(
+        repo,
+        head_branch_upstream(&repo.head_branch, &repo.branches),
+    )
 }
 
 /// Why Pull cannot run, or `None` when it can. Pull fetches the checked-out
@@ -168,24 +138,7 @@ pub(in crate::view) fn pull_unavailable_reason(
     repo: &RepoState,
     settings: &gitcomet_state::model::LargeFileSettings,
 ) -> Option<&'static str> {
-    if repo.annex_takes_over_pull_push(settings) {
-        None
-    } else if repo.is_bare() {
-        Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
-    } else if head_is_detached(repo) {
-        Some("HEAD is detached — check out a branch first")
-    } else if repo.head_branch.ready().is_none()
-        || repo.branches.ready().is_none()
-        || repo.remote_branches.ready().is_none()
-    {
-        Some(REPOSITORY_LOADING_REASON)
-    } else if head_branch_upstream(&repo.head_branch, &repo.branches).is_none() {
-        Some("Set an upstream for this branch first")
-    } else if !head_branch_has_live_upstream(repo) {
-        Some("Push this branch to its upstream first")
-    } else {
-        None
-    }
+    BranchActions::new(repo, settings).pull_unavailable()
 }
 
 /// Whether the repository is part-way through a merge.
@@ -266,43 +219,11 @@ pub(in crate::view) fn active_sequencer_state(
 /// Decide whether an interactive Push can run immediately or first needs the
 /// existing set-upstream prompt. A configured upstream can name a branch that
 /// has not been pushed yet; that still gives Push an exact destination.
-pub(in crate::view) fn push_request(
-    repo: &RepoState,
+pub(in crate::view) fn push_request<'a>(
+    repo: &'a RepoState,
     settings: &gitcomet_state::model::LargeFileSettings,
-) -> PushRequest {
-    let Loadable::Ready(head) = &repo.head_branch else {
-        return PushRequest::NotReady;
-    };
-    // Preserve Git's own detached-HEAD diagnostics; there is no local branch
-    // for which GitComet could offer to set an upstream.
-    if head.is_empty() || head == "HEAD" {
-        return PushRequest::Push;
-    }
-    let Loadable::Ready(branches) = &repo.branches else {
-        return PushRequest::NotReady;
-    };
-    let Some(branch) = branches.iter().find(|branch| branch.name == *head) else {
-        return PushRequest::NotReady;
-    };
-    // When the annex integration handles Push it does not need an upstream
-    // on the adjusted branch. Plain Git still needs the upstream prompt.
-    if branch.upstream.is_some() || repo.annex_takes_over_pull_push(settings) {
-        return PushRequest::Push;
-    }
-
-    let Loadable::Ready(remotes) = &repo.remotes else {
-        return PushRequest::NotReady;
-    };
-    if remotes.is_empty() {
-        return PushRequest::NoRemotes;
-    }
-    let remote = remotes
-        .iter()
-        .find(|remote| remote.name == "origin")
-        .unwrap_or(&remotes[0])
-        .name
-        .clone();
-    PushRequest::SetUpstream { remote }
+) -> PushRequest<'a> {
+    BranchActions::new(repo, settings).push()
 }
 
 /// Decide what "Open remote in web browser" does: open the one remote with a
@@ -484,6 +405,11 @@ pub(super) fn renderable_conflict_file(
     conflict_resolver: &ConflictResolverUiState,
     target_path: &std::path::Path,
 ) -> RenderableConflictFile {
+    if conflict_resolver.refresh_deferred
+        && let Some(file) = conflict_resolver.cached_loaded_file_for_target(repo.id, target_path)
+    {
+        return RenderableConflictFile::File(file.clone());
+    }
     match &repo.conflict_state.conflict_file {
         Loadable::Ready(Some(file)) if file.path == target_path => {
             RenderableConflictFile::File(file.clone())
@@ -1129,8 +1055,7 @@ pub struct GitCometView {
     pub(super) splash_backdrop_image: Arc<gpui::Image>,
 
     pub(super) last_window_size: Size<Pixels>,
-    pub(super) ui_window_size_last_seen: Size<Pixels>,
-    pub(super) ui_settings_persist_seq: u64,
+    pub(super) ui_persistence: super::ui_persistence::WindowPersistence,
     pub(super) workspace_persist_seq: u64,
     #[cfg(test)]
     pub(super) ui_settings_persist_requests_for_test: u64,

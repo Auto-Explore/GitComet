@@ -14,8 +14,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
     FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
-    RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, WorktreeDirtySummary,
-    empty_tree_id_like, is_empty_tree_id,
+    RepoStatus, Submodule, Tag, UpstreamDivergence, Worktree, empty_tree_id_like, is_empty_tree_id,
 };
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{InteractiveRebaseAction, InteractiveRebaseEntry};
@@ -86,104 +85,134 @@ pub(super) fn worktrees_loaded(
     effects
 }
 
+fn apply_worktree_scan(
+    repo: &mut RepoState,
+    scope: &WorktreeDirtyScope,
+    scan: crate::model::WorktreeDirtyScan,
+) {
+    let crate::model::WorktreeDirtyScan {
+        mut dirty,
+        mut unknown,
+    } = scan;
+    // A targeted read can say nothing about another checkout.
+    let full = matches!(scope, WorktreeDirtyScope::All);
+    if !full {
+        unknown.extend(
+            repo.worktree_status_unknown
+                .iter()
+                .filter(|path| !scope.includes(path))
+                .cloned(),
+        );
+    }
+    if (!full || !unknown.is_empty())
+        && let Loadable::Ready(previous) = &repo.worktree_dirty
+    {
+        if full {
+            dirty.extend(
+                previous
+                    .iter()
+                    .filter(|row| unknown.contains(&row.path))
+                    .cloned(),
+            );
+        } else {
+            // Preserve the order of existing rows, appending only new changes.
+            let mut merged = Vec::with_capacity(previous.len());
+            for row in previous.iter() {
+                if !scope.includes(&row.path) || unknown.contains(&row.path) {
+                    merged.push(row.clone());
+                } else if let Some(ix) = dirty.iter().position(|new| new.path == row.path) {
+                    merged.push(dirty.remove(ix));
+                }
+            }
+            merged.extend(dirty);
+            dirty = merged;
+        }
+    }
+    // A reply may belong to a selection that has since moved.
+    for row in &mut dirty {
+        if repo.history_state.worktree_selection.as_ref() != Some(&row.path) {
+            row.staged.clear();
+            row.unstaged.clear();
+            row.line_stats = Default::default();
+        }
+    }
+    repo.set_worktree_observations(Loadable::Ready(Arc::new(dirty)), unknown);
+}
+
+fn worktree_scan_failed(repo: &mut RepoState, scope: &WorktreeDirtyScope, error: Error) {
+    let cancelled = matches!(error.kind(), gitcomet_core::error::ErrorKind::Cancelled);
+    if let Loadable::Ready(previous) = &repo.worktree_dirty {
+        // Cancellation supersedes a request. Only an observed failure changes
+        // the availability of the last known rows.
+        if !cancelled {
+            let mut unknown = (*repo.worktree_status_unknown).clone();
+            unknown.extend(
+                previous
+                    .iter()
+                    .filter(|row| scope.includes(&row.path))
+                    .map(|row| row.path.clone()),
+            );
+            repo.set_worktree_observations(repo.worktree_dirty.clone(), unknown);
+        }
+    } else {
+        repo.set_worktree_dirty(if cancelled {
+            Loadable::NotLoaded
+        } else {
+            Loadable::Error(error.to_string())
+        });
+    }
+}
+
 pub(super) fn worktree_dirty_loaded(
     state: &mut AppState,
     repo_id: RepoId,
     scope: WorktreeDirtyScope,
-    result: std::result::Result<Vec<WorktreeDirtySummary>, Error>,
+    result: std::result::Result<crate::model::WorktreeDirtyScan, Error>,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     let mut inline_refresh = None;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        match result {
-            Ok(mut refreshed) => {
-                let mut dirty = if matches!(scope, WorktreeDirtyScope::All) {
-                    refreshed
-                } else {
-                    let mut merged = Vec::new();
-                    if let Loadable::Ready(previous) = &repo_state.worktree_dirty {
-                        for summary in previous.iter() {
-                            if scope.includes(&summary.path) {
-                                if let Some(ix) =
-                                    refreshed.iter().position(|new| new.path == summary.path)
-                                {
-                                    merged.push(refreshed.remove(ix));
-                                }
-                            } else {
-                                merged.push(summary.clone());
-                            }
-                        }
-                    }
-                    merged.extend(refreshed);
-                    merged
-                };
-                // A reply may belong to a selection that has since moved. Keep
-                // details only for the currently selected checkout, including
-                // when a targeted update leaves other summaries untouched.
-                for summary in &mut dirty {
-                    if repo_state.history_state.worktree_selection.as_ref() != Some(&summary.path) {
-                        summary.staged.clear();
-                        summary.unstaged.clear();
-                        summary.line_stats = Default::default();
-                    }
-                }
-                repo_state.set_worktree_dirty(Loadable::Ready(dirty));
-            }
-            // A worktree that cannot be opened (removed, on an unmounted
-            // volume) is a routine condition, not something worth a diagnostic
-            // banner -- the scan simply reports nothing for it, per worktree,
-            // inside the scan.
-            //
-            // A failure of the whole reply is a different thing: it means the
-            // scan never ran (cancelled load, repo handle gone, git runtime
-            // unavailable), not that the worktrees are clean. Overwriting a good
-            // list with it would blank every row and -- through
-            // `selected_worktree_is_gone` below -- drop the selection and close
-            // the inline diff the user is reading. Keep the last known counts on
-            // screen, and record the error only when there is nothing to keep.
-            Err(e) => {
-                if !matches!(repo_state.worktree_dirty, Loadable::Ready(_)) {
-                    // A cancelled scan is not a failure worth showing: the load
-                    // it belonged to was abandoned deliberately, and the trigger
-                    // that abandoned it queues another. Anything else is a real
-                    // failure and the pane should say so rather than sit on
-                    // `Loading` forever.
-                    let next = if matches!(e.kind(), gitcomet_core::error::ErrorKind::Cancelled) {
-                        Loadable::NotLoaded
-                    } else {
-                        Loadable::Error(e.to_string())
-                    };
-                    repo_state.set_worktree_dirty(next);
-                }
-            }
-        }
-        // A selected worktree row only exists while that worktree has changes.
-        // Once it goes clean -- committed, stashed, reverted -- or drops out of a
-        // failed scan, its row is gone, and a selection pointing at a row nothing
-        // renders leaves the details pane with nothing to show and no way back.
-        let selected_worktree_is_gone = repo_state
-            .history_state
-            .worktree_selection
+        let selected = repo_state.history_state.worktree_selection.clone();
+        let was_unknown = selected
             .as_ref()
-            .is_some_and(|selected| match &repo_state.worktree_dirty {
-                Loadable::Ready(dirty) => !dirty.iter().any(|summary| &summary.path == selected),
-                // Anything else is the absence of an answer, not the answer that
-                // the row is gone. Dropping the selection on it would close the
-                // user's open diff every time a scan is cancelled.
-                _ => false,
+            .is_some_and(|path| repo_state.worktree_status_unknown.contains(path));
+        let succeeded = result.is_ok();
+        match result {
+            Ok(scan) => apply_worktree_scan(repo_state, &scope, scan),
+            Err(error) => worktree_scan_failed(repo_state, &scope, error),
+        }
+        let unknown = &repo_state.worktree_status_unknown;
+        let unavailable = selected.as_ref().is_some_and(|path| unknown.contains(path));
+        let selected_gone = succeeded
+            && !unavailable
+            && selected.as_ref().is_some_and(|path| {
+                scope.includes(path)
+                    && repo_state
+                        .worktree_dirty
+                        .ready()
+                        .is_some_and(|rows| !rows.iter().any(|row| row.path == *path))
             });
-        if selected_worktree_is_gone {
+        if selected_gone {
             repo_state.set_worktree_selection(None);
         }
-        if repo_state
-            .diff_state
-            .inline_submodule_diff
-            .as_ref()
-            .is_some_and(|inline| scope.includes(&inline.submodule_repo_path))
+        if succeeded
+            && !unavailable
+            && !selected_gone
+            && repo_state
+                .diff_state
+                .inline_submodule_diff
+                .as_ref()
+                .is_some_and(|inline| scope.includes(&inline.submodule_repo_path))
         {
             inline_refresh = refresh_worktree_inline_diff_entries(repo_state);
         }
-        if let Some(scope) = repo_state.loads_in_flight.finish_worktree_dirty() {
+        let pending = repo_state.loads_in_flight.finish_worktree_dirty();
+        let retry = selected.filter(|path| {
+            unavailable
+                && !was_unknown
+                && pending.as_ref().is_none_or(|scope| !scope.includes(path))
+        });
+        if let Some(scope) = pending {
             // Rebuilt rather than repeated: the selection may have moved while
             // the finished scan was running, and the repeat should carry the
             // file lists of whatever is selected now.
@@ -194,6 +223,11 @@ pub(super) fn worktree_dirty_loaded(
                 WorktreeDirtyScope::All
             };
             effects.push(worktree_dirty_effect(repo_state, scope));
+        }
+        // Retry the first unavailable read for the selected checkout. Further
+        // attempts wait for normal watcher, activation or manual refresh triggers.
+        if let Some(path) = retry {
+            effects.extend(request_worktree_dirty_path_effect(repo_state, path));
         }
         // Recover a missing requested list independently of scan replays.
         append_ensure_worktrees_effect(repo_state, &mut effects);
@@ -2246,6 +2280,7 @@ pub(super) fn remotes_loaded(
             let remotes = match result {
                 Ok(loaded) => {
                     repo_state.set_ssh_config(loaded.ssh_config);
+                    repo_state.set_push_destinations(loaded.push_destinations);
                     Loadable::Ready(loaded.remotes)
                 }
                 Err(e) => error_loadable(inputs, repo_state, &e),
@@ -2639,7 +2674,8 @@ impl StatusLane {
 
 /// Clear conflict-file/session state when the tracked conflict path is no longer
 /// present as an unresolved conflict in status.
-fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
+pub(super) fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
+    use crate::model::ResolutionReload;
     let Some(conflict_path) = repo_state.conflict_state.conflict_file_path.as_ref() else {
         return;
     };
@@ -2650,6 +2686,13 @@ fn clear_resolved_conflict_context(repo_state: &mut crate::model::RepoState) {
     });
     if still_conflicted {
         return;
+    }
+    match &repo_state.conflict_state.resolution_reload {
+        Some(ResolutionReload::Pending(_)) => return,
+        Some(ResolutionReload::Loaded(id, _)) => {
+            repo_state.conflict_state.resolution_reload = Some(ResolutionReload::Resolved(*id));
+        }
+        _ => {}
     }
 
     repo_state.set_conflict_file_path(None);

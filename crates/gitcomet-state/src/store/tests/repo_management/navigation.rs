@@ -612,6 +612,66 @@ fn exact_root_supersedes_a_reveal_that_was_still_resolving() {
 }
 
 #[test]
+fn active_open_and_reload_cancel_history_but_only_reload_preserves_the_worktree_diff() {
+    use crate::msg::InternalMsg;
+
+    for reload in [false, true] {
+        let mut state = tabs();
+        select(&mut state, "previous");
+        let target = DiffTarget::working_tree("changed".into(), DiffArea::Unstaged);
+        let path = PathBuf::from("history.rs");
+        let opening = CancellationToken::new();
+        let repo = &mut state.repos[0];
+        repo.set_diff_target(Some(target.clone()));
+        let request = repo
+            .history_state
+            .begin_file_history(path.clone(), opening.clone());
+        let action = if reload {
+            Msg::ReloadRepo { repo_id: A }
+        } else {
+            Msg::Internal(InternalMsg::RepoOpenedOk {
+                repo_id: A,
+                repo: Arc::new(DummyRepo::new(&repo.spec.workdir)),
+                spec: repo.spec.clone(),
+                preferences: None,
+                repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+                head_commit: None,
+            })
+        };
+        dispatch(&mut state, action);
+        let repo = &mut state.repos[0];
+        assert_eq!(repo.diff_state.diff_target, reload.then_some(target));
+        assert_eq!(repo.history_state.selected_commit, None);
+        assert!(opening.is_cancelled());
+        assert_eq!(repo.history_state.file_history_path, None);
+        assert!(matches!(
+            repo.history_state.file_history,
+            Loadable::NotLoaded
+        ));
+
+        let current = CancellationToken::new();
+        repo.history_state
+            .begin_file_history(path.clone(), current.clone());
+        dispatch(
+            &mut state,
+            Msg::Internal(InternalMsg::FileHistoryLoaded {
+                request,
+                repo_id: A,
+                path: path.clone(),
+                cursor: None,
+                result: Ok(Arc::new(gitcomet_core::domain::LogPage {
+                    commits: Vec::new(),
+                    next_cursor: None,
+                })),
+            }),
+        );
+        let history = &state.repos[0].history_state;
+        assert!(history.matches_file_history_opening(&path, &current));
+        assert!(matches!(history.file_history, Loadable::Loading));
+    }
+}
+
+#[test]
 fn reload_and_close_invalidate_exact_requests_before_either_tab_changes() {
     let mut state = tabs();
     let lifetime = state.repos[0].lifetime();

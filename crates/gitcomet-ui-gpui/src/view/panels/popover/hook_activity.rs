@@ -70,7 +70,7 @@ fn text(
                 let mut input = components::TextInput::new_inert(
                     components::TextInputOptions {
                         read_only: true,
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         multiline: matches!(section, TextSection::Output | TextSection::Command),
                         soft_wrap: matches!(section, TextSection::Output | TextSection::Command),
                         ..Default::default()

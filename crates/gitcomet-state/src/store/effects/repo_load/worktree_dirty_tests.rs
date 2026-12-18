@@ -90,3 +90,56 @@ fn a_symlinked_repo_root_is_still_recognised_as_our_own_worktree() {
         "a genuinely different worktree is still scanned"
     );
 }
+
+#[test]
+fn backend_cancellation_during_open_aborts_the_whole_scan_without_marking_unknown() {
+    struct CancelledOpen;
+    impl GitBackend for CancelledOpen {
+        fn open(&self, _: &Path) -> gitcomet_core::services::Result<Arc<dyn GitRepository>> {
+            Err(Error::new(ErrorKind::Cancelled))
+        }
+    }
+
+    let mut scan = crate::model::WorktreeDirtyScan::default();
+    let repository =
+        crate::store::repository_runtime::RepositoryRuntime::new(RepoLifetime::allocate());
+    let mut checkout = worktree();
+    let temp = tempfile::tempdir().unwrap();
+    checkout.path = temp.path().to_path_buf();
+    let cancellation = CancellationToken::new();
+    let result = scan_worktree_status(
+        &mut scan,
+        &checkout,
+        None,
+        &CancelledOpen,
+        &repository.worktree_cache(),
+        &cancellation,
+    );
+    assert!(
+        !cancellation.is_cancelled(),
+        "the backend stopped independently"
+    );
+    assert!(matches!(result, Err(error) if matches!(error.kind(), ErrorKind::Cancelled)));
+    assert!(scan.unknown.is_empty());
+    assert!(scan.dirty.is_empty());
+}
+
+#[test]
+fn cancellation_is_distinct_from_unavailable_status_and_optional_line_counts() {
+    let cancellation = CancellationToken::new();
+    let stats: Result<gitcomet_core::domain::UncommittedLineStats, Error> =
+        Err(Error::new(ErrorKind::Cancelled));
+    assert!(
+        matches!(scan_observation(stats, &cancellation), Err(e) if matches!(e.kind(), ErrorKind::Cancelled))
+    );
+    let unavailable: Result<RepoStatus, Error> = Err(Error::new(ErrorKind::NotARepository));
+    assert!(
+        scan_observation(unavailable, &cancellation)
+            .unwrap()
+            .is_none()
+    );
+    cancellation.cancel();
+    assert!(
+        matches!(scan_observation(Ok(RepoStatus::default()), &cancellation), Err(e) if matches!(e.kind(), ErrorKind::Cancelled))
+    );
+}

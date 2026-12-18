@@ -28,12 +28,25 @@ impl Effect {
     }
 }
 
+/// The first page is bounded. Its continuation follows renames through
+/// the entire remaining history for search.
+#[derive(Clone, Debug)]
+pub struct FileHistoryPageRequest {
+    pub request: crate::model::FileHistoryRequestId,
+    pub cancellation: gitcomet_core::services::CancellationToken,
+    pub repo_id: RepoId,
+    pub path: PathBuf,
+    pub limit: usize,
+    pub cursor: Option<LogCursor>,
+}
+
 #[derive(Clone, Debug, strum::IntoStaticStr)]
 pub enum Effect {
     Persistence(super::PersistenceEffect),
     Control(super::ControlEffect),
     Status(super::StatusEffect),
     References(super::ReferenceEffect),
+    GitFlow(super::GitFlowEffect),
     RepoCommand(super::RepoCommandEffect),
     ValidateAuthPrompt {
         generation: u64,
@@ -79,16 +92,7 @@ pub enum Effect {
         limit: usize,
         request_rev: u64,
     },
-    /// One page of a file's history. `cursor: None` is the bounded first
-    /// page; a cursor page resumes after it and is served from the backend's
-    /// cached full follow walk, so one such request can ask for everything.
-    LoadFileHistory {
-        request: crate::model::FileHistoryRequestId,
-        repo_id: RepoId,
-        path: PathBuf,
-        limit: usize,
-        cursor: Option<LogCursor>,
-    },
+    LoadFileHistory(FileHistoryPageRequest),
     LoadBlame {
         repo_id: RepoId,
         path: PathBuf,
@@ -303,10 +307,8 @@ pub enum Effect {
     DeleteBranch {
         repo_id: RepoId,
         name: String,
-    },
-    ForceDeleteBranch {
-        repo_id: RepoId,
-        name: String,
+        /// `git branch -D`: delete even when not fully merged.
+        force: bool,
     },
     DeleteBranches {
         repo_id: RepoId,
@@ -399,6 +401,7 @@ impl Effect {
             | Self::ValidateAuthPrompt { .. } => false,
             Self::Status(_)
             | Self::References(_)
+            | Self::GitFlow(_)
             | Self::RepoCommand(_)
             | Self::IndexedHistory(_)
             | Self::DiffSession(_)
@@ -409,7 +412,7 @@ impl Effect {
             | Self::LoadStashes { .. }
             | Self::LoadReflog { .. }
             | Self::LoadRecentCommitMessages { .. }
-            | Self::LoadFileHistory { .. }
+            | Self::LoadFileHistory(..)
             | Self::LoadBlame { .. }
             | Self::LoadWorktrees { .. }
             | Self::LoadWorktreeDirty { .. }
@@ -450,7 +453,6 @@ impl Effect {
             | Self::CreateBranchAndCheckout { .. }
             | Self::RenameBranch { .. }
             | Self::DeleteBranch { .. }
-            | Self::ForceDeleteBranch { .. }
             | Self::DeleteBranches { .. }
             | Self::CloneRepo { .. }
             | Self::Stage { .. }

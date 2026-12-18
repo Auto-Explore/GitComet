@@ -124,7 +124,10 @@ impl DiffRenderer {
                 markdown_preview: false,
             };
         }
-        let file_preview_target = self.file_preview_target();
+        // A replacement on disk can turn the target into a directory.
+        // Keep the draft and its reload controls on screen after a failed read.
+        let holding_resolution = self.holds_resolver_output();
+        let file_preview_target = !holding_resolution && self.file_preview_target();
         let inline_submodule_diff = self.is_inline_submodule_diff_active();
         let submodule_summary = self.active_repo().is_some_and(|repo| {
             !matches!(
@@ -132,7 +135,8 @@ impl DiffRenderer {
                 Loadable::NotLoaded
             )
         });
-        let directory_notice = !submodule_summary
+        let directory_notice = !holding_resolution
+            && !submodule_summary
             && !inline_submodule_diff
             && self.untracked_directory_notice().is_some();
         // What a notice or a submodule covers is not on screen.
@@ -260,6 +264,12 @@ impl DiffRenderer {
         std::path::PathBuf,
         Option<gitcomet_core::domain::FileConflictKind>,
     )> {
+        if self.holds_resolver_output() {
+            return Some((
+                self.conflict_resolver.path.clone()?,
+                self.conflict_resolver.conflict_kind,
+            ));
+        }
         if self.is_stream_section() || self.stream_body().is_some() {
             return None;
         }

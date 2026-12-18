@@ -139,15 +139,19 @@ fn build_menu(
         );
     }
     match target {
-        BranchMenuTarget::Local { name } => items.push(branch_entry(
-            "Delete branch",
-            "icons/trash.svg",
-            is_current.then_some("Switch to another branch before deleting the current branch."),
-            ContextMenuAction::DeleteBranch {
-                repo_id,
-                name: name.to_string(),
-            },
-        )),
+        BranchMenuTarget::Local { name } => {
+            items.extend(super::git_flow::branch_entries(repo_id, repo, name));
+            items.push(branch_entry(
+                "Delete branch",
+                "icons/trash.svg",
+                is_current
+                    .then_some("Switch to another branch before deleting the current branch."),
+                ContextMenuAction::DeleteBranch {
+                    repo_id,
+                    name: name.to_string(),
+                },
+            ));
+        }
         BranchMenuTarget::Remote { remote, branch } => {
             push_remote_entries(&mut items, repo_id, repo, remote, branch, tip.is_some());
         }

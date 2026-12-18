@@ -1,6 +1,107 @@
 use super::*;
 
 #[gpui::test]
+fn the_first_layout_change_in_a_second_window_keeps_an_independent_sidebar_choice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (a, _) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (b, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (collapsed, patches) = cx.update(|_, app| {
+        take_queued(app);
+        let collapsed = a.update(app, |view, cx| {
+            view.set_sidebar_collapsed(!view.sidebar_collapsed, cx);
+            view.persist_layout(cx);
+            view.sidebar_collapsed
+        });
+        b.update(app, |view, cx| {
+            assert_ne!(view.sidebar_collapsed, collapsed);
+            view.details_width_design += 24.0;
+            view.persist_layout(cx);
+        });
+        (collapsed, take_queued(app))
+    });
+
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[0].sidebar_collapsed, Some(collapsed));
+    assert!(patches[1].details_width.is_some());
+    assert_eq!(
+        patches[1],
+        session::UiSettings {
+            details_width: patches[1].details_width,
+            ..Default::default()
+        }
+    );
+}
+
+#[gpui::test]
+fn interleaved_layout_and_settings_writes_preserve_an_independent_diff_engine(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| open_settings_window(app));
+    cx.run_until_parked();
+    let settings = cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+
+    // Delivery to other windows is deferred. The layout timer can fire while
+    // this window still has the old preference.
+    let expected_engine = cx.update(|_, app| {
+        take_queued(app);
+        main.update(app, |root, cx| {
+            let old = root.ui_model.read(cx).preferences.diff.engine;
+            let next = if old == DiffEngine::Difftastic {
+                DiffEngine::LineByLine
+            } else {
+                DiffEngine::Difftastic
+            };
+            settings
+                .update(cx, |settings, _, cx| {
+                    settings.set_diff_engine(next, cx);
+                    settings.set_diff_engine(next, cx);
+                })
+                .unwrap();
+            root.sidebar_width_design += 24.0;
+            root.persist_layout(cx);
+            root.persist_layout(cx);
+            next
+        })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    cx.run_until_parked();
+    let patches = cx.update(|_, app| take_queued(app));
+    assert_eq!(
+        patches.len(),
+        2,
+        "a repeated choice, layout or broadcast must not write again: {patches:?}"
+    );
+    assert_eq!(
+        patches[0],
+        session::UiSettings {
+            diff_engine: Some(expected_engine.key().to_owned()),
+            ..Default::default()
+        }
+    );
+    assert!(patches[1].diff_engine.is_none());
+    for patch in patches {
+        session::persist_ui_settings_to_path(patch, &path).unwrap();
+    }
+    let stored = session::load_from_path(&path);
+    assert_eq!(stored.diff_engine.as_deref(), Some(expected_engine.key()));
+    assert!(stored.sidebar_width.is_some());
+}
+
+#[gpui::test]
 fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAppContext) {
     let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
     cx.simulate_resize(size(
@@ -791,10 +892,7 @@ fn repo_tab_close_button_toggle_hides_the_hovered_tab_close_button(cx: &mut gpui
         let _ = settings_window.update(app, |settings, _window, cx| {
             assert!(settings.show_repo_tab_close_button);
             settings.set_show_repo_tab_close_button(false, cx);
-            assert_eq!(
-                settings.preference_settings().show_repo_tab_close_button,
-                Some(false)
-            );
+            assert_eq!(last_queued(cx).show_repo_tab_close_button, Some(false));
         });
     });
     cx.run_until_parked();
@@ -1398,10 +1496,7 @@ fn pull_fetch_scope_toggle_reaches_the_store_and_survives_the_prune_toggle(
         |state| state.remote_settings.pull_fetch_scope == PullFetchScope::AllBranches,
     );
     assert_eq!(
-        cx.update(|_window, app| settings_window
-            .read_with(app, |settings, _cx| settings.preference_settings())
-            .expect("settings window")
-            .pull_fetch_all_branches),
+        cx.update(|_, app| last_queued(app).pull_fetch_all_branches),
         Some(true)
     );
 
@@ -1721,12 +1816,9 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
         settings_cx.simulate_click(toggle.center(), Modifiers::default());
         settings_cx.run_until_parked();
         settings_window
-            .update(&mut settings_cx, |settings, _, _| {
+            .update(&mut settings_cx, |settings, _, cx| {
                 assert_eq!(settings.history_show_graph_gradient, enabled);
-                assert_eq!(
-                    settings.preference_settings().history_show_graph_gradient,
-                    Some(enabled)
-                );
+                assert_eq!(last_queued(cx).history_show_graph_gradient, Some(enabled));
             })
             .unwrap();
         settings_cx.update(|_, app| {
@@ -1790,12 +1882,9 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
         settings_cx.simulate_click(toggle.center(), Modifiers::default());
         settings_cx.run_until_parked();
         settings_window
-            .update(&mut settings_cx, |settings, _, _| {
+            .update(&mut settings_cx, |settings, _, cx| {
                 assert_eq!(settings.appearance_metrics.italic_comments, enabled);
-                assert_eq!(
-                    settings.preference_settings().italic_comments,
-                    Some(enabled)
-                );
+                assert_eq!(last_queued(cx).italic_comments, Some(enabled));
             })
             .unwrap();
         settings_cx.update(|_, app| {
@@ -1863,12 +1952,9 @@ fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAp
         settings_cx.simulate_click(option.center(), Modifiers::default());
         settings_cx.run_until_parked();
         settings_window
-            .update(&mut settings_cx, |settings, _, _| {
+            .update(&mut settings_cx, |settings, _, cx| {
                 assert_eq!(settings.git_activity_auto_open, mode);
-                assert_eq!(
-                    settings.preference_settings().git_activity_auto_open,
-                    Some(mode)
-                );
+                assert_eq!(last_queued(cx).git_activity_auto_open, Some(mode));
             })
             .unwrap();
         settings_cx.update(|_, app| {
@@ -1934,13 +2020,10 @@ fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppC
         settings_cx.simulate_click(option.center(), Modifiers::default());
         settings_cx.run_until_parked();
         settings_window
-            .update(&mut settings_cx, |settings, _, _| {
+            .update(&mut settings_cx, |settings, _, cx| {
                 assert_eq!(settings.history_branch_names, mode);
                 assert_eq!(
-                    settings
-                        .preference_settings()
-                        .history_branch_names
-                        .as_deref(),
+                    last_queued(cx).history_branch_names.as_deref(),
                     Some(mode.key())
                 );
             })
@@ -1964,5 +2047,71 @@ fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppC
                 );
             }
         });
+    }
+}
+
+#[gpui::test]
+fn repository_wrap_survives_a_stale_settings_window_and_a_merge_menu_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| open_settings_window(app));
+    cx.run_until_parked();
+    let renderer = crate::view::test_support::diff_renderer(cx, &main);
+    let (wrap, engine, advance) = cx.update(|_, app| {
+        let settings = app
+            .windows()
+            .into_iter()
+            .find_map(|w| w.downcast::<SettingsWindowView>())
+            .unwrap();
+        let stale = settings
+            .read_with(app, |settings, _| settings.diff_word_wrap)
+            .unwrap();
+        let wrap = !stale;
+        take_queued(app);
+        let advance = main.update(app, |root, cx| {
+            root.set_diff_word_wrap(wrap, cx);
+            root.set_diff_word_wrap(wrap, cx);
+            renderer.update(cx, |renderer, cx| {
+                let advance = !renderer.mergetool_auto_advance;
+                renderer.set_mergetool_auto_advance_and_persist(advance, cx);
+                renderer.set_mergetool_auto_advance_and_persist(advance, cx);
+                advance
+            })
+        });
+        let engine = settings
+            .update(app, |settings, _, cx| {
+                assert_eq!(settings.diff_word_wrap, stale);
+                let mode = if settings.diff_engine == DiffEngine::Difftastic {
+                    DiffEngine::LineByLine
+                } else {
+                    DiffEngine::Difftastic
+                };
+                settings.set_diff_engine(mode, cx);
+                mode
+            })
+            .unwrap();
+        (wrap, engine, advance)
+    });
+    cx.run_until_parked();
+    let patches = cx.update(|_, app| take_queued(app));
+    assert_eq!(patches.len(), 3);
+    for expected in [
+        session::UiSettings {
+            diff_word_wrap: Some(wrap),
+            ..Default::default()
+        },
+        session::UiSettings {
+            diff_engine: Some(engine.key().into()),
+            ..Default::default()
+        },
+        session::UiSettings {
+            mergetool_auto_advance: Some(advance),
+            ..Default::default()
+        },
+    ] {
+        assert!(patches.contains(&expected), "{patches:?}");
     }
 }

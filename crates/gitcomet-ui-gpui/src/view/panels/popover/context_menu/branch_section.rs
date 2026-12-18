@@ -6,10 +6,19 @@ pub(super) fn model(
     section: BranchSection,
 ) -> ContextMenuModel {
     let pins = this.pinned_branch_count(repo_id, section);
-    model_for_section(repo_id, section, pins)
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let git_flow = repo
+        .filter(|_| section == BranchSection::Local)
+        .map(super::git_flow::section_entry);
+    model_for_section(repo_id, section, pins, git_flow)
 }
 
-fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> ContextMenuModel {
+fn model_for_section(
+    repo_id: RepoId,
+    section: BranchSection,
+    pins: usize,
+    git_flow: Option<ContextMenuItem>,
+) -> ContextMenuModel {
     let header: SharedString = match section {
         BranchSection::Local => "Local".into(),
         BranchSection::Remote => "Remote".into(),
@@ -61,6 +70,11 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         });
     }
 
+    if let Some(entry) = git_flow {
+        items.push(ContextMenuItem::Separator);
+        items.push(entry);
+    }
+
     items.push(ContextMenuItem::Separator);
     let section_name = match section {
         BranchSection::Local => "local",
@@ -84,7 +98,7 @@ mod tests {
     #[test]
     fn remote_section_header_omits_remote_specific_actions() {
         let repo_id = RepoId(7);
-        let model = super::model_for_section(repo_id, BranchSection::Remote, 0);
+        let model = super::model_for_section(repo_id, BranchSection::Remote, 0, None);
 
         let labels: Vec<&str> = model.entry_labels().into_iter().collect();
 

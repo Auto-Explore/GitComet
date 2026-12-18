@@ -22,7 +22,7 @@ fn rows_signature(this: &PopoverHost) -> u64 {
         let Some(repo) = picker_repo(this) else {
             return;
         };
-        repo.id.hash(hasher);
+        repo.lifetime_id().hash(hasher);
         repo.stashes_rev.hash(hasher);
         super::rows_cache::loadable_kind(&repo.stashes).hash(hasher);
     })
@@ -57,10 +57,6 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<StashTarget> {
-    cached(this, query).filtered_payloads()
-}
-
 /// Runs the picker's purpose against one row. Shared by the click handler and by
 /// Enter, so the two cannot drift apart.
 pub(super) fn activate(
@@ -71,31 +67,10 @@ pub(super) fn activate(
     window: &mut Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) {
-    match purpose {
-        StashPickerPurpose::Pop => {
-            this.store.dispatch(Msg::PopStash {
-                repo_id,
-                stash: row,
-            });
-            this.close_popover(cx);
-        }
-        StashPickerPurpose::Apply => {
-            this.store.dispatch(Msg::ApplyStash {
-                repo_id,
-                stash: row,
-            });
-            this.close_popover(cx);
-        }
-        StashPickerPurpose::Drop => {
-            this.open_popover_centered(
-                PopoverKind::StashDropConfirm {
-                    repo_id,
-                    stash: row,
-                },
-                window,
-                cx,
-            );
-        }
+    if let Some(confirm) = this.pick_stash(repo_id, &row, purpose, cx) {
+        this.open_popover_centered(confirm, window, cx);
+    } else {
+        this.close_popover(cx);
     }
 }
 

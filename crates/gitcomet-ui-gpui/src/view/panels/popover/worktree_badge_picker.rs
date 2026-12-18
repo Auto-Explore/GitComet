@@ -187,14 +187,40 @@ pub(super) fn cached(
     })
 }
 
-/// Payloads for the rows surviving `query`, in the order the picker renders them
-/// — the list keyboard navigation walks.
+pub(super) enum NavRows {
+    Rows(Rc<super::rows_cache::CachedRows<WorktreeBadgeRow>>),
+    RowMenu(usize),
+}
+
+impl super::picker_nav::PickerNavRows for NavRows {
+    type Item = WorktreeBadgeRow;
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Rows(rows) => rows.len(),
+            Self::RowMenu(count) => *count,
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<Self::Item> {
+        match self {
+            Self::Rows(rows) => rows.get(index),
+            Self::RowMenu(count) => (index < *count).then_some(WorktreeBadgeRow::RowAction(index)),
+        }
+    }
+}
+
 pub(super) fn nav_targets(
     this: &PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> Vec<WorktreeBadgeRow> {
-    cached(this, repo_id, query).filtered_payloads()
+    cx: &gpui::Context<PopoverHost>,
+) -> NavRows {
+    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+        NavRows::RowMenu(nav_len)
+    } else {
+        NavRows::Rows(cached(this, repo_id, query))
+    }
 }
 
 /// Activates a row: opens the worktree, or hands the query to the Add dialog.
