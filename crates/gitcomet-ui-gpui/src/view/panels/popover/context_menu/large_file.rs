@@ -182,9 +182,6 @@ pub(super) fn status_file_items(
             }
         }
     }
-    if !items.is_empty() {
-        items.insert(0, ContextMenuItem::Label("Git LFS".into()));
-    }
     items
 }
 
@@ -431,6 +428,7 @@ mod tests {
             &paths,
             false,
         );
+        assert!(matches!(items.as_slice(), [ContextMenuItem::Entry { .. }]));
         let command = items
             .iter()
             .find_map(|item| match item {

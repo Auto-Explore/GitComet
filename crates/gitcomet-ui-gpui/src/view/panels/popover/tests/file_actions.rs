@@ -2110,6 +2110,12 @@ fn lfs_status_menu_labels(
                 })
             })
             .expect("status file menu");
+        assert!(
+            !model
+                .items
+                .contains(&ContextMenuItem::Label("Git LFS".into())),
+            "file actions should not have a separate Git LFS heading"
+        );
         model
             .items
             .iter()
