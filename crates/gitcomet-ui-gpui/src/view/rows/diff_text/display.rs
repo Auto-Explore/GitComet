@@ -303,7 +303,7 @@ mod tests {
         }
     }
 
-    fn reset_cache() {
+    pub(super) fn reset_cache() {
         DISPLAY_SLICE_CACHE.with_borrow_mut(|cache| {
             *cache =
                 DisplayCache::new(DIFF_TEXT_DERIVED_CACHE_MAX_ENTRIES, DISPLAY_CACHE_MAX_BYTES);
