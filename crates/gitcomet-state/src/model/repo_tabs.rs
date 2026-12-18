@@ -1,6 +1,6 @@
 use super::{AppState, Loadable, RepoId, RepoState, RepositoryKey};
 use gitcomet_core::domain::Worktree;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::path::Path;
 
@@ -11,15 +11,56 @@ pub enum RepoTabMode {
     Flat,
 }
 
+pub struct RepoTabNode<'a> {
+    pub repo: &'a RepoState,
+    pub children: Vec<Self>,
+}
+
+impl<'a> RepoTabNode<'a> {
+    fn new(repo: &'a RepoState, children: &mut FxHashMap<RepoId, Vec<&'a RepoState>>) -> Self {
+        let children = children
+            .remove(&repo.id)
+            .into_iter()
+            .flatten()
+            .map(|child| Self::new(child, children))
+            .collect();
+        Self { repo, children }
+    }
+
+    pub fn contains(&self, id: RepoId) -> bool {
+        self.repo.id == id || self.children.iter().any(|child| child.contains(id))
+    }
+
+    pub(crate) fn children_of_mut(&mut self, parent: RepoId) -> Option<&mut [Self]> {
+        if self.repo.id == parent {
+            Some(&mut self.children)
+        } else {
+            self.children
+                .iter_mut()
+                .find_map(|child| child.children_of_mut(parent))
+        }
+    }
+}
+
 pub struct RepoTabGroup<'a> {
-    pub members: SmallVec<[&'a RepoState; 1]>,
+    pub worktrees: SmallVec<[RepoTabNode<'a>; 1]>,
 }
 
 impl<'a> RepoTabGroup<'a> {
+    pub fn tabs(&self) -> impl Iterator<Item = &'a RepoState> + '_ {
+        let mut worktrees = self.worktrees.iter();
+        let mut pending = SmallVec::<[&RepoTabNode<'a>; 4]>::new();
+        std::iter::from_fn(move || {
+            let node = pending.pop().or_else(|| worktrees.next())?;
+            pending.extend(node.children.iter().rev());
+            Some(node.repo)
+        })
+    }
+
     pub fn latest_worktrees(&self) -> Option<(RepoId, &'a [Worktree])> {
-        self.members
+        self.worktrees
             .iter()
-            .copied()
+            .map(|node| node.repo)
             .filter(|repo| !repo.is_backend_parked())
             .filter_map(|repo| {
                 repo.worktrees
@@ -31,10 +72,10 @@ impl<'a> RepoTabGroup<'a> {
     }
 
     pub fn common_dir(&self) -> Option<&'a Path> {
-        if self.members.len() < 2 {
+        if self.worktrees.len() < 2 {
             return None;
         }
-        self.members[0].tab_common_dir()
+        self.worktrees[0].repo.tab_common_dir()
     }
 }
 
@@ -78,21 +119,54 @@ impl RepoState {
 
 impl AppState {
     pub fn repo_tab_groups(&self) -> Vec<RepoTabGroup<'_>> {
-        let mut groups: Vec<RepoTabGroup<'_>> = Vec::with_capacity(self.repos.len());
+        let grouped = self.repo_tab_mode == RepoTabMode::Grouped;
+        let mut attached = FxHashSet::default();
+        let mut children: FxHashMap<RepoId, Vec<&RepoState>> = FxHashMap::default();
+        if grouped && self.repos.iter().any(RepoState::is_submodule) {
+            let mut checkouts = FxHashMap::default();
+            for repo in self
+                .repos
+                .iter()
+                .filter(|repo| repo.can_identify_checkout())
+            {
+                let first = checkouts.entry(repo.spec.workdir.as_path()).or_insert(repo);
+                if repo.lifetime_id() < first.lifetime_id() {
+                    *first = repo;
+                }
+            }
+            for repo in self.repos.iter().filter(|repo| repo.is_submodule()) {
+                let parent = repo
+                    .superprojects
+                    .iter()
+                    .filter(|path| {
+                        repo.spec.workdir != **path && repo.spec.workdir.starts_with(path)
+                    })
+                    .find_map(|path| checkouts.get(path.as_path()));
+                if let Some(parent) = parent {
+                    children.entry(parent.id).or_default().push(repo);
+                    attached.insert(repo.id);
+                }
+            }
+        }
+        let mut groups: Vec<RepoTabGroup<'_>> =
+            Vec::with_capacity(self.repos.len() - attached.len());
         let mut positions = FxHashMap::default();
         for repo in &self.repos {
+            if attached.contains(&repo.id) {
+                continue;
+            }
             let mut index = groups.len();
-            if self.repo_tab_mode == RepoTabMode::Grouped
-                && let Some(common_dir) = repo.tab_common_dir()
-            {
+            if grouped && let Some(common_dir) = repo.tab_common_dir() {
                 index = *positions.entry(common_dir).or_insert(index);
             }
             if index == groups.len() {
                 groups.push(RepoTabGroup {
-                    members: SmallVec::new(),
+                    worktrees: SmallVec::new(),
                 });
             }
-            groups[index].members.push(repo);
+            groups[index]
+                .worktrees
+                .push(RepoTabNode::new(repo, &mut children));
         }
         groups
     }
@@ -100,7 +174,7 @@ impl AppState {
     pub fn repo_tab_order(&self) -> Vec<RepoId> {
         let mut ids = Vec::with_capacity(self.repos.len());
         for group in self.repo_tab_groups() {
-            ids.extend(group.members.iter().map(|repo| repo.id));
+            ids.extend(group.tabs().map(|repo| repo.id));
         }
         ids
     }

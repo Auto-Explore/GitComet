@@ -236,7 +236,7 @@ struct RepoTabSlide {
     slot: Slot,
     scroll: components::TabBarScroll,
     band: gpui::Rgba,
-    drag: Option<RepoTabDragVisual>,
+    drag: Option<(usize, Pixels)>,
 }
 
 #[derive(Default)]
@@ -246,13 +246,9 @@ struct TabPaint {
 }
 
 impl RepoTabSlide {
-    fn drag_offset(&self, bounds: Bounds<Pixels>) -> Option<Pixels> {
-        let drag = self.drag?;
-        let left = match (drag.source, self.slot.group) {
-            (RepoTabSource::Group(_), Some(span)) => self.scroll.tab_bounds(span.header)?.left(),
-            _ => bounds.left(),
-        };
-        Some(drag.left - left)
+    fn drag_offset(&self) -> Option<Pixels> {
+        let (source, left) = self.drag?;
+        Some(left - self.scroll.tab_bounds(source)?.left())
     }
 
     fn group_layout(&self, bounds: Bounds<Pixels>, offset: &mut Pixels) -> TabPaint {
@@ -353,7 +349,7 @@ impl Element for RepoTabSlide {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let now = Instant::now();
-        let drag_offset = self.drag_offset(bounds);
+        let drag_offset = self.drag_offset();
         let layout_x = bounds.left() + self.scroll.scrolled();
         let animate = window.is_window_active() && !cx.reduce_motion();
         let mut offset_x = window.with_element_state(
@@ -496,7 +492,7 @@ impl RepoTabsBarView {
                 .is_some()
         {
             for group in state.repo_tab_groups() {
-                if group.members.len() > 1 {
+                if group.worktrees.len() > 1 {
                     group.latest_worktrees().map(|(id, _)| id).hash(&mut hasher);
                 }
             }
@@ -547,6 +543,7 @@ impl RepoTabsBarView {
 
     fn tab_palette(
         &self,
+        groups: &[gitcomet_state::model::RepoTabGroup<'_>],
         theme: AppTheme,
         cx: &App,
     ) -> (Option<Arc<BranchLaneColors>>, Option<gpui::Rgba>) {
@@ -558,11 +555,23 @@ impl RepoTabsBarView {
         else {
             return (None, None);
         };
-        let selection = self.selected_lanes.read(cx).for_repo(repo.id);
+        let lanes = self.selected_lanes.read(cx);
+        let selection = lanes.for_repo(repo.id);
         let colors = selection.colors(&self.tab_colors, repo);
         let active = colors
             .current_worktree(repo)
             .map(|index| selection.worktree_color(theme, index));
+        if repo.is_submodule()
+            && let Some(parent) = groups
+                .iter()
+                .flat_map(|group| &group.worktrees)
+                .find(|root| root.repo.id != repo.id && root.contains(repo.id))
+        {
+            let parent_colors = lanes
+                .for_repo(parent.repo.id)
+                .colors(&self.tab_colors, parent.repo);
+            return (Some(parent_colors), active);
+        }
         (Some(colors), active)
     }
 
@@ -1734,8 +1743,9 @@ impl RepoTabsBarView {
             self.group_names.extend(group_names.cloned());
         }
         let width = window.viewport_size().width;
+        let layout_changed = !self.slots.iter().copied().eq(slots.clone());
         let keep_visible = self.repo_tab_drag_visual.is_none()
-            && (renamed || self.slots.len() != entries.len() || width != self.window_width)
+            && (renamed || layout_changed || width != self.window_width)
             && active.is_some_and(|id| {
                 self.slots
                     .iter()
@@ -1743,7 +1753,7 @@ impl RepoTabsBarView {
                     .is_some_and(|ix| self.tab_scroll.tab_is_visible(ix))
             });
         self.window_width = width;
-        if !self.slots.iter().copied().eq(slots.clone()) {
+        if layout_changed {
             self.slots.clear();
             self.slots.extend(slots);
         }
@@ -1768,11 +1778,12 @@ impl RepoTabsBarView {
         } else {
             "repo_tab_slide"
         };
-        let drag = self.repo_tab_drag_visual.filter(|drag| {
-            drag.source == slot.source
-                || slot
-                    .group
-                    .is_some_and(|group| drag.source == self.slots[group.header].source)
+        let drag = self.repo_tab_drag_visual.and_then(|drag| {
+            let mut source = ix;
+            while self.slots[source].source != drag.source {
+                source = self.slots[source].parent?;
+            }
+            Some((source, drag.left))
         });
         let slide = RepoTabSlide {
             id: (kind, slot.source.repo_id().0).into(),
@@ -1804,14 +1815,16 @@ impl Render for RepoTabsBarView {
         let theme = AppTheme::current(cx);
         let names = repository_names::RepositoryNames::snapshot(cx);
         let state = self.state.clone();
-        let (palette, active_color) = self.tab_palette(theme, cx);
+        let groups = state.repo_tab_groups();
+        let (palette, active_color) = self.tab_palette(&groups, theme, cx);
         let (workspace_color, entries) = {
             let workspace = crate::workspaces::borrow_workspace_for_window(
                 cx,
                 window.window_handle().window_id(),
             );
             let entries = layout::project(
-                &state,
+                &groups,
+                state.active_repo,
                 &names,
                 workspace.as_deref(),
                 &mut self.collapsed,

@@ -4,7 +4,9 @@ use crate::view::lane_colors::BranchLaneColors;
 use crate::view::worktree_checkouts::WorktreeHead;
 use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::{HeadTracking, Worktree};
-use gitcomet_state::model::{AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup};
+use gitcomet_state::model::{
+    AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup, RepoTabNode,
+};
 use gitcomet_state::msg::RepoTabSource;
 use gitcomet_state::session::Workspace;
 use gpui::SharedString;
@@ -22,6 +24,8 @@ pub(super) struct GroupSpan {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Slot {
     pub source: RepoTabSource,
+    pub parent: Option<usize>,
+    pub last: usize,
     pub group: Option<GroupSpan>,
 }
 
@@ -29,7 +33,7 @@ impl Slot {
     pub(super) fn checkout(self) -> Option<RepoId> {
         match self.source {
             RepoTabSource::Group(_) => None,
-            RepoTabSource::Worktree(id) | RepoTabSource::Standalone(id) => Some(id),
+            source => Some(source.repo_id()),
         }
     }
 }
@@ -67,7 +71,8 @@ fn group_title(
         return SharedString::new(name.as_str());
     }
     let mut label = repository_names::TabGroupLabel::default();
-    for repo in &group.members {
+    for tree in &group.worktrees {
+        let repo = tree.repo;
         let (name, linked) = repository_names::tab_identity(repo, names);
         label.include(&repo.spec.workdir, name, linked);
     }
@@ -152,15 +157,21 @@ pub(super) fn group_close(
         .find(|group| group.common_dir() == Some(key.as_ref()))?;
     let name = group_title(&group, key, names, workspace);
     let listed = worktrees_by_path(&group);
+    let roots: FxHashSet<_> = group.worktrees.iter().map(|tree| tree.repo.id).collect();
     let tabs = group
-        .members
-        .into_iter()
+        .tabs()
         .map(|repo| {
-            let label = checkout_branch(repo, listed.get(&repo.spec.workdir).copied())
-                .unwrap_or_else(|| path_display::repo_path_name(&repo.spec.workdir));
+            let label = if roots.contains(&repo.id) {
+                grouped_checkout(repo, listed.get(&repo.spec.workdir).copied(), None)
+                    .parts
+                    .0
+            } else {
+                repository_names::tab_parts(repo, names).0
+            };
             RepoGroupCloseTab {
                 id: repo.id,
                 lifetime: repo.lifetime_id(),
+                is_submodule: repo.is_submodule(),
                 workdir: repo.spec.workdir.clone(),
                 label,
             }
@@ -173,78 +184,138 @@ pub(super) fn group_close(
     }))
 }
 
+fn append_checkout<'a>(
+    entries: &mut Vec<Entry<'a>>,
+    node: &RepoTabNode<'a>,
+    parent: Option<usize>,
+    checkout: Checkout<'a>,
+    names: &RepositoryNames,
+    only_path_to: Option<RepoId>,
+) {
+    if only_path_to.is_some_and(|active| !node.contains(active)) {
+        return;
+    }
+    let id = node.repo.id;
+    let source = match parent.map(|ix| entries[ix].slot.source) {
+        None => RepoTabSource::Standalone(id),
+        Some(RepoTabSource::Group(_)) => RepoTabSource::Worktree(id),
+        Some(source) => RepoTabSource::Submodule {
+            repo_id: id,
+            parent_id: source.repo_id(),
+        },
+    };
+    let ix = entries.len();
+    let sibling_lane = checkout.sibling_lane;
+    entries.push(Entry {
+        slot: Slot {
+            source,
+            parent,
+            last: ix,
+            group: None,
+        },
+        content: Content::Checkout(checkout),
+    });
+    for child in &node.children {
+        append_checkout(
+            entries,
+            child,
+            Some(ix),
+            Checkout {
+                repo: child.repo,
+                parts: repository_names::tab_parts(child.repo, names),
+                sibling_lane,
+            },
+            names,
+            only_path_to,
+        );
+    }
+    entries[ix].slot.last = entries.len() - 1;
+}
+
 pub(super) fn project<'a>(
-    state: &'a AppState,
+    groups: &[RepoTabGroup<'a>],
+    active: Option<RepoId>,
     names: &RepositoryNames,
     workspace: Option<&Workspace>,
     collapsed: &mut FxHashSet<Arc<Path>>,
     palette: Option<&BranchLaneColors>,
 ) -> Vec<Entry<'a>> {
-    let groups = state.repo_tab_groups();
     if !collapsed.is_empty() {
         let keys: FxHashSet<_> = groups.iter().filter_map(RepoTabGroup::common_dir).collect();
         collapsed.retain(|key| keys.contains(key.as_ref()));
     }
-    let mut entries = Vec::with_capacity(state.repos.len());
+    let mut entries = Vec::with_capacity(groups.len());
     for group in groups {
-        let first = group.members[0];
-        let Some(key) = group.common_dir() else {
+        let first = &group.worktrees[0];
+        if group.worktrees.len() == 1 && first.children.is_empty() {
+            append_checkout(
+                &mut entries,
+                first,
+                None,
+                Checkout {
+                    repo: first.repo,
+                    parts: repository_names::tab_parts(first.repo, names),
+                    sibling_lane: None,
+                },
+                names,
+                None,
+            );
+            continue;
+        }
+        let folded = group
+            .common_dir()
+            .is_some_and(|key| collapsed.contains(key));
+        let header = group.common_dir().map(|key| {
+            let ix = entries.len();
             entries.push(Entry {
                 slot: Slot {
-                    source: RepoTabSource::Standalone(first.id),
+                    source: RepoTabSource::Group(first.repo.id),
+                    parent: None,
+                    last: ix,
                     group: None,
                 },
-                content: Content::Checkout(Checkout {
-                    repo: first,
-                    parts: repository_names::tab_parts(first, names),
-                    sibling_lane: None,
+                content: Content::Header(Header {
+                    key: key.into(),
+                    name: group_title(group, key, names, workspace),
+                    count: group.tabs().count(),
+                    collapsed: folded,
                 }),
             });
-            continue;
-        };
-        let folded = collapsed.contains(key);
-        let visible = |repo: &&RepoState| !folded || Some(repo.id) == state.active_repo;
-        let count = group.members.len();
-        let header = entries.len();
-        let span = Some(GroupSpan {
-            header,
-            collapsed: folded,
-            last: header
-                + if folded {
-                    group.members.iter().filter(|repo| visible(repo)).count()
-                } else {
-                    count
-                },
+            ix
         });
-        entries.push(Entry {
-            slot: Slot {
-                source: RepoTabSource::Group(first.id),
-                group: span,
-            },
-            content: Content::Header(Header {
-                key: key.into(),
-                name: group_title(&group, key, names, workspace),
-                count,
+        let selected =
+            active.is_some_and(|id| group.worktrees.iter().any(|tree| tree.contains(id)));
+        if !folded || selected {
+            let colors = palette.filter(|_| selected);
+            let listed = worktrees_by_path(group);
+            for root in &group.worktrees {
+                let repo = root.repo;
+                let tree = listed.get(&repo.spec.workdir).copied();
+                let mut checkout = grouped_checkout(repo, tree, colors);
+                if header.is_none() {
+                    checkout.parts = repository_names::tab_parts(repo, names);
+                }
+                append_checkout(
+                    &mut entries,
+                    root,
+                    header,
+                    checkout,
+                    names,
+                    active.filter(|_| folded),
+                );
+            }
+        }
+        if let Some(header) = header {
+            let last = entries.len() - 1;
+            entries[header].slot.last = last;
+            let span = GroupSpan {
+                header,
+                last,
                 collapsed: folded,
-            }),
-        });
-        let listed = worktrees_by_path(&group);
-        let group_colors = palette.filter(|_| {
-            group
-                .members
-                .iter()
-                .any(|repo| Some(repo.id) == state.active_repo)
-        });
-        for repo in group.members.into_iter().filter(visible) {
-            let tree = listed.get(&repo.spec.workdir).copied();
-            let sibling_colors = group_colors.filter(|_| Some(repo.id) != state.active_repo);
-            entries.push(Entry {
-                slot: Slot {
-                    source: RepoTabSource::Worktree(repo.id),
-                    group: span,
-                },
-                content: Content::Checkout(grouped_checkout(repo, tree, sibling_colors)),
-            });
+            };
+            for entry in &mut entries[header..] {
+                entry.slot.group = Some(span);
+            }
         }
     }
     entries
@@ -270,7 +341,8 @@ mod tests {
 
     fn titles(state: &AppState) -> Vec<String> {
         project(
-            state,
+            &state.repo_tab_groups(),
+            state.active_repo,
             &RepositoryNames::default(),
             None,
             &mut FxHashSet::default(),
@@ -350,6 +422,27 @@ mod tests {
     }
 
     #[test]
+    fn a_submodule_with_its_own_worktrees_has_consistent_labels_when_its_parent_is_closed() {
+        let mut state = AppState::test_default();
+        let mut repo = checkout(1, "project", Some("main"));
+        repo.superprojects = ["/work".into()].into();
+        state.repos = vec![repo, checkout(2, "other-tree", Some("topic"))];
+        assert_eq!(titles(&state), ["[project]", "main", "topic"]);
+        let name = RepositoryNames::default();
+        let close = group_close(
+            &Arc::from(Path::new("/work/project/.git")),
+            &state,
+            &name,
+            None,
+        )
+        .unwrap();
+        assert_eq!(close.tabs[0].label, "main");
+        assert!(close.tabs[0].is_submodule);
+        assert_eq!(close.tabs[1].label, "topic");
+        assert!(!close.tabs[1].is_submodule);
+    }
+
+    #[test]
     fn workspace_name_overrides_only_the_matching_group_and_its_confirmation() {
         let mut state = AppState::test_default();
         let mut workspace = Workspace::new(Vec::new());
@@ -368,14 +461,28 @@ mod tests {
         state.repos = vec![repo, checkout(2, "topic", Some("feature"))];
         let names = RepositoryNames::default();
         let mut collapsed = FxHashSet::default();
-        let entries = project(&state, &names, Some(&workspace), &mut collapsed, None);
+        let entries = project(
+            &state.repo_tab_groups(),
+            state.active_repo,
+            &names,
+            Some(&workspace),
+            &mut collapsed,
+            None,
+        );
         assert!(matches!(&entries[0].content, Content::Header(header) if header.name == "Client"));
         let close = group_close(&Arc::from(key), &state, &names, Some(&workspace)).unwrap();
         assert_eq!(close.name, "Client");
         assert_eq!(close.tabs[1].label, "feature");
         assert_eq!(titles(&state), ["[Shared]", "main", "feature"]);
         state.repos.pop();
-        let entries = project(&state, &names, Some(&workspace), &mut collapsed, None);
+        let entries = project(
+            &state.repo_tab_groups(),
+            state.active_repo,
+            &names,
+            Some(&workspace),
+            &mut collapsed,
+            None,
+        );
         assert!(
             matches!(&entries[0].content, Content::Checkout(Checkout { parts: (name, None), .. }) if name == "Shared")
         );

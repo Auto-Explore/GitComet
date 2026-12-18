@@ -17,12 +17,14 @@ pub enum RepoTabSource {
     Standalone(RepoId),
     Group(RepoId),
     Worktree(RepoId),
+    Submodule { repo_id: RepoId, parent_id: RepoId },
 }
 
 impl RepoTabSource {
     pub fn repo_id(self) -> RepoId {
         match self {
             Self::Standalone(id) | Self::Group(id) | Self::Worktree(id) => id,
+            Self::Submodule { repo_id, .. } => repo_id,
         }
     }
 

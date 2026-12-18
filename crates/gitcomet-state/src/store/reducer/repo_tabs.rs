@@ -63,30 +63,40 @@ fn reorder(state: &mut AppState, source: RepoTabSource, before: Option<RepoId>) 
             && move_before(&mut state.repos, id, before, |repo| repo.id);
     }
 
-    let Some(group) = groups
-        .iter_mut()
-        .find(|group| group.members.iter().any(|repo| repo.id == id))
-    else {
-        return false;
-    };
-    let changed = match (source, group.members.len() > 1) {
-        (RepoTabSource::Worktree(_), true) => {
-            move_before(&mut group.members, id, before, |repo| repo.id)
+    let changed = match source {
+        RepoTabSource::Submodule { parent_id, .. } => groups
+            .iter_mut()
+            .flat_map(|group| &mut group.worktrees)
+            .find_map(|tree| tree.children_of_mut(parent_id))
+            .is_some_and(|children| move_before(children, id, before, |child| child.repo.id)),
+        RepoTabSource::Worktree(_) => groups
+            .iter_mut()
+            .find(|group| {
+                group.worktrees.len() > 1 && group.worktrees.iter().any(|node| node.repo.id == id)
+            })
+            .is_some_and(|group| {
+                move_before(&mut group.worktrees, id, before, |node| node.repo.id)
+            }),
+        RepoTabSource::Standalone(_) | RepoTabSource::Group(_) => {
+            let grouped = matches!(source, RepoTabSource::Group(_));
+            if !groups.iter().any(|group| {
+                group.worktrees[0].repo.id == id && (group.worktrees.len() > 1) == grouped
+            }) {
+                return false;
+            }
+            move_before(&mut groups, id, before, |group| group.worktrees[0].repo.id)
         }
-        (RepoTabSource::Standalone(_), false) | (RepoTabSource::Group(_), true) => {
-            move_before(&mut groups, id, before, |group| group.members[0].id)
-        }
-        _ => false,
     };
     if !changed {
         return false;
     }
     let positions: FxHashMap<_, _> = groups
-        .into_iter()
-        .flat_map(|group| group.members)
+        .iter()
+        .flat_map(|group| group.tabs())
         .enumerate()
         .map(|(index, repo)| (repo.id, index))
         .collect();
+    drop(groups);
     for index in 0..state.repos.len() {
         loop {
             let target = positions[&state.repos[index].id];

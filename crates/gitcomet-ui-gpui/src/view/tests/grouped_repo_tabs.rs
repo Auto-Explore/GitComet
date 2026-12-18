@@ -2,6 +2,8 @@ use super::*;
 use gitcomet_state::model::RepositoryKey;
 use gitcomet_state::store::repository_settings::RepositorySettingsTarget;
 
+mod submodules;
+
 fn checkout(id: u64, folder: &str, branch: &str, project: &str) -> RepoState {
     let mut repo = RepoState::new_opening(
         RepoId(id),

@@ -4,6 +4,8 @@ use crate::msg::{PersistenceEffect, RepoTabLocation, RepoTabSource, RepoTabsMsg}
 use crate::session;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
+mod submodules;
+
 fn interleaved_worktrees() -> AppState {
     let mut state = AppState::test_default();
     for (id, name, common) in [

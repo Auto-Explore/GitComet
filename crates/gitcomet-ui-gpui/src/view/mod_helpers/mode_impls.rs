@@ -138,6 +138,7 @@ pub(in crate::view) struct RepoGroupClose {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(in crate::view) struct RepoGroupCloseTab {
+    pub(in crate::view) is_submodule: bool,
     pub(in crate::view) id: RepoId,
     pub(in crate::view) lifetime: gitcomet_state::model::RepoLifetime,
     pub(in crate::view) workdir: std::path::PathBuf,

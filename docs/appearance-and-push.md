@@ -45,6 +45,16 @@ appears in Home, the repository picker and Workspaces, even if the
 parent checkout is closed. GitComet checks Git’s index to tell a submodule
 from an unrelated repository inside another folder.
 
+With grouping on, submodule tabs follow their parent worktree in the
+same window. This also works when you open the submodule first or restore
+a workspace. A nested submodule follows its nearest open parent. A single
+worktree with submodules still has no group header.
+
+The active cube uses the color from the submodule’s own Git log. Other
+cubes in the selected group use a softer shade of their worktree’s color.
+Hover over a cube to see its checkout path and any known branch or detached
+HEAD details.
+
 The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
 is unknown. Hover over a tab to see the checkout path. If you switch
@@ -60,28 +70,33 @@ The name stays with the workspace when you close tabs or switch to flat
 tabs. You can still edit it in Workspaces. The header appears again when
 you open two or more worktrees together with grouping enabled.
 
-Click the header to collapse the group. The header shows the total number
-of tabs, and the active worktree stays beside it. Switching to another
+Click the header to collapse the group. The header counts all tabs,
+including submodules. If a submodule is active, its worktree and any open
+parents stay visible beside it. Switching to another
 worktree in the group brings that tab into view. Click the header again
 to show all the tabs. With the header focused, Enter or Space also toggles
 the group. Each window remembers its collapsed groups until the group
 breaks up or the window closes.
 
 Drag a header to move the whole group. Drag a worktree tab to rearrange
-it among its siblings. A standalone tab can move between groups.
+it among its siblings. Dragging a parent moves its submodules with it.
+You can rearrange submodules that share a parent. A standalone tab can
+move between groups.
 
 To close a group, open the header menu with a right-click or Shift+F10
 and choose **Close group**. Middle-clicking the header opens the same
-confirmation. Check the names and paths, including any hidden tabs.
+confirmation. Check the names and paths, including hidden submodules.
 Scroll through a long list with the scrollbar, the mouse wheel or Page Up
 and Page Down. Cancel or press Escape to keep the tabs open.
 
 GitComet checks for running terminal commands, Git operations and
 extension warnings before closing the tabs. The worktrees and local
-changes stay on disk. Middle-clicking a worktree tab still closes only
-that tab.
+changes stay on disk. Closing or moving a single tab leaves its
+submodules open in the original window. Reopening their parent in that
+window brings them back together.
 
-Turn the switch off to return to a flat strip in every window. Grouping
+Turn the switch off to return to a flat strip in every window. Submodules
+keep their cubes and you can drag any tab freely. Grouping
 leaves the saved tab order intact. If you drag tabs to rearrange them, the
 new order becomes the saved order.
 

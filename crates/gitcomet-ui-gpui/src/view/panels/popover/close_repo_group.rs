@@ -44,14 +44,11 @@ pub(super) fn panel(
     let rows = prompt.tabs.iter().map(|tab| {
         let path = path_display::home_relative_display(&tab.workdir);
         let id = tab.id.0;
-        div()
-            .id(("repo_group_close_tab", id))
-            .debug_selector(move || format!("repo_group_close_tab_{id}"))
+        let label = div()
             .flex()
             .flex_col()
-            .flex_none()
-            .px_2()
-            .py_1()
+            .min_w_0()
+            .flex_1()
             .child(
                 div().flex().min_w_0().child(
                     components::TruncatedText::new(tab.label.clone(), theme.ui_text(14.0))
@@ -70,7 +67,21 @@ pub(super) fn panel(
                         .full_text_tooltip(this.tooltip_host.clone())
                         .render(cx),
                 ),
+            );
+        div()
+            .id(("repo_group_close_tab", id))
+            .debug_selector(move || format!("repo_group_close_tab_{id}"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .px_2()
+            .py_1()
+            .child(
+                components::RepositoryBadge::for_name(&tab.label, tab.is_submodule)
+                    .render(theme, scale, false, None),
             )
+            .child(label)
     });
     let scroll = this.picker_prompt_scroll.clone();
     let list = div()

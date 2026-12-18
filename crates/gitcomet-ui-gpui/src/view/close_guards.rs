@@ -387,11 +387,11 @@ impl RepoGroupClose {
         else {
             return false;
         };
-        if group.members.len() != self.tabs.len() {
+        if group.tabs().count() != self.tabs.len() {
             return false;
         }
         let tabs: rustc_hash::FxHashMap<_, _> = self.tabs.iter().map(|tab| (tab.id, tab)).collect();
-        group.members.iter().all(|repo| {
+        group.tabs().all(|repo| {
             tabs.get(&repo.id).is_some_and(|tab| {
                 tab.lifetime == repo.lifetime_id() && tab.workdir == repo.spec.workdir
             })

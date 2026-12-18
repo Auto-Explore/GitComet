@@ -28,7 +28,7 @@ pub use incoming::*;
 pub use loads::*;
 pub use navigation::*;
 pub use operations::*;
-pub use repo_tabs::{RepoTabGroup, RepoTabMode};
+pub use repo_tabs::{RepoTabGroup, RepoTabMode, RepoTabNode};
 pub use repository::*;
 pub use repository_preferences::*;
 pub use reword::*;

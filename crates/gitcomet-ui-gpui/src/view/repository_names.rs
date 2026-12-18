@@ -346,12 +346,11 @@ fn restored_tabs(state: &AppState) -> FxHashMap<RepoLifetime, bool> {
     }
     state
         .repo_tab_groups()
-        .into_iter()
+        .iter()
         .flat_map(|group| {
-            let grouped = group.members.len() > 1;
+            let grouped = group.worktrees.len() > 1 || !group.worktrees[0].children.is_empty();
             group
-                .members
-                .into_iter()
+                .tabs()
                 .filter(|repo| repo.accepts_restored_tab_location())
                 .map(move |repo| (repo.lifetime_id(), grouped))
         })
