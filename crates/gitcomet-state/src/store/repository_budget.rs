@@ -54,6 +54,10 @@ fn has_pending_continuation(state: &AppState, repo_id: RepoId) -> bool {
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)
         || state
+            .submodule_checkout_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.repo_id == repo_id)
+        || state
             .submodule_trust_prompt
             .as_ref()
             .is_some_and(|prompt| prompt.repo_id == repo_id)

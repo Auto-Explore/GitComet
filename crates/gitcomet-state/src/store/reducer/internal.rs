@@ -478,6 +478,12 @@ pub(super) fn reduce(
             action,
             result,
         } => external_and_history::repo_action_finished(inputs, state, repo_id, action, result),
+        InternalMsg::SubmoduleCheckoutReported { repo_id, report } => {
+            super::submodule_checkout::checkout_reported(inputs, state, repo_id, report)
+        }
+        InternalMsg::SubmodulePointersFollowed { repo_id, report } => {
+            super::submodule_checkout::pointers_followed(inputs, state, repo_id, report)
+        }
         InternalMsg::RepoPathsActionFinished {
             repo_id,
             action,

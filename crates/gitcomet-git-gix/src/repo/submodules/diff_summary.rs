@@ -104,6 +104,8 @@ pub(super) fn submodule_worktree_diff_summary(
                 status: SubmoduleStatus::MissingMapping,
                 branch: None,
                 url: None,
+                nested: false,
+                sync: None,
             });
         }
     }
