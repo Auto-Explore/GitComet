@@ -1,6 +1,6 @@
 use super::*;
 use crate::kit::interaction_paint::InteractionPaint;
-use crate::theme::contrast_ratio;
+use crate::theme::readable_chip_foreground;
 use crate::view::caches::{HistoryBranchSync, HistoryNodeWorktree};
 use crate::view::lane_colors::{BranchLaneColors, ChipColors, LaneChipColors, LaneTone, lane_rgba};
 use crate::view::panes::HistoryRowHoverArea;
@@ -454,34 +454,6 @@ struct HistoryChipVisual {
     behind: gpui::Rgba,
     /// Arrows and counts with no upstream behind them, grey.
     unpushed: gpui::Rgba,
-}
-
-/// Keeps the semantic foreground when it is readable on the actual chip fill.
-/// A custom theme can provide valid solid/selection pairs that stop being valid
-/// after the accent is reduced to a wash, so fall back to its strongest body
-/// foreground instead of assuming either semantic token still fits.
-fn readable_chip_foreground(
-    theme: AppTheme,
-    rendered_bg: gpui::Rgba,
-    preferred: gpui::Rgba,
-) -> gpui::Rgba {
-    const MIN_TEXT_CONTRAST: f32 = 4.5;
-
-    if contrast_ratio(preferred, rendered_bg) >= MIN_TEXT_CONTRAST {
-        return preferred;
-    }
-
-    [
-        theme.colors.foreground.primary,
-        theme.colors.foreground.emphasis,
-        theme.colors.accent.foreground,
-        theme.colors.accent.on_solid,
-        gpui::rgba(0x000000ff),
-        gpui::rgba(0xffffffff),
-    ]
-    .into_iter()
-    .max_by(|a, b| contrast_ratio(*a, rendered_bg).total_cmp(&contrast_ratio(*b, rendered_bg)))
-    .unwrap_or(preferred)
 }
 
 /// Shared by chip fills, graph nodes, and their decorative connectors. The

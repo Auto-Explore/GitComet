@@ -81,7 +81,7 @@ fn cut_respects_the_clipboard_owner_and_does_not_count_as_an_active_drag(cx: &mu
     cx.update(|_, app| {
         let files = root.update(app, |_, cx| crate::clipboard::read_files(cx).unwrap());
         assert_eq!(files.intent, FileTransferOperation::Move);
-        assert_eq!(files.paths, [path.clone()]);
+        assert_eq!(files.paths, std::slice::from_ref(&path));
         let transfers = app.global::<NativeTransfers>();
         assert!(transfers.clipboard.contains(&files.ownership));
         assert_eq!(transfers.ready[&files.ownership].0.id.0, files.ownership);

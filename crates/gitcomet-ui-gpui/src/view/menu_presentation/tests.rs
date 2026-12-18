@@ -150,6 +150,20 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
             ContextMenuAction::CloseRepo { repo_id: REPO },
             ContextMenuTone::Neutral,
         ),
+        (
+            "icons/repo_tab_close.svg",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::CloseRepoGroupConfirm(
+                    crate::view::RepoGroupClose {
+                        key: std::path::Path::new("/work/app/.git").into(),
+                        name: "App".into(),
+                        tabs: Vec::new(),
+                    }
+                    .into(),
+                ),
+            },
+            ContextMenuTone::Neutral,
+        ),
     ];
     for (icon, action, tone) in cases {
         assert_eq!(

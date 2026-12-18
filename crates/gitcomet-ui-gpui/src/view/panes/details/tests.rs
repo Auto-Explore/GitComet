@@ -26,12 +26,25 @@ fn notify_fingerprint_ignores_inactive_repo_revisions() {
 
     state.repos[1].worktree_status_rev = 1;
     state.repos[1].staged_status_rev = 1;
+    state.repos[1].submodules_rev = 1;
     state.repos[1].ops_rev = 1;
     state.repos[1].history_state.selected_commit_rev = 1;
     state.repos[1].history_state.commit_details_rev = 1;
     state.repos[1].merge_message_rev = 1;
 
     assert_eq!(DetailsPaneView::notify_fingerprint(&state), initial);
+}
+
+#[test]
+fn submodule_status_updates_refresh_the_file_icons() {
+    let mut state = AppState {
+        repos: vec![repo_state(RepoId(1), "/tmp/active")],
+        active_repo: Some(RepoId(1)),
+        ..AppState::test_default()
+    };
+    let initial = DetailsPaneView::notify_fingerprint(&state);
+    state.repos[0].submodules_rev += 1;
+    assert_ne!(DetailsPaneView::notify_fingerprint(&state), initial);
 }
 
 #[test]

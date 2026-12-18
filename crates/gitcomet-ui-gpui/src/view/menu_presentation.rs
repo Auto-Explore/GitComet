@@ -52,7 +52,10 @@ fn icon_tone(icon_path: Option<&str>) -> ContextMenuTone {
 /// The host actions whose colour is not the one their icon implies.
 fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
     Some(match action {
-        ContextMenuAction::CloseRepo { .. } => ContextMenuTone::Neutral,
+        ContextMenuAction::CloseRepo { .. }
+        | ContextMenuAction::OpenPopover {
+            kind: PopoverKind::CloseRepoGroupConfirm(_),
+        } => ContextMenuTone::Neutral,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::ResetPrompt { .. },
         } => ContextMenuTone::Danger,

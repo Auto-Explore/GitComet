@@ -21,7 +21,7 @@ pub(super) fn model(repo_id: RepoId) -> ContextMenuModel {
     });
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
-        icon: Some("icons/open_external.svg".into()),
+        icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
         shortcut: None,
         disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {

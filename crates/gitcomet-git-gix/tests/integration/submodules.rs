@@ -145,6 +145,83 @@ fn in_isolated_submodule_config(test_name: &str) -> bool {
 }
 
 #[test]
+fn superprojects_follow_the_index_of_the_exact_worktree() {
+    let _guard = setup_submodule_test();
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let parent = root.join("parent");
+    let linked = root.join("linked");
+    let source = root.join("source");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(&source).unwrap();
+    init_repo_with_seed(&parent, "p", "parent", "parent");
+    init_repo_with_seed(&source, "a", "source", "source");
+    run_git_with_path(&parent, &["worktree", "add", "--detach"], &linked);
+    let relative = Path::new("vendor/ui kit");
+    for checkout in [&parent, &linked] {
+        add_submodule_raw(checkout, &source, relative, Some("distinct-name"));
+        let child = checkout.join(relative);
+        assert_eq!(
+            GixBackend.repository_superprojects(&child).unwrap(),
+            std::slice::from_ref(checkout)
+        );
+        if checkout == &linked {
+            run_git(&parent, &["config", "core.bare", "true"]);
+            assert_eq!(
+                GixBackend.repository_superprojects(&child).unwrap(),
+                std::slice::from_ref(&linked)
+            );
+        }
+        run_git_with_path(
+            checkout,
+            &["update-index", "--force-remove", "--"],
+            relative,
+        );
+        assert!(
+            GixBackend
+                .repository_superprojects(&child)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn superprojects_stop_at_an_unrelated_nested_repository() {
+    use gitcomet_core::services::ConfiguredBackend;
+    let _guard = setup_submodule_test();
+    let dir = tempfile::tempdir().unwrap();
+    let root = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_owned());
+    let outer = root.join("outer");
+    let parent = outer.join("other");
+    let child = parent.join("deps/child");
+    let grandchild = child.join("nested");
+    fs::create_dir_all(&grandchild).unwrap();
+    for path in [&outer, &parent, &child, &grandchild] {
+        init_repo_with_seed(path, "p", "contents", "seed");
+    }
+    run_git(&parent, &["add", "--", "deps/child"]);
+    run_git(&child, &["add", "--", "nested"]);
+    let backend = ConfiguredBackend::new(std::sync::Arc::new(GixBackend), Default::default());
+    let expected = [child, parent.clone()];
+    assert_eq!(
+        backend.repository_superprojects(&grandchild).unwrap(),
+        expected
+    );
+    assert!(
+        backend
+            .repository_superprojects(&parent)
+            .unwrap()
+            .is_empty()
+    );
+    fs::write(outer.join(".git/index"), b"broken index").unwrap();
+    assert_eq!(
+        backend.repository_superprojects(&grandchild).unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn list_submodules_reports_missing_gitmodules_mapping() {
     let _guard = setup_submodule_test();
     let dir = tempfile::tempdir().unwrap();

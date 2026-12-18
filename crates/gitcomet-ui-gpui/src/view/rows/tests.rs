@@ -13,6 +13,26 @@ fn bundled_themes() -> Vec<AppTheme> {
 }
 
 #[test]
+fn submodule_changes_keep_their_tone_and_replace_the_file_glyph() {
+    for kind in [
+        FileStatusKind::Modified,
+        FileStatusKind::Added,
+        FileStatusKind::Deleted,
+    ] {
+        let mut file = commit_file("vendor/lib.rs", kind, None, None);
+        let plain = commit_file_visuals(&file);
+        file.is_submodule = true;
+        let module = commit_file_visuals(&file);
+        assert_eq!(module.icon, "icons/submodule.svg");
+        assert_ne!(module.kind_key, plain.kind_key);
+        assert_eq!(
+            module.color(&AppTheme::gitcomet_dark()),
+            plain.color(&AppTheme::gitcomet_dark())
+        );
+    }
+}
+
+#[test]
 fn file_row_icon_names_the_file_type() {
     let theme = AppTheme::from_key("gitcomet_dark").expect("bundled theme");
 

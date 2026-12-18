@@ -16,6 +16,10 @@ pub(crate) fn bench_repo_tab_drag(c: &mut Criterion) {
             BenchmarkId::new("reorder_reduce", format!("{tab_count}_tabs")),
             |b| b.iter(|| fixture.run_reorder()),
         );
+        group.bench_function(
+            BenchmarkId::new("group_reorder", format!("{tab_count}_tabs")),
+            |b| b.iter(|| fixture.run_group_reorder()),
+        );
 
         // Emit sidecars from final runs.
         let (_, hit_metrics) = measure_sidecar_allocations(|| fixture.run_hit_test());
@@ -27,6 +31,11 @@ pub(crate) fn bench_repo_tab_drag(c: &mut Criterion) {
         emit_repo_tab_drag_sidecar(
             &format!("repo_tab_drag/reorder_reduce/{tab_count}_tabs"),
             &reorder_metrics,
+        );
+        let grouped_metrics = measure_sidecar_allocations(|| fixture.run_group_reorder());
+        emit_repo_tab_drag_sidecar(
+            &format!("repo_tab_drag/group_reorder/{tab_count}_tabs"),
+            &grouped_metrics,
         );
     }
 

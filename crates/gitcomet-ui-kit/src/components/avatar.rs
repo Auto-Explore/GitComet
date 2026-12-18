@@ -117,10 +117,28 @@ pub fn paint_author_initials(
     color: Hsla,
     window: &mut Window,
 ) {
+    let extent = diameter * std::f32::consts::FRAC_1_SQRT_2;
+    paint_fitted_initials(
+        initials,
+        bounds,
+        font_size,
+        size(extent, extent),
+        color,
+        window,
+    );
+}
+
+pub(super) fn paint_fitted_initials(
+    initials: &SharedString,
+    bounds: Bounds<Pixels>,
+    font_size: Pixels,
+    limit: Size<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
     let mut style = window.text_style();
     style.font_weight = FontWeight::SEMIBOLD;
-    let extent = diameter * std::f32::consts::FRAC_1_SQRT_2;
-    let shaped = fit_author_initials(initials, font_size, size(extent, extent), &style, window);
+    let shaped = fit_author_initials(initials, font_size, limit, &style, window);
     let baseline_offset = if shaped.text.is_ascii() {
         shaped
             .paint_fragments

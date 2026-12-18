@@ -262,6 +262,20 @@ pub(super) fn apply_status_multi_selection_click(
     }
 }
 
+fn status_submodule(
+    repo: &RepoState,
+    lookup: &FxHashMap<&std::path::Path, SubmoduleStatus>,
+    entry: &FileStatus,
+) -> (bool, Option<SubmoduleStatus>) {
+    if entry.kind == FileStatusKind::Untracked {
+        return (false, None);
+    }
+    let status = lookup.get(entry.path.as_path()).copied();
+    let deleted =
+        entry.kind == FileStatusKind::Deleted && repo.head_gitlink_paths.contains(&entry.path);
+    (status.is_some() || deleted, status)
+}
+
 fn submodule_status_lookup(repo: &RepoState) -> FxHashMap<&std::path::Path, SubmoduleStatus> {
     let mut lookup = FxHashMap::default();
     if let Loadable::Ready(submodules) = &repo.submodules {
@@ -594,10 +608,8 @@ fn render_status_rows_for_section(
                     _ => false,
                 })
             };
-            let submodule_status = (entry.kind != FileStatusKind::Untracked)
-                .then(|| submodule_statuses.get(entry.path.as_path()).copied())
-                .flatten();
-            let is_submodule = submodule_status.is_some();
+            let (is_submodule, submodule_status) =
+                status_submodule(repo, &submodule_statuses, entry);
             Some(status_row(
                 StatusRowCtx {
                     theme,
@@ -810,7 +822,7 @@ fn status_row(
                 theme.colors.accent.foreground
             }
         };
-        ("icons/box.svg", color)
+        (crate::view::icons::SUBMODULE_ICON_PATH, color)
     } else if entry.kind == FileStatusKind::Untracked && area == DiffArea::Staged {
         // An untracked path in the staged lane is an anomaly, not a file type
         // worth naming -- keep flagging it.

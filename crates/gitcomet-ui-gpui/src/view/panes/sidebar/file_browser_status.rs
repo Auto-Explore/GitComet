@@ -1,12 +1,12 @@
 use gitcomet_core::domain::{DiffArea, FileSource, FileStatusKind};
-use gitcomet_state::model::{RepoId, RepoState};
-use rustc_hash::FxHashMap;
+use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[derive(Default)]
 pub(super) struct FileBrowserStatusCache {
-    key: Option<(RepoId, u64, u64)>,
+    key: Option<(RepoId, u64, u64, u64)>,
     badges: Rc<FileBrowserStatusBadges>,
 }
 
@@ -14,6 +14,7 @@ pub(super) struct FileBrowserStatusCache {
 pub(super) struct FileBrowserStatusBadges {
     files: FxHashMap<PathBuf, FileStatusKind>,
     directories: FxHashMap<PathBuf, FileStatusKind>,
+    submodules: FxHashSet<PathBuf>,
 }
 
 impl FileBrowserStatusCache {
@@ -25,9 +26,15 @@ impl FileBrowserStatusCache {
             repo.id,
             repo.worktree_status_cache_rev(),
             repo.staged_status_cache_rev(),
+            repo.submodules_rev,
         );
         if self.key != Some(key) {
             let mut badges = FileBrowserStatusBadges::default();
+            if let Loadable::Ready(submodules) = &repo.submodules {
+                badges
+                    .submodules
+                    .extend(submodules.iter().map(|module| module.path.clone()));
+            }
             // Preserve the existing badge precedence: first unstaged change,
             // then first staged change, including directory descendants.
             for area in [DiffArea::Unstaged, DiffArea::Staged] {
@@ -59,6 +66,10 @@ impl FileBrowserStatusCache {
 }
 
 impl FileBrowserStatusBadges {
+    pub(super) fn is_submodule(&self, path: &Path) -> bool {
+        self.submodules.contains(path)
+    }
+
     pub(super) fn get(&self, path: &Path, directory: bool) -> Option<FileStatusKind> {
         if directory {
             &self.directories
@@ -74,7 +85,6 @@ impl FileBrowserStatusBadges {
 mod tests {
     use super::*;
     use gitcomet_core::domain::{CommitId, FileStatus, RepoSpec, RepoStatus};
-    use gitcomet_state::model::Loadable;
     use std::sync::Arc;
 
     fn status(path: &str, kind: FileStatusKind) -> FileStatus {
@@ -92,6 +102,33 @@ mod tests {
                 workdir: "/repo".into(),
             },
         )
+    }
+
+    #[test]
+    fn submodule_folder_icons_follow_the_worktree_listing() {
+        let mut repo = repo();
+        let mut cache = FileBrowserStatusCache::default();
+        let folder = Path::new("vendor/lib");
+        assert!(!cache.get(&repo).unwrap().is_submodule(folder));
+        repo.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
+            path: folder.into(),
+            recorded_head: CommitId("abc".into()),
+            checked_out_head: None,
+            status: gitcomet_core::domain::SubmoduleStatus::NotInitialized,
+            branch: None,
+            url: None,
+        }]));
+        repo.submodules_rev += 1;
+        let badges = cache.get(&repo).unwrap();
+        assert!(badges.is_submodule(folder));
+        assert!(!badges.is_submodule(Path::new("vendor")));
+        assert!(!badges.is_submodule(Path::new("vendor/lib/src")));
+        repo.file_browser.source = FileSource::Branch("other".into());
+        assert!(cache.get(&repo).is_none());
+        repo.file_browser.source = FileSource::WorkingDirectory;
+        repo.submodules = Loadable::Ready(Arc::default());
+        repo.submodules_rev += 1;
+        assert!(!cache.get(&repo).unwrap().is_submodule(folder));
     }
 
     #[test]

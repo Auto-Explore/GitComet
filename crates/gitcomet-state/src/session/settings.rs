@@ -28,6 +28,7 @@ pub struct UiSettings {
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
     pub show_repo_tab_close_button: Option<bool>,
+    pub group_worktree_tabs: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -221,6 +222,7 @@ pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) 
     apply_setting!(timezone);
     apply_setting!(show_timezone);
     apply_setting!(show_repo_tab_close_button);
+    apply_setting!(group_worktree_tabs);
     apply_setting!(change_tracking_view);
     apply_setting!(file_list_layout);
     apply_setting!(file_list_sort);

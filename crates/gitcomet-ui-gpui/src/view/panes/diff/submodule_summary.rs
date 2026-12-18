@@ -512,7 +512,7 @@ impl DiffRenderer {
                             .items_center()
                             .gap_2()
                             .child(crate::view::icons::svg_icon(
-                                "icons/box.svg",
+                                crate::view::icons::SUBMODULE_ICON_PATH,
                                 match summary_status.unwrap_or(SubmoduleStatus::UpToDate) {
                                     SubmoduleStatus::NotInitialized => with_alpha(
                                         theme.colors.foreground.secondary,

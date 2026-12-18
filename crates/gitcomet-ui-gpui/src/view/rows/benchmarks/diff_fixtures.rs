@@ -1750,18 +1750,6 @@ impl HistoryColumnResizeDragStepFixture {
 // Repo tab drag fixtures
 // ---------------------------------------------------------------------------
 
-/// Benchmark fixture for `repo_tab_drag_hit_test/*` and `repo_tab_reorder_reduce/*`.
-///
-/// Simulates a sustained tab drag by performing hit-test position lookups
-/// across a tab bar and dispatching `Msg::ReorderRepoTabs` through the
-/// reducer.  The fixture splits into two sub-benchmarks:
-///
-/// - **hit_test**: Pure hit-testing — determines which tab the cursor is over
-///   and the insertion point.  This exercises the same logic as
-///   `repo_tab_insert_before_for_drop` without going through GPUI.
-///
-/// - **reorder_reduce**: Full reducer dispatch of `Msg::ReorderRepoTabs`
-///   through `dispatch_sync` for each drag step.
 pub struct RepoTabDragFixture {
     tab_count: usize,
     tab_width_px: f32,
@@ -1803,6 +1791,7 @@ impl RepoTabDragFixture {
                     },
                 );
                 repo.open = Loadable::Ready(());
+                repo.common_dir = Some(repo.spec.workdir.join(".git").into());
                 repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
                 repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
                     commits: commits.clone(),
@@ -1886,10 +1875,37 @@ impl RepoTabDragFixture {
         ids
     }
 
-    /// Full reducer dispatch — hit-test + reorder_repo_tabs for each step.
+    pub fn run_group_reorder(&self) -> RepoTabDragMetrics {
+        use gitcomet_state::benchmarks::dispatch_sync;
+        use gitcomet_state::msg::RepoTabSource;
+
+        let mut state = self.baseline.clone();
+        let source = RepoTabSource::Group(state.repos[0].id);
+        let common_dir = state.repos[0].common_dir.clone();
+        let sibling = state.repos.last_mut().expect("group drag fixture");
+        sibling.common_dir = common_dir;
+        sibling.is_linked_worktree = true;
+        let mut effects_emitted = 0;
+        let mut noop_reorders = 0;
+        for index in 2..self.tab_count {
+            let before = (index + 1 < self.tab_count).then(|| self.baseline.repos[index].id);
+            let effects = dispatch_sync(&mut state, source.reorder_before(before));
+            effects_emitted += effects.len() as u64;
+            noop_reorders += u64::from(effects.is_empty());
+        }
+        let reorder_steps = self.tab_count.saturating_sub(2) as u64;
+        RepoTabDragMetrics {
+            tab_count: self.tab_count as u64,
+            hit_test_steps: 0,
+            reorder_steps,
+            effects_emitted,
+            noop_reorders,
+        }
+    }
+
     pub fn run_reorder(&self) -> (u64, RepoTabDragMetrics) {
         use gitcomet_state::benchmarks::dispatch_sync;
-        use gitcomet_state::msg::Msg;
+        use gitcomet_state::msg::RepoTabSource;
 
         let mut state = self.baseline.clone();
         let steps = self.tab_count * 2;
@@ -1920,10 +1936,7 @@ impl RepoTabDragFixture {
 
             let effects = dispatch_sync(
                 &mut state,
-                Msg::ReorderRepoTabs {
-                    repo_id: dragged_repo_id,
-                    insert_before,
-                },
+                RepoTabSource::Standalone(dragged_repo_id).reorder_before(insert_before),
             );
 
             if effects.is_empty() {

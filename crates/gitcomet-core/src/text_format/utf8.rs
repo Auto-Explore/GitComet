@@ -99,7 +99,7 @@ fn validation_copies_only_characters_crossing_a_read_boundary() {
         }
         assert!(validator.is_complete());
         assert_eq!(validator.copied, expected);
-        for sequence in input.chunks_exact_mut(3) {
+        for sequence in input.as_chunks_mut::<3>().0 {
             sequence.copy_from_slice("€".as_bytes());
         }
     }

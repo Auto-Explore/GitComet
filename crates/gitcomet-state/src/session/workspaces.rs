@@ -200,6 +200,8 @@ pub struct WorkspaceLayout {
 pub struct Workspace {
     pub id: WorkspaceId,
     pub custom_name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tab_group_names: BTreeMap<PathBuf, String>,
     pub color: Option<WorkspaceColor>,
     pub repositories: Vec<PathBuf>,
     pub active_repository: Option<PathBuf>,
@@ -224,22 +226,13 @@ pub fn unix_time_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn is_customized_parts(
-    custom_name: Option<&str>,
-    color: Option<WorkspaceColor>,
-    theme_mode: Option<&str>,
-) -> bool {
-    custom_name.is_some_and(|name| !name.trim().is_empty())
-        || color.is_some()
-        || theme_mode.is_some_and(|mode| !mode.trim().is_empty())
-}
-
 impl Workspace {
     pub fn new(repositories: Vec<PathBuf>) -> Self {
         let active_repository = repositories.first().cloned();
         Self {
             id: WorkspaceId::new(),
             custom_name: None,
+            tab_group_names: BTreeMap::new(),
             color: None,
             repositories,
             active_repository,
@@ -257,11 +250,15 @@ impl Workspace {
     /// Personalized workspaces outlive their last repository; anonymous ones
     /// are deleted with it.
     pub fn is_customized(&self) -> bool {
-        is_customized_parts(
-            self.custom_name.as_deref(),
-            self.color,
-            self.theme_mode.as_deref(),
-        )
+        self.custom_name
+            .as_ref()
+            .is_some_and(|name| !name.trim().is_empty())
+            || self.color.is_some()
+            || self
+                .theme_mode
+                .as_ref()
+                .is_some_and(|mode| !mode.trim().is_empty())
+            || !self.tab_group_names.is_empty()
     }
 
     pub fn display_name(&self) -> String {
@@ -301,6 +298,12 @@ pub(super) struct WorkspaceFile {
     pub(super) id: WorkspaceId,
     #[serde(default)]
     pub(super) custom_name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub(super) tab_group_names: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "lenient")]
     pub(super) color: Option<WorkspaceColor>,
     #[serde(default)]
@@ -345,16 +348,6 @@ where
             .filter_map(|entry| serde_json::from_value(entry).ok())
             .collect(),
     ))
-}
-
-impl WorkspaceFile {
-    fn is_customized(&self) -> bool {
-        is_customized_parts(
-            self.custom_name.as_deref(),
-            self.color,
-            self.theme_mode.as_deref(),
-        )
-    }
 }
 
 pub fn persist_workspaces(workspaces: &[Workspace]) -> io::Result<()> {
@@ -406,11 +399,7 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
         if !seen_ids.insert(workspace.id) {
             continue;
         }
-        let customized = workspace.is_customized();
         let repositories = parse_path_list(workspace.repositories);
-        if repositories.is_empty() && !customized {
-            continue;
-        }
         let active_repository = workspace
             .active_repository
             .as_deref()
@@ -418,9 +407,17 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
             .filter(|path| !path.is_empty())
             .map(path_from_storage_key)
             .filter(|path| repositories.contains(path));
-        parsed.push(Workspace {
+        let workspace = Workspace {
             id: workspace.id,
             custom_name: workspace.custom_name.and_then(non_empty_string),
+            tab_group_names: workspace
+                .tab_group_names
+                .into_iter()
+                .filter(|(key, _)| !key.trim().is_empty())
+                .filter_map(|(key, name)| {
+                    Some((path_from_storage_key(&key), non_empty_string(name)?))
+                })
+                .collect(),
             color: workspace.color,
             repositories,
             active_repository,
@@ -432,7 +429,10 @@ pub(super) fn parse_workspaces(workspaces: Vec<WorkspaceFile>) -> Vec<Workspace>
             created_at: workspace.created_at,
             last_opened_at: workspace.last_opened_at,
             extensions: workspace.extensions,
-        });
+        };
+        if !workspace.repositories.is_empty() || workspace.is_customized() {
+            parsed.push(workspace);
+        }
     }
     parsed
 }
@@ -462,6 +462,11 @@ pub(super) fn workspaces_to_file(workspaces: &[Workspace]) -> Vec<WorkspaceFile>
         stored.push(WorkspaceFile {
             id: workspace.id,
             custom_name: workspace.custom_name.clone().and_then(non_empty_string),
+            tab_group_names: workspace
+                .tab_group_names
+                .iter()
+                .map(|(key, name)| (path_storage_key(key), name.clone()))
+                .collect(),
             color: workspace.color,
             repositories: repositories
                 .iter()
@@ -491,6 +496,7 @@ pub(super) fn legacy_workspace_from_projection(file: &UiSessionFile) -> Option<W
     Some(WorkspaceFile {
         id: LEGACY_WORKSPACE_ID,
         custom_name: None,
+        tab_group_names: BTreeMap::new(),
         color: None,
         repositories: file.open_repos.clone(),
         active_repository: file.active_repo.clone(),

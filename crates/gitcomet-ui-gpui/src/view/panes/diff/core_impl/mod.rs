@@ -108,9 +108,9 @@ impl DiffRenderer {
 
             // Only include status changes when viewing a working tree diff.
             let status_rev = if matches!(diff.diff_target, Some(DiffTarget::WorkingTree { .. })) {
-                repo.status_cache_rev()
+                (repo.status_cache_rev(), repo.submodules_rev)
             } else {
-                0
+                (0, 0)
             };
             status_rev.hash(&mut hasher);
             // The open-file disk check keys off these; working-tree targets
@@ -1311,13 +1311,6 @@ impl DiffRenderer {
         &self,
     ) -> Option<&gitcomet_state::model::InlineSubmoduleDiffState> {
         self.input.diff()?.inline_submodule_diff.as_ref()
-    }
-
-    pub(in crate::view) fn selected_inline_submodule_diff_entry(
-        &self,
-    ) -> Option<&gitcomet_state::model::InlineSubmoduleDiffEntry> {
-        let inline = self.active_inline_submodule_diff()?;
-        inline.entries.get(inline.selected_ix)
     }
 
     pub(in crate::view) fn is_inline_submodule_diff_active(&self) -> bool {

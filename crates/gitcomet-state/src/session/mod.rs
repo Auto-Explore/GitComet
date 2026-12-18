@@ -66,6 +66,7 @@ pub struct UiSession {
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
     pub show_repo_tab_close_button: Option<bool>,
+    pub group_worktree_tabs: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -265,6 +266,8 @@ pub(crate) struct UiSessionFile {
     show_timezone: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     show_repo_tab_close_button: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    group_worktree_tabs: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_view: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -482,6 +485,12 @@ fn load_from_path_if_changed(
 }
 
 impl UiSessionFile {
+    fn has_custom_repository_names(&self) -> bool {
+        self.repository_preferences
+            .values()
+            .any(|prefs| prefs.custom_name.is_some())
+    }
+
     fn take_workspaces(&mut self) -> Vec<Workspace> {
         let stored = self
             .workspaces
@@ -521,6 +530,7 @@ pub(crate) fn load_with_settings(
 }
 
 fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
+    let has_custom_repository_names = file.has_custom_repository_names();
     let mergetool_window_size = file.mergetool_window_size();
     let workspaces = file.take_workspaces();
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
@@ -551,10 +561,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         recent_repos: parse_path_list(file.recent_repos.unwrap_or_default()),
         recent_documents: parse_recent_documents(file.recent_documents.unwrap_or_default()),
         pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
-        has_custom_repository_names: file
-            .repository_preferences
-            .values()
-            .any(|prefs| prefs.custom_name.is_some()),
+        has_custom_repository_names,
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         sidebar_hidden_sections: file.sidebar_hidden_sections.unwrap_or_default(),
@@ -595,6 +602,7 @@ fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
         timezone: file.timezone,
         show_timezone: file.show_timezone,
         show_repo_tab_close_button: file.show_repo_tab_close_button,
+        group_worktree_tabs: file.group_worktree_tabs,
         change_tracking_view: file.change_tracking_view,
         file_list_layout: file.file_list_layout,
         file_list_sort: file.file_list_sort,

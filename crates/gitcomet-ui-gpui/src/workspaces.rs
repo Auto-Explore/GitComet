@@ -5,7 +5,7 @@ use gpui::{App, BorrowAppContext, WindowId};
 use rustc_hash::FxHashMap;
 use std::borrow::BorrowMut;
 use std::cell::{Ref, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -624,6 +624,29 @@ where
     })
 }
 
+pub(crate) fn set_tab_group_name<C>(
+    cx: &mut C,
+    workspace_id: WorkspaceId,
+    common_dir: &Path,
+    name: &str,
+) -> bool
+where
+    C: BorrowMut<App>,
+{
+    let name = name.trim();
+    update_workspace(cx, workspace_id, |workspace| {
+        let names = &mut workspace.tab_group_names;
+        if name.is_empty() {
+            return names.remove(common_dir).is_some();
+        }
+        if names.get(common_dir).is_some_and(|current| current == name) {
+            return false;
+        }
+        names.insert(common_dir.to_owned(), name.to_owned());
+        true
+    })
+}
+
 /// `None` follows the app theme; otherwise a `theme_mode` key.
 pub(crate) fn set_workspace_theme_mode<C>(
     cx: &mut C,
@@ -821,13 +844,19 @@ pub(crate) fn with_workspace_for_window<R>(
     window_id: WindowId,
     read: impl FnOnce(&Workspace) -> R,
 ) -> Option<R> {
+    borrow_workspace_for_window(cx, window_id)
+        .as_deref()
+        .map(read)
+}
+
+pub(crate) fn borrow_workspace_for_window(
+    cx: &App,
+    window_id: WindowId,
+) -> Option<Ref<'_, Workspace>> {
     let manager = manager(cx)?;
     let id = manager.window_workspaces.get(&window_id)?;
-    manager
-        .workspaces
-        .iter()
-        .find(|workspace| workspace.id == *id)
-        .map(read)
+    let index = manager.workspace_index(*id)?;
+    Some(Ref::map(manager, |state| &state.workspaces[index]))
 }
 
 pub(crate) fn revision(cx: &App) -> Option<u64> {

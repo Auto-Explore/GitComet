@@ -92,6 +92,7 @@ pub(super) fn notify_fingerprint(
                 repo.spec.workdir.hash(&mut hasher);
                 crate::view::repository_names::custom_name(repo).hash(&mut hasher);
                 repo.is_linked_worktree.hash(&mut hasher);
+                repo.is_submodule().hash(&mut hasher);
                 view_fingerprint::hash_loadable_kind(&repo.open, &mut hasher);
             }
         }
@@ -180,6 +181,8 @@ fn repo_for_popover<'a>(
         | PopoverKind::Hosted { .. }
         | PopoverKind::ErrorDetails { .. }
         | PopoverKind::KeyboardShortcuts
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => None,
@@ -422,9 +425,7 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.branches_rev.hash(hasher);
         }
 
-        PopoverKind::HookActivity { .. } => {
-            repo.feedback.hook_activity_rev.hash(hasher);
-        }
+        PopoverKind::HookActivity { .. } => repo.feedback.hook_activity_rev.hash(hasher),
 
         // The parent list arrives from a lookup issued on open, and the
         // buttons follow the repo's busy state.
@@ -491,6 +492,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::TerminalShutdownConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::UnsavedFileEditsConfirm(_)
+        | PopoverKind::RepoTabGroupMenu(_)
+        | PopoverKind::CloseRepoGroupConfirm(_)
         | PopoverKind::FilesystemConflict(_)
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)

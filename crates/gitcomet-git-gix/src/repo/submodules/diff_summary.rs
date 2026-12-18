@@ -24,7 +24,10 @@ const SUBMODULE_POINTER_SIDE_UNAVAILABLE_REASON: &str =
 
 /// Look up just this gitlink, including conflict stages, without collecting
 /// every file in an index or opening any sibling submodule repositories.
-fn index_gitlink_at_path(index: &gix::index::State, path: &Path) -> Option<GitlinkIndexState> {
+pub(super) fn index_gitlink_at_path(
+    index: &gix::index::State,
+    path: &Path,
+) -> Option<GitlinkIndexState> {
     let key = gix::path::to_unix_separators_on_windows(gix::path::into_bstr(path).ok()?);
     let mut result = None;
     for stage in [

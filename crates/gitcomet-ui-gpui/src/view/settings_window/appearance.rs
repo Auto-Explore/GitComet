@@ -108,6 +108,25 @@ impl SettingsWindowView {
                 }),
             );
 
+        let group_worktree_tabs_row = self
+            .toggle_row(
+                "settings_window_group_worktree_tabs",
+                "Group worktree tabs",
+                self.group_worktree_tabs,
+                theme,
+            )
+            .gitcomet_tooltip(
+                theme,
+                "Keep open worktrees of the same repository together. Turn this off to show a flat tab strip.".into(),
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_group_worktree_tabs(!this.group_worktree_tabs, cx);
+                }),
+            );
+
         let repo_tab_close_button_row = self
             .toggle_row(
                 "settings_window_show_repo_tab_close_button",
@@ -197,7 +216,8 @@ impl SettingsWindowView {
                 cx,
             ));
         }
-        card.child(repo_tab_close_button_row)
+        card.child(group_worktree_tabs_row)
+            .child(repo_tab_close_button_row)
     }
 
     fn appearance_typography_rows(

@@ -687,6 +687,15 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_group_worktree_tabs(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+        if self.group_worktree_tabs == enabled {
+            return;
+        }
+        self.group_worktree_tabs = enabled;
+        crate::view::preference_sync::publish_tab_grouping(enabled, cx);
+        cx.notify();
+    }
+
     pub(super) fn set_show_repo_tab_close_button(
         &mut self,
         enabled: bool,

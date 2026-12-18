@@ -125,6 +125,38 @@ fn gix_backend_open_succeeds_for_dot_git_suffixed_worktree() {
 }
 
 #[test]
+fn repository_tab_location_reports_the_linked_branch_and_a_detached_fallback() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let repo = dir.path().join("repo");
+    init_repo_with_commit(&repo);
+    let linked = dir.path().join("tree");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "topic/group",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let (main, _) = GixBackend.repository_tab_location(&repo).unwrap();
+    let (tree, branch) = GixBackend.repository_tab_location(&linked).unwrap();
+    assert_eq!(
+        main.common_dir,
+        Some(canonicalize_or_original(repo.join(".git")))
+    );
+    assert_eq!(tree.common_dir, main.common_dir);
+    assert!(!main.linked);
+    assert!(tree.linked);
+    assert_eq!(branch.as_deref(), Some("topic/group"));
+    run_git(&linked, &["switch", "--detach"]);
+    let (tree, branch) = GixBackend.repository_tab_location(&linked).unwrap();
+    assert_eq!(tree.common_dir, main.common_dir);
+    assert_eq!(branch, None);
+}
+
+#[test]
 fn gix_backend_open_succeeds_for_dot_git_suffixed_linked_worktree() {
     let dir = tempfile::tempdir().expect("create tempdir");
     let main = dir.path().join("main");

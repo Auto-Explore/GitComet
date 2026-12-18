@@ -15,6 +15,22 @@ use crate::kit::components::InteractiveRowExt;
 use gpui::prelude::*;
 use palette::IntoColor;
 
+fn file_browser_icon(
+    entry: &FileEntry,
+    expanded: bool,
+    badges: Option<&super::file_browser_status::FileBrowserStatusBadges>,
+) -> &'static str {
+    match entry.kind {
+        FileEntryKind::Directory
+            if badges.is_some_and(|badges| badges.is_submodule(&entry.path)) =>
+        {
+            crate::view::icons::SUBMODULE_ICON_PATH
+        }
+        FileEntryKind::Directory => file_icons::folder_icon(expanded),
+        FileEntryKind::File => file_icons::file_icon_for_path(&entry.path),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FileSearchFolds {
     closed: FxHashSet<PathBuf>,
@@ -654,14 +670,6 @@ impl SidebarPaneView {
                 .when(is_directory, |d| d.child(svg_chevron(is_expanded)))
         };
 
-        let file_or_folder_icon_path = |entry: &FileEntry, expanded: bool| -> &'static str {
-            if entry.kind == FileEntryKind::Directory {
-                file_icons::folder_icon(expanded)
-            } else {
-                file_icons::file_icon_for_path(&entry.path)
-            }
-        };
-
         let icon_slot = |path: &'static str| {
             let tint = file_icons::file_icon_color(path, theme.is_dark).unwrap_or(icon_color);
             div()
@@ -1075,13 +1083,14 @@ impl SidebarPaneView {
                                     )
                                 })
                         })
-                        .child(if cut || entry.ignored {
-                            icon_slot_tinted(
-                                file_or_folder_icon_path(entry, is_expanded),
-                                icon_muted,
-                            )
-                        } else {
-                            icon_slot(file_or_folder_icon_path(entry, is_expanded))
+                        .child({
+                            let path =
+                                file_browser_icon(entry, is_expanded, status_badges.as_deref());
+                            if cut || entry.ignored {
+                                icon_slot_tinted(path, icon_muted)
+                            } else {
+                                icon_slot(path)
+                            }
                         })
                         .when(cut, |row| {
                             row.child(

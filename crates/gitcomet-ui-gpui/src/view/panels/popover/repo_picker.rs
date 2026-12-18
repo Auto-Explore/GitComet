@@ -431,7 +431,10 @@ fn sortable_row(
     let alias = name.map(|name| repository_names::label(workdir, Some(name), linked));
     let folder = path_display::repo_path_name(workdir);
     let item = repo_picker_item(workdir, alias.as_deref())
-        .repository_initials(name.unwrap_or(&folder))
+        .repository_badge(components::RepositoryBadge::for_name(
+            name.unwrap_or(&folder),
+            open.map_or_else(|| names.is_submodule(workdir), RepoState::is_submodule),
+        ))
         .section(section);
     SortableRow {
         entry,
@@ -474,6 +477,7 @@ fn rows_signature(this: &PopoverHost, query: &str) -> u64 {
             repo.spec.workdir.hash(hasher);
             repository_names::custom_name(repo).hash(hasher);
             repo.is_linked_worktree.hash(hasher);
+            repo.is_submodule().hash(hasher);
             // The open section ranks by last activation, so a bump reorders it.
             repo.last_active_at.hash(hasher);
         }

@@ -43,6 +43,7 @@ mod nav_history_tests;
 pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
+mod repo_tabs;
 pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
@@ -73,8 +74,9 @@ use std::sync::atomic::AtomicU64;
 pub(crate) use auth::repo_command_replay_msg_for_test;
 #[cfg(feature = "benchmarks")]
 pub(crate) use diff_selection::SelectDiffEffects;
+pub(crate) use repo_management::SetActiveRepoEffects;
 pub(super) use repo_management::park_repository;
-pub(crate) use repo_management::{ReorderRepoTabsEffects, SetActiveRepoEffects};
+pub(crate) use repo_tabs::update_repo_tabs;
 
 /// A stage or unstage emits at most its one effect.
 pub(crate) type PathActionEffects = SmallVec<[Effect; 1]>;
@@ -304,15 +306,6 @@ pub(crate) fn fill_set_active_repo_inline(
     if state.active_repo != previous_active {
         state.record_nav_visit(NavigationVisitKind::RepositoryActivated);
     }
-}
-
-pub(crate) fn fill_reorder_repo_tabs_inline(
-    state: &mut AppState,
-    repo_id: RepoId,
-    insert_before: Option<RepoId>,
-    effects: &mut ReorderRepoTabsEffects,
-) {
-    repo_management::fill_reorder_repo_tabs_inline(state, repo_id, insert_before, effects)
 }
 
 // The only non-benchmark consumers of `fill_select_diff_inline` live inside
@@ -1006,10 +999,7 @@ fn reduce_inner(
         }
         Msg::SetDefaultTagType(tag_type) => settings::set_default_tag_type(state, tag_type),
         Msg::SetActiveRepo { repo_id } => repo_management::set_active_repo(inputs, state, repo_id),
-        Msg::ReorderRepoTabs {
-            repo_id,
-            insert_before,
-        } => repo_management::reorder_repo_tabs(state, repo_id, insert_before),
+        Msg::RepoTabs(message) => update_repo_tabs(state, message).into_vec(),
         Msg::ReloadRepo { repo_id } => external_and_history::reload_repo(inputs, state, repo_id),
         Msg::RepoActivated { .. } => Vec::new(),
         Msg::WatchWorktree {

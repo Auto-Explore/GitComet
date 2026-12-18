@@ -328,6 +328,7 @@ impl DetailsPaneView {
             repo.disabled_worktree_watch_reason().hash(&mut hasher);
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
+            repo.submodules_rev.hash(&mut hasher);
             // Counts arrive after the list is drawn; without these the pane
             // never repaints for them.
             repo.staged_line_stats_rev.hash(&mut hasher);

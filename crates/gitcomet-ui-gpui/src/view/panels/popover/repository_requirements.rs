@@ -93,6 +93,8 @@ impl PopoverKind {
             | Self::FileListFolderMenu { .. }
             | Self::PreviousCommitMessagesMenu { .. }
             | Self::RepoTabMenu { .. }
+            | Self::RepoTabGroupMenu(_)
+            | Self::CloseRepoGroupConfirm(_)
             | Self::AppMenu
             | Self::AddRepoMenu
             | Self::TerminalShutdownConfirm(_)
