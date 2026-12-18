@@ -271,6 +271,70 @@ fn branches_only_ref_menu_entries_stay_out_of_commit_menus(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn diff_copy_preserves_whitespace_selections_and_requires_a_target(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for selection in [Some(" \t "), Some(""), None] {
+        cx.update(|window, app| {
+            let model = context_menu_model_for(
+                &view,
+                app,
+                PopoverKind::DiffEditorMenu {
+                    context_actions: Vec::new(),
+                    repo_id: None,
+                    area: DiffArea::Unstaged,
+                    path: None,
+                    hunk_patch: None,
+                    hunks_count: 0,
+                    lines_patch: None,
+                    discard_lines_patch: None,
+                    lines_count: 0,
+                    copy_text: selection.map(String::from),
+                    copy_target: None,
+                },
+            );
+            let (disabled, action) = model
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        disabled_reason,
+                        action,
+                        ..
+                    } if label == "Copy" => Some((disabled_reason.is_some(), action)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(disabled, selection.is_none());
+            if let Some(text) = selection {
+                view.read(app).popover_host.clone().update(app, |host, cx| {
+                    host.context_menu_activate_action(*action, window, cx);
+                });
+                assert_eq!(
+                    app.read_from_clipboard(),
+                    Some(gpui::ClipboardItem::new_string(text.to_owned()))
+                );
+            }
+        });
+    }
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            vec![
+                (
+                    components::ToastKind::Success,
+                    "Selected text copied to clipboard".to_owned()
+                );
+                2
+            ]
+        );
+    });
+}
+
+#[gpui::test]
 fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{DiffLayout, DiffPaneOptions, DiffSnapshot, Registry};
     cx.update(|app| {
@@ -347,6 +411,16 @@ fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui:
             host.context_menu_activate_action(*action, window, cx);
             assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("selected"));
         });
+    });
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
     });
 }
 

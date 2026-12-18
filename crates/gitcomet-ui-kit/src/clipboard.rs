@@ -77,10 +77,42 @@ pub fn copy_text(
     if text.is_empty() {
         return;
     }
-    let message = format!("{subject} copied to clipboard");
+    confirm_text_write(
+        window,
+        text,
+        source,
+        format!("{subject} copied to clipboard"),
+        cx,
+    );
+}
+
+pub fn copy_selected_text(
+    window: gpui::WindowId,
+    selection: Option<String>,
+    source: CopySource,
+    cx: &mut gpui::App,
+) {
+    if let Some(text) = selection {
+        confirm_text_write(
+            window,
+            text,
+            source,
+            "Selected text copied to clipboard".into(),
+            cx,
+        );
+    }
+}
+
+fn confirm_text_write(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    message: String,
+    cx: &mut gpui::App,
+) -> bool {
     write_text_with(cx, Some((window, message)), |cx| {
         write_platform_text(cx, text, source)
-    });
+    })
 }
 
 fn write_text_with(

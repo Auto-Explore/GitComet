@@ -843,6 +843,16 @@ fn ctrl_shift_c_copies_current_file_path(cx: &mut gpui::TestAppContext) {
             .is_some_and(|text| text.contains("src/lib.rs")),
         "expected Ctrl+Shift+C to copy the current file path to clipboard, got: {clipboard_text:?}"
     );
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Relative path copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[gpui::test]

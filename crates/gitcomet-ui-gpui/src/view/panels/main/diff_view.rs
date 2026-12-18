@@ -656,10 +656,12 @@ impl DiffRenderer {
                     handled = true;
                 }
                 "c" if mods.shift => {
-                    crate::clipboard::write_text(
-                        cx,
+                    crate::clipboard::copy_text(
+                        window.window_handle().window_id(),
                         path.display().to_string(),
                         crate::clipboard::CopySource::FilePathShortcut,
+                        "Relative path",
+                        cx,
                     );
                     handled = true;
                 }
@@ -810,7 +812,7 @@ impl DiffRenderer {
                 && key == "c"
                 && self.diff_text_has_selection()
             {
-                self.copy_selected_diff_text_to_clipboard(cx);
+                self.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
                 handled = true;
             }
 
@@ -990,7 +992,7 @@ impl DiffRenderer {
             && key == "c"
             && self.diff_text_has_selection()
         {
-            self.copy_selected_diff_text_to_clipboard(cx);
+            self.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             handled = true;
         }
 

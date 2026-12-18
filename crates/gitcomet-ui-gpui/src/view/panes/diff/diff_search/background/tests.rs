@@ -10,7 +10,7 @@ fn windows_and_search_snapshots_keep_their_own_tab_width(cx: &mut gpui::TestAppC
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, window_cx) =
             cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-        window_cx.update(|_, app| {
+        window_cx.update(|window, app| {
             let pane = view.read(app).diff_renderer.clone();
             let snapshot = pane.update(app, |pane, cx| {
                 pane.default_tab_size = width;
@@ -26,14 +26,19 @@ fn windows_and_search_snapshots_keep_their_own_tab_width(cx: &mut gpui::TestAppC
                 pane.ensure_diff_visible_indices();
                 pane.capture_search_document()
             });
-            (pane, snapshot, usize::from(width))
+            (
+                pane,
+                snapshot,
+                usize::from(width),
+                window.window_handle().window_id(),
+            )
         })
     });
 
     cx.update(|app| {
         // Both windows have rendered. Copying from either must still use
         // the offsets belonging to that window's layout.
-        for (pane, _, width) in &panes {
+        for (pane, _, width, window) in &panes {
             pane.update(app, |pane, cx| {
                 let expected = format!("+{}needle", " ".repeat(*width));
                 assert_eq!(
@@ -55,14 +60,14 @@ fn windows_and_search_snapshots_keep_their_own_tab_width(cx: &mut gpui::TestAppC
                     offset: width + 1 + "needle".len(),
                     ..anchor
                 });
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(*window, cx);
                 assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("needle"));
             });
         }
 
         let keys = panes
             .each_ref()
-            .map(|(pane, _, _)| pane.read(app).diff_search_document_key());
+            .map(|(pane, _, _, _)| pane.read(app).diff_search_document_key());
         panes[0].0.update(app, |pane, cx| {
             pane.default_tab_size = 3;
             pane.sync_display_tab_width(cx);
@@ -73,7 +78,7 @@ fn windows_and_search_snapshots_keep_their_own_tab_width(cx: &mut gpui::TestAppC
 
     // Workers must retain the captured width even after a pane changes it,
     // and must not depend on the thread on which matching runs.
-    for (_, snapshot, width) in panes {
+    for (_, snapshot, width, _) in panes {
         std::thread::spawn(move || {
             let query = format!("+{}needle", " ".repeat(width));
             assert_eq!(

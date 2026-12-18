@@ -63,4 +63,17 @@ fn structural_unstage_explains_the_linked_worktree_restriction(cx: &mut gpui::Te
         crate::view::test_support::tooltip_text(cx, &root).as_deref(),
         Some("This preview is read-only. Open the linked worktree in its own tab to make changes.")
     );
+    let copy = cx.debug_bounds("context_menu_copy").expect("Copy");
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let notices = root.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                crate::view::components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
+    });
 }

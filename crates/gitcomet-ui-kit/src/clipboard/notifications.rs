@@ -60,8 +60,8 @@ pub(super) fn report(window: WindowId, copied: bool, success: String, cx: &mut A
 mod tests {
     use super::{ToastKind, on_clipboard_notification};
     use crate::clipboard::{
-        CopySource, FILE_CLIPBOARD, copy_text, files_revision, read_text, write_files, write_text,
-        write_text_with,
+        CopySource, FILE_CLIPBOARD, copy_selected_text, copy_text, files_revision, read_text,
+        write_files, write_text, write_text_with,
     };
     use gpui::{Context, Render, TestAppContext, Window};
 
@@ -119,6 +119,33 @@ mod tests {
             )
         });
         right.update(|_, app| assert!(second.read(app).0.is_empty()));
+    }
+
+    #[gpui::test]
+    fn copying_a_selected_blank_line_is_distinct_from_no_selection(cx: &mut TestAppContext) {
+        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        cx.update(|window, app| {
+            let id = window.window_handle().window_id();
+            let source = CopySource::DiffContextMenu;
+            write_text(app, "previous".into(), source);
+            copy_selected_text(id, None, source, app);
+            receiver.update(app, |_, cx| {
+                assert_eq!(read_text(cx).as_deref(), Some("previous"))
+            });
+            copy_selected_text(id, Some(String::new()), source, app);
+        });
+        cx.update(|_, app| {
+            receiver.update(app, |receiver, cx| {
+                assert!(read_text(cx).is_none());
+                assert_eq!(
+                    receiver.0,
+                    [(
+                        ToastKind::Success,
+                        "Selected text copied to clipboard".to_owned()
+                    )]
+                );
+            });
+        });
     }
 
     #[gpui::test]

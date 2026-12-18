@@ -188,13 +188,15 @@ impl DiffRenderer {
             "Difftastic · whole source lines".into(),
         )];
         if let Some(copy) = copy {
+            let window_id = window.window_handle().window_id();
             items.push(HostedMenuItem::action(HostedAction::new(
                 "Copy",
                 move |cx| {
-                    gitcomet_ui_kit::clipboard::write_text(
-                        cx,
-                        copy.clone(),
+                    gitcomet_ui_kit::clipboard::copy_selected_text(
+                        window_id,
+                        Some(copy.clone()),
                         gitcomet_ui_kit::clipboard::CopySource::DiffContextMenu,
+                        cx,
                     )
                 },
             )));

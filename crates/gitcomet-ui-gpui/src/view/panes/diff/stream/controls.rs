@@ -1,5 +1,5 @@
 use super::{DiffStreamView, StreamList, StreamSection};
-use crate::clipboard::{CopySource, write_text};
+use crate::clipboard::{CopySource, copy_text};
 use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::ui_scale::UiScale;
 use crate::view::panes::diff::services::{DiffCommand, DiffPopoverAnchor};
@@ -335,7 +335,7 @@ impl DiffStreamView {
             .on_activate(
                 false,
                 ControlActivation::Nested,
-                cx.listener(move |this, _, _, cx| this.copy_filename(ix, cx)),
+                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
             )
             .gitcomet_tooltip(theme, "Copy filename".into());
         div()
@@ -349,22 +349,17 @@ impl DiffStreamView {
             .child(copy)
     }
 
-    pub(super) fn copy_filename(&self, ix: usize, cx: &mut App) {
+    pub(super) fn copy_filename(&self, ix: usize, window: &Window, cx: &mut App) {
         let Some(section) = self.sections.get(ix) else {
             return;
         };
         let path = &section.entry.key;
         let filename = path.file_name().unwrap_or(path.as_os_str());
-        write_text(
-            cx,
+        copy_text(
+            window.window_handle().window_id(),
             filename.to_string_lossy().into_owned(),
             CopySource::FileName,
-        );
-        self.environment.services.commands.defer(
-            DiffCommand::Toast(
-                components::ToastKind::Success,
-                "Filename copied to clipboard".into(),
-            ),
+            "Filename",
             cx,
         );
     }

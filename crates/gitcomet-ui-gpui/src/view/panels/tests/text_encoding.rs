@@ -189,7 +189,10 @@ fn whole_file_diagram_previews_use_decoded_utf16_and_legacy_text(cx: &mut gpui::
                     .clone()
                     .update(app, |pane, cx| {
                         pane.select_all_diff_text(window, cx);
-                        pane.copy_selected_diff_text_to_clipboard(cx);
+                        pane.copy_selected_diff_text_to_clipboard(
+                            window.window_handle().window_id(),
+                            cx,
+                        );
                     });
             });
             assert_eq!(

@@ -171,10 +171,7 @@ pub(super) fn model(
         label: "Copy".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: Some("C".into()),
-        disabled_reason: copy_text
-            .as_ref()
-            .map(|text| text.trim().is_empty())
-            .unwrap_or(copy_target.is_none())
+        disabled_reason: (copy_text.is_none() && copy_target.is_none())
             .then_some("Select text in the diff to copy.".into()),
         action: Box::new(match copy_text {
             Some(text) => ContextMenuAction::CopyDiffSelection { text: text.clone() },

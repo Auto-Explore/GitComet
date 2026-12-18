@@ -392,7 +392,7 @@ impl MarkdownView {
         cx.notify();
     }
 
-    fn copy(&self, cx: &mut gpui::Context<Self>) {
+    fn copy(&self, window: &Window, cx: &mut gpui::Context<Self>) {
         let Some(document) = &self.document else {
             return;
         };
@@ -416,10 +416,11 @@ impl MarkdownView {
                 row.text.get(range).map(str::to_owned)
             })
             .collect();
-        crate::clipboard::write_text(
-            cx,
-            lines.join("\n"),
+        crate::clipboard::copy_selected_text(
+            window.window_handle().window_id(),
+            Some(lines.join("\n")),
             crate::clipboard::CopySource::Extension,
+            cx,
         );
     }
 
@@ -658,8 +659,8 @@ impl Render for MarkdownView {
                 this.select_all(window, cx);
                 cx.stop_propagation();
             }))
-            .on_action(cx.listener(|this, _: &crate::kit::Copy, _, cx| {
-                this.copy(cx);
+            .on_action(cx.listener(|this, _: &crate::kit::Copy, window, cx| {
+                this.copy(window, cx);
                 cx.stop_propagation();
             }))
             .debug_selector(|| "hosted_markdown".to_string())

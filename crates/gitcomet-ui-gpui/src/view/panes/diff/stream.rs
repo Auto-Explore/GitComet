@@ -1553,7 +1553,7 @@ impl DiffStreamView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_pointer_click(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| this.copy_filename(ix, cx)),
+                cx.listener(move |this, _, window, cx| this.copy_filename(ix, window, cx)),
             )
             .on_pointer_click(
                 MouseButton::Right,

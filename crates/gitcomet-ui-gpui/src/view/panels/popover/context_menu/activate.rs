@@ -1357,17 +1357,25 @@ impl PopoverHost {
             }
             ContextMenuAction::CopyDiffSelection { text } => {
                 window.activate();
-                crate::clipboard::write_text(
-                    cx,
-                    text,
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    Some(text),
                     crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
                 );
             }
             ContextMenuAction::CopyDiffText { visible_ix, region } => {
                 window.activate();
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.copy_diff_text_for_context_menu_to_clipboard(visible_ix, region, cx);
-                });
+                let selection = self
+                    .diff_renderer
+                    .read(cx)
+                    .diff_text_for_context_menu(visible_ix, region);
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    selection,
+                    crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
+                );
             }
             ContextMenuAction::TerminalCommand {
                 repo_id,

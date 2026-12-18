@@ -6,12 +6,12 @@ pub(super) fn copied_selection(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) -> String {
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         view.read(app)
             .diff_renderer
             .clone()
             .update(app, |pane, cx| {
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             });
     });
     cx.read_from_clipboard()

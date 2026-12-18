@@ -614,10 +614,10 @@ fn minified_json_file_diff_partial_copy_uses_streamed_inline_row_source(
         });
     });
 
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             });
         });
     });
@@ -802,10 +802,10 @@ fn minified_json_file_diff_split_partial_copy_uses_streamed_row_source(
         });
     });
 
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         view.update(app, |this, cx| {
             this.diff_renderer.update(cx, |pane, cx| {
-                pane.copy_selected_diff_text_to_clipboard(cx);
+                pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx);
             });
         });
     });

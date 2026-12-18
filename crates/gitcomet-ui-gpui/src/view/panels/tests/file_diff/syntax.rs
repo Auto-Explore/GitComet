@@ -348,10 +348,10 @@ fn patch_diff_text_multi_clicks_match_editor_selection_behavior(cx: &mut gpui::T
 
     simulate_counted_click(cx, click, 2);
 
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(
@@ -374,10 +374,10 @@ fn patch_diff_text_multi_clicks_match_editor_selection_behavior(cx: &mut gpui::T
 
     simulate_counted_click(cx, click, 3);
 
-    cx.update(|_window, app| {
+    cx.update(|window, app| {
         let diff_renderer = view.read(app).diff_renderer.clone();
         diff_renderer.update(app, |pane, cx| {
-            pane.copy_selected_diff_text_to_clipboard(cx)
+            pane.copy_selected_diff_text_to_clipboard(window.window_handle().window_id(), cx)
         });
     });
     assert_eq!(
