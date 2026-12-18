@@ -20,21 +20,27 @@ pub(super) fn model(
             label: "Copy".into(),
             icon: None,
             shortcut: Some(terminal_copy_shortcut().into()),
-            disabled: !context.has_selection,
+            disabled_reason: (!context.has_selection)
+                .then_some("Select text in the terminal first.".into()),
             action: command(gitcomet_ui_terminal::TerminalCommand::Copy),
         },
         ContextMenuItem::Entry {
             label: "Paste".into(),
             icon: None,
             shortcut: Some(terminal_paste_shortcut().into()),
-            disabled: !context.connected || !clipboard_has_text,
+            disabled_reason: if !context.connected {
+                Some("The terminal is disconnected.".into())
+            } else {
+                (!clipboard_has_text).then_some("The clipboard contains no text.".into())
+            },
             action: command(gitcomet_ui_terminal::TerminalCommand::Paste),
         },
         ContextMenuItem::Entry {
             label: "Select All".into(),
             icon: None,
             shortcut: Some(terminal_select_all_shortcut().into()),
-            disabled: !context.has_buffer,
+            disabled_reason: (!context.has_buffer)
+                .then_some("The terminal buffer is empty.".into()),
             action: command(gitcomet_ui_terminal::TerminalCommand::SelectAll),
         },
         ContextMenuItem::Separator,
@@ -42,14 +48,16 @@ pub(super) fn model(
             label: "Clear Screen and Scrollback".into(),
             icon: None,
             shortcut: None,
-            disabled: !context.has_buffer,
+            disabled_reason: (!context.has_buffer)
+                .then_some("The terminal buffer is empty.".into()),
             action: command(gitcomet_ui_terminal::TerminalCommand::ClearScreenAndScrollback),
         },
         ContextMenuItem::Entry {
             label: "Open in External Terminal".into(),
             icon: None,
             shortcut: None,
-            disabled: !context.has_session,
+            disabled_reason: (!context.has_session)
+                .then_some("Start a terminal session first.".into()),
             action: Box::new(ContextMenuAction::TerminalOpenExternal {
                 repo_id,
                 session_seq,

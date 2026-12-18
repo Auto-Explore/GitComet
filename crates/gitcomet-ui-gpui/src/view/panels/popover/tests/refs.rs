@@ -1071,18 +1071,20 @@ fn remote_menu_opens_that_remotes_web_page(cx: &mut gpui::TestAppContext) {
 
     let ix = entry_ix(&model, "Open in web browser");
     let ContextMenuItem::Entry {
-        disabled, action, ..
+        disabled_reason,
+        action,
+        ..
     } = &model.items[ix]
     else {
         unreachable!();
     };
-    assert!(!disabled);
+    assert!(disabled_reason.is_none());
     assert!(matches!(
         action.as_ref(),
         ContextMenuAction::OpenWebUrl { url } if url == "https://gitlab.com/upstream/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://gitlab.com/upstream/repo")
     );
     assert_eq!(
@@ -1112,14 +1114,14 @@ fn remote_menu_disables_open_in_web_browser_without_a_web_page(cx: &mut gpui::Te
         assert!(
             matches!(
                 &model.items[ix],
-                ContextMenuItem::Entry { disabled: true, .. }
+                ContextMenuItem::Entry {
+                    disabled_reason: Some(_),
+                    ..
+                }
             ),
             "{name}"
         );
-        assert_eq!(
-            model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
-            Some(reason)
-        );
+        assert_eq!(model.tooltip(ix).map(|tip| tip.as_ref()), Some(reason));
     }
 }
 
@@ -1190,7 +1192,7 @@ fn open_in_browser_picker_lists_web_remotes_origin_first(cx: &mut gpui::TestAppC
         Some(backup_ix)
     );
     assert_eq!(
-        model.entry_tooltips.get(&origin_ix).map(|tip| tip.as_ref()),
+        model.tooltip(origin_ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1306,7 +1308,7 @@ fn remote_menu_never_puts_credentials_in_the_link(cx: &mut gpui::TestAppContext)
         ContextMenuAction::OpenWebUrl { url } if url == "https://github.com/org/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1380,9 +1382,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1409,9 +1411,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1432,7 +1434,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
         }
         assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1448,9 +1450,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1674,9 +1676,11 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1710,9 +1714,11 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1733,7 +1739,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
         }
         assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1749,9 +1755,11 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -2078,10 +2086,10 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2119,10 +2127,10 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2213,10 +2221,10 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Set as tracking upstream" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2241,8 +2249,10 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
 
         let unlink_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == "Unlink upstream branch" => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == "Unlink upstream branch" => Some(disabled_reason.is_some()),
             _ => None,
         });
         assert_eq!(unlink_entry, None);
@@ -2451,11 +2461,13 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
             .enumerate()
             .filter_map(|(ix, item)| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
+                    label,
+                    disabled_reason,
+                    ..
                 } => Some((
                     label.to_string(),
-                    *disabled,
-                    model.entry_tooltips.get(&ix).map(ToString::to_string),
+                    disabled_reason.is_some(),
+                    model.tooltip(ix).map(ToString::to_string),
                 )),
                 _ => None,
             })
@@ -2598,10 +2610,10 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Delete branch" => {
-                *disabled
+                disabled_reason.is_some()
                     && matches!(
                         action.as_ref(),
                         ContextMenuAction::DeleteBranch { repo_id: rid, name }

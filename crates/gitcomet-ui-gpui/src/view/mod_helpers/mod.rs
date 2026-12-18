@@ -38,6 +38,18 @@ impl PushRequest {
 }
 
 /// Why an action waits on repository data that has not loaded.
+pub(in crate::view) const OPEN_REPO_REASON: &str = "Open a repository first.";
+
+pub(in crate::view) fn history_rewrite_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if !repo.history_rewrite_busy() {
+        None
+    } else if repo.local_actions_in_flight > 0 {
+        Some("Wait for the current Git operation to finish.")
+    } else {
+        Some("Finish or abort the current Git operation first.")
+    }
+}
+
 pub(in crate::view) const REPOSITORY_LOADING_REASON: &str = "The repository is still loading";
 
 /// What opening the repository's remote in a web browser should do.

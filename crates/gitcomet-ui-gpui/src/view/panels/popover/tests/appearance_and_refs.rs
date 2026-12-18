@@ -523,18 +523,17 @@ fn the_push_menu_disables_push_without_remotes_and_says_why(cx: &mut gpui::TestA
                         .enumerate()
                         .find_map(|(ix, item)| match item {
                             ContextMenuItem::Entry {
-                                action, disabled, ..
+                                action,
+                                disabled_reason,
+                                ..
                             } if matches!(action.as_ref(), ContextMenuAction::Push { .. }) => {
-                                Some((ix, *disabled))
+                                Some((ix, disabled_reason.is_some()))
                             }
                             _ => None,
                         })
                         .expect("expected a Push entry");
                     assert_eq!(disabled, expected_reason.is_some());
-                    assert_eq!(
-                        model.entry_tooltips.get(&ix).map(|text| text.as_ref()),
-                        expected_reason
-                    );
+                    assert_eq!(model.tooltip(ix).map(|text| text.as_ref()), expected_reason);
                 });
             });
         });
@@ -710,7 +709,7 @@ fn tag_push_menu_keeps_actions_enabled_when_preview_is_unavailable_and_preserves
         this.popover_host.update(cx, |host, cx| {
             host.state = state;
             let model = host.context_menu_model(&PopoverKind::PushPicker, cx).unwrap();
-            assert!(model.items.iter().any(|item| matches!(item, ContextMenuItem::Entry { label, disabled: false, action, .. }
+            assert!(model.items.iter().any(|item| matches!(item, ContextMenuItem::Entry { label, disabled_reason: None, action, .. }
                 if label.contains("Preview unavailable") && matches!(action.as_ref(), ContextMenuAction::PushWithTags { mode: TagPushMode::All, .. }))));
             host.context_menu_activate_action(ContextMenuAction::PushWithTags { repo_id: RepoId(1), mode: TagPushMode::All }, window, cx);
             assert_eq!(host.push_upstream_tag_mode, Some(TagPushMode::All));
@@ -817,9 +816,11 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
                             .iter()
                             .filter_map(|item| match item {
                                 ContextMenuItem::Entry {
-                                    disabled, action, ..
+                                    disabled_reason,
+                                    action,
+                                    ..
                                 } if matches!(action.as_ref(), ContextMenuAction::Pull { .. }) => {
-                                    Some(!disabled)
+                                    Some(disabled_reason.is_none())
                                 }
                                 _ => None,
                             })

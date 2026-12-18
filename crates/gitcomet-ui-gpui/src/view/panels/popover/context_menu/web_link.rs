@@ -16,7 +16,7 @@ fn model_for_web_link(url: &str, load_remote_image_url: Option<&str>) -> Context
                 label: "Load image".into(),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::LoadRemoteMarkdownImage {
                     url: image_url.to_owned().into(),
                 }),
@@ -29,7 +29,7 @@ fn model_for_web_link(url: &str, load_remote_image_url: Option<&str>) -> Context
             label: "Open in web browser".into(),
             icon: Some("icons/link.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenWebUrl {
                 url: url.to_owned(),
             }),
@@ -38,7 +38,7 @@ fn model_for_web_link(url: &str, load_remote_image_url: Option<&str>) -> Context
             label: "Copy link address".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyLinkAddress {
                 url: url.to_owned(),
             }),

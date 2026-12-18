@@ -7,7 +7,7 @@ pub(super) fn model(repo_id: RepoId) -> ContextMenuModel {
         label: "Add submodule".into(),
         icon: Some("icons/plus.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt),
         }),
@@ -16,14 +16,14 @@ pub(super) fn model(repo_id: RepoId) -> ContextMenuModel {
         label: "Update submodules".into(),
         icon: Some("icons/refresh.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::UpdateSubmodules { repo_id }),
     });
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(repo_id, SubmodulePopoverKind::OpenPicker),
         }),
@@ -32,7 +32,7 @@ pub(super) fn model(repo_id: RepoId) -> ContextMenuModel {
         label: "Remove submodule".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::submodule(repo_id, SubmodulePopoverKind::RemovePicker),
         }),

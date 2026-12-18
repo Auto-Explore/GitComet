@@ -17,6 +17,10 @@ fn annex_missing(state: &AppState) -> bool {
     state.large_file_tools.git_annex.is_not_found()
 }
 
+fn install_reason(missing: bool) -> Option<SharedString> {
+    missing.then_some("Install git-annex where Git can find it first.".into())
+}
+
 fn label(text: &str, missing: bool) -> SharedString {
     if missing {
         format!("{text} (install git-annex)").into()
@@ -36,7 +40,7 @@ fn entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing,
+        disabled_reason: install_reason(missing),
         action: Box::new(ContextMenuAction::RunLargeFileCommand { repo_id, command }),
     }
 }
@@ -52,7 +56,7 @@ fn prompt_entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing,
+        disabled_reason: install_reason(missing),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::annex(repo_id, AnnexPopoverKind::Prompt(prompt)),
         }),
@@ -70,7 +74,10 @@ fn network_entry(
         label: label(text, missing),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: missing || repo.large_file_command_busy(&command),
+        disabled_reason: install_reason(missing).or_else(|| {
+            repo.large_file_command_busy(&command)
+                .then_some("Wait for the current git-annex operation to finish.".into())
+        }),
         action: Box::new(ContextMenuAction::RunLargeFileCommand {
             repo_id: repo.id,
             command,
@@ -599,12 +606,14 @@ mod tests {
             AnnexTrust::Untrusted,
         ] {
             let ContextMenuItem::Entry {
-                action, disabled, ..
+                action,
+                disabled_reason,
+                ..
             } = trust_entry(repo_id, "backup".into(), trust, false)
             else {
                 panic!("expected menu entry");
             };
-            assert!(!disabled);
+            assert!(disabled_reason.is_none());
             match *action {
                 ContextMenuAction::OpenPopover { kind } => {
                     assert_eq!(trust, AnnexTrust::Trusted);

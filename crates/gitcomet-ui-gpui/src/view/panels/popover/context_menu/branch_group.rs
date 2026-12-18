@@ -49,7 +49,7 @@ pub(super) fn model(
         label: if pinned { "Unpin group" } else { "Pin group" }.into(),
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::ToggleSidebarPin {
             repo_id,
             key: collapse_key.clone(),
@@ -67,7 +67,7 @@ pub(super) fn model(
             .into(),
         ),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
             collapse_key: collapse_key.clone().into(),
             collapsed: !collapsed,
@@ -89,7 +89,7 @@ pub(super) fn model(
             label: label.into(),
             icon: Some(icon.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetBranchGroupCollapsedRecursive {
                 section,
                 remote: remote.map(ToOwned::to_owned),
@@ -133,7 +133,7 @@ pub(super) fn model(
                 label: label.into(),
                 icon: Some(icon.into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 // Resolved on activation, like the delete below: the member list
                 // is only needed once, not on every repaint of the open menu.
                 action: Box::new(ContextMenuAction::SetBranchGroupFocus {
@@ -155,7 +155,7 @@ pub(super) fn model(
             label: format!("Create branch in {group_label}").into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::CreateBranchFromRefPrompt {
                     repo_id,
@@ -169,18 +169,40 @@ pub(super) fn model(
 
     // While a filter is live the group shows only its matches, so the entry
     // says so rather than implying it covers the whole group.
+    items.push(ContextMenuItem::Separator);
+    items.push(delete_group_entry(
+        repo_id,
+        section,
+        remote,
+        path,
+        group_label,
+        deletable_count,
+        filtered,
+    ));
+    ContextMenuModel::new(items)
+}
+
+fn delete_group_entry(
+    repo_id: RepoId,
+    section: BranchSection,
+    remote: Option<&str>,
+    path: &str,
+    group_label: String,
+    deletable_count: usize,
+    filtered: bool,
+) -> ContextMenuItem {
     let count_label = if filtered {
         format!("{} matching", branch_count_label(deletable_count))
     } else {
         branch_count_label(deletable_count)
     };
 
-    items.push(ContextMenuItem::Separator);
-    items.push(ContextMenuItem::Entry {
+    ContextMenuItem::Entry {
         label: format!("Delete {count_label} in {group_label}").into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: deletable_count == 0,
+        disabled_reason: (deletable_count == 0)
+            .then_some("No branches can be deleted here. The current branch is excluded.".into()),
         // Resolved when the entry is activated rather than baked in here: this
         // model is rebuilt on every repaint of the open menu, and materialising
         // a few hundred branch names per frame to render one count is waste.
@@ -192,9 +214,7 @@ pub(super) fn model(
             path: path.to_owned(),
             group_label,
         }),
-    });
-
-    ContextMenuModel::new(items)
+    }
 }
 
 fn branch_count_label(count: usize) -> String {

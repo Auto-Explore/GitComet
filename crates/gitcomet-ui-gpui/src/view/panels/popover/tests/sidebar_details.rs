@@ -302,7 +302,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                                 ContextMenuItem::Entry {
                                     label: entry,
                                     action,
-                                    disabled: false,
+                                    disabled_reason: None,
                                     ..
                                 } if entry.as_ref() == label => Some((**action).clone()),
                                 _ => None,

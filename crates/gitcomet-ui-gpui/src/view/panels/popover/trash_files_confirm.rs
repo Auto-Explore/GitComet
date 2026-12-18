@@ -8,69 +8,87 @@ use gitcomet_state::msg::RepoPathList;
 use gpui::InteractiveElement as _;
 use rustc_hash::FxHashMap;
 
-pub(super) fn eligible(
+const SELECTION_CHANGED: &str = "The file list changed. Check the selection and try again.";
+
+pub(super) fn disabled_reason(
     host: &PopoverHost,
     state: &AppState,
     repo: &RepoState,
     area: DiffArea,
     paths: &RepoPathList,
-) -> bool {
+) -> Option<&'static str> {
     if !host.store.admits_save(false)
         || host.store.shows_linked_worktree(state)
         || host.store.binding.is_some_and(|binding| {
             binding.repo_id != repo.id || binding.repository(state).is_none()
         })
-        || paths.is_empty()
-        || repo.is_bare()
-        || repo.bare_mode_conversion.is_busy()
+    {
+        return Some("Open the working tree in its own repository tab to delete files.");
+    }
+    if paths.is_empty() {
+        return Some("Select a file to move to Trash.");
+    }
+    if repo.is_bare() {
+        return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+    }
+    if repo.bare_mode_conversion.is_busy()
         || repo.git_operation_in_flight()
         || repo.local_actions_in_flight > 0
     {
-        return false;
+        return Some("Wait for the current Git operation to finish.");
     }
     let Some(entries) = repo.status_entries_for_area(area) else {
-        return false;
+        return Some("Wait for the file list to load.");
     };
     let mut selected: FxHashMap<_, _> = paths.as_slice().iter().map(|path| (path, false)).collect();
     if selected.len() != paths.len()
-        || selected.keys().any(|path| {
-            gitcomet_core::path_utils::validated_repo_relative_path(path).is_err()
-                || repo.head_gitlink_paths.contains(*path)
-        })
+        || selected
+            .keys()
+            .any(|path| gitcomet_core::path_utils::validated_repo_relative_path(path).is_err())
+    {
+        return Some("Select distinct files inside this working tree.");
+    }
+    if selected
+        .keys()
+        .any(|path| repo.head_gitlink_paths.contains(*path))
         || repo.submodules.ready().is_some_and(|modules| {
             modules
                 .iter()
                 .any(|module| selected.contains_key(&module.path))
         })
     {
-        return false;
+        return Some("Use Remove submodule to remove a submodule.");
     }
-
     let other = match area {
         DiffArea::Staged => DiffArea::Unstaged,
         DiffArea::Unstaged => DiffArea::Staged,
     };
-    if repo.status_entries_for_area(other).is_some_and(|entries| {
-        entries.iter().any(|entry| {
-            (entry.kind == FileStatusKind::Conflicted
-                || (other == DiffArea::Unstaged && entry.kind == FileStatusKind::Deleted))
-                && selected.contains_key(&entry.path)
-        })
-    }) {
-        return false;
+    let blocked = |kind, check_deleted| match kind {
+        FileStatusKind::Conflicted => Some("Resolve the selected conflicts before deleting files."),
+        FileStatusKind::Deleted if check_deleted => {
+            Some("A selected file has already been deleted.")
+        }
+        _ => None,
+    };
+    for entry in repo.status_entries_for_area(other).unwrap_or_default() {
+        if selected.contains_key(&entry.path)
+            && let Some(reason) = blocked(entry.kind, other == DiffArea::Unstaged)
+        {
+            return Some(reason);
+        }
     }
     for entry in entries {
         if let Some(found) = selected.get_mut(&entry.path) {
-            if matches!(
-                entry.kind,
-                FileStatusKind::Deleted | FileStatusKind::Conflicted
-            ) {
-                return false;
+            if let Some(reason) = blocked(entry.kind, true) {
+                return Some(reason);
             }
             *found = true;
         }
     }
-    selected.values().all(|found| *found)
+    selected
+        .values()
+        .any(|found| !found)
+        .then_some(SELECTION_CHANGED)
 }
 
 pub(super) fn panel(
@@ -98,7 +116,7 @@ pub(super) fn panel(
             .find(|repo| {
                 repo.id == repo_id
                     && repo.lifetime() == lifetime
-                    && eligible(this, state, repo, area, paths)
+                    && disabled_reason(this, state, repo, area, paths).is_none()
             })
             .map(|repo| repo.spec.workdir.clone())
     };
@@ -133,7 +151,7 @@ pub(super) fn panel(
                 else {
                     this.push_toast(
                         components::ToastKind::Warning,
-                        "The file list changed. Check the selection and try again.".to_string(),
+                        SELECTION_CHANGED.to_string(),
                         cx,
                     );
                     this.close_popover_and_restore_focus(window, cx);

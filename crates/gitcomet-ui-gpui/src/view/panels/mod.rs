@@ -10,9 +10,7 @@ pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum AppMenuAction {
     CommandPalette,
-    /// Reveal the open file in the sidebar's file explorer. Like every other
-    /// variant here, whether it can run is carried by the menu item's own
-    /// `disabled` flag rather than duplicated in the payload.
+    /// Reveal the open file in the sidebar's file explorer.
     LocateFileInExplorer,
     /// Open the active repository's remote in the browser, or its picker.
     OpenRemoteInBrowser,
@@ -747,7 +745,7 @@ enum ContextMenuItem {
         label: SharedString,
         icon: Option<SharedString>,
         shortcut: Option<SharedString>,
-        disabled: bool,
+        disabled_reason: Option<SharedString>,
         action: Box<ContextMenuAction>,
     },
     /// A caption plus a segmented control, for settings whose options are
@@ -771,9 +769,23 @@ impl ContextMenuItem {
 
     fn is_selectable(&self) -> bool {
         match self {
-            Self::Entry { disabled, .. } => !disabled,
+            Self::Entry {
+                disabled_reason, ..
+            } => disabled_reason.is_none(),
             Self::Submenu { menu, .. } => menu.first_selectable().is_some(),
             _ => false,
+        }
+    }
+
+    fn disabled_reason(&self) -> Option<&SharedString> {
+        match self {
+            Self::Entry {
+                disabled_reason, ..
+            } => disabled_reason.as_ref(),
+            Self::Submenu { menu, .. } if menu.first_selectable().is_none() => {
+                menu.items.iter().find_map(Self::disabled_reason)
+            }
+            _ => None,
         }
     }
 
@@ -896,7 +908,7 @@ impl ContextMenuModel {
             label: crate::view::panes::hidden_sections::hide_section_label(title),
             icon: Some("icons/eye_off.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::HideSidebarSection { section_key }),
         });
         self
@@ -957,6 +969,13 @@ impl ContextMenuModel {
     fn with_shortcut_keycaps(mut self) -> Self {
         self.shortcut_keycaps = true;
         self
+    }
+
+    fn tooltip(&self, index: usize) -> Option<&SharedString> {
+        self.items
+            .get(index)?
+            .disabled_reason()
+            .or_else(|| self.entry_tooltips.get(&index))
     }
 
     fn with_entry_tooltips(mut self, entry_tooltips: FxHashMap<usize, SharedString>) -> Self {

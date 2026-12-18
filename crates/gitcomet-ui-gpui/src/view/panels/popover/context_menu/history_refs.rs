@@ -94,7 +94,7 @@ pub(super) fn model(
                 .into(),
             ),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ToggleHistoryRefGroup {
                 target: target.clone(),
             }),

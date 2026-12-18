@@ -23,7 +23,7 @@ fn model_for_visibility(repo_id: RepoId, hidden: bool, ignored: bool) -> Context
             label: "Show hidden files".into(),
             icon: hidden.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetExplorerVisibility {
                 repo_id,
                 hidden: Some(!hidden),
@@ -34,7 +34,7 @@ fn model_for_visibility(repo_id: RepoId, hidden: bool, ignored: bool) -> Context
             label: "Show ignored files".into(),
             icon: ignored.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetExplorerVisibility {
                 repo_id,
                 hidden: None,

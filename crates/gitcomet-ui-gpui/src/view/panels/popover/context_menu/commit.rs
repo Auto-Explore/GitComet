@@ -280,7 +280,6 @@ fn model_with_header(
             components::ContextMenuText::new(header_text).max_lines(2),
         ));
     }
-    let mut entry_tooltips = FxHashMap::default();
     if include_header && !commit_summary.is_empty() {
         items.push(ContextMenuItem::Label(
             components::ContextMenuText::new(commit_summary).max_lines(4),
@@ -297,7 +296,7 @@ fn model_with_header(
     // Cherry-pick, revert, squash, and rebase all contend for git's single
     // sequencer slot, so any in-flight operation (or a merge waiting to be
     // concluded) disables starting every one of them, not just its own kind.
-    let history_rewrite_disabled = repo.is_some_and(|repo| repo.history_rewrite_busy());
+    let history_blocker = repo.and_then(history_rewrite_disabled_reason);
 
     // "Squash N commits" appears only when the right-clicked commit is part
     // of the active multi-selection and the whole selection passes the squash
@@ -317,7 +316,7 @@ fn model_with_header(
             // The branch menu's "Squash into current" icon.
             icon: Some("icons/arrow_right.svg".into()),
             shortcut: None,
-            disabled: history_rewrite_disabled,
+            disabled_reason: history_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::SquashSelectedCommits { repo_id }),
         });
         items.push(ContextMenuItem::Separator);
@@ -328,7 +327,7 @@ fn model_with_header(
             label,
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("P".into()),
-            disabled: history_rewrite_disabled,
+            disabled_reason: history_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::OpenInteractiveCherryPickSetup {
                 repo_id,
                 entries,
@@ -341,7 +340,7 @@ fn model_with_header(
         label: "Start file browsing".into(),
         icon: Some("icons/history.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::BrowseRepositoryAtCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -354,7 +353,7 @@ fn model_with_header(
             label: "Copy commit SHA".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: Some("C".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyCommitSha {
                 commit_id: commit_id.clone(),
             }),
@@ -370,7 +369,7 @@ fn model_with_header(
                 },
                 icon: Some("icons/copy.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::CopyText { text: name }),
             });
         }
@@ -383,7 +382,7 @@ fn model_with_header(
             label: "Copy commit permalink".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyText { text: permalink }),
         });
     }
@@ -403,12 +402,13 @@ fn model_with_header(
     ));
     items.push(super::export::submenu(repo_id, repo, commit_id));
     let add_tag_disabled = !this.state.git_log_settings.show_history_tags;
-    let add_tag_ix = items.len();
     items.push(ContextMenuItem::Entry {
         label: "Add tag".into(),
         icon: Some("icons/tag.svg".into()),
         shortcut: Some("T".into()),
-        disabled: add_tag_disabled,
+        disabled_reason: add_tag_disabled.then_some(
+            "Enable “Show tags in history view” in Global Settings > Git log to add tags.".into(),
+        ),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::CreateTagPrompt {
                 repo_id,
@@ -416,17 +416,11 @@ fn model_with_header(
             },
         }),
     });
-    if add_tag_disabled {
-        entry_tooltips.insert(
-            add_tag_ix,
-            "Enable “Show tags in history view” in Global Settings > Git log to add tags.".into(),
-        );
-    }
     items.push(ContextMenuItem::Entry {
         label: "Checkout (detached)".into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: Some("D".into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CheckoutCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -436,7 +430,7 @@ fn model_with_header(
         label: "Create branch from this commit".into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::CreateBranchFromRefPrompt {
                 repo_id,
@@ -451,7 +445,7 @@ fn model_with_header(
             label: "Cherry-pick".into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("P".into()),
-            disabled: history_rewrite_disabled,
+            disabled_reason: history_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::CherryPickCommit {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -462,7 +456,7 @@ fn model_with_header(
         label: format!("Revert {short}").into(),
         icon: Some("icons/undo.svg".into()),
         shortcut: Some("R".into()),
-        disabled: history_rewrite_disabled,
+        disabled_reason: history_blocker.map(Into::into),
         action: Box::new(ContextMenuAction::RevertCommit {
             repo_id,
             commit_id: commit_id.clone(),
@@ -480,7 +474,7 @@ fn model_with_header(
             label: format!("Rebase {current_branch} onto {target_label}").into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: Some("B".into()),
-            disabled: history_rewrite_disabled,
+            disabled_reason: history_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::RebaseOntoConfirm {
                     repo_id,
@@ -510,7 +504,7 @@ fn model_with_header(
             label: irebase_label,
             icon: Some("icons/refresh.svg".into()),
             shortcut: Some("I".into()),
-            disabled: history_rewrite_disabled,
+            disabled_reason: history_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::LoadInteractiveRebaseSetup {
                 repo_id,
                 base: sha.clone(),
@@ -523,10 +517,14 @@ fn model_with_header(
         ));
     }
 
-    let merge_into_current_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
+    let merge_blocker = super::super::merge_commit_confirm::merge_commit_disabled_reason(
         repo,
         &this.state.large_file_settings,
-    ) || commit_is_ancestor_of_head(this, repo_id, commit_id);
+    )
+    .or_else(|| {
+        commit_is_ancestor_of_head(this, repo_id, commit_id)
+            .then_some("This commit is already part of the current history.")
+    });
     let mut merge = Vec::new();
     for (label, shortcut, fast_forward) in [
         (
@@ -544,7 +542,7 @@ fn model_with_header(
             label: label.into(),
             icon: Some("icons/swap.svg".into()),
             shortcut: Some(shortcut.into()),
-            disabled: merge_into_current_disabled,
+            disabled_reason: merge_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::MergeCommitConfirm {
                     repo_id,
@@ -563,7 +561,7 @@ fn model_with_header(
     items.push(ContextMenuItem::Separator);
     items.push(super::reset_submenu(repo_id, &sha));
 
-    ContextMenuModel::new(items).with_entry_tooltips(entry_tooltips)
+    ContextMenuModel::new(items)
 }
 
 #[cfg(test)]

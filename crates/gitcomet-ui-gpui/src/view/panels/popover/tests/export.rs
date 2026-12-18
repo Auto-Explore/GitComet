@@ -117,7 +117,7 @@ fn patch_series_needs_the_clicked_commit_and_another_even_outside_loaded_history
         let export = outside.submenu("Export");
         assert!(export.is_selectable(0));
         assert!(!export.is_selectable(1));
-        assert!(export.entry_tooltips[&1].contains("two commits"));
+        assert!(export.tooltip(1).unwrap().contains("two commits"));
     }
     fixture.activate(cx, 1, "Patch multiple commits");
     assert!(!cx.did_prompt_for_new_path());

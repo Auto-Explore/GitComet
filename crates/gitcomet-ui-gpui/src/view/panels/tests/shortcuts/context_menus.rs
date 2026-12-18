@@ -33,8 +33,10 @@ fn context_menu_entry_disabled_by_label(model: &ContextMenuModel, expected: &str
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == expected => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == expected => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected `{expected}` entry to exist"))
@@ -48,8 +50,10 @@ fn context_menu_entry_disabled_by_label_prefix(model: &ContextMenuModel, prefix:
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref().starts_with(prefix) => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref().starts_with(prefix) => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected entry starting with `{prefix}` to exist"))
@@ -333,7 +337,7 @@ fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui:
             assert!(matches!(&kind, PopoverKind::DiffEditorMenu { repo_id: None, copy_text: Some(text), .. } if text == "selected"));
             let model = host.context_menu_model(&kind, cx).unwrap();
             let mut entries = model.items.into_iter().filter_map(|item| match item {
-                ContextMenuItem::Entry { label, disabled, action, .. } => Some((label, disabled, action)),
+                ContextMenuItem::Entry { label, disabled_reason, action, .. } => Some((label, disabled_reason.is_some(), action)),
                 _ => None,
             });
             let (label, disabled, action) = entries.next().expect("copy action");

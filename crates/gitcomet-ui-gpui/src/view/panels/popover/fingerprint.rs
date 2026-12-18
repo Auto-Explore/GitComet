@@ -337,7 +337,7 @@ fn hash_repo_for_popover<H: Hasher>(
         // File counts come from the lists' files, and Apply follows the busy
         // state. Collapse state is view-local and only changes by closing it.
         PopoverKind::DiscardFolderChangesConfirm { .. } => {
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
             repo.history_state.commit_details_rev.hash(hasher);
             repo.history_state.range_files_rev.hash(hasher);
             repo.worktree_status_cache_rev().hash(hasher);
@@ -466,13 +466,13 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.branches_rev.hash(hasher);
             repo.remote_branches_rev.hash(hasher);
             repo.staged_status_rev.hash(hasher);
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
         }
 
         // The buttons follow the repo's busy state.
         PopoverKind::ApplyFileChangeConfirm { .. }
         | PopoverKind::InteractiveCherryPickConfirm { .. } => {
-            repo.history_rewrite_busy().hash(hasher);
+            history_rewrite_disabled_reason(repo).hash(hasher);
         }
 
         // Most prompt-style popovers don't require live state updates.

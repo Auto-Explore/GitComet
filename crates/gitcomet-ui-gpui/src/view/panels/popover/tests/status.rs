@@ -794,8 +794,10 @@ fn menu_entries(model: &ContextMenuModel) -> Vec<(String, bool)> {
         .iter()
         .filter_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } => Some((label.to_string(), !*disabled)),
+                label,
+                disabled_reason,
+                ..
+            } => Some((label.to_string(), disabled_reason.is_none())),
             _ => None,
         })
         .collect()

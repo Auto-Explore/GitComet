@@ -3179,8 +3179,12 @@ fn branch_group_entry(model: &ContextMenuModel, starts_with: &str) -> (String, b
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.starts_with(starts_with) => Some((label.to_string(), *disabled)),
+                label,
+                disabled_reason,
+                ..
+            } if label.starts_with(starts_with) => {
+                Some((label.to_string(), disabled_reason.is_some()))
+            }
             _ => None,
         })
         .unwrap_or_else(|| {

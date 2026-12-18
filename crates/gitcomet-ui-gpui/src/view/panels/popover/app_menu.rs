@@ -8,7 +8,7 @@ fn push_entry(
     debug_selector: &'static str,
     label: &'static str,
     shortcut: Shortcut,
-    disabled: bool,
+    disabled_reason: Option<&'static str>,
     action: AppMenuAction,
 ) {
     let ix = items.len();
@@ -16,7 +16,7 @@ fn push_entry(
         label: label.into(),
         icon: None,
         shortcut: shortcut.label().map(SharedString::from),
-        disabled,
+        disabled_reason: disabled_reason.map(Into::into),
         action: Box::new(ContextMenuAction::AppMenu(action)),
     });
     debug_selectors.insert(ix, debug_selector.into());
@@ -36,7 +36,7 @@ fn push_settings_entries(
         "app_menu_settings",
         crate::menu_labels::GLOBAL_SETTINGS,
         Shortcut::Secondary(","),
-        false,
+        None,
         AppMenuAction::Settings,
     );
     push_entry(
@@ -45,11 +45,39 @@ fn push_settings_entries(
         "app_menu_repository_settings",
         crate::menu_labels::REPOSITORY_SETTINGS,
         Shortcut::None,
-        settings_path.is_none(),
+        settings_path
+            .is_none()
+            .then_some("Open a repository and wait for it to finish loading."),
         AppMenuAction::RepositorySettings {
             path: settings_path,
         },
     );
+}
+
+fn push_zoom_entries(
+    items: &mut Vec<ContextMenuItem>,
+    debug_selectors: &mut FxHashMap<usize, SharedString>,
+) {
+    for (debug_selector, label, shortcut, action) in [
+        ("app_menu_zoom_in", "Zoom In", "=", AppMenuAction::ZoomIn),
+        ("app_menu_zoom_out", "Zoom Out", "-", AppMenuAction::ZoomOut),
+        (
+            "app_menu_reset_zoom",
+            "Reset Zoom",
+            "0",
+            AppMenuAction::ResetZoom,
+        ),
+    ] {
+        push_entry(
+            items,
+            debug_selectors,
+            debug_selector,
+            label,
+            Shortcut::Secondary(shortcut),
+            None,
+            action,
+        );
+    }
 }
 
 pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
@@ -78,7 +106,7 @@ pub(super) fn model_with_update_checks_disabled(
             "app_menu_command_palette",
             crate::menu_labels::COMMAND_PALETTE,
             Shortcut::Secondary("P"),
-            false,
+            None,
             AppMenuAction::CommandPalette,
         );
     }
@@ -89,7 +117,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_open_workspace",
         crate::menu_labels::OPEN_WORKSPACE,
         Shortcut::Secondary("Shift+R"),
-        false,
+        None,
         AppMenuAction::OpenWorkspace,
     );
     if external_editor_configured {
@@ -99,7 +127,7 @@ pub(super) fn model_with_update_checks_disabled(
             "app_menu_open_in_code_editor",
             crate::menu_labels::OPEN_IN_CODE_EDITOR,
             Shortcut::Secondary("Shift+E"),
-            active_repo.is_none(),
+            active_repo.is_none().then_some(OPEN_REPO_REASON),
             AppMenuAction::OpenInCodeEditor {
                 path: active_repo.map(|repo| repo.spec.workdir.clone()),
             },
@@ -115,18 +143,19 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_locate_file",
         crate::menu_labels::OPEN_IN_FILE_EXPLORER,
         Shortcut::Secondary("Shift+L"),
-        !can_locate,
+        (!can_locate).then_some("Open a file in this repository first."),
         AppMenuAction::LocateFileInExplorer,
     );
-    let can_open_remote =
-        active_repo.is_some_and(|repo| remote_web_request(repo).unavailable_reason().is_none());
+    let remote_blocker = active_repo.map_or(Some(OPEN_REPO_REASON), |repo| {
+        remote_web_request(repo).unavailable_reason()
+    });
     push_entry(
         &mut items,
         &mut debug_selectors,
         "app_menu_open_remote_in_browser",
         crate::menu_labels::OPEN_REMOTE_IN_BROWSER,
         Shortcut::Secondary("K"),
-        !can_open_remote,
+        remote_blocker,
         AppMenuAction::OpenRemoteInBrowser,
     );
 
@@ -138,7 +167,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_show_reflog",
         "Reflog",
         Shortcut::None,
-        active_repo_id.is_none(),
+        active_repo_id.is_none().then_some(OPEN_REPO_REASON),
         AppMenuAction::ShowReflog {
             repo_id: active_repo_id,
         },
@@ -151,7 +180,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_apply_patch",
         crate::menu_labels::APPLY_PATCH,
         Shortcut::None,
-        active_repo_id.is_none(),
+        active_repo_id.is_none().then_some(OPEN_REPO_REASON),
         AppMenuAction::ApplyPatch {
             repo_id: active_repo_id,
         },
@@ -162,7 +191,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_check_for_updates",
         crate::menu_labels::CHECK_FOR_UPDATES,
         Shortcut::None,
-        update_checks_disabled,
+        update_checks_disabled.then_some("Update checks are disabled in this installation."),
         AppMenuAction::CheckForUpdates,
     );
     items.push(ContextMenuItem::Separator);
@@ -177,7 +206,8 @@ pub(super) fn model_with_update_checks_disabled(
                 label: entry.label.clone(),
                 icon: None,
                 shortcut: None,
-                disabled: entry.requires_repository && active_repo_id.is_none(),
+                disabled_reason: (entry.requires_repository && active_repo_id.is_none())
+                    .then_some(OPEN_REPO_REASON.into()),
                 action: Box::new(ContextMenuAction::AppMenu(
                     AppMenuAction::ExtensionCommand {
                         id: entry.id.clone(),
@@ -188,26 +218,7 @@ pub(super) fn model_with_update_checks_disabled(
         items.push(ContextMenuItem::Separator);
     }
 
-    for (debug_selector, label, shortcut, action) in [
-        ("app_menu_zoom_in", "Zoom In", "=", AppMenuAction::ZoomIn),
-        ("app_menu_zoom_out", "Zoom Out", "-", AppMenuAction::ZoomOut),
-        (
-            "app_menu_reset_zoom",
-            "Reset Zoom",
-            "0",
-            AppMenuAction::ResetZoom,
-        ),
-    ] {
-        push_entry(
-            &mut items,
-            &mut debug_selectors,
-            debug_selector,
-            label,
-            Shortcut::Secondary(shortcut),
-            false,
-            action,
-        );
-    }
+    push_zoom_entries(&mut items, &mut debug_selectors);
     items.push(ContextMenuItem::Separator);
 
     // Only platforms with a real desktop-entry story get the row at all; a
@@ -219,7 +230,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_install_desktop",
         "Install desktop integration",
         Shortcut::None,
-        false,
+        None,
         AppMenuAction::InstallDesktopIntegration,
     );
 
@@ -229,7 +240,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_close_window",
         "Close Window",
         Shortcut::Secondary("Shift+W"),
-        false,
+        None,
         AppMenuAction::CloseWindow,
     );
     push_entry(
@@ -238,7 +249,7 @@ pub(super) fn model_with_update_checks_disabled(
         "app_menu_quit",
         "Quit",
         Shortcut::Secondary("Q"),
-        false,
+        None,
         AppMenuAction::Quit,
     );
 

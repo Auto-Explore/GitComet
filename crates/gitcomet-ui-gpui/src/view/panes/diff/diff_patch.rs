@@ -225,7 +225,18 @@ impl DiffRenderer {
                             }
                         },
                     ));
-                    items.push(item.disabled(!allowed));
+                    items.push(if allowed {
+                        item
+                    } else {
+                        item.disabled(true).with_tooltip(match operation {
+                            PatchOperation::Stage | PatchOperation::Unstage => {
+                                "Staging is disabled in this diff view."
+                            }
+                            PatchOperation::Discard => {
+                                "This diff view does not allow editing the working tree."
+                            }
+                        })
+                    });
                 }
             }
         }

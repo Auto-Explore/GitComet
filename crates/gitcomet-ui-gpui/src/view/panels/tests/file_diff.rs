@@ -895,7 +895,7 @@ fn lfs_payload_diff_disables_pointer_patch_actions(cx: &mut gpui::TestAppContext
                 // stale or programmatically opened menu must not act on it.
                 let model = host.context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 4 }, cx).unwrap();
                 let entries: Vec<_> = model.items.iter().filter_map(|item| match item {
-                    ContextMenuItem::Entry { disabled, .. } => Some(*disabled),
+                    ContextMenuItem::Entry { disabled_reason, .. } => Some(disabled_reason.is_some()),
                     _ => None,
                 }).collect();
                 assert_eq!(entries, [true, true]);

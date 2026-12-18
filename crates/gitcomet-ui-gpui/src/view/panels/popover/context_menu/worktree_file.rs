@@ -42,14 +42,16 @@ pub(super) fn model(
             } => summary.unstaged.iter().any(|file| &file.path == path),
             _ => false,
         });
-    let entry =
-        |label: &'static str, icon: &'static str, disabled, action| ContextMenuItem::Entry {
-            label: label.into(),
-            icon: Some(icon.into()),
-            shortcut: None,
-            disabled,
-            action: Box::new(action),
-        };
+    let entry = |label: &'static str,
+                 icon: &'static str,
+                 disabled_reason: Option<SharedString>,
+                 action| ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: None,
+        disabled_reason,
+        action: Box::new(action),
+    };
     let mut items = vec![
         ContextMenuItem::Header(
             path.file_name()
@@ -65,7 +67,7 @@ pub(super) fn model(
         entry(
             "View diff",
             "icons/file.svg",
-            !can_view,
+            (!can_view).then_some("This change is no longer listed for the worktree.".into()),
             ContextMenuAction::OpenWorktreeDiff {
                 repo_id,
                 worktree_path: worktree_path.to_path_buf(),
@@ -75,7 +77,7 @@ pub(super) fn model(
         entry(
             "Open in worktree tab",
             "icons/open_external.svg",
-            !can_view,
+            (!can_view).then_some("This change is no longer listed for the worktree.".into()),
             ContextMenuAction::OpenSubmoduleDiffInTab {
                 path: worktree_path.to_path_buf(),
                 target: target.clone(),
@@ -84,7 +86,7 @@ pub(super) fn model(
         entry(
             "Open file",
             "icons/file.svg",
-            !exists,
+            (!exists).then_some("The file is missing from this worktree.".into()),
             ContextMenuAction::OpenWorktreeFile {
                 worktree_path: worktree_path.to_path_buf(),
                 path: path.to_path_buf(),
@@ -93,7 +95,9 @@ pub(super) fn model(
         entry(
             "Open file location",
             "icons/folder.svg",
-            absolute.is_none(),
+            absolute
+                .is_none()
+                .then_some("The file path could not be resolved in this worktree.".into()),
             ContextMenuAction::OpenWorktreeFileLocation {
                 worktree_path: worktree_path.to_path_buf(),
                 path: path.to_path_buf(),
@@ -104,7 +108,7 @@ pub(super) fn model(
         items.push(entry(
             "Open in code editor",
             "icons/open_external.svg",
-            !exists,
+            (!exists).then_some("The file is missing from this worktree.".into()),
             ContextMenuAction::OpenInCodeEditor {
                 repo_id: None,
                 path: absolute.clone().unwrap_or_default(),
@@ -116,7 +120,7 @@ pub(super) fn model(
         items.push(entry(
             "Copy absolute path",
             "icons/copy.svg",
-            false,
+            None,
             ContextMenuAction::CopyText {
                 text: path_text_for_copy(&absolute),
             },
@@ -126,7 +130,7 @@ pub(super) fn model(
         label: "Copy relative path".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: Some("C".into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CopyText {
             text: path_text_for_copy(path),
         }),

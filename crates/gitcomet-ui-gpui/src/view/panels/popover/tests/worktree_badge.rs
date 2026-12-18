@@ -81,13 +81,15 @@ fn worktree_folder_location_is_cached_until_menu_reopens(cx: &mut gpui::TestAppC
                     .iter()
                     .find_map(|item| match item {
                         ContextMenuItem::Entry {
-                            action, disabled, ..
+                            action,
+                            disabled_reason,
+                            ..
                         } if matches!(
                             action.as_ref(),
                             ContextMenuAction::OpenRepositoryLocation { .. }
                         ) =>
                         {
-                            Some(*disabled)
+                            Some(disabled_reason.is_some())
                         }
                         _ => None,
                     })
@@ -197,7 +199,7 @@ fn resolving_folder_availability_keeps_the_open_worktree_submenu_selected(
     assert!(cx.debug_bounds("context_submenu_2").is_some());
     cx.update(|_, app| {
         host.update(app, |host, cx| {
-            host.worktree_menu_location = Some((path, true));
+            host.worktree_menu_location = Some((path, Some(true)));
             cx.notify();
         });
     });

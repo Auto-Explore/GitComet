@@ -90,12 +90,11 @@ fn auto_fetch_status_items(
 
 pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     let active_repo_id = this.active_repo_id();
-    let repo_disabled = active_repo_id.is_none();
+    let repo_blocker = active_repo_id.is_none().then_some(OPEN_REPO_REASON);
     // Pull's own reason also covers bare repositories; the bare-action guard skips it.
-    let pull_unavailable = this
-        .active_repo()
-        .and_then(|repo| pull_unavailable_reason(repo, &this.state.large_file_settings));
-    let pull_disabled = this.active_repo().is_none() || pull_unavailable.is_some();
+    let pull_unavailable = this.active_repo().map_or(Some(OPEN_REPO_REASON), |repo| {
+        pull_unavailable_reason(repo, &this.state.large_file_settings)
+    });
     let repo_id = active_repo_id.unwrap_or(RepoId(0));
     let upstream = super::active_branch_tracking_upstream(this);
 
@@ -106,7 +105,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Pull (default)".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: None,
-            disabled: pull_disabled,
+            disabled_reason: pull_unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::Pull {
                 repo_id,
                 mode: PullMode::Default,
@@ -116,7 +115,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Pull (fast-forward if possible)".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("F".into()),
-            disabled: pull_disabled,
+            disabled_reason: pull_unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::Pull {
                 repo_id,
                 mode: PullMode::FastForwardIfPossible,
@@ -126,7 +125,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Pull (fast-forward only)".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("O".into()),
-            disabled: pull_disabled,
+            disabled_reason: pull_unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::Pull {
                 repo_id,
                 mode: PullMode::FastForwardOnly,
@@ -136,7 +135,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Pull (rebase)".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("R".into()),
-            disabled: pull_disabled,
+            disabled_reason: pull_unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::Pull {
                 repo_id,
                 mode: PullMode::Rebase,
@@ -147,7 +146,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Fetch all".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("A".into()),
-            disabled: repo_disabled,
+            disabled_reason: repo_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::FetchAll { repo_id }),
         },
     ]);
@@ -165,26 +164,17 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Prune merged branches".into(),
             icon: Some("icons/broom.svg".into()),
             shortcut: None,
-            disabled: repo_disabled,
+            disabled_reason: repo_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
         },
         ContextMenuItem::Entry {
             label: "Prune local tags".into(),
             icon: Some("icons/tag.svg".into()),
             shortcut: None,
-            disabled: repo_disabled,
+            disabled_reason: repo_blocker.map(Into::into),
             action: Box::new(ContextMenuAction::PruneLocalTags { repo_id }),
         },
     ]);
-    if let Some(reason) = pull_unavailable {
-        for (ix, item) in model.items.iter().enumerate() {
-            if let ContextMenuItem::Entry { action, .. } = item
-                && matches!(action.as_ref(), ContextMenuAction::Pull { .. })
-            {
-                model.entry_tooltips.insert(ix, reason.into());
-            }
-        }
-    }
     model.items.extend(super::large_file::pull_items(
         &this.state,
         this.active_repo(),

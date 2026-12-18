@@ -73,7 +73,7 @@ fn external_diff_entry(
         label: "View diff in external tool".into(),
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::LaunchDifftool {
             repo_id,
             target,
@@ -99,7 +99,7 @@ fn comparison_submenu(
             label: format!("Mark {label} for comparison").into(),
             icon: Some(icon.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::MarkForComparison {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -110,7 +110,7 @@ fn comparison_submenu(
             label: "Compare with working tree".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithWorkingTree {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -150,7 +150,7 @@ fn marked_comparison_entries(
             label: compare_with_mark_label(mark_label),
             icon: Some("icons/open_external.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithMarked {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -161,7 +161,7 @@ fn marked_comparison_entries(
             label: "Compare with merge base".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CompareWithMergeBase {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -173,7 +173,7 @@ fn marked_comparison_entries(
         label: "Clear comparison mark".into(),
         icon: Some("icons/generic_close.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::ClearComparisonMark { repo_id }),
     });
     items
@@ -254,7 +254,7 @@ pub(super) fn push_copy_path_entries(
             label: "Copy absolute path".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyText {
                 text: path_text_for_copy(&absolute),
             }),
@@ -268,7 +268,7 @@ pub(super) fn push_copy_path_entries(
         label: "Copy relative path".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: relative_shortcut,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::CopyText {
             text: path_text_for_copy(path),
         }),
@@ -323,7 +323,7 @@ fn reset_submenu(repo_id: RepoId, target: &str) -> ContextMenuItem {
         label: label.into(),
         icon: (mode == ResetMode::Hard).then(|| "icons/warning.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::ResetPrompt {
                 repo_id,
@@ -416,12 +416,14 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
 
     model.items.iter().enumerate().find_map(|(ix, item)| {
         let ContextMenuItem::Entry {
-            shortcut, disabled, ..
+            shortcut,
+            disabled_reason,
+            ..
         } = item
         else {
             return None;
         };
-        if *disabled {
+        if disabled_reason.is_some() {
             return None;
         }
         let shortcut = shortcut.as_ref()?;
@@ -996,7 +998,7 @@ impl PopoverHost {
                         label: format!("Collapse {label}").into(),
                         icon: Some("icons/chevron_down.svg".into()),
                         shortcut: None,
-                        disabled: false,
+                        disabled_reason: None,
                         action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
                             collapse_key: key,
                             collapsed: true,
@@ -1224,15 +1226,23 @@ impl PopoverHost {
         &self,
         repo_id: RepoId,
         path: &std::path::Path,
-    ) -> Option<(
-        Vec<std::path::PathBuf>,
-        gitcomet_core::gitignore::GitignoreSuggestions,
-    )> {
-        let repo = self.state.repos.iter().find(|r| r.id == repo_id)?;
+    ) -> std::result::Result<
+        (
+            Vec<std::path::PathBuf>,
+            gitcomet_core::gitignore::GitignoreSuggestions,
+        ),
+        &'static str,
+    > {
+        let repo = self
+            .state
+            .repos
+            .iter()
+            .find(|r| r.id == repo_id)
+            .ok_or(OPEN_REPO_REASON)?;
         if repo.file_browser.source != gitcomet_core::domain::FileSource::WorkingDirectory
             || path.as_os_str().is_empty()
         {
-            return None;
+            return Err("Select a file or folder in the working tree.");
         }
         let paths: Vec<_> = if repo.file_browser.selection.paths.contains(path) {
             repo.file_browser.selection.paths.iter().cloned().collect()
@@ -1240,13 +1250,13 @@ impl PopoverHost {
             vec![path.to_path_buf()]
         };
         let Loadable::Ready(entries) = &repo.file_browser.entries else {
-            return None;
+            return Err("The file list is unavailable. Refresh the working tree first.");
         };
         let mut targets = Vec::new();
         for path in &paths {
             if matches!(&repo.submodules, Loadable::Ready(submodules) if submodules.iter().any(|submodule| submodule.path.as_path() == path))
             {
-                return None;
+                return Err("Submodules cannot be added to .gitignore here.");
             }
             let directory = entries.iter().any(|e| {
                 e.path.as_path() == path
@@ -1257,12 +1267,13 @@ impl PopoverHost {
                     .status_entry_for_path(DiffArea::Unstaged, path)
                     .is_some_and(|s| s.kind == gitcomet_core::domain::FileStatusKind::Untracked)
             {
-                return None;
+                return Err("Select only untracked files or folders.");
             }
             targets.push((path.clone(), directory));
         }
-        let suggestions = gitcomet_core::gitignore::suggestions_for_entries(&targets)?;
-        Some((paths, suggestions))
+        let suggestions = gitcomet_core::gitignore::suggestions_for_entries(&targets)
+            .ok_or("A selected path cannot be represented in .gitignore.")?;
+        Ok((paths, suggestions))
     }
 
     /// Seed the "Add to .gitignore" dialog when it opens.
@@ -1275,7 +1286,7 @@ impl PopoverHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let target = if self.gitignore_explorer {
-            self.explorer_gitignore_target(repo_id, path)
+            self.explorer_gitignore_target(repo_id, path).ok()
         } else {
             self.add_to_gitignore_target(repo_id, area, path, cx)
         };
@@ -1687,11 +1698,7 @@ impl PopoverHost {
                 .map(ToString::to_string)
                 .unwrap_or_else(|| context_menu_entry_debug_selector(label))
         };
-        let tooltip_text = menu_model
-            .entry_tooltips
-            .get(&ix)
-            .cloned()
-            .or(default_tooltip);
+        let tooltip_text = menu_model.tooltip(ix).cloned().or(default_tooltip);
         let tooltip_text_for_move = tooltip_text.clone();
         let move_model = menu_model.clone();
         let activate_model = menu_model.clone();
@@ -1702,6 +1709,9 @@ impl PopoverHost {
             .tooltip_host(self.tooltip_host.clone())
             .render(theme, ui_scale, cx)
             .role(gpui::Role::MenuItem)
+            .when_some(item.disabled_reason(), |row, reason| {
+                row.aria_description(reason.clone())
+            })
             .when(selected && depth == self.submenus.active_depth(), |row| {
                 row.aria_active_descendant()
             })
@@ -1826,6 +1836,23 @@ fn group_context_menu_rows(
     out
 }
 
+fn patch_disabled_reason(
+    allowed: bool,
+    has_patch: bool,
+    blocked: &'static str,
+) -> Option<SharedString> {
+    if !allowed {
+        Some(blocked.into())
+    } else {
+        (!has_patch).then_some("Select changes that can be applied as a patch.".into())
+    }
+}
+
+fn edit_file_disabled_reason(path: &std::path::Path) -> Option<SharedString> {
+    crate::view::should_bypass_text_file_preview_for_path(path)
+        .then_some("Image files cannot be edited in the text editor.".into())
+}
+
 fn interactive_rebase_action_menu_model(
     ix: usize,
     can_squash: bool,
@@ -1842,7 +1869,9 @@ fn interactive_rebase_action_menu_model(
             // would re-promote the instant it were picked back — so `pick`
             // locks for the position rather than turning into a surprise
             // reword. Demote a target by dropping it or removing the squash.
-            disabled: pick_locked,
+            disabled_reason: (pick_locked).then_some(
+                "This commit is the target of a squash and must stay set to reword.".into(),
+            ),
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Pick,
@@ -1852,7 +1881,7 @@ fn interactive_rebase_action_menu_model(
             label: "reword".into(),
             icon: None,
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Reword,
@@ -1862,7 +1891,8 @@ fn interactive_rebase_action_menu_model(
             label: "drop".into(),
             icon: None,
             shortcut: None,
-            disabled: !can_drop,
+            disabled_reason: (!can_drop)
+                .then_some("Keep at least one commit in the rebase.".into()),
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Drop,
@@ -1874,7 +1904,7 @@ fn interactive_rebase_action_menu_model(
             label: "squash".into(),
             icon: None,
             shortcut: None,
-            disabled: !can_squash,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetInteractiveRebaseAction {
                 ix,
                 action: InteractiveRebaseAction::Squash,
@@ -1891,7 +1921,7 @@ fn interactive_rebase_autosquash_menu_model() -> ContextMenuModel {
         label: mode.label().into(),
         icon: None,
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetInteractiveRebaseAutosquashMode { mode }),
     };
     ContextMenuModel::new(vec![
@@ -1946,6 +1976,62 @@ mod tests {
     }
 
     #[test]
+    fn extension_menu_actions_preserve_supplied_reasons_and_handle_blank_tooltips() {
+        use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+
+        let action =
+            || HostedMenuItem::action(HostedAction::new("Extension action", |_| {})).disabled(true);
+        let menu = ContextMenuModel::new(Vec::new()).with_extension_entries(vec![
+            action().with_tooltip("Choose a destination first."),
+            action().with_tooltip("  "),
+            action(),
+        ]);
+        assert_eq!(
+            menu.tooltip(1).map(AsRef::as_ref),
+            Some("Choose a destination first.")
+        );
+        assert_eq!(
+            menu.tooltip(2).map(AsRef::as_ref),
+            Some("The extension disabled this action.")
+        );
+        assert_eq!(menu.tooltip(2), menu.tooltip(3));
+        assert!(menu.first_selectable().is_none());
+    }
+
+    #[test]
+    fn disabled_reasons_take_precedence_over_help_and_follow_submenus() {
+        let entry = |reason: Option<&'static str>| ContextMenuItem::Entry {
+            label: "Fetch".into(),
+            icon: None,
+            shortcut: None,
+            disabled_reason: reason.map(Into::into),
+            action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
+        };
+        let reason = "No remote is configured.";
+        let menu = ContextMenuModel::new(vec![entry(None), entry(None), entry(Some(reason))])
+            .with_entry_tooltips(FxHashMap::from_iter([
+                (1, "Fetch all remotes".into()),
+                (2, "Old help".into()),
+            ]));
+        assert_eq!(menu.tooltip(0), None);
+        assert_eq!(
+            menu.tooltip(1).map(AsRef::as_ref),
+            Some("Fetch all remotes")
+        );
+        assert_eq!(menu.tooltip(2).map(AsRef::as_ref), Some(reason));
+        let blocked = ContextMenuModel::new(vec![
+            ContextMenuItem::Header("Remotes".into()),
+            entry(Some(reason)),
+        ]);
+        let parent = ContextMenuModel::new(vec![
+            ContextMenuItem::submenu("Enabled", "icon", menu),
+            ContextMenuItem::submenu("Disabled", "icon", blocked),
+        ]);
+        assert_eq!(parent.tooltip(0), None);
+        assert_eq!(parent.tooltip(1).map(AsRef::as_ref), Some(reason));
+    }
+
+    #[test]
     fn context_menu_shortcut_entry_ix_matches_first_enabled_single_character_entry() {
         let model = ContextMenuModel::new(vec![
             ContextMenuItem::Header("Test".into()),
@@ -1953,28 +2039,28 @@ mod tests {
                 label: "Disabled A".into(),
                 icon: None,
                 shortcut: Some("A".into()),
-                disabled: true,
+                disabled_reason: Some("No remote is configured.".into()),
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
             },
             ContextMenuItem::Entry {
                 label: "Enter".into(),
                 icon: None,
                 shortcut: Some("Enter".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(2) }),
             },
             ContextMenuItem::Entry {
                 label: "Ctrl Copy".into(),
                 icon: None,
                 shortcut: Some(secondary_shortcut("C").into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(3) }),
             },
             ContextMenuItem::Entry {
                 label: "Enabled A".into(),
                 icon: None,
                 shortcut: Some("A".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(4) }),
             },
         ]);
@@ -1994,21 +2080,21 @@ mod tests {
                 label: "Disabled".into(),
                 icon: None,
                 shortcut: Some("D".into()),
-                disabled: true,
+                disabled_reason: Some("No remote is configured.".into()),
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(1) }),
             },
             ContextMenuItem::Entry {
                 label: "First".into(),
                 icon: None,
                 shortcut: Some("Enter".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(2) }),
             },
             ContextMenuItem::Entry {
                 label: "Second".into(),
                 icon: None,
                 shortcut: Some("S".into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::FetchAll { repo_id: RepoId(3) }),
             },
         ]);

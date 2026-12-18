@@ -20,7 +20,7 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         label: "Switch branch".into(),
         icon: Some("icons/git_branch.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::BranchPicker {
                 purpose: BranchPickerPurpose::Checkout,
@@ -33,7 +33,7 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
             label: "Add remote".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::remote(repo_id, RemotePopoverKind::AddPrompt),
             }),
@@ -42,21 +42,21 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
             label: "Fetch all".into(),
             icon: Some("icons/arrow_down.svg".into()),
             shortcut: Some("F".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::FetchAll { repo_id }),
         });
         items.push(ContextMenuItem::Entry {
             label: "Prune merged branches".into(),
             icon: Some("icons/broom.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
         });
         items.push(ContextMenuItem::Entry {
             label: "Prune local tags".into(),
             icon: Some("icons/tag.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::PruneLocalTags { repo_id }),
         });
     }
@@ -70,7 +70,8 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         label: format!("Unpin all {section_name} ({pins})").into(),
         icon: Some("icons/pin.svg".into()),
         shortcut: None,
-        disabled: pins == 0,
+        disabled_reason: (pins == 0)
+            .then_some("There are no pinned branches in this section.".into()),
         action: Box::new(ContextMenuAction::UnpinAllBranches { repo_id, section }),
     });
     ContextMenuModel::new(items)

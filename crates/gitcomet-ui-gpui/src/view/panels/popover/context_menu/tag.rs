@@ -146,7 +146,7 @@ fn tag_names_model(
             label: format!("Delete tag {name}").into(),
             icon: Some("icons/trash.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::DeleteTag {
                 repo_id,
                 name: name.clone(),
@@ -158,7 +158,7 @@ fn tag_names_model(
                 label: format!("Push tag {name} to {remote}").into(),
                 icon: Some("icons/arrow_up.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::PushTag {
                     repo_id,
                     remote: remote.clone(),
@@ -170,7 +170,7 @@ fn tag_names_model(
                     label: format!("Delete tag {name} from {remote}").into(),
                     icon: Some("icons/trash.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::DeleteRemoteTag {
                         repo_id,
                         remote: remote.clone(),

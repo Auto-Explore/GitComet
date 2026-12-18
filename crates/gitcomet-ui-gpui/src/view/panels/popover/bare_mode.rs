@@ -31,7 +31,16 @@ pub(super) fn menu(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         label: "Disable bare mode".into(),
         icon: None,
         shortcut: None,
-        disabled: repo.is_none_or(|repo| !repo.is_bare() || repo.bare_mode_conversion.is_busy()),
+        disabled_reason: match repo {
+            None => Some(OPEN_REPO_REASON.into()),
+            Some(repo) if repo.bare_mode_conversion.is_busy() => {
+                Some("Wait for the bare repository conversion to finish.".into())
+            }
+            Some(repo) if !repo.is_bare() => {
+                Some("This repository already has a working tree.".into())
+            }
+            _ => None,
+        },
         action: Box::new(ContextMenuAction::PreviewDisableBareMode { repo_id }),
     }])
 }

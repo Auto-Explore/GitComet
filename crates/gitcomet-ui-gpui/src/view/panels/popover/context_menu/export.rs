@@ -34,30 +34,27 @@ pub(super) fn submenu(
             .into(),
         ),
         shortcut: None,
-        disabled: multiple && !can_export_series,
+        disabled_reason: (multiple && !can_export_series).then_some(SELECT_COMMITS.into()),
         action: Box::new(ContextMenuAction::ExportPatch {
             repo_id,
             commit_id: commit_id.clone(),
             multiple,
         }),
     };
-    let mut menu = ContextMenuModel::new(vec![
+    let menu = ContextMenuModel::new(vec![
         patch("Patch", false),
         patch("Patch multiple commits", true),
         ContextMenuItem::Entry {
             label: "Copy changes to clipboard".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyCommitChanges {
                 repo_id,
                 commit_id: commit_id.clone(),
             }),
         },
     ]);
-    if !can_export_series {
-        menu.entry_tooltips.insert(1, SELECT_COMMITS.into());
-    }
     ContextMenuItem::submenu("Export", "icons/arrow_down_to_line.svg", menu)
 }
 

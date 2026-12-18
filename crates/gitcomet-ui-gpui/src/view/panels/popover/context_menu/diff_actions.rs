@@ -14,7 +14,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             if let ContextMenuItem::Entry {
                 action,
                 label,
-                disabled,
+                disabled_reason,
                 ..
             } = item
             {
@@ -25,7 +25,8 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                     ContextMenuAction::SetDiffCaseMode { .. } => "Case comparison is syntax-based",
                     _ => continue,
                 };
-                *disabled = true;
+                *disabled_reason =
+                    Some("Switch to the line-by-line diff engine to change this setting.".into());
                 *label = syntax_based.into();
             }
         }
@@ -46,7 +47,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             label: label.into(),
             icon: (pane.diff_engine_override() == engine).then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffEngineOverride { engine }),
         });
     }
@@ -71,14 +72,14 @@ fn model_for_diff_actions(
             label: "Show whitespace changes".into(),
             icon: show_whitespace.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
         },
         ContextMenuItem::Entry {
             label: "Ignore case".into(),
             icon: ignore_case.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffCaseMode {
                 mode: comparison.case.toggled(),
             }),
@@ -87,7 +88,7 @@ fn model_for_diff_actions(
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
                 enabled: !reveal_whitespace_chars,
             }),
@@ -96,7 +97,7 @@ fn model_for_diff_actions(
             label: "Word wrap".into(),
             icon: word_wrap.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffWordWrap {
                 enabled: !word_wrap,
             }),
@@ -105,7 +106,7 @@ fn model_for_diff_actions(
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffShowLineNumbers {
                 enabled: !show_line_numbers,
             }),
@@ -114,7 +115,7 @@ fn model_for_diff_actions(
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetItalicComments {
                 enabled: !italic_comments,
             }),
@@ -189,7 +190,7 @@ mod tests {
                         label,
                         icon,
                         action,
-                        disabled: false,
+                        disabled_reason: None,
                         ..
                     } if label.as_ref() == "Ignore case" => match action.as_ref() {
                         ContextMenuAction::SetDiffCaseMode { mode } => {

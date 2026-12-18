@@ -324,20 +324,22 @@ fn deleted_linked_worktree_files_keep_diff_and_path_actions_without_file_opening
         for item in model.items {
             if let ContextMenuItem::Entry {
                 label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
             } = item
             {
                 match label.as_ref() {
                     "Open file" | "Open in code editor" => {
-                        assert!(disabled, "a deleted file cannot be opened")
+                        assert!(disabled_reason.is_some(), "a deleted file cannot be opened")
                     }
                     "View diff"
                     | "Open in worktree tab"
                     | "Open file location"
                     | "Copy absolute path"
-                    | "Copy relative path" => assert!(!disabled, "deleted files retain {label}"),
+                    | "Copy relative path" => {
+                        assert!(disabled_reason.is_none(), "deleted files retain {label}")
+                    }
                     unexpected => panic!("unexpected foreign-file action: {unexpected}"),
                 }
                 match *action {

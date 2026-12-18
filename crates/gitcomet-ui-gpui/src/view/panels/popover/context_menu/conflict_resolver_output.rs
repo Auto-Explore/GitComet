@@ -19,21 +19,21 @@ pub(super) fn model(
             label: "Copy".into(),
             icon: None,
             shortcut: Some(secondary_shortcut("C").into()),
-            disabled: !has_selection,
+            disabled_reason: (!has_selection).then_some("Select text in the result first.".into()),
             action: Box::new(ContextMenuAction::CopyText { text: copy_text }),
         },
         ContextMenuItem::Entry {
             label: "Cut".into(),
             icon: None,
             shortcut: Some(secondary_shortcut("X").into()),
-            disabled: !has_selection,
+            disabled_reason: (!has_selection).then_some("Select text in the result first.".into()),
             action: Box::new(ContextMenuAction::ConflictResolverOutputCut { text: cut_text }),
         },
         ContextMenuItem::Entry {
             label: "Paste".into(),
             icon: None,
             shortcut: Some(secondary_shortcut("V").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ConflictResolverOutputPaste),
         },
     ];
@@ -56,10 +56,12 @@ mod tests {
         // Copy should be enabled with selection
         match &m.items[0] {
             ContextMenuItem::Entry {
-                label, disabled, ..
+                label,
+                disabled_reason,
+                ..
             } => {
                 assert_eq!(label.as_ref(), "Copy");
-                assert!(!*disabled);
+                assert!(disabled_reason.is_none());
             }
             _ => panic!("expected Copy entry"),
         }
@@ -79,11 +81,15 @@ mod tests {
 
         // Copy/Cut disabled without selection
         match &m.items[0] {
-            ContextMenuItem::Entry { disabled, .. } => assert!(*disabled),
+            ContextMenuItem::Entry {
+                disabled_reason, ..
+            } => assert!(disabled_reason.is_some()),
             _ => panic!("expected entry"),
         }
         match &m.items[1] {
-            ContextMenuItem::Entry { disabled, .. } => assert!(*disabled),
+            ContextMenuItem::Entry {
+                disabled_reason, ..
+            } => assert!(disabled_reason.is_some()),
             _ => panic!("expected entry"),
         }
 
@@ -98,7 +104,9 @@ mod tests {
         let m = model(5, &None, false, true, false, true);
 
         match &m.items[2] {
-            ContextMenuItem::Entry { disabled, .. } => assert!(!*disabled),
+            ContextMenuItem::Entry {
+                disabled_reason, ..
+            } => assert!(disabled_reason.is_none()),
             _ => panic!("expected entry"),
         }
     }

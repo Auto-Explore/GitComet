@@ -21,7 +21,7 @@ pub(super) fn model(
                     label: "Fit".into(),
                     icon: None,
                     shortcut: Some("0".into()),
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::ImageZoom { zoom: Zoom::Fit }),
                 },
             ];
@@ -36,7 +36,7 @@ pub(super) fn model(
                     },
                     icon: None,
                     shortcut: (percent == 100).then(|| "1".into()),
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::ImageZoom {
                         zoom: Zoom::Scale(f64::from(percent) / 100.0),
                     }),
@@ -85,7 +85,7 @@ fn image_sampling_model(prefs: crate::view::image_preview::Preferences) -> Conte
             label: mode.label().into(),
             icon: check(prefs.mode == *mode),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetImageSampling { mode: *mode }),
         });
     }
@@ -96,7 +96,8 @@ fn image_sampling_model(prefs: crate::view::image_preview::Preferences) -> Conte
             label: filter.label().into(),
             icon: check(prefs.filter == *filter),
             shortcut: None,
-            disabled: prefs.mode == ImageSamplingMode::Pixels,
+            disabled_reason: (prefs.mode == ImageSamplingMode::Pixels)
+                .then_some("Switch from pixel mode to smooth scaling to choose a filter.".into()),
             action: Box::new(ContextMenuAction::SetImageSmoothFilter { filter: *filter }),
         });
     }
@@ -127,7 +128,7 @@ fn encoding_model(state: &TextEncodingMenuState) -> ContextMenuModel {
         label: auto_label.into(),
         icon: check(state.chosen.is_none()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetTextEncoding { encoding: None }),
     });
     let mut group = "";
@@ -140,7 +141,7 @@ fn encoding_model(state: &TextEncodingMenuState) -> ContextMenuModel {
             label: encoding.name().into(),
             icon: check(state.chosen == Some(encoding)),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTextEncoding {
                 encoding: Some(encoding),
             }),
@@ -201,7 +202,7 @@ fn save_with_entry(
         label: label.into(),
         icon: check(state.save_format == Some(format)),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SaveWithEncoding { format }),
     }
 }
@@ -276,7 +277,7 @@ fn remember_items(state: &TextEncodingMenuState, chosen: TextEncoding) -> Vec<Co
         label: label.into(),
         icon: None,
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::AddGitattributesRule { rule }),
     };
     let file_pattern = pattern_for_path(&state.path);
@@ -346,7 +347,7 @@ fn tab_size_model(current: u8, chosen: Option<u8>, default: u8) -> ContextMenuMo
             label: format!("Default ({default})").into(),
             icon: check(chosen.is_none()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTabSize { size: None }),
         },
     ];
@@ -355,7 +356,7 @@ fn tab_size_model(current: u8, chosen: Option<u8>, default: u8) -> ContextMenuMo
             label: format!("{size} spaces").into(),
             icon: check(chosen == Some(size)),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetTabSize { size: Some(size) }),
         });
     }
@@ -382,7 +383,7 @@ fn line_ending_model(editable: bool, policy: SharedString) -> ContextMenuModel {
                 label: format!("Convert to {}", ending.label()).into(),
                 icon: None,
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::ConvertLineEndings { ending }),
             });
         }
@@ -404,7 +405,7 @@ mod tests {
         let mut filters = 0;
         for item in model.items {
             if let ContextMenuItem::Entry {
-                disabled,
+                disabled_reason,
                 icon,
                 action,
                 ..
@@ -413,10 +414,12 @@ mod tests {
                 match *action {
                     ContextMenuAction::SetImageSmoothFilter { filter } => {
                         filters += 1;
-                        assert!(disabled);
+                        assert!(disabled_reason.is_some());
                         assert_eq!(icon.is_some(), filter == ImageSmoothFilter::Hann);
                     }
-                    ContextMenuAction::SetImageSampling { .. } => assert!(!disabled),
+                    ContextMenuAction::SetImageSampling { .. } => {
+                        assert!(disabled_reason.is_none())
+                    }
                     _ => panic!("unexpected image menu action"),
                 }
             }

@@ -65,12 +65,17 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
                 (false, "Edit the message in place".into())
             }
         };
-        tooltips.insert(items.len(), tooltip);
+        let disabled_reason = if disabled {
+            Some(tooltip)
+        } else {
+            tooltips.insert(items.len(), tooltip);
+            None
+        };
         items.push(ContextMenuItem::Entry {
             label: "Edit commit message".into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: None,
-            disabled,
+            disabled_reason,
             action: Box::new(ContextMenuAction::EditCommitMessage {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -82,7 +87,7 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
             label: "Reveal commit".into(),
             icon: Some("icons/link.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::RevealHistoryCommit {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -92,7 +97,7 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
             label: "Start file browsing".into(),
             icon: Some("icons/history.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::BrowseRepositoryAtCommit {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -102,7 +107,7 @@ fn model_with(repo_id: RepoId, commit_id: &CommitId, edit: Option<EditEntry>) ->
             label: "Copy to clipboard".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyCommitSha {
                 commit_id: commit_id.clone(),
             }),
@@ -173,13 +178,17 @@ mod tests {
                 .enumerate()
                 .find_map(|(ix, item)| match item {
                     ContextMenuItem::Entry {
-                        label, disabled, ..
-                    } if label.as_ref() == "Edit commit message" => Some((ix, *disabled)),
+                        label,
+                        disabled_reason,
+                        ..
+                    } if label.as_ref() == "Edit commit message" => {
+                        Some((ix, disabled_reason.is_some()))
+                    }
                     _ => None,
                 })
                 .expect("the edit entry");
             assert_eq!(model.entry_labels()[0], "Edit commit message");
-            (disabled, model.entry_tooltips[&ix].to_string())
+            (disabled, model.tooltip(ix).unwrap().to_string())
         };
         assert_eq!(
             entry(EditEntry::Blocked("A merge after this commit".into())),

@@ -8,16 +8,22 @@ pub(super) fn merge_commit_destination_label(repo: Option<&RepoState>) -> Shared
     .unwrap_or_else(|| "HEAD".into())
 }
 
-pub(super) fn merge_commit_repo_is_ready(repo: Option<&RepoState>) -> bool {
-    repo.is_some_and(|repo| !repo.history_rewrite_busy())
+pub(super) fn history_action_disabled_reason(repo: Option<&RepoState>) -> Option<&'static str> {
+    repo.map_or(Some(OPEN_REPO_REASON), history_rewrite_disabled_reason)
 }
 
-pub(super) fn merge_commit_is_allowed(
+pub(super) fn merge_commit_repo_is_ready(repo: Option<&RepoState>) -> bool {
+    history_action_disabled_reason(repo).is_none()
+}
+
+pub(super) fn merge_commit_disabled_reason(
     repo: Option<&RepoState>,
     settings: &gitcomet_state::model::LargeFileSettings,
-) -> bool {
-    merge_commit_repo_is_ready(repo)
-        && !repo.is_some_and(|repo| repo.annex_takes_over_pull_push(settings))
+) -> Option<&'static str> {
+    history_action_disabled_reason(repo).or_else(|| {
+        repo.is_some_and(|repo| repo.annex_takes_over_pull_push(settings))
+            .then_some("Switch off the git-annex adjusted branch before merging.")
+    })
 }
 
 pub(super) fn panel(
@@ -41,13 +47,13 @@ pub(super) fn panel(
         })
         .unwrap_or_default();
     let destination = merge_commit_destination_label(repo);
-    let merge_ready = merge_commit_is_allowed(repo, &this.state.large_file_settings);
+    let merge_ready = merge_commit_disabled_reason(repo, &this.state.large_file_settings).is_none();
 
     let dispatch = move |this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>| {
         // The dialog can stay open while another command starts. Recheck the
         // live repository instead of relying only on the render-time button.
         let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-        if !merge_commit_is_allowed(repo, &this.state.large_file_settings) {
+        if merge_commit_disabled_reason(repo, &this.state.large_file_settings).is_some() {
             cx.notify();
             return;
         }

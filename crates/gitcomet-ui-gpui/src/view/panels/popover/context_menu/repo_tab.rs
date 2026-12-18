@@ -2,12 +2,14 @@ use super::*;
 
 use crate::kit::components::secondary_shortcut;
 
+const VALIDATING_REPO: &str = "Wait for the dropped repository to finish loading.";
+
 pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: crate::menu_labels::REPOSITORY_SETTINGS.into(),
         icon: Some("icons/cog.svg".into()),
         shortcut: None,
-        disabled,
+        disabled_reason: disabled.then_some(VALIDATING_REPO.into()),
         action: Box::new(ContextMenuAction::OpenSettings(
             SettingsDestination::Repository(path.to_owned()),
         )),
@@ -43,7 +45,7 @@ pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
                 label: entry.label.clone(),
                 icon: None,
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::RunExtensionCommand {
                     id: entry.id.clone(),
                     repo_id,
@@ -108,7 +110,8 @@ fn model_for_state_with_editor(
         label: "Activate".into(),
         icon: Some("icons/check.svg".into()),
         shortcut: None,
-        disabled: state.active_repo == Some(repo_id),
+        disabled_reason: (state.active_repo == Some(repo_id))
+            .then_some("This repository is already active.".into()),
         action: Box::new(ContextMenuAction::ActivateRepo { repo_id }),
     }];
 
@@ -119,7 +122,7 @@ fn model_for_state_with_editor(
             label: "Open repository location".into(),
             icon: Some("icons/folder.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenRepositoryLocation {
                 path: workdir.clone(),
             }),
@@ -131,7 +134,7 @@ fn model_for_state_with_editor(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("Shift+E").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: None,
                 path: workdir.clone(),
@@ -144,7 +147,7 @@ fn model_for_state_with_editor(
             label,
             icon: Some("icons/swap.svg".into()),
             shortcut: None,
-            disabled: move_disabled,
+            disabled_reason: move_disabled.then_some(VALIDATING_REPO.into()),
             action: Box::new(ContextMenuAction::MoveRepoToWorkspace {
                 repo_id,
                 path: workdir.clone(),
@@ -182,14 +185,15 @@ fn model_for_state_with_editor(
             label: "Close".into(),
             icon: Some("icons/repo_tab_close.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CloseRepo { repo_id }),
         },
         ContextMenuItem::Entry {
             label: "Close repositories to the right".into(),
             icon: Some("icons/arrow_right.svg".into()),
             shortcut: None,
-            disabled: close_to_right.is_empty(),
+            disabled_reason: (close_to_right.is_empty())
+                .then_some("There are no repository tabs to the right.".into()),
             action: Box::new(ContextMenuAction::CloseRepos {
                 repo_ids: close_to_right,
                 activate_after: activate_after_close_to_right,
@@ -199,7 +203,8 @@ fn model_for_state_with_editor(
             label: "Close other repositories".into(),
             icon: Some("icons/swap.svg".into()),
             shortcut: None,
-            disabled: close_others.is_empty(),
+            disabled_reason: (close_others.is_empty())
+                .then_some("This is the only open repository tab.".into()),
             action: Box::new(ContextMenuAction::CloseRepos {
                 repo_ids: close_others,
                 activate_after: Some(repo_id),
@@ -253,12 +258,14 @@ mod tests {
         expected: &str,
     ) -> (bool, &'a ContextMenuAction) {
         let ContextMenuItem::Entry {
-            disabled, action, ..
+            disabled_reason,
+            action,
+            ..
         } = entry_with_label(model, expected)
         else {
             panic!("expected {expected} menu item to be an entry");
         };
-        (*disabled, action.as_ref())
+        (disabled_reason.is_some(), action.as_ref())
     }
 
     fn test_model(state: &AppState, repo_id: RepoId, workdir: Option<PathBuf>) -> ContextMenuModel {
@@ -316,7 +323,7 @@ mod tests {
 
         let ContextMenuItem::Entry {
             icon,
-            disabled,
+            disabled_reason,
             action,
             ..
         } = entry_with_label(&model, "Close")
@@ -328,7 +335,7 @@ mod tests {
             icon.as_ref().map(|icon| icon.as_ref()),
             Some("icons/repo_tab_close.svg")
         );
-        assert!(!disabled);
+        assert!(disabled_reason.is_none());
         assert!(matches!(
             action.as_ref(),
             ContextMenuAction::CloseRepo { repo_id } if *repo_id == RepoId(2)

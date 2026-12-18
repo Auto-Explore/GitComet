@@ -23,7 +23,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
             label: label.into(),
             icon: Some(icon.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetBranchGroupCollapsedRecursive {
                 section: BranchSection::Remote,
                 remote: Some(name.to_owned()),
@@ -42,7 +42,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         label: history_label.into(),
         icon: Some(history_icon.into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::SetRemoteHistoryVisibility {
             repo_id,
             remote: name.to_owned(),
@@ -54,7 +54,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         label: "Fetch".into(),
         icon: Some("icons/arrow_down.svg".into()),
         shortcut: Some("F".into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::FetchRemote {
             repo_id,
             remote: name.to_owned(),
@@ -64,14 +64,14 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         label: "Prune merged branches".into(),
         icon: Some("icons/broom.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
     });
     items.push(ContextMenuItem::Entry {
         label: "Prune local tags".into(),
         icon: Some("icons/tag.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::PruneLocalTags { repo_id }),
     });
     items.push(ContextMenuItem::Separator);
@@ -94,7 +94,9 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         label: "Open in web browser".into(),
         icon: Some("icons/link.svg".into()),
         shortcut: None,
-        disabled: web_url.is_none(),
+        disabled_reason: web_url
+            .is_none()
+            .then(|| open_in_browser_tooltip.clone().into()),
         action: Box::new(ContextMenuAction::OpenWebUrl {
             url: web_url.unwrap_or_default(),
         }),
@@ -108,7 +110,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
             label: label.into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::remote(
                     repo_id,
@@ -126,7 +128,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         label: "Remove remote".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::remote(
                 repo_id,

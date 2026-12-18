@@ -28,7 +28,7 @@ fn model_for_scope(
                 label: spec.label.into(),
                 icon: (spec.mode == current_scope).then_some("icons/check.svg".into()),
                 shortcut: Some(spec.shortcut.into()),
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::HistoryFilter(
                     HistoryFilterMsg::SetScope {
                         repo_id,
@@ -54,7 +54,7 @@ fn model_for_scope(
             label: "Stop focus".into(),
             icon: Some("icons/eye_off.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::HistoryFilter(
                 HistoryFilterMsg::SetFocus {
                     repo_id,

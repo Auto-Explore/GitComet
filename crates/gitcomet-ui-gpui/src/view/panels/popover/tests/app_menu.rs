@@ -52,13 +52,13 @@ fn assert_settings_entries(
         let host = view.read(app).popover_host.read(app);
         let model = super::super::app_menu::model(host);
         let pair = model.items.windows(2).find(|pair| {
-            matches!(&pair[0], ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == "Global Settings")
+            matches!(&pair[0], ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref() == "Global Settings")
         }).unwrap();
-        let ContextMenuItem::Entry { label, disabled, action, .. } = &pair[1] else {
+        let ContextMenuItem::Entry { label, disabled_reason, action, .. } = &pair[1] else {
             panic!("expected Repository Settings after Global Settings");
         };
         assert_eq!(label.as_ref(), "Repository Settings");
-        assert_eq!(*disabled, repository_disabled);
+        assert_eq!(disabled_reason.is_some(), repository_disabled);
         let ContextMenuAction::AppMenu(AppMenuAction::RepositorySettings { path }) = action.as_ref() else {
             panic!("expected the repository settings action");
         };
@@ -331,9 +331,11 @@ fn open_remote_entry_disabled(
             .iter()
             .find_map(|item| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
+                    label,
+                    disabled_reason,
+                    ..
                 } if label.as_ref() == crate::menu_labels::OPEN_REMOTE_IN_BROWSER => {
-                    Some(*disabled)
+                    Some(disabled_reason.is_some())
                 }
                 _ => None,
             })
@@ -513,8 +515,12 @@ fn app_menu_disables_update_check_when_environment_override_is_present(
         let model = super::super::app_menu::model_with_update_checks_disabled(host, true);
         let disabled = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == crate::menu_labels::CHECK_FOR_UPDATES => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == crate::menu_labels::CHECK_FOR_UPDATES => {
+                Some(disabled_reason.is_some())
+            }
             _ => None,
         });
         assert_eq!(disabled, Some(true));

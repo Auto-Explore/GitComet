@@ -12,9 +12,9 @@ fn context_menu_entry_disabled(model: &ContextMenuModel, label: &str) -> bool {
         .find_map(|item| match item {
             ContextMenuItem::Entry {
                 label: entry_label,
-                disabled,
+                disabled_reason,
                 ..
-            } if entry_label.as_ref() == label => Some(*disabled),
+            } if entry_label.as_ref() == label => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected `{label}` context menu entry"))
@@ -108,7 +108,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             })
             .expect("expected Add tag context menu entry");
         assert!(!context_menu_entry_disabled(&model, "Add tag"));
-        assert!(!model.entry_tooltips.contains_key(&add_tag_ix));
+        assert!(model.tooltip(add_tag_ix).is_none());
 
         let Some(ContextMenuAction::OpenPopover { kind }) = add_tag_action else {
             panic!("expected Add tag to open a popover");
@@ -175,7 +175,7 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
         assert!(context_menu_entry_disabled(&model, "Add tag"));
         assert_eq!(context_menu_shortcut_entry_ix(&model, "T"), None);
         assert_eq!(
-            model.entry_tooltips.get(&add_tag_ix).map(|t| t.as_ref()),
+            model.tooltip(add_tag_ix).map(|t| t.as_ref()),
             Some("Enable “Show tags in history view” in Global Settings > Git log to add tags.")
         );
     });
@@ -435,6 +435,19 @@ fn commit_menu_disables_merge_when_repository_is_busy(cx: &mut gpui::TestAppCont
             model.submenu("Merge"),
             "Merge deadbeef into main"
         ));
+        let index = model
+            .items
+            .iter()
+            .position(|item| matches!(item, ContextMenuItem::Submenu { label: "Merge", .. }))
+            .unwrap();
+        let reason = "Wait for the current Git operation to finish.";
+        assert_eq!(model.tooltip(index).map(AsRef::as_ref), Some(reason));
+        let menu = model.submenu("Merge");
+        for (index, item) in menu.items.iter().enumerate() {
+            if matches!(item, ContextMenuItem::Entry { .. }) {
+                assert_eq!(menu.tooltip(index).map(AsRef::as_ref), Some(reason));
+            }
+        }
     });
 }
 
@@ -2078,8 +2091,10 @@ fn lfs_status_menu_labels(
             .iter()
             .filter_map(|item| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
-                } => Some((label.to_string(), *disabled)),
+                    label,
+                    disabled_reason,
+                    ..
+                } => Some((label.to_string(), disabled_reason.is_some())),
                 _ => None,
             })
             .collect()

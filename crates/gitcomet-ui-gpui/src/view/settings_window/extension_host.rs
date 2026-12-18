@@ -501,9 +501,16 @@ impl Render for SettingsMenu {
                             })
                             .role(gpui::Role::MenuItem)
                             .debug_selector(move || format!("settings_hosted_action_{index}"))
-                            .when_some(tooltip.clone(), |row, text| {
-                                row.gitcomet_tooltip(self.theme, text)
-                            })
+                            .when_some(
+                                crate::view::extension_host::menu_action_tooltip(
+                                    *disabled,
+                                    tooltip.as_ref(),
+                                ),
+                                |row, text| {
+                                    row.when(*disabled, |row| row.aria_description(text.clone()))
+                                        .gitcomet_tooltip(self.theme, text)
+                                },
+                            )
                             .into_any_element()
                         }
                         _ => gpui::Empty.into_any_element(),

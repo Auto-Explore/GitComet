@@ -13,7 +13,7 @@ pub(super) fn model(mode: DiffContentMode, stream: Option<bool>) -> ContextMenuM
             label: DiffContentMode::Collapsed.label().into(),
             icon: check(mode == DiffContentMode::Collapsed),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffContentMode {
                 mode: DiffContentMode::Collapsed,
             }),
@@ -22,7 +22,7 @@ pub(super) fn model(mode: DiffContentMode, stream: Option<bool>) -> ContextMenuM
             label: DiffContentMode::Full.label().into(),
             icon: check(mode == DiffContentMode::Full),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffContentMode {
                 mode: DiffContentMode::Full,
             }),
@@ -34,7 +34,7 @@ pub(super) fn model(mode: DiffContentMode, stream: Option<bool>) -> ContextMenuM
             label: "Scroll through all files".into(),
             icon: check(stream),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffStream { on: !stream }),
         });
     }

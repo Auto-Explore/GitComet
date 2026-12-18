@@ -263,7 +263,7 @@ fn collapsed_case_hunk_menu_targets_the_exact_hunk_before_and_after_show(
                     assert!(matches!(menu, PopoverKind::DiffHunkMenu { src_ix:3, .. }));
                     let model = host.context_menu_model(&menu,cx).unwrap();
                     let enabled = |expected: &str| model.items.iter().any(|item| matches!(
-                        item, ContextMenuItem::Entry { label, disabled:false, .. } if label.as_ref()==expected
+                        item, ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref()==expected
                     ));
                     assert!(enabled(if area == DiffArea::Unstaged {"Stage hunk"} else {"Unstage hunk"}));
                     assert_eq!(enabled("Discard hunk"), area == DiffArea::Unstaged);

@@ -424,14 +424,9 @@ impl PopoverHost {
     }
 
     fn gate_bare_entries(&self, model: &mut ContextMenuModel) {
-        for (ix, item) in model.items.iter_mut().enumerate() {
+        for item in &mut model.items {
             if let ContextMenuItem::Submenu { menu, .. } = item {
                 self.gate_bare_entries(Rc::make_mut(menu));
-                if menu.first_selectable().is_none()
-                    && let Some(reason) = menu.entry_tooltips.values().next()
-                {
-                    model.entry_tooltips.insert(ix, reason.clone());
-                }
             }
             if let ContextMenuItem::Entry { label, action, .. } = item
                 && let ContextMenuAction::RunLargeFileCommand { repo_id, command } = action.as_ref()
@@ -445,12 +440,13 @@ impl PopoverHost {
                 *label = format!("{label} (all versions)").into();
             }
             if let ContextMenuItem::Entry {
-                disabled, action, ..
+                disabled_reason,
+                action,
+                ..
             } = item
                 && let Some(reason) = self.bare_action_reason(action)
             {
-                *disabled = true;
-                model.entry_tooltips.insert(ix, reason.into());
+                *disabled_reason = Some(reason.into());
             }
         }
     }

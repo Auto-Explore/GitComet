@@ -28,7 +28,7 @@ fn choose(
                 assert_eq!(model.entry_labels(), ["Collapsed", "Full"]);
             }
             model.items.iter().position(|item| matches!(item,
-                ContextMenuItem::Entry { label, disabled: false, .. } if label.as_ref() == entry
+                ContextMenuItem::Entry { label, disabled_reason: None, .. } if label.as_ref() == entry
             )).unwrap_or_else(|| panic!("missing {entry} in {:?}", model.entry_labels()))
         })
     });

@@ -64,45 +64,38 @@ pub(super) fn model(
             .into(),
         ),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: collapse_action(!collapsed, false),
     });
     items.push(ContextMenuItem::Entry {
         label: "Expand all under here".into(),
         icon: Some("icons/arrow_down_to_line.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: collapse_action(false, true),
     });
     items.push(ContextMenuItem::Entry {
         label: "Collapse all under here".into(),
         icon: Some("icons/arrow_up_to_line.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: collapse_action(true, true),
     });
 
     match list {
         FileListId::Status(section) => {
             let count = files.len();
-            let staged = section.diff_area() == DiffArea::Staged;
+            let (verb, icon) = match section.diff_area() {
+                DiffArea::Staged => ("Unstage", "icons/minus.svg"),
+                DiffArea::Unstaged => ("Stage", "icons/plus.svg"),
+            };
+            let empty = (count == 0).then_some("There are no matching changes in this folder.");
             items.push(ContextMenuItem::Separator);
             items.push(ContextMenuItem::Entry {
-                label: format!(
-                    "{} folder ({count})",
-                    if staged { "Unstage" } else { "Stage" }
-                )
-                .into(),
-                icon: Some(
-                    if staged {
-                        "icons/minus.svg"
-                    } else {
-                        "icons/plus.svg"
-                    }
-                    .into(),
-                ),
+                label: format!("{verb} folder ({count})").into(),
+                icon: Some(icon.into()),
                 shortcut: Some("S".into()),
-                disabled: count == 0,
+                disabled_reason: empty.map(Into::into),
                 action: Box::new(ContextMenuAction::StageStatusFolder {
                     repo_id,
                     section,
@@ -113,7 +106,7 @@ pub(super) fn model(
                 label: "Discard changes".into(),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: count == 0,
+                disabled_reason: empty.map(Into::into),
                 action: Box::new(ContextMenuAction::OpenPopover {
                     kind: PopoverKind::DiscardFolderChangesConfirm {
                         repo_id,
@@ -127,7 +120,7 @@ pub(super) fn model(
                 label: "Open folder location".into(),
                 icon: Some("icons/folder.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::OpenFileLocation {
                     repo_id,
                     path: path.to_path_buf(),
@@ -138,7 +131,7 @@ pub(super) fn model(
                     label: "Open in code editor".into(),
                     icon: Some("icons/open_external.svg".into()),
                     shortcut: None,
-                    disabled: false,
+                    disabled_reason: None,
                     action: Box::new(ContextMenuAction::OpenInCodeEditor {
                         repo_id: Some(repo_id),
                         path: path.to_path_buf(),
@@ -174,7 +167,7 @@ pub(super) fn model(
             label: "Copy relative path".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: Some("C".into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CopyText {
                 text: path.display().to_string(),
             }),

@@ -316,8 +316,12 @@ fn merge_entry_names_and_gates_on_the_commits_own_repository(cx: &mut gpui::Test
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.starts_with("Merge ") => Some((label.to_string(), *disabled)),
+                label,
+                disabled_reason,
+                ..
+            } if label.starts_with("Merge ") => {
+                Some((label.to_string(), disabled_reason.is_some()))
+            }
             _ => None,
         })
         .expect("expected the merge entry")

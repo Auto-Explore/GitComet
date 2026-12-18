@@ -14,7 +14,7 @@ fn lfs_missing(state: &AppState) -> bool {
 fn entry(
     label: impl Into<SharedString>,
     icon: &'static str,
-    disabled: bool,
+    missing: bool,
     repo_id: RepoId,
     command: LargeFileCommand,
 ) -> ContextMenuItem {
@@ -22,7 +22,7 @@ fn entry(
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled,
+        disabled_reason: (missing).then_some("Install Git LFS where Git can find it first.".into()),
         action: Box::new(ContextMenuAction::RunLargeFileCommand { repo_id, command }),
     }
 }
@@ -253,7 +253,8 @@ pub(super) fn push_items(
             label: "Refresh LFS locks".into(),
             icon: Some("icons/refresh.svg".into()),
             shortcut: None,
-            disabled: missing,
+            disabled_reason: (missing)
+                .then_some("Install Git LFS where Git can find it first.".into()),
             action: Box::new(ContextMenuAction::LoadLfsLocks { repo_id: repo.id }),
         });
     }

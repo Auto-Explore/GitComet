@@ -210,6 +210,16 @@ pub(in crate::view) struct ExtensionMenuEntry {
     pub(in crate::view) repository_requirement: gitcomet_core::domain::RepositoryRequirement,
 }
 
+pub(in crate::view) fn menu_action_tooltip(
+    disabled: bool,
+    tooltip: Option<&SharedString>,
+) -> Option<SharedString> {
+    tooltip
+        .filter(|text| !text.trim().is_empty())
+        .cloned()
+        .or_else(|| disabled.then_some("The extension disabled this action.".into()))
+}
+
 /// The extension entries of `location`, in registration order; none while
 /// commands are not offered.
 pub(in crate::view) fn menu_entries(location: MenuLocation, cx: &App) -> Rc<[ExtensionMenuEntry]> {

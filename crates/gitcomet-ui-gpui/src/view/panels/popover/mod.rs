@@ -278,7 +278,7 @@ pub(in super::super) struct PopoverHost {
     context_menu_selected_ix: Option<usize>,
     submenus: submenus::Submenus,
     copy_commit_cancellation: Option<gitcomet_core::services::CancellationToken>,
-    worktree_menu_location: Option<(std::path::PathBuf, bool)>,
+    worktree_menu_location: Option<(std::path::PathBuf, Option<bool>)>,
     worktree_menu_location_task: Option<gpui::Task<()>>,
     context_menu_scroll: ScrollHandle,
     /// Where the open context menu sits, measured and resolved each frame by

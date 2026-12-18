@@ -13,7 +13,7 @@ fn push_entry(
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::AddRepoMenu(action)),
     });
     debug_selectors.insert(ix, debug_selector.into());

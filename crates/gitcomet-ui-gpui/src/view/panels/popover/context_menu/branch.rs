@@ -22,14 +22,14 @@ pub(super) fn worktree_submenu(
 fn branch_entry(
     label: impl Into<SharedString>,
     icon: &'static str,
-    disabled: bool,
+    disabled_reason: Option<&'static str>,
     action: ContextMenuAction,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: label.into(),
         icon: Some(icon.into()),
         shortcut: None,
-        disabled,
+        disabled_reason: disabled_reason.map(Into::into),
         action: Box::new(action),
     }
 }
@@ -81,7 +81,7 @@ fn build_menu(
     items.push(branch_entry(
         "Checkout",
         "icons/git_branch.svg",
-        false,
+        None,
         checkout,
     ));
     // A click can outlive a prune. Never resolve a missing remote by
@@ -90,7 +90,7 @@ fn build_menu(
         items.push(branch_entry(
             "Create branch",
             "icons/plus.svg",
-            false,
+            None,
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::CreateBranchFromRefPrompt {
                     repo_id,
@@ -113,7 +113,7 @@ fn build_menu(
         items.push(branch_entry(
             "Rename branch",
             "icons/pencil.svg",
-            false,
+            None,
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::RenameBranchPrompt {
                     repo_id,
@@ -142,7 +142,7 @@ fn build_menu(
         BranchMenuTarget::Local { name } => items.push(branch_entry(
             "Delete branch",
             "icons/trash.svg",
-            is_current,
+            is_current.then_some("Switch to another branch before deleting the current branch."),
             ContextMenuAction::DeleteBranch {
                 repo_id,
                 name: name.to_string(),
@@ -187,7 +187,7 @@ fn push_view_entries(
     items.push(branch_entry(
         "Copy branch name",
         "icons/copy.svg",
-        false,
+        None,
         ContextMenuAction::CopyText {
             text: name.to_owned(),
         },
@@ -197,7 +197,7 @@ fn push_view_entries(
     items.push(branch_entry(
         if pinned { "Unpin branch" } else { "Pin branch" },
         "icons/pin.svg",
-        false,
+        None,
         ContextMenuAction::ToggleSidebarPin { repo_id, key },
     ));
 }
@@ -216,7 +216,7 @@ fn push_integration_entries(
     items.push(branch_entry(
         "Pull into current",
         "icons/arrow_down.svg",
-        false,
+        None,
         ContextMenuAction::PullBranch {
             repo_id,
             remote: remote.to_owned(),
@@ -224,7 +224,7 @@ fn push_integration_entries(
         },
     ));
     let Some(reference) = reference else { return };
-    let merge_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
+    let merge_blocker = super::super::merge_commit_confirm::merge_commit_disabled_reason(
         repo,
         &this.state.large_file_settings,
     );
@@ -239,7 +239,7 @@ fn push_integration_entries(
         merge.push(branch_entry(
             label,
             "icons/swap.svg",
-            merge_disabled,
+            merge_blocker,
             ContextMenuAction::MergeRef {
                 repo_id,
                 reference: reference.to_owned(),
@@ -250,7 +250,7 @@ fn push_integration_entries(
     merge.push(branch_entry(
         "Squash into current",
         "icons/arrow_right.svg",
-        merge_disabled,
+        merge_blocker,
         ContextMenuAction::SquashRef {
             repo_id,
             reference: reference.to_owned(),
@@ -267,7 +267,7 @@ fn push_integration_entries(
     items.push(branch_entry(
         format!("Rebase {current} onto {name}"),
         "icons/arrow_up.svg",
-        repo.is_some_and(|r| r.history_rewrite_busy()),
+        repo.and_then(history_rewrite_disabled_reason),
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::RebaseOntoConfirm {
                 repo_id,
@@ -289,7 +289,7 @@ fn push_remote_entries(
     items.push(branch_entry(
         "Delete remote branch",
         "icons/trash.svg",
-        false,
+        None,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::remote(
                 repo_id,
@@ -308,7 +308,8 @@ fn push_remote_entries(
             items.push(branch_entry(
                 "Unlink upstream branch",
                 "icons/unlink.svg",
-                upstream.remote != remote || upstream.branch != branch,
+                (upstream.remote != remote || upstream.branch != branch)
+                    .then_some("This is not the upstream of the current branch."),
                 ContextMenuAction::UnsetUpstreamBranch {
                     repo_id,
                     branch: current.name.clone(),
@@ -318,7 +319,7 @@ fn push_remote_entries(
             items.push(branch_entry(
                 "Set as tracking upstream",
                 "icons/link.svg",
-                false,
+                None,
                 ContextMenuAction::SetUpstreamBranch {
                     repo_id,
                     branch: current.name.clone(),
@@ -334,19 +335,19 @@ fn push_remote_entries(
     items.push(branch_entry(
         "Fetch all",
         "icons/arrow_down.svg",
-        false,
+        None,
         ContextMenuAction::FetchAll { repo_id },
     ));
     items.push(branch_entry(
         "Prune merged branches",
         "icons/broom.svg",
-        false,
+        None,
         ContextMenuAction::PruneMergedBranches { repo_id },
     ));
     items.push(branch_entry(
         "Prune local tags",
         "icons/tag.svg",
-        false,
+        None,
         ContextMenuAction::PruneLocalTags { repo_id },
     ));
 }
@@ -392,7 +393,7 @@ fn worktree_entries(
             label: "Open worktree".into(),
             icon: Some("icons/git_worktree.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenRepo { path: path.clone() }),
         });
     }
@@ -405,7 +406,7 @@ fn worktree_entries(
         label: "Open in new worktree".into(),
         icon: Some("icons/git_worktree.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenWorktreeAddPrompt { repo_id, prefill }),
     });
     items
@@ -484,10 +485,10 @@ mod tests {
             .map(|item| match item {
                 ContextMenuItem::Entry {
                     label,
-                    disabled,
+                    disabled_reason,
                     action,
                     ..
-                } => (label.to_string(), disabled, *action),
+                } => (label.to_string(), disabled_reason.is_some(), *action),
                 _ => panic!("the worktree items are entries"),
             })
             .collect()

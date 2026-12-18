@@ -34,7 +34,7 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
                 assert_eq!(checked, [DiffContentMode::Full.label()]);
                 assert!(menu.items.iter().any(|item| matches!(
                     item,
-                    ContextMenuItem::Entry { icon: None, action, disabled: false, .. }
+                    ContextMenuItem::Entry { icon: None, action, disabled_reason: None, .. }
                         if matches!(action.as_ref(), ContextMenuAction::SetDiffStream { on: true })
                 )));
 
@@ -43,7 +43,7 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
                     .expect("diff actions menu");
                 assert!(actions.items.iter().any(|item| matches!(
                     item,
-                    ContextMenuItem::Entry { icon: Some(_), action, disabled: false, .. }
+                    ContextMenuItem::Entry { icon: Some(_), action, disabled_reason: None, .. }
                         if matches!(action.as_ref(), ContextMenuAction::SetDiffCaseMode {
                             mode: DiffCaseMode::Sensitive
                         })

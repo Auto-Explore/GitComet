@@ -17,12 +17,11 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
             label: label.to_owned().into(),
             icon: Some(icon.to_owned().into()),
             shortcut: shortcut.map(|key| key.to_owned().into()),
-            disabled: !has_stashes,
+            disabled_reason: (!has_stashes).then_some("No stashes".into()),
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashPickerPrompt { repo_id, purpose },
             }),
         };
-    let mut tooltips = FxHashMap::default();
     let mut items = vec![
         ContextMenuItem::Header("Stashes".into()),
         ContextMenuItem::Separator,
@@ -30,15 +29,12 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
             label: "Stash changes".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: Some("S".into()),
-            disabled: !has_changes,
+            disabled_reason: (!has_changes).then_some("No changes to stash".into()),
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::stash_all(),
             }),
         },
     ];
-    if !has_changes {
-        tooltips.insert(items.len() - 1, "No changes to stash".into());
-    }
     for (label, icon, shortcut, purpose) in [
         (
             "Apply stash",
@@ -54,16 +50,13 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         ),
     ] {
         items.push(picker(label, icon, shortcut, purpose));
-        if !has_stashes {
-            tooltips.insert(items.len() - 1, "No stashes".into());
-        }
     }
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
         label: "Refresh stashes".into(),
         icon: Some("icons/refresh.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::LoadStashes { repo_id }),
     });
     items.push(ContextMenuItem::Separator);
@@ -73,9 +66,6 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         None,
         StashPickerPurpose::Drop,
     ));
-    if !has_stashes {
-        tooltips.insert(items.len() - 1, "No stashes".into());
-    }
 
-    ContextMenuModel::new(items).with_entry_tooltips(tooltips)
+    ContextMenuModel::new(items)
 }

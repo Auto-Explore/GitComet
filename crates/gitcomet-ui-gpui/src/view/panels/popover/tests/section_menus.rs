@@ -56,12 +56,14 @@ fn entry<'a>(
         .find_map(|(ix, item)| match item {
             ContextMenuItem::Entry {
                 label: entry_label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
-            } if entry_label.as_ref() == label => {
-                Some((*disabled, model.entry_tooltips.get(&ix), action.as_ref()))
-            }
+            } if entry_label.as_ref() == label => Some((
+                disabled_reason.is_some(),
+                model.tooltip(ix),
+                action.as_ref(),
+            )),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no entry {label:?} in {:?}", model.entry_labels()))
@@ -833,7 +835,7 @@ fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext
         let label = format!("Hide {title}");
         let Some(ContextMenuItem::Entry {
             label: last,
-            disabled,
+            disabled_reason,
             action,
             ..
         }) = model.items.last()
@@ -841,7 +843,7 @@ fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext
             panic!("{title}: the menu ends with an entry");
         };
         assert_eq!(last.as_ref(), label);
-        assert!(!disabled, "{title}");
+        assert!(disabled_reason.is_none(), "{title}");
         assert!(
             **action
                 == ContextMenuAction::HideSidebarSection {
