@@ -241,6 +241,9 @@ fn repo_for_popover<'a>(
         | PopoverKind::ForceRemoveWorktreeConfirm(
             gitcomet_state::model::ForceRemoveWorktreePrompt { repo_id, .. },
         )
+        | PopoverKind::UnpushedSubmodulesConfirm(
+            gitcomet_state::model::UnpushedSubmodulesPrompt { repo_id, .. },
+        )
         | PopoverKind::TrashFilesConfirm { repo_id, .. }
         | PopoverKind::DiscardChangesConfirm { repo_id, .. }
         | PopoverKind::DiscardFolderChangesConfirm { repo_id, .. }
@@ -528,7 +531,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::TagMenu { .. }
         | PopoverKind::ChangeFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
-        | PopoverKind::ExplorerSettingsMenu { .. } => {}
+        | PopoverKind::ExplorerSettingsMenu { .. }
+        | PopoverKind::UnpushedSubmodulesConfirm(_) => {}
     }
 }
 

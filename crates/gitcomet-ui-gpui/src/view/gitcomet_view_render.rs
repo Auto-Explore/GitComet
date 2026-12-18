@@ -173,6 +173,17 @@ impl Render for GitCometView {
             );
         }
 
+        // The push that stopped ran in the background, so nothing on screen
+        // anchors this prompt.
+        if self
+            .pending_unpushed_submodules_prompt
+            .as_ref()
+            .is_some_and(|prompt| self.active_repo_id() == Some(prompt.repo_id))
+            && let Some(prompt) = self.pending_unpushed_submodules_prompt.take()
+        {
+            self.open_popover_centered(PopoverKind::UnpushedSubmodulesConfirm(prompt), window, cx);
+        }
+
         // A trust check just started: open the trust popover immediately in its
         // pending/spinner state so there is no dead gap while the background
         // check runs. It fills in with the real sources (or is closed on a
