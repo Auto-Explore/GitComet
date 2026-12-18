@@ -117,7 +117,7 @@ impl GitCometView {
         if let Some(entry) = entry
             && let Some(reason) = command_palette::command_unavailable_reason(
                 entry,
-                &self.command_palette_context(cx),
+                &self.command_context(Some(entry.needs), cx),
             )
         {
             self.push_toast(components::ToastKind::Warning, reason.to_owned(), cx);
@@ -511,7 +511,7 @@ impl GitCometView {
                             self.open_popover_centered(
                                 PopoverKind::PushSetUpstreamPrompt {
                                     repo_id,
-                                    remote,
+                                    remote: remote.to_owned(),
                                     configure_only_for: None,
                                 },
                                 window,

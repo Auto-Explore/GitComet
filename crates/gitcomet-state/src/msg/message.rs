@@ -1139,6 +1139,7 @@ pub enum Msg {
     },
     PreviewTagPush {
         repo_id: RepoId,
+        opening: crate::model::RepoLifetime,
         request: gitcomet_core::tag_push::TagPushRequest,
         cancellation: gitcomet_core::services::CancellationToken,
     },

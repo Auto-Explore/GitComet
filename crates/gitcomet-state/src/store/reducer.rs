@@ -1811,16 +1811,14 @@ fn reduce_inner(
             })]
         }
         Msg::PushWithTags { repo_id, request } => {
-            match annex_adjusted_refusal(inputs, state, repo_id, "Push with tags") {
-                Some(effects) => effects,
-                None => actions_emit_effects::push_with_tags(repos, state, repo_id, request),
-            }
+            actions_emit_effects::push_with_tags(inputs, repos, state, repo_id, request)
         }
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request,
             cancellation,
-        } => loads::preview_tag_push(state, repo_id, request, cancellation),
+        } => loads::preview_tag_push(state, repo_id, opening, request, cancellation),
         Msg::Push { repo_id } => match annex_takeover(inputs, repos, state, repo_id, false) {
             Some(effects) => effects,
             None => actions_emit_effects::push(repos, state, repo_id),

@@ -915,7 +915,7 @@ impl PopoverHost {
             branch_search: crate::view::sidebar_search::SidebarSearch::new("", Default::default()),
             tag_push_preview_key: None,
             tag_push_cancellations: Vec::new(),
-            push_upstream_tag_mode: None,
+            pending_tag_push: None,
             popover: None,
             popover_anchor: None,
             hook_activity_selected: None,
@@ -1529,7 +1529,7 @@ impl PopoverHost {
             });
         }
         self.cancel_tag_push_previews();
-        self.push_upstream_tag_mode = None;
+        self.pending_tag_push = None;
         self.context_menu_scroll.set_offset(point(px(0.0), px(0.0)));
         self.context_menu_row_extents.borrow_mut().clear();
         self.context_menu_placement.borrow_mut().reset();
@@ -2031,7 +2031,7 @@ impl PopoverHost {
         self.stash_prompt = None;
         self.popover_anchor = Some(anchor);
         self.cancel_tag_push_previews();
-        self.push_upstream_tag_mode = None;
+        self.pending_tag_push = None;
         self.context_menu_scroll.set_offset(point(px(0.0), px(0.0)));
         self.context_menu_row_extents.borrow_mut().clear();
         self.context_menu_placement.borrow_mut().reset();

@@ -1137,7 +1137,7 @@ impl PopoverHost {
                         self.open_popover_at(
                             PopoverKind::PushSetUpstreamPrompt {
                                 repo_id,
-                                remote,
+                                remote: remote.to_owned(),
                                 configure_only_for: None,
                             },
                             anchor,

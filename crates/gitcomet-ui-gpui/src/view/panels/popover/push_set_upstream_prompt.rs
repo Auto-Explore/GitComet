@@ -35,7 +35,7 @@ fn prompt_remote_names(this: &PopoverHost) -> Vec<String> {
 
 fn open_remote_menu(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     let selected = this.selected_push_upstream_remote();
@@ -63,7 +63,7 @@ fn move_remote_selection(
     cx: &mut gpui::Context<PopoverHost>,
 ) {
     let names = prompt_remote_names(this);
-    if names.len() <= 1 {
+    if names.is_empty() || (names.len() == 1 && this.selected_push_upstream_remote().is_some()) {
         return;
     }
     if !this.push_upstream_remote_menu_open {
@@ -104,7 +104,6 @@ fn commit_or_open_remote_selection(this: &mut PopoverHost, cx: &mut gpui::Contex
 pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
-    remote: String,
     configure_only_for: Option<String>,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
@@ -118,18 +117,14 @@ pub(super) fn panel(
         .find(|repo| repo.id == repo_id)
         .map(remote_names)
         .unwrap_or_default();
-    let selected_remote = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| selected_remote(repo, &remote));
+    let selected_remote = this.selected_push_upstream_remote();
     let scaled_px = super::popover_scaled_px_fn(cx);
 
-    let remote_control = if remotes.len() > 1 {
+    let remote_control = if remotes.len() > 1 || (!remotes.is_empty() && selected_remote.is_none())
+    {
         let selected_label: SharedString = selected_remote
             .clone()
-            .unwrap_or_else(|| "No remotes".to_string())
+            .unwrap_or_else(|| "Select remote".to_string())
             .into();
         let picker_open = this.push_upstream_remote_menu_open;
         let mut selector = div().flex().flex_col().gap_1().child(

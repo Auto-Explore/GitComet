@@ -254,6 +254,7 @@ fn note_opened_repos_for_activation(
 
 mod app_model;
 mod bottom_panel_providers;
+mod branch_actions;
 mod branch_sidebar;
 mod caches;
 mod changed_file_list;
@@ -412,6 +413,7 @@ use word_diff::{
     capped_word_diff_ranges_ignoring_case,
 };
 
+use branch_actions::{BranchActions, PushRequest};
 use commit_message_hover::{CommitMessageHoverHost, CommitMessageHoverState};
 use diff_text_model::CachedDiffStyledText;
 #[cfg(test)]

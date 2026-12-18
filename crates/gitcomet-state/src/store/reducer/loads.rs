@@ -15,12 +15,20 @@ use std::sync::atomic::AtomicU64;
 pub(super) fn preview_tag_push(
     state: &mut AppState,
     repo_id: RepoId,
+    opening: crate::model::RepoLifetime,
     request: TagPushRequest,
     cancellation: CancellationToken,
 ) -> Vec<Effect> {
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return vec![];
     };
+    // The debounce timer may outlive the displayed repository.
+    if repo.lifetime_id() != opening
+        || !matches!(repo.open, Loadable::Ready(()))
+        || cancellation.is_cancelled()
+    {
+        return vec![];
+    }
     let slot = &mut repo.tag_push_previews[request.mode.index()];
     let generation = slot.as_ref().map_or(1, |previous| {
         previous.cancellation.cancel();

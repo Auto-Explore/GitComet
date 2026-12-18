@@ -3,29 +3,38 @@ use gitcomet_core::services::CancellationToken;
 use gitcomet_core::tag_push::{TagPushMode, TagPushPreview, TagPushRequest};
 use std::hash::{Hash, Hasher};
 
-impl PopoverHost {
-    /// Why a push with tags in `mode` cannot start for the active repository,
-    /// or `None` when it can — the conditions the push menu disables it on.
-    pub(in crate::view) fn push_with_tags_unavailable(
-        &self,
-        mode: TagPushMode,
-    ) -> Option<&'static str> {
-        let Some(repo) = self.active_repo() else {
-            return Some("No repository is open");
-        };
-        if repo.detached_head_commit.is_some() {
-            return Some("HEAD is detached — check out a branch first");
-        }
-        if let Some(reason) =
-            push_request(repo, &self.state.large_file_settings).unavailable_reason()
-        {
-            return Some(reason);
-        }
-        request(repo, mode, &self.state.large_file_settings)
-            .is_none()
-            .then_some("The current branch cannot be pushed")
+pub(super) const CHANGED: &str = "The branch or destination changed. Reopen Push with tags.";
+
+pub(super) struct PendingTagPush {
+    pub(super) original: TagPushRequest,
+    opening: gitcomet_state::model::RepoLifetime,
+    pub(super) selected_url: Option<String>,
+}
+
+pub(super) fn remote<'a>(
+    repo: &'a RepoState,
+    name: &str,
+) -> Option<&'a gitcomet_core::domain::Remote> {
+    repo.remotes.ready()?.iter().find(|r| r.name == name)
+}
+
+impl PendingTagPush {
+    pub(super) fn accepts_remote(&self, repo: &RepoState, name: &str) -> bool {
+        remote(repo, name).is_some_and(|r| r.url == self.selected_url)
     }
 
+    pub(super) fn matches(
+        &self,
+        repo: &RepoState,
+        settings: &gitcomet_state::model::LargeFileSettings,
+    ) -> bool {
+        matches!(repo.open, Loadable::Ready(()))
+            && self.opening == repo.lifetime_id()
+            && crate::view::BranchActions::new(repo, settings).matches_tag_request(&self.original)
+    }
+}
+
+impl PopoverHost {
     /// Starts a push with tags, opening the set-upstream prompt first when the
     /// branch has no upstream. `anchor` places that prompt; `None` centres it.
     ///
@@ -46,18 +55,43 @@ impl PopoverHost {
             return true;
         };
         if request.set_upstream {
+            let opening = repo.lifetime_id();
+            let selected_url = remote(repo, &request.remote).and_then(|remote| remote.url.clone());
             let kind = PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
-                remote: request.remote,
+                remote: request.remote.clone(),
                 configure_only_for: None,
             };
             match anchor {
                 Some(anchor) => self.open_popover_at(kind, anchor, window, cx),
                 None => self.open_popover_centered(kind, window, cx),
             }
-            self.push_upstream_tag_mode = Some(mode);
+            self.pending_tag_push = Some(PendingTagPush {
+                original: request,
+                selected_url,
+                opening,
+            });
             self.sync_tag_push_previews(cx);
             cx.notify();
+            return true;
+        }
+        let live = self.store.snapshot();
+        if !live.as_ref().is_some_and(|state| {
+            state.active_repo == Some(repo_id)
+                && state
+                    .repos
+                    .iter()
+                    .find(|r| r.id == repo_id)
+                    .is_some_and(|r| {
+                        matches!(r.open, Loadable::Ready(()))
+                            && repo.lifetime_id() == r.lifetime_id()
+                            && remote(repo, &request.remote).map(|r| &r.url)
+                                == remote(r, &request.remote).map(|r| &r.url)
+                            && crate::view::BranchActions::new(r, &state.large_file_settings)
+                                .matches_tag_request(&request)
+                    })
+        }) {
+            self.push_toast(components::ToastKind::Warning, CHANGED.into(), cx);
             return true;
         }
         self.store.dispatch(Msg::PushWithTags { repo_id, request });
@@ -70,38 +104,14 @@ pub(super) fn request(
     mode: TagPushMode,
     settings: &gitcomet_state::model::LargeFileSettings,
 ) -> Option<TagPushRequest> {
-    if repo.detached_head_commit.is_some() {
-        return None;
-    }
-    let local = repo.head_branch.ready()?;
-    let branch = repo
-        .branches
-        .ready()?
-        .iter()
-        .find(|branch| branch.name == *local)?;
-    let (remote, target, set_upstream) = match &branch.upstream {
-        Some(upstream) => (upstream.remote.clone(), upstream.branch.clone(), false),
-        None => {
-            let PushRequest::SetUpstream { remote } = push_request(repo, settings) else {
-                return None;
-            };
-            (remote, local.clone(), true)
-        }
-    };
-    Some(TagPushRequest {
-        mode,
-        remote,
-        branch: target,
-        local_branch: local.clone(),
-        head: branch.target.clone(),
-        set_upstream,
-    })
+    crate::view::BranchActions::new(repo, settings).tag_request(mode)
 }
 
 pub(super) fn preview<'a>(
     repo: &'a RepoState,
     request: &TagPushRequest,
 ) -> Option<&'a Loadable<Arc<TagPushPreview>>> {
+    repo.open.ready()?;
     repo.tag_push_previews[request.mode.index()]
         .as_ref()
         .filter(|slot| slot.request == *request && !slot.cancellation.is_cancelled())
@@ -169,11 +179,14 @@ impl PopoverHost {
         match self.popover.as_ref()? {
             PopoverKind::PushPicker => {
                 let repo = self.active_repo()?;
+                repo.open.ready()?;
+                let actions =
+                    crate::view::BranchActions::new(repo, &self.state.large_file_settings);
                 Some((
                     repo.id,
                     TagPushMode::ALL
                         .into_iter()
-                        .filter_map(|mode| request(repo, mode, &self.state.large_file_settings))
+                        .filter_map(|mode| actions.tag_request(mode))
                         .collect(),
                 ))
             }
@@ -182,9 +195,14 @@ impl PopoverHost {
                 configure_only_for: None,
                 ..
             } => {
-                let mode = self.push_upstream_tag_mode?;
+                let pending = self.pending_tag_push.as_ref()?;
                 let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
-                let mut request = request(repo, mode, &self.state.large_file_settings)?;
+                if self.active_repo_id() != Some(*repo_id)
+                    || !pending.matches(repo, &self.state.large_file_settings)
+                {
+                    return None;
+                }
+                let mut request = pending.original.clone();
                 request.remote = self.selected_push_upstream_remote()?;
                 request.branch = self
                     .push_upstream_branch_input
@@ -207,9 +225,11 @@ impl PopoverHost {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
             return;
         };
+        let opening = repo.lifetime_id();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (
             repo_id,
+            opening,
             &requests,
             repo.tags_rev,
             repo.remotes_rev,
@@ -236,6 +256,7 @@ impl PopoverHost {
                 if !cancellation.is_cancelled() {
                     store.dispatch(Msg::PreviewTagPush {
                         repo_id,
+                        opening,
                         request,
                         cancellation,
                     });
@@ -263,7 +284,13 @@ pub(super) fn prompt_summary(
                 SharedString::from(tooltip(request, result)),
             ))
         })
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            if this.pending_tag_push.is_some() {
+                (CHANGED.to_owned(), SharedString::from(CHANGED))
+            } else {
+                Default::default()
+            }
+        });
     let tooltip_host_for_move = this.tooltip_host.clone();
     let tooltip_host_for_hover = this.tooltip_host.clone();
     let tooltip_text_for_move = tooltip_text.clone();

@@ -247,8 +247,32 @@ impl GitCometView {
     /// the action bar and menus use, so a command is greyed out exactly when
     /// its button or menu entry would be.
     pub(super) fn command_palette_context(&self, cx: &App) -> command_palette::PaletteContext {
+        self.command_context(None, cx)
+    }
+
+    /// The palette needs all facts. Individual commands only need their
+    /// declared precondition, plus the shared repository and bare-mode gates.
+    pub(super) fn command_context(
+        &self,
+        need: Option<command_palette::Needs>,
+        cx: &App,
+    ) -> command_palette::PaletteContext {
+        use command_palette::Needs;
         let repo = self.active_repo();
-        let host = self.popover_host.read(cx);
+        let wanted = |check| need.is_none_or(|needed| needed == check);
+        let actions = repo
+            .filter(|_| {
+                matches!(
+                    need,
+                    None | Some(Needs::Pull | Needs::Push | Needs::PushWithTags(_))
+                )
+            })
+            .map(|repo| BranchActions::new(repo, &self.state.large_file_settings));
+        let tags = match (&actions, need) {
+            (Some(actions), None | Some(Needs::PushWithTags(_))) => actions.tag_push_unavailable(),
+            (None, _) if repo.is_none() => Some("No repository is open"),
+            _ => None,
+        };
         let annex = repo.and_then(|repo| match &repo.large_file_support {
             gitcomet_state::model::Loadable::Ready(support) => Some(&support.annex),
             _ => None,
@@ -256,21 +280,25 @@ impl GitCometView {
         command_palette::PaletteContext {
             has_active_repo: repo.is_some(),
             is_bare: repo.is_some_and(RepoState::is_bare),
-            pull_unavailable: repo
-                .and_then(|repo| pull_unavailable_reason(repo, &self.state.large_file_settings)),
-            push_unavailable: repo.and_then(|repo| {
-                push_request(repo, &self.state.large_file_settings).unavailable_reason()
-            }),
-            external_editor: self.effective_external_editor().is_some(),
+            pull_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Pull))
+                .and_then(BranchActions::pull_unavailable),
+            push_unavailable: actions
+                .as_ref()
+                .filter(|_| wanted(Needs::Push))
+                .and_then(|actions| actions.push().unavailable_reason()),
+            external_editor: wanted(Needs::ExternalEditor)
+                && self.effective_external_editor().is_some(),
             merging: repo.is_some_and(merge_in_progress),
             sequencer: repo.is_some_and(|repo| {
                 active_sequencer_state(repo) != gitcomet_core::services::SequencerState::None
             }),
             sequencer_busy: repo.is_some_and(|repo| repo.sequencer_actions_in_flight > 0),
             unresolved_conflicts: repo.is_some_and(|repo| repo.has_unstaged_conflicts),
-            push_with_tags_unavailable: gitcomet_core::tag_push::TagPushMode::ALL
-                .map(|mode| host.push_with_tags_unavailable(mode)),
+            push_with_tags_unavailable: [tags; 2],
             remote_web_page_unavailable: repo
+                .filter(|_| wanted(Needs::RemoteWebPage))
                 .and_then(|repo| remote_web_request(repo).unavailable_reason()),
             git_lfs_missing: self.state.large_file_tools.git_lfs.is_not_found(),
             repo_uses_lfs: repo.is_some_and(|repo| {
@@ -283,9 +311,10 @@ impl GitCometView {
             repo_uses_annex: annex.is_some_and(|annex| annex.in_use()),
             annex_initialized: annex.is_some_and(|annex| annex.initialized()),
             annex_adjusted: repo.is_some_and(|repo| repo.annex_adjusted_branch().is_some()),
-            update_check: !super::manual_update_check_unavailable(
-                super::extension_host::provides_update_check(cx),
-            ),
+            update_check: wanted(Needs::UpdateCheck)
+                && !super::manual_update_check_unavailable(
+                    super::extension_host::provides_update_check(cx),
+                ),
         }
     }
 

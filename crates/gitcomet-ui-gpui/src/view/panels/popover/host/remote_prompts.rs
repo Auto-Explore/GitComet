@@ -120,7 +120,14 @@ impl PopoverHost {
                 .is_some_and(|repo| {
                     super::super::upstream_picker::local_branch_exists(repo, branch)
                 }),
-            Some(PopoverKind::PushSetUpstreamPrompt { .. }) => true,
+            Some(PopoverKind::PushSetUpstreamPrompt { repo_id, .. }) => {
+                self.pending_tag_push.as_ref().is_none_or(|pending| {
+                    self.active_repo().is_some_and(|repo| {
+                        repo.id == *repo_id
+                            && pending.matches(repo, &self.state.large_file_settings)
+                    })
+                })
+            }
             _ => false,
         };
         local_branch_exists
@@ -138,6 +145,10 @@ impl PopoverHost {
             return None;
         };
         let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
+        if let Some(pending) = &self.pending_tag_push {
+            // A tag confirmation cannot silently fall back to another remote.
+            return pending.accepts_remote(repo, remote).then(|| remote.clone());
+        }
         push_set_upstream_prompt::selected_remote(repo, remote)
     }
 
@@ -152,14 +163,16 @@ impl PopoverHost {
         else {
             return;
         };
-        let is_configured = self
+        if let Some(configured) = self
             .state
             .repos
             .iter()
             .find(|repo| repo.id == *repo_id)
-            .map(push_set_upstream_prompt::remote_names)
-            .is_some_and(|names| names.contains(&selected));
-        if is_configured {
+            .and_then(|repo| super::super::tag_push::remote(repo, &selected))
+        {
+            if let Some(pending) = &mut self.pending_tag_push {
+                pending.selected_url = configured.url.clone();
+            }
             *remote = selected;
         }
         self.sync_tag_push_previews(cx);
@@ -184,17 +197,28 @@ impl PopoverHost {
         let branch = self
             .push_upstream_branch_input
             .read_with(cx, |i, _| i.text().trim().to_string());
-        let message = if let Some(mode) = self.push_upstream_tag_mode {
+        let message = if let Some(pending) = &self.pending_tag_push {
             let PopoverKind::PushSetUpstreamPrompt { repo_id, .. } = &kind else {
                 return;
             };
-            let Some(repo) = self.state.repos.iter().find(|repo| repo.id == *repo_id) else {
+            let Some(live) = self.store.snapshot() else {
                 return;
             };
-            let Some(mut request) = tag_push::request(repo, mode, &self.state.large_file_settings)
-            else {
+            let Some(repo) = live.repos.iter().find(|repo| repo.id == *repo_id) else {
                 return;
             };
+            if live.active_repo != Some(*repo_id)
+                || !pending.matches(repo, &live.large_file_settings)
+                || !pending.accepts_remote(repo, &remote)
+            {
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    super::super::tag_push::CHANGED.into(),
+                    cx,
+                );
+                return;
+            }
+            let mut request = pending.original.clone();
             request.remote = remote;
             request.branch = branch;
             request.set_upstream = true;

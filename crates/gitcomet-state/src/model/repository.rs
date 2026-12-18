@@ -539,6 +539,11 @@ impl RepoState {
     pub(crate) fn retire_repository_lifetime(&mut self) {
         self.bump_load_epoch();
         self.history_state.commit_signatures_cancellation.cancel();
+        for preview in self.tag_push_previews.iter_mut().flatten() {
+            preview.cancellation.cancel();
+            // Keep the generation so old replies cannot match the next probe.
+            preview.result = Loadable::NotLoaded;
+        }
         for session in self.diff_sessions.values() {
             session.cancellation.cancel();
         }

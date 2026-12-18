@@ -235,7 +235,7 @@ pub(in super::super) struct PopoverHost {
 
     tag_push_preview_key: Option<u64>,
     tag_push_cancellations: Vec<gitcomet_core::services::CancellationToken>,
-    push_upstream_tag_mode: Option<gitcomet_core::tag_push::TagPushMode>,
+    pending_tag_push: Option<tag_push::PendingTagPush>,
     popover: Option<PopoverKind>,
     popover_anchor: Option<PopoverAnchor>,
     hook_activity_selected: Option<GitOperationId>,
