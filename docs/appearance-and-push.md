@@ -50,8 +50,11 @@ same window. This also works when you open the submodule first or restore
 a workspace. A nested submodule follows its nearest open parent. A single
 worktree with submodules still has no group header.
 
-The active cube uses the color from the submodule’s own Git log. Other
-cubes in the selected group use a softer shade of their worktree’s color.
+The active cube matches the checked-out commit in the submodule’s Git log.
+While the commit is outside the log, the cube uses the submodule’s
+worktree color. Other cubes in the selected group use a softer shade of
+their parent worktree’s color. On restore, GitComet uses the known open
+branches until a worktree loads the full list of checkouts.
 Hover over a cube to see its checkout path and any known branch or detached
 HEAD details.
 

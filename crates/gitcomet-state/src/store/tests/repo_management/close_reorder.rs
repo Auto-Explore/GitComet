@@ -91,7 +91,7 @@ fn group_listing_follows_the_latest_live_read_even_if_its_contents_did_not_chang
     let source = |state: &AppState| {
         state.repo_tab_groups()[0]
             .latest_worktrees()
-            .map(|(id, _)| id)
+            .map(|(repo, _)| repo.id)
     };
     for (index, seq) in [(0, 1), (2, 2), (0, 3)] {
         let repo = &mut state.repos[index];

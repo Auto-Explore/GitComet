@@ -493,7 +493,10 @@ impl RepoTabsBarView {
         {
             for group in state.repo_tab_groups() {
                 if group.worktrees.len() > 1 {
-                    group.latest_worktrees().map(|(id, _)| id).hash(&mut hasher);
+                    group
+                        .latest_worktrees()
+                        .map(|(repo, _)| repo.id)
+                        .hash(&mut hasher);
                 }
             }
         }
@@ -561,18 +564,23 @@ impl RepoTabsBarView {
         let active = colors
             .current_worktree(repo)
             .map(|index| selection.worktree_color(theme, index));
-        if repo.is_submodule()
-            && let Some(parent) = groups
-                .iter()
-                .flat_map(|group| &group.worktrees)
-                .find(|root| root.repo.id != repo.id && root.contains(repo.id))
-        {
-            let parent_colors = lanes
-                .for_repo(parent.repo.id)
-                .colors(&self.tab_colors, parent.repo);
-            return (Some(parent_colors), active);
+        if !repo.is_submodule() {
+            return (Some(colors), active);
         }
-        (Some(colors), active)
+        let active = detached_head(repo)
+            .or_else(|| repo.current_local_branch().map(|branch| &branch.target))
+            .and_then(|head| selection.commits.commit_color(theme, head))
+            .or(active);
+        let group = groups.iter().find(|group| {
+            group
+                .worktrees
+                .iter()
+                .any(|tree| tree.repo.id != repo.id && tree.contains(repo.id))
+        });
+        let palette = group.map_or(colors, |group| {
+            layout::worktree_palette(group, &self.tab_colors)
+        });
+        (Some(palette), active)
     }
 
     fn shows_spinner(&self, repo: &RepoState) -> bool {

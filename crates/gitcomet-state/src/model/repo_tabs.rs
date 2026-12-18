@@ -57,18 +57,13 @@ impl<'a> RepoTabGroup<'a> {
         })
     }
 
-    pub fn latest_worktrees(&self) -> Option<(RepoId, &'a [Worktree])> {
+    pub fn latest_worktrees(&self) -> Option<(&'a RepoState, &'a [Worktree])> {
         self.worktrees
             .iter()
             .map(|node| node.repo)
             .filter(|repo| !repo.is_backend_parked())
-            .filter_map(|repo| {
-                repo.worktrees
-                    .ready()
-                    .map(|list| (repo.worktrees_read_seq, (repo.id, list.as_slice())))
-            })
-            .max_by_key(|(seq, _)| *seq)
-            .map(|(_, source)| source)
+            .filter_map(|repo| repo.worktrees.ready().map(|list| (repo, list.as_slice())))
+            .max_by_key(|(repo, _)| repo.worktrees_read_seq)
     }
 
     pub fn common_dir(&self) -> Option<&'a Path> {

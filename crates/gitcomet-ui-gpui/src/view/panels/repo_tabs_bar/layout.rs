@@ -1,6 +1,6 @@
 use super::repository_names::{self, RepositoryNames};
 use crate::view::history_graph::LaneColorIx;
-use crate::view::lane_colors::BranchLaneColors;
+use crate::view::lane_colors::{BranchLaneColors, BranchLaneColorsCache, detached_head};
 use crate::view::worktree_checkouts::WorktreeHead;
 use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
 use gitcomet_core::domain::{HeadTracking, Worktree};
@@ -108,6 +108,22 @@ fn checkout_branch(repo: &RepoState, listed: Option<&Worktree>) -> Option<Shared
         };
     }
     repo.restored_tab_branch.as_deref().map(SharedString::new)
+}
+
+pub(super) fn worktree_palette(
+    group: &RepoTabGroup<'_>,
+    cache: &BranchLaneColorsCache,
+) -> Arc<BranchLaneColors> {
+    if let Some((source, _)) = group.latest_worktrees() {
+        return cache.get(source);
+    }
+    let tabs = group
+        .worktrees
+        .iter()
+        .map(|tree| tree.repo)
+        .filter(|repo| !repo.is_bare() && !repo.is_backend_parked())
+        .map(|repo| (checkout_branch(repo, None), detached_head(repo)));
+    Arc::new(BranchLaneColors::for_open_worktrees(tabs))
 }
 
 fn grouped_checkout<'a>(

@@ -131,12 +131,90 @@ fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     assert!(cx.debug_bounds("submodule_cube_UK").is_some());
 }
 
+fn listed_checkout(path: &str, branch: &str) -> Worktree {
+    Worktree {
+        path: path.into(),
+        branch: Some(branch.into()),
+        head: None,
+        bare: false,
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }
+}
+
+#[gpui::test]
+fn restored_parent_marks_follow_the_worktree_palette_when_only_a_child_is_active(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::BranchLaneColors;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    let mut state = with_submodules();
+    state.active_repo = Some(RepoId(5));
+    for (index, branch) in [(0, "dev"), (2, "feature")] {
+        let repo = &mut state.repos[index];
+        repo.open = Loadable::NotLoaded;
+        repo.head_branch = Loadable::NotLoaded;
+        repo.restored_tab_branch = Some(branch.into());
+    }
+    let mut check = |state: &AppState, colors: &BranchLaneColors| {
+        publish_tabs(&view, state.clone(), cx);
+        for id in ["repo_tab_initials_1", "repo_tab_initials_4"] {
+            assert_inactive_mark(cx, id, Some(colors.branch("dev")));
+        }
+        for id in [
+            "repo_tab_initials_3",
+            "repo_tab_initials_6",
+            "repo_tab_initials_7",
+        ] {
+            assert_inactive_mark(cx, id, Some(colors.branch("feature")));
+        }
+    };
+    let mut trees = vec![
+        listed_checkout("/work/project", "dev"),
+        listed_checkout("/work/feature", "feature"),
+    ];
+    let mut expected = state.repos[0].clone();
+    expected.worktrees = Loadable::Ready(Arc::new(trees.clone()));
+    let colors = BranchLaneColors::for_repo(&expected);
+    check(&state, &colors);
+    state.repos[2].open = Loadable::Ready(());
+    state.repos[2].worktrees = Loadable::Loading;
+    state.repos[2].worktrees_rev += 1;
+    check(&state, &colors);
+    state.repos[2].restored_tab_branch = Some("old".into());
+    state.repos[2].incoming = gitcomet_state::model::RepoIncomingState::Current(
+        gitcomet_state::model::RepoIncomingSnapshot {
+            tracking: gitcomet_core::domain::HeadTracking::Untracked {
+                branch: "feature".into(),
+            },
+            checked_at: std::time::UNIX_EPOCH,
+        },
+    );
+    check(&state, &colors);
+    let mut parked = checkout(8, "/work/parked", "another", "/work/project");
+    parked.set_backend_parked_for_test(true);
+    state.repos.push(parked);
+    check(&state, &colors);
+    trees.push(listed_checkout("/work/closed", "another"));
+    let sibling = &mut state.repos[0];
+    sibling.open = Loadable::Ready(());
+    sibling.head_branch = Loadable::Ready("dev".to_owned());
+    sibling.worktrees = Loadable::Ready(Arc::new(trees));
+    sibling.worktrees_rev += 1;
+    let colors = BranchLaneColors::for_repo(sibling);
+    check(&state, &colors);
+}
+
 #[gpui::test]
 fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::view::lane_colors::{
-        BranchLaneColors, LaneFocus, LaneSelection, LaneTone, lane_rgba,
+        BranchLaneColors, CommitLanes, LaneFocus, LaneSelection, LaneTone, lane_rgba,
     };
     use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -144,10 +222,28 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.simulate_resize(gpui::size(px(1780.), px(840.)));
     let mut state = with_submodules();
+    state.repos[2].worktrees = Loadable::Ready(Arc::new(vec![
+        listed_checkout("/work/project", "dev"),
+        listed_checkout("/work/feature", "feat/header"),
+    ]));
     state.repos[4].detached_head_commit = Some(CommitId("abcdef1234567890".into()));
     let own_lane = BranchLaneColors::for_repo(&state.repos[4])
         .current_worktree(&state.repos[4])
         .unwrap();
+    let tip = state.repos[4].detached_head_commit.clone().unwrap();
+    let node = crate::view::history_graph::GraphWalk::new(Some((0, own_lane ^ 4))).step(
+        0,
+        &[],
+        false,
+        true,
+    );
+    let graph_lane = node.node_color_ix;
+    assert_ne!(graph_lane, own_lane);
+    let graph = Arc::new(CommitLanes::Paged {
+        positions: Arc::new([(tip, 0)].into_iter().collect()),
+        rows: Arc::from([node]),
+    });
+    let log_colors = Arc::new(BranchLaneColors::for_repo(&state.repos[4]));
     let colors = BranchLaneColors::for_repo(&state.repos[2]);
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         cx.update(|window, app| {
@@ -164,9 +260,25 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
         ] {
             assert_inactive_mark(cx, id, Some(colors.branch("feat/header")));
         }
-        for (focus, tone) in [
-            (LaneFocus::Unknown, LaneTone::Washed),
-            (LaneFocus::Lane(own_lane), LaneTone::Full),
+        for (focus, commits, lane, tone) in [
+            (
+                LaneFocus::Unknown,
+                Default::default(),
+                own_lane,
+                LaneTone::Washed,
+            ),
+            (
+                LaneFocus::Lane(own_lane),
+                Default::default(),
+                own_lane,
+                LaneTone::Full,
+            ),
+            (
+                LaneFocus::Lane(graph_lane),
+                graph.select(None, &log_colors),
+                graph_lane,
+                LaneTone::Full,
+            ),
         ] {
             cx.update(|_, app| {
                 let lanes = view.read(app).ui_model.read(app).selected_lanes.clone();
@@ -175,6 +287,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
                         RepoId(5),
                         LaneSelection {
                             focus,
+                            commits,
                             ..Default::default()
                         },
                     );
@@ -183,7 +296,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
             });
             test_support::redraw(cx);
             let expected = crate::theme::with_alpha(
-                lane_rgba(theme, own_lane, tone),
+                lane_rgba(theme, lane, tone),
                 if theme.is_dark { 0.28 } else { 0.18 },
             );
             let fills = painted_fills_inside(cx, "repo_tab_initials_5");
