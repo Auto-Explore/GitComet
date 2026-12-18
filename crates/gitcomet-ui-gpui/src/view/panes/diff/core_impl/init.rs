@@ -577,7 +577,7 @@ impl DiffRenderer {
                 .editor_row_height(ui_scale::current(cx).percent),
             file_editor_blame: None,
             file_editor_blame_width: px(0.0),
-            file_editor_wrap_row_starts: Vec::new(),
+            file_editor_wrap: Default::default(),
             auto_save_file_edits,
             open_next_file_after_last_change: preferences.staging.open_next_file_after_last_change,
             conflict_resolver_input,

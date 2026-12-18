@@ -361,7 +361,7 @@ impl DiffRenderer {
         let row_height = self.theme.editor_row_height(ui_scale::current(cx).percent);
         self.file_editor_gutter_row_height = row_height;
         self.conflict_resolved_gutter_row_height = row_height;
-        self.file_editor_wrap_row_starts.clear();
+        self.file_editor_wrap = Default::default();
         self.diff_raw_input
             .update(cx, |input, cx| input.set_line_height(Some(row_height), cx));
         self.conflict_resolver_input

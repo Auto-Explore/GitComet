@@ -10,7 +10,6 @@
 //! change under it later, as a save, a rebuild or a zoom changes them, are put
 //! back at the same line.
 
-use super::file_editor::file_editor_line_for_visual_row;
 use super::helpers::first_not_before;
 use super::*;
 
@@ -356,8 +355,8 @@ impl DiffRenderer {
         let offset = self.file_editor_scroll.offset();
         let y = (-offset.y).max(px(0.0));
         let visual = (y / row_height).floor() as usize;
-        let starts = self.file_editor_wrap_row_starts.as_slice();
-        let (line, _) = file_editor_line_for_visual_row(starts, visual);
+        let starts = self.file_editor_wrap.line_starts();
+        let (line, _) = self.file_editor_wrap.line_for_visual_row(visual);
         let first_visual = starts.get(line).copied().unwrap_or(line);
         Some(FilePlace {
             line,

@@ -4,12 +4,11 @@
 )]
 
 use super::panes::diff::TextDecodeRequest;
-use super::panes::diff::file_editor::{file_editor_gutter_width, file_editor_line_for_visual_row};
 use super::panes::diff::helpers::state::FileImagePreviewAnimationSide;
 use super::panes::diff::preflight_worktree_file_for_editing;
 use super::panes::diff::read_worktree_file_version_for_editing;
 use super::*;
-use crate::kit::{TextInput, TextInputOptions, TextInputTab};
+use crate::kit::{TextInput, TextInputOptions, TextInputTab, WrapProjection};
 use buffers::{BufferId, BufferSave, DocumentBuffer, DocumentOwner, SaveOrigin};
 use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, Operation, OperationId, Request};
 use gitcomet_core::text_format::{SideKind, SideTextFormat};
@@ -21,6 +20,7 @@ pub(crate) mod buffers;
 #[cfg(test)]
 mod diagram_tests;
 pub(in crate::view) mod disk;
+pub(in crate::view) mod gutter;
 mod image_preview;
 mod picker;
 mod presenters;
@@ -368,7 +368,7 @@ struct StandaloneBuffer {
     gutter_scroll: gpui::UniformListScrollHandle,
     gutter_row_height: Pixels,
     /// First gutter row of each line while wrapping; empty otherwise.
-    wrap_row_starts: Vec<usize>,
+    wrap_projection: WrapProjection,
     wrap: bool,
     syntax_key: Option<(u64, u64)>,
     syntax_serial: u64,
@@ -526,7 +526,7 @@ impl StandaloneBuffer {
             scroll,
             gutter_scroll: gpui::UniformListScrollHandle::new(),
             gutter_row_height: theme.editor_row_height(ui_scale::current(cx).percent),
-            wrap_row_starts: Vec::new(),
+            wrap_projection: Default::default(),
             wrap,
             syntax_key: None,
             syntax_serial: 0,
@@ -1181,34 +1181,6 @@ impl StandaloneBuffer {
             })
     }
 
-    /// Refresh the wrapped-row projection and return the gutter's row count.
-    /// Falls back to one row per line until the input's wrap pass catches up.
-    fn rebuild_wrap_row_starts(
-        &mut self,
-        line_count: usize,
-        cx: &mut gpui::Context<Self>,
-    ) -> usize {
-        let mut starts = std::mem::take(&mut self.wrap_row_starts);
-        starts.clear();
-        let total = self.input.read_with(cx, |input, _| {
-            let rows_per_line = input.wrap_row_counts();
-            if rows_per_line.len() != line_count {
-                return None;
-            }
-            let mut total = 0usize;
-            for rows in rows_per_line {
-                starts.push(total);
-                total = total.saturating_add((*rows).max(1));
-            }
-            Some(total)
-        });
-        if total.is_none() {
-            starts.clear();
-        }
-        self.wrap_row_starts = starts;
-        total.unwrap_or(line_count)
-    }
-
     fn render_gutter_rows(
         this: &mut Self,
         range: Range<usize>,
@@ -1219,8 +1191,7 @@ impl StandaloneBuffer {
         let row_height = this.gutter_row_height;
         range
             .map(|visual_ix| {
-                let (ix, is_continuation) =
-                    file_editor_line_for_visual_row(&this.wrap_row_starts, visual_ix);
+                let (ix, is_continuation) = this.wrap_projection.line_for_visual_row(visual_ix);
                 let row = div();
                 #[cfg(test)]
                 let row = row.debug_selector(move || format!("document_gutter_row_{visual_ix}"));
@@ -1256,13 +1227,13 @@ impl StandaloneBuffer {
             .input
             .read_with(cx, |input, _| input.text_snapshot().line_count())
             .max(1);
-        let gutter_rows = if wrap {
-            self.rebuild_wrap_row_starts(line_count, cx)
+        self.wrap_projection = if wrap {
+            self.input.read(cx).wrap_projection(line_count)
         } else {
-            self.wrap_row_starts.clear();
-            line_count
+            WrapProjection::unwrapped(line_count)
         };
-        let gutter_width = file_editor_gutter_width(
+        let gutter_rows = self.wrap_projection.total_rows();
+        let gutter_width = gutter::width(
             line_count,
             true,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
@@ -1325,21 +1296,7 @@ impl StandaloneBuffer {
                     .bg(theme.colors.editor.gutter_background)
                     .border_r_1()
                     .border_color(theme.colors.editor.indent_guide)
-                    // A wheel over the numbers moves the text, not the gutter.
-                    .on_scroll_wheel({
-                        let editor_scroll = editor_scroll.clone();
-                        cx.listener(move |_, event: &gpui::ScrollWheelEvent, window, cx| {
-                            let delta = event.delta.pixel_delta(window.line_height());
-                            let offset = editor_scroll.offset();
-                            let max_y = editor_scroll.max_offset().y.max(px(0.0));
-                            let next_y = (offset.y + delta.y).clamp(-max_y, px(0.0));
-                            if next_y != offset.y {
-                                editor_scroll.set_offset(point(offset.x, next_y));
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        })
-                    })
+                    .on_scroll_wheel(gutter::scroll_editor(&editor_scroll, cx))
                     .child(gutter),
             )
             .child(

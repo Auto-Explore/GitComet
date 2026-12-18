@@ -116,6 +116,7 @@ pub use state::{
     HighlightProvider, HighlightProviderResult, TextInput, TextInputChanged, TextInputOptions,
     TextInputTab,
 };
+pub use wrap::WrapProjection;
 
 #[cfg(feature = "benchmarks")]
 pub use highlight::{

@@ -20,6 +20,7 @@ impl TextInput {
         self.wrap.cache = None;
         self.layout.last = None;
         self.layout.line_starts = None;
+        self.wrap.invalidate_geometry();
         self.wrap.row_counts.clear();
         self.wrap.row_counts_current.clear();
         self.wrap.row_counts_width = None;
@@ -129,18 +130,24 @@ impl TextInput {
             return;
         }
         debug_assert_eq!(old_lines.start, new_lines.start);
-        // Keep the previous height provisionally for the edited lines, and
-        // splice at the edit so all unchanged lines retain their measurements.
-        let previous = &self.wrap.row_counts[old_lines.clone()];
-        let replacement = (0..new_lines.len())
-            .map(|ix| previous.get(ix).copied().unwrap_or(1))
-            .collect::<Vec<_>>();
-        self.wrap.row_counts.splice(old_lines.clone(), replacement);
-        self.wrap.row_counts_current.splice(
-            old_lines.clone(),
-            std::iter::repeat_n(true, new_lines.len()),
-        );
-        if old_lines.len() != new_lines.len() {
+        // Keep each previous height until shaping replaces it. Most edits
+        // change no line boundaries and can reuse both prefix arrays.
+        if old_lines.len() == new_lines.len() {
+            self.wrap.row_counts_current[old_lines].fill(true);
+        } else {
+            if new_lines.len() > old_lines.len() {
+                self.wrap.row_counts.splice(
+                    old_lines.end..old_lines.end,
+                    std::iter::repeat_n(1, new_lines.len() - old_lines.len()),
+                );
+            } else {
+                self.wrap.row_counts.drain(new_lines.end..old_lines.end);
+            }
+            self.wrap.row_counts_current.splice(
+                old_lines.clone(),
+                std::iter::repeat_n(true, new_lines.len()),
+            );
+            self.wrap.invalidate_geometry();
             // A background snapshot still addresses the old line indices.
             if self.wrap.pending_job.take().is_some() {
                 self.request_wrap_recompute();
@@ -161,7 +168,7 @@ impl TextInput {
             }
         }
         self.wrap.dirty_ranges.push(new_lines);
-        self.wrap.last_rows = Some(total_wrap_rows(&self.wrap.row_counts));
+        self.wrap.last_rows = Some(self.wrap.projection().total_rows().max(1));
     }
 
     pub(super) fn take_normalized_wrap_dirty_ranges(
@@ -273,19 +280,48 @@ impl TextInput {
         if !rows_changed {
             return;
         }
-        let rows = total_wrap_rows(&self.wrap.row_counts);
+        let rows = self.wrap.projection().total_rows().max(1);
         self.wrap.last_rows = Some(rows);
         if let Some(cache) = self.wrap.cache.as_mut() {
             cache.rows = rows;
         }
-        // cache.rows already holds the new total, so paint's comparison cannot see this.
-        self.wrap.ancestor_rows_stale = true;
+    }
+
+    pub(super) fn prepare_wrap_measurements(
+        &mut self,
+        line_count: usize,
+        width: Pixels,
+        font: gpui::Font,
+        font_size: Pixels,
+    ) {
+        if self.wrap.row_counts.len() != line_count {
+            self.wrap.invalidate_geometry();
+            self.wrap.row_counts.resize(line_count, 1);
+            self.wrap.row_counts_current.resize(line_count, false);
+            self.request_wrap_recompute();
+        }
+        let wrap_font = (font, font_size);
+        if self.wrap.row_counts_width != Some(width)
+            || self.wrap.row_counts_font.as_ref() != Some(&wrap_font)
+        {
+            self.wrap.row_counts_width = Some(width);
+            self.wrap.row_counts_font = Some(wrap_font);
+            self.wrap.row_counts_current.fill(false);
+            self.wrap.pending_job = None;
+            self.request_wrap_recompute();
+        }
     }
 
     pub(super) fn set_measured_wrap_rows(&mut self, line_ix: usize, rows: usize) -> bool {
         let rows = rows.max(1);
         let changed = self.wrap.row_counts[line_ix] != rows;
-        self.wrap.row_counts[line_ix] = rows;
+        if changed {
+            self.wrap.row_counts[line_ix] = rows;
+            // Another line can shrink by the same amount during this frame.
+            // Comparing the total height alone would leave a stale gutter.
+            self.wrap.ancestor_rows_stale = true;
+            self.wrap.invalidate_geometry();
+        }
         // Protect even an unchanged count: a late estimator may disagree with
         // shaping, including on the very frame that launched its job.
         self.wrap.row_counts_current[line_ix] = true;
@@ -308,7 +344,7 @@ impl TextInput {
         let wrap_columns = wrap_columns_for_width(rounded_wrap_width, font_size);
         let synchronous = line_count <= TEXT_INPUT_WRAP_SYNC_LINE_THRESHOLD;
         let tab_size = self.tab_size;
-        estimate_wrap_rows_budgeted(
+        let changed = estimate_wrap_rows_budgeted(
             display_text,
             line_starts,
             wrap_columns,
@@ -321,6 +357,10 @@ impl TextInput {
                 Duration::from_millis(TEXT_INPUT_WRAP_FOREGROUND_BUDGET_MS)
             },
         );
+        if changed {
+            self.wrap.invalidate_geometry();
+            self.wrap.ancestor_rows_stale = true;
+        }
         self.wrap.row_counts_width = Some(rounded_wrap_width);
         self.wrap.recompute_requested = false;
         self.wrap.pending_job = None;
@@ -368,16 +408,18 @@ impl TextInput {
         }
 
         rows.resize(line_count, 1);
-        for rows_per_line in &mut rows {
-            *rows_per_line = (*rows_per_line).max(1);
-        }
+        let mut changed = false;
         for (ix, rows) in rows.into_iter().enumerate() {
-            if !self.wrap.row_counts_current[ix] {
-                self.wrap.row_counts[ix] = rows;
+            if !self.wrap.row_counts_current[ix] && self.wrap.row_counts[ix] != rows.max(1) {
+                self.wrap.row_counts[ix] = rows.max(1);
+                changed = true;
             }
         }
+        if changed {
+            self.wrap.invalidate_geometry();
+        }
         self.wrap.pending_job = None;
-        self.wrap.last_rows = Some(total_wrap_rows(self.wrap.row_counts.as_slice()));
+        self.wrap.last_rows = Some(self.wrap.projection().total_rows().max(1));
         self.wrap.cache = None;
         cx.notify();
     }

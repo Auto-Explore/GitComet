@@ -1217,10 +1217,8 @@ pub(crate) struct DiffRenderer {
     /// gutter rows can read it without rebuilding the context per row.
     pub(in crate::view) file_editor_blame: Option<rows::BlameRenderCtx>,
     pub(in crate::view) file_editor_blame_width: Pixels,
-    /// First gutter row owned by each logical line, so a wrapped line's number
-    /// sits on the first of the rows it spans. Empty when the buffer is not
-    /// wrapping. Retained to keep its allocation across frames.
-    pub(in crate::view) file_editor_wrap_row_starts: Vec<usize>,
+    /// Same measurement the input used for its most recent gutter render.
+    pub(in crate::view) file_editor_wrap: crate::kit::WrapProjection,
 
     // Path display cache and per-repo interactive rebase state.
     pub(in crate::view::panes::diff) path_display_cache:
