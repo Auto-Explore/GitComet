@@ -123,6 +123,7 @@ impl DiffStreamView {
         if unchanged {
             return;
         }
+        self.selection.cancel_reveal();
         self.search = search.map(|(query, options)| {
             // Checked once here: an expression that does not compile reads
             // no file and reports itself, not "no matches" from each file.

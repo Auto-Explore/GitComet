@@ -2,7 +2,7 @@ use super::*;
 use gitcomet_core::domain::{Diff, FileDiffText};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
+pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
     cx.update(|window, app| {
         let _ = window.draw(app);
@@ -38,7 +38,7 @@ fn load_edit(
     load_edits(cx, view, path, count, &[edit]);
 }
 
-fn load_edits(
+pub(super) fn load_edits(
     cx: &mut VisualTestContext,
     view: &Entity<GitCometView>,
     path: &str,
@@ -300,6 +300,23 @@ fn local_map_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext)
     wait_until(cx, "one marker per inline replacement", |cx| {
         painted_markers(cx).len() == 2
     });
+    let at = painted_markers(cx)[1];
+    let at = tick_location(cx, at);
+    cx.simulate_click(at, Modifiers::default());
+    wait_for_viewed_file(
+        cx,
+        &view,
+        Some(Path::new(second)),
+        None,
+        "adjacent edit selected",
+    );
+    assert!(cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let renderer = stream.viewed_text_renderer().unwrap();
+        let pane = renderer.read(app);
+        pane.diff_selection_anchor == pane.diff_nav_entries().first().copied()
+            && pane.live_focused_change_block().is_some()
+    }));
 }
 
 #[gpui::test]
@@ -459,6 +476,23 @@ fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut 
         },
     );
     assert_eq!(stream_scroll(cx, &view).0, px(0.));
+    let tick = painted_markers(cx)[0];
+    let at = tick_location(cx, tick);
+    cx.simulate_click(at, Modifiers::default());
+    wait_for_viewed_file(
+        cx,
+        &view,
+        Some(Path::new(path)),
+        None,
+        "adjacent Markdown edit",
+    );
+    assert!(cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let renderer = stream.viewed_text_renderer().unwrap();
+        let pane = renderer.read(app);
+        pane.diff_selection_anchor.is_some()
+            && pane.diff_selection_anchor == pane.diff_nav_entries().first().copied()
+    }));
     let (_, tops) = stream_scroll(cx, &view);
     scroll_stream_to(cx, &view, tops[1]);
     let check = |cx: &mut VisualTestContext| {
@@ -496,7 +530,7 @@ fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut 
     });
 }
 
-fn changed_files<'a>(
+pub(super) fn changed_files<'a>(
     cx: &'a mut TestAppContext,
     root: &Path,
     paths: &[String],
@@ -553,8 +587,7 @@ fn full_stream_loads_only_nearby_files_until_search_or_navigation(cx: &mut TestA
     let live = |cx: &mut VisualTestContext| cx.update(|_, app| stream.read(app).loaded_sections());
     let initial = live(cx);
     assert_eq!(initial.len(), 3);
-    wait_until(cx, "nearby comparisons ready", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "nearby comparisons ready", |cx| {
         assert_eq!(live(cx), initial);
         painted_markers(cx).len() == 3
     });
@@ -600,8 +633,7 @@ fn adjacent_wrapped_files_keep_their_tab_width_when_scrolled_into_view(cx: &mut 
                 root.set_diff_word_wrap(true, cx);
             })
         });
-        wait_until(cx, "nearby wrapped comparisons", |cx| {
-            sync_store_snapshot(cx, &view);
+        wait_for_stream(cx, &view, "nearby wrapped comparisons", |cx| {
             cx.update(|_, app| {
                 renderers_of(&view, app).iter().all(|pane| {
                     let pane = pane.read(app);
@@ -628,8 +660,7 @@ fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut Te
     let new = old.replace("line 6\n", "changed\n");
     let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| new.clone());
     let store = cx.update(|_, app| view.read(app).store.clone());
-    wait_until(cx, "source edits", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "source edits", |cx| {
         painted_markers(cx).len() == 3
     });
     let reload = |cx: &mut VisualTestContext, contents: &[u8]| {
@@ -659,14 +690,12 @@ fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut Te
         scroll_stream_to(cx, &view, px(0.));
     };
     reload(cx, &previews::png());
-    wait_until(cx, "extensionless picture", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "extensionless picture", |cx| {
         let (_, tops) = stream_scroll(cx, &view);
         tops[1] == cx.debug_bounds("diff_stream").unwrap().size.height
     });
     reload(cx, new.as_bytes());
-    wait_until(cx, "source height returns", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "source height returns", |cx| {
         let (_, tops) = stream_scroll(cx, &view);
         tops[1] > cx.debug_bounds("diff_stream").unwrap().size.height
             && painted_markers(cx).len() == 3

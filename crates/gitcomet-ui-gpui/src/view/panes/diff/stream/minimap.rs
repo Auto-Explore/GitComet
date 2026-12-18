@@ -212,12 +212,16 @@ impl StreamMinimap {
                 };
                 let click = guide.hit(at);
                 let top = guide.top;
+                let grabbed = projection.frame(top).contains(&at);
+                if grabbed || click != Hit::Inert {
+                    stream.cancel_navigation();
+                }
                 self.press.set(Some(Press {
                     projection,
                     at,
                     top,
                     click,
-                    grabbed: projection.frame(top).contains(&at),
+                    grabbed,
                     dragging: false,
                 }));
             }
@@ -321,19 +325,25 @@ impl DiffStreamView {
         let Some(renderer) = self.sections[ix].renderer().cloned() else {
             return;
         };
-        self.set_map_offset(self.edit_destination(ix, edit));
+        self.set_map_offset(self.tops[ix] + self.edit_offset(ix, edit));
         self.note_outside_scroll(cx);
         let section = &self.sections[ix];
         self.active = Some(section.entry.key.clone());
         self.focus_step = self.active.clone();
-        self.selection_held = false;
+        self.selection = super::Selection::FollowViewport;
         renderer.update(cx, |pane, cx| {
             pane.clear_diff_text_selection();
             pane.diff_selection_range = None;
             if pane.is_markdown_preview_active() {
                 pane.diff_focused_change_block = None;
                 pane.diff_selection_anchor = Some(edit.first);
-                pane.scroll_diff_to_item_strict(edit.first, gpui::ScrollStrategy::Center);
+                if let Some((_, heading, _)) = self.dimensions {
+                    pane.markdown_interaction.reveal.request_in_section(
+                        edit.first,
+                        self.tops[ix],
+                        heading,
+                    );
+                }
             } else {
                 let target = pane.diff_visual_ix_for_source_visible_ix(edit.first);
                 pane.diff_selection_anchor = Some(target);
@@ -349,12 +359,12 @@ impl DiffStreamView {
         });
     }
 
-    pub(super) fn edit_destination(&self, ix: usize, edit: EditSpan) -> Pixels {
+    pub(super) fn edit_offset(&self, ix: usize, edit: EditSpan) -> Pixels {
         let Some((pitch, header, viewport)) = self.dimensions else {
-            return self.tops[ix];
+            return px(0.);
         };
         let body = viewport - header - self.sections[ix].bottom_gutter;
         let context = (body - pitch).max(px(0.)) * 0.5;
-        self.tops[ix] + (edit.top - context).max(px(0.))
+        (edit.top - context).max(px(0.))
     }
 }

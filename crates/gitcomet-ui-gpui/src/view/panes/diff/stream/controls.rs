@@ -267,7 +267,7 @@ impl DiffStreamView {
             }
         }
         self.active = Some(section.entry.key.clone());
-        self.selection_held = false;
+        self.selection = super::Selection::FollowViewport;
         self.focus_step = self.active.clone();
         if !changed {
             cx.notify();

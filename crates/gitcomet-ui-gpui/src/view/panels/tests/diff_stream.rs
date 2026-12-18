@@ -7,6 +7,7 @@ use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, Re
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
 
 mod annotations;
+mod landing;
 mod markers;
 mod menus;
 mod ownership;
@@ -440,6 +441,18 @@ fn selected_path(
     })
 }
 
+fn wait_for_stream(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    description: &str,
+    ready: impl Fn(&mut gpui::VisualTestContext) -> bool,
+) {
+    wait_until(cx, description, |cx| {
+        sync_store_snapshot(cx, view);
+        ready(cx)
+    });
+}
+
 fn wait_for_viewed_file(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
@@ -447,8 +460,7 @@ fn wait_for_viewed_file(
     heading: Option<usize>,
     why: &str,
 ) {
-    wait_until(cx, why, |cx| {
-        sync_store_snapshot(cx, view);
+    wait_for_stream(cx, view, why, |cx| {
         // The worker can already be ahead of the frame we just drew.
         let selected = cx.update(|_, app| {
             view.read(app).state.repos[0]
@@ -635,8 +647,7 @@ fn the_file_that_takes_a_staged_files_place_becomes_the_viewed_one(cx: &mut gpui
         stream.top() + (tops[1] + tops[2]) / 2.0,
     );
     cx.simulate_click(inside_second, gpui::Modifiers::default());
-    wait_until(cx, "the pressed file is selected", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "the pressed file is selected", |cx| {
         selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
     });
 
@@ -662,8 +673,7 @@ fn the_file_that_takes_a_staged_files_place_becomes_the_viewed_one(cx: &mut gpui
     );
     staged.repos[0].diff_state.diff_target = None;
     apply_state(cx, &view, Arc::new(staged));
-    wait_until(cx, "the file now in its place is selected", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "the file now in its place is selected", |cx| {
         selected_path(cx, &view).as_deref() == Some(Path::new("file_02.rs"))
     });
     assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0), "the place holds");
@@ -678,8 +688,7 @@ fn a_file_keeps_its_height_after_it_unloads(cx: &mut gpui::TestAppContext) {
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     // The first files load (to nothing, in this fixture) and are measured.
-    wait_until(cx, "the first file is measured", |cx| {
-        sync_store_snapshot(cx, &view);
+    wait_for_stream(cx, &view, "the first file is measured", |cx| {
         let (_, tops) = stream_scroll(cx, &view);
         tops[1] - tops[0] < tops[39] - tops[38]
     });
@@ -726,12 +735,16 @@ fn the_selected_files_heading_wears_the_file_lists_selected_fill(cx: &mut gpui::
         stream.top() + (tops[1] + tops[2]) / 2.0,
     );
     cx.simulate_click(inside_second, gpui::Modifiers::default());
-    wait_until(cx, "the second file's heading is the selected one", |cx| {
-        sync_store_snapshot(cx, &view);
-        let (_, tops) = stream_scroll(cx, &view);
-        cx.debug_bounds("diff_stream_selected_heading")
-            .is_some_and(|heading| heading.top() == stream.top() + tops[1])
-    });
+    wait_for_stream(
+        cx,
+        &view,
+        "the second file's heading is the selected one",
+        |cx| {
+            let (_, tops) = stream_scroll(cx, &view);
+            cx.debug_bounds("diff_stream_selected_heading")
+                .is_some_and(|heading| heading.top() == stream.top() + tops[1])
+        },
+    );
 }
 
 #[gpui::test]

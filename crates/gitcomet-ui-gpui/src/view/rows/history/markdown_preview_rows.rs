@@ -478,11 +478,22 @@ pub(in crate::view) struct MarkdownPreviewRevealRequest(
 pub(in crate::view) enum MarkdownPreviewRevealAlign {
     /// Search matches sit mid-screen, with context on both sides.
     Center,
+    Section {
+        top: Pixels,
+        heading: Pixels,
+    },
     /// An anchor jump puts the heading at the top, as a browser does.
     Top,
 }
 
 impl MarkdownPreviewRevealRequest {
+    pub(in crate::view) fn request_in_section(&self, row: usize, top: Pixels, heading: Pixels) {
+        self.0.set(Some((
+            row,
+            MarkdownPreviewRevealAlign::Section { top, heading },
+        )));
+    }
+
     pub(in crate::view) fn request(&self, row_ix: usize) {
         self.0
             .set(Some((row_ix, MarkdownPreviewRevealAlign::Center)));
@@ -545,6 +556,10 @@ pub(in crate::view) fn markdown_preview_reveal_offset_y(
     let top = match align {
         MarkdownPreviewRevealAlign::Center => {
             row_top_in_content + row_height / 2.0 - viewport_height / 2.0
+        }
+        MarkdownPreviewRevealAlign::Section { top, heading } => {
+            let context = (viewport_height - heading - row_height).max(px(0.)) / 2.;
+            (row_top_in_content - heading - context).max(top)
         }
         MarkdownPreviewRevealAlign::Top => row_top_in_content,
     };

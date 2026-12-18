@@ -37,6 +37,10 @@ impl StreamScroll {
         self.drag.set(None);
     }
 
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.get().is_some()
+    }
+
     pub(super) fn skipping_viewports(&self, cx: &App) -> bool {
         let Some(mut drag) = self.drag.get() else {
             return false;

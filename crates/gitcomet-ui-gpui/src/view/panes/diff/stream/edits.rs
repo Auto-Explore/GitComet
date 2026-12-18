@@ -15,6 +15,7 @@ pub(super) struct EditSpan {
 
 #[derive(PartialEq)]
 enum Layout {
+    Empty,
     Source {
         generation: u64,
         visible: DiffVisibleLayoutKey,
@@ -38,6 +39,15 @@ impl EditIndex {
     pub(super) fn clear(&mut self) {
         self.layout = None;
         self.spans.clear();
+    }
+
+    pub(super) fn empty(&mut self) {
+        self.layout = Some(Layout::Empty);
+        self.spans.clear();
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.layout.is_some()
     }
 
     pub(super) fn measure_source(&mut self, pane: &DiffRenderer, pitch: Pixels) {
@@ -144,6 +154,7 @@ impl StreamSection {
             ) || matches!(pane.diff_markdown.preview, Loadable::Error(_)))
         {
             self.measured = Some(MeasuredBody::Rows(NON_ROW_BODY_ROWS));
+            live.edits.empty();
         }
     }
 }
