@@ -362,22 +362,12 @@ impl PopoverHost {
         let Some(repo) = self.active_repo() else {
             return Some(OPEN_REPO_REASON);
         };
-        if repo.commit_in_flight != 0 || self.pending_commit_prompts.contains_key(&repo.id) {
-            return Some("Wait for the current commit to finish.");
-        }
-        if !merge_in_progress(repo) {
-            match repo.staged_status_entries() {
-                None => return Some(file_status_unavailable_reason(repo)),
-                Some([]) => return Some("Stage changes before committing."),
-                Some(_) => {}
-            }
-        }
-        self.commit_prompt_message_input
-            .read(cx)
-            .text()
-            .trim()
-            .is_empty()
-            .then_some("Enter a commit message.")
+        commit_disabled_reason(
+            repo,
+            self.pending_commit_prompts.contains_key(&repo.id),
+            false,
+            self.commit_prompt_message_input.read(cx).text(),
+        )
     }
 
     /// The `git worktree add` the open dialog's fields describe, or why Add is off.

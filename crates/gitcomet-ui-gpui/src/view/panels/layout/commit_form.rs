@@ -4,10 +4,6 @@ use super::*;
 use crate::view::pending_commit::PendingCommit;
 use gitcomet_core::services::GitHooks;
 
-pub(super) fn commit_allowed(is_merge_active: bool, staged_count: usize) -> bool {
-    staged_count > 0 || is_merge_active
-}
-
 /// The commit options a submit carries.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct CommitOptions {
@@ -62,27 +58,23 @@ impl CommitOptions {
 }
 
 impl DetailsPaneView {
-    pub(super) fn can_submit_commit(&self, message: &str) -> bool {
+    fn commit_form_disabled_reason(&self, message: &str) -> Option<&'static str> {
         let Some(repo) = self.active_repo() else {
-            return false;
+            return Some(OPEN_REPO_REASON);
         };
-        if repo.is_bare()
-            || self.pending_commits.contains_key(&repo.id)
-            || repo.commit_in_flight > 0
-        {
-            return false;
+        if repo.is_bare() {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
         }
-        if message.trim().is_empty() {
-            return false;
-        }
-        if self.commit_amend_enabled {
-            return amend_allowed(repo);
-        }
-        let staged_count = repo
-            .staged_status_entries()
-            .map_or(0, |entries| entries.len());
-        let is_merge_active = merge_in_progress(repo);
-        commit_allowed(is_merge_active, staged_count)
+        commit_disabled_reason(
+            repo,
+            self.pending_commits.contains_key(&repo.id),
+            self.commit_amend_enabled,
+            message,
+        )
+    }
+
+    pub(super) fn can_submit_commit(&self, message: &str) -> bool {
+        self.commit_form_disabled_reason(message).is_none()
     }
 
     fn submit_commit(&mut self, push_after_commit: bool, cx: &mut gpui::Context<Self>) -> bool {
@@ -149,8 +141,8 @@ impl DetailsPaneView {
         let commit_in_flight = self
             .active_repo()
             .is_some_and(|repo| repo.commit_in_flight > 0);
-        let commit_message_text = self.commit_message_input.read(cx).text().to_string();
-        let can_submit_commit = self.can_submit_commit(&commit_message_text);
+        let disabled_reason =
+            self.commit_form_disabled_reason(self.commit_message_input.read(cx).text());
         let repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let icon_color = theme.colors.accent.foreground;
         let icon = |path: &'static str| svg_icon(path, icon_color, scaled_px(14.0));
@@ -190,32 +182,30 @@ impl DetailsPaneView {
         let commit = components::Button::new("commit", commit_label)
             .start_slot(start_slot("commit_spinner", "commit_button_icon"))
             .style(components::ButtonStyle::Subtle)
-            .disabled(!can_submit_commit)
+            .disabled_reason(disabled_reason)
+            .tooltip_keyed(
+                commit_tooltip,
+                vec![components::secondary_shortcut("Enter").into()],
+            )
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit(false, cx);
             })
-            .debug_selector(|| "commit_button".to_string())
-            .gitcomet_tooltip_keyed(
-                theme,
-                commit_tooltip.into(),
-                vec![components::secondary_shortcut("Enter").into()],
-            );
+            .debug_selector(|| "commit_button".to_string());
         let commit_and_push = components::Button::new("commit_and_push", push_label)
             .start_slot(start_slot(
                 "commit_push_spinner",
                 "commit_and_push_button_icon",
             ))
             .style(components::ButtonStyle::Subtle)
-            .disabled(!can_submit_commit)
+            .disabled_reason(disabled_reason)
+            .tooltip_keyed(
+                push_tooltip,
+                vec![components::secondary_shortcut("Shift+Enter").into()],
+            )
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit(true, cx);
             })
-            .debug_selector(|| "commit_and_push_button".to_string())
-            .gitcomet_tooltip_keyed(
-                theme,
-                push_tooltip.into(),
-                vec![components::secondary_shortcut("Shift+Enter").into()],
-            );
+            .debug_selector(|| "commit_and_push_button".to_string());
         // The frame and raised fill the old split Commit button used.
         let framed = |frame_selector: &'static str, button: gpui::Stateful<gpui::Div>| {
             components::filled_action_frame(
@@ -314,7 +304,8 @@ impl DetailsPaneView {
             .style(components::ButtonStyle::Subtle)
             .open(previous_messages_active)
             .selected_bg(menu_selected_bg)
-            .disabled(self.active_repo_id().is_none())
+            .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
+            .tooltip("Previous commit messages")
             .on_click(theme, cx, move |this, e, window, cx| {
                 let Some(repo_id) = this.active_repo_id() else {
                     return;
@@ -328,8 +319,7 @@ impl DetailsPaneView {
                     cx,
                 );
             })
-            .debug_selector(|| "previous_commit_messages_button".to_string())
-            .gitcomet_tooltip(theme, "Previous commit messages".into());
+            .debug_selector(|| "previous_commit_messages_button".to_string());
         let message_card = div()
             .flex()
             .flex_col()

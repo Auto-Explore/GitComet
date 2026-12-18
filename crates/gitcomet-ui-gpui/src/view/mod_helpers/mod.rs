@@ -191,23 +191,60 @@ pub(in crate::view) fn merge_in_progress(repo: &RepoState) -> bool {
     matches!(&repo.merge_commit_message, Loadable::Ready(Some(_)))
 }
 
-/// Whether HEAD has a commit to amend: no merge or rebase is in progress and
-/// HEAD is detached, or its branch exists (an unloaded list counts as yes).
-pub(in crate::view) fn amend_allowed(repo: &RepoState) -> bool {
-    if merge_in_progress(repo) || matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
-        return false;
+pub(in crate::view) fn amend_disabled_reason(repo: &RepoState) -> Option<&'static str> {
+    if merge_in_progress(repo) {
+        return Some("Finish the merge before amending a commit.");
+    }
+    if matches!(repo.rebase_in_progress, Loadable::Ready(true)) {
+        return Some("Finish the rebase before amending a commit.");
     }
     if repo.detached_head_commit.is_some() {
-        return true;
+        return None;
     }
-    match &repo.head_branch {
-        Loadable::Ready(head) if head == "HEAD" => true,
-        Loadable::Ready(head) => match &repo.branches {
-            Loadable::Ready(branches) => branches.iter().any(|branch| branch.name == *head),
-            _ => true,
-        },
-        _ => true,
+    let head = repo.head_branch.ready()?;
+    (head != "HEAD"
+        && !repo
+            .branches
+            .ready()?
+            .iter()
+            .any(|branch| branch.name == *head))
+    .then_some("There is no previous commit on this branch to amend.")
+}
+
+pub(in crate::view) fn commit_allowed(is_merge_active: bool, staged_count: usize) -> bool {
+    staged_count > 0 || is_merge_active
+}
+
+pub(in crate::view) fn commit_disabled_reason(
+    repo: &RepoState,
+    pending: bool,
+    amend: bool,
+    message: &str,
+) -> Option<&'static str> {
+    if pending || repo.commit_in_flight > 0 {
+        return Some("Wait for the current commit to finish.");
     }
+    if amend {
+        if let Some(reason) = amend_disabled_reason(repo) {
+            return Some(reason);
+        }
+    } else {
+        let staged = repo.staged_status_entries();
+        if !commit_allowed(
+            merge_in_progress(repo),
+            staged.map_or(0, |entries| entries.len()),
+        ) {
+            return Some(if staged.is_some() {
+                "Stage changes before committing."
+            } else {
+                file_status_unavailable_reason(repo)
+            });
+        }
+    }
+    message
+        .trim()
+        .is_empty()
+        .then_some("Enter a commit message.")
 }
 
 /// The rebase, apply, cherry-pick, or revert the repository is part-way

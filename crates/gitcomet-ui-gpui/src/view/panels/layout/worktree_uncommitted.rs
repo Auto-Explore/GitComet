@@ -130,24 +130,22 @@ impl DetailsPaneView {
                 Some((plan.row_len(), projection.counts))
             })
             .unwrap_or((loaded_file_count, Default::default()));
+        let unavailable =
+            (loaded_file_count == 0).then_some("Wait for the worktree files to load.");
         let worktree_controls = self.file_list_controls(
             crate::view::rows::FileListId::WorktreeFiles,
             repo_id,
             "worktree_file",
-            loaded_file_count == 0,
+            unavailable,
             cx,
         );
-        let worktree_filters_width = self
-            .worktree_filter_bounds_ref
-            .borrow()
-            .as_ref()
-            .map(|b| b.size.width)
-            .unwrap_or(Pixels::MAX);
+        let worktree_filters_width = Self::filter_width(&self.worktree_filter_bounds_ref);
         let worktree_filters = self.commit_file_filter_tabs(
             crate::view::rows::FileListId::WorktreeFiles,
             "worktree_file",
             worktree_filters_width,
             worktree_counts,
+            unavailable,
             cx,
         );
 

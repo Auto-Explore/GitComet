@@ -242,6 +242,17 @@ impl CommitFileFilter {
 
     /// `scope` names what the counts belong to — "this commit", "this worktree",
     /// "this comparison" — so the same tabs read correctly above every list.
+    pub(in crate::view) fn empty_reason(self, scope: &str) -> String {
+        let kind = match self {
+            Self::All => "changed",
+            Self::Modified => "modified",
+            Self::Removed => "deleted",
+            Self::Added => "added",
+            Self::Renamed => "renamed",
+        };
+        format!("There are no {kind} files in {scope}.")
+    }
+
     pub(in crate::view) fn tooltip_in(self, scope: &str, count: usize) -> String {
         match self {
             Self::All => format!("Show every file changed by {scope} ({count})"),

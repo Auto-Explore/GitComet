@@ -273,6 +273,26 @@ fn push_tooltip_text(push_count: usize, tracking_branch_name: Option<&str>) -> S
     }
 }
 
+fn stash_disabled_reason(repo: Option<&RepoState>) -> Option<&'static str> {
+    let Some(repo) = repo else {
+        return Some(OPEN_REPO_REASON);
+    };
+    if repo.is_bare() {
+        return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+    }
+    let working = repo.worktree_status_entries();
+    let staged = repo.staged_status_entries();
+    if working.is_some_and(|files| !files.is_empty())
+        || staged.is_some_and(|files| !files.is_empty())
+    {
+        None
+    } else if working.is_none() || staged.is_none() {
+        Some(file_status_unavailable_reason(repo))
+    } else {
+        Some("No changes to stash")
+    }
+}
+
 /// The second line of the Back and Forward tooltips.
 const NAVIGATION_LIST_HINT: &str = "Hold or right-click to list places";
 
@@ -842,18 +862,9 @@ impl BarItemOwner for ActionBarView {
             .and_then(|repo| head_branch_tracking_upstream_name(&repo.head_branch, &repo.branches));
         let active_repo_key = self.active_repo_id().map(|id| id.0).unwrap_or(0);
         let is_bare = self.active_repo().is_some_and(RepoState::is_bare);
-        let can_stash = self
-            .active_repo()
-            .map(|repo| {
-                !repo.is_bare()
-                    && (repo
-                        .worktree_status_entries()
-                        .is_some_and(|entries| !entries.is_empty())
-                        || repo
-                            .staged_status_entries()
-                            .is_some_and(|entries| !entries.is_empty()))
-            })
-            .unwrap_or(false);
+        let bare_reason = is_bare.then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        let sequencer_reason =
+            bare_reason.or(sequencer_step_busy.then_some(SEQUENCER_BUSY_TOOLTIP));
 
         // Global back/forward navigation, mirroring the mouse side-buttons and
         // Alt+Left / Alt+Right (Option on macOS). Sits at the very start of the action bar.
@@ -873,18 +884,17 @@ impl BarItemOwner for ActionBarView {
                 },
             ))
             .style(components::ButtonStyle::Transparent)
-            .disabled(!nav_can_back)
+            .disabled_when(
+                !nav_can_back,
+                "There is no earlier location in your navigation history.",
+            )
+            .tooltip(format!(
+                "Navigate Back ({})\n{NAVIGATION_LIST_HINT}",
+                crate::kit::components::alt_shortcut("Left")
+            ))
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.root_view.request(RootRequest::NavigateBack, None, cx);
-            })
-            .gitcomet_tooltip(
-                theme,
-                format!(
-                    "Navigate Back ({})\n{NAVIGATION_LIST_HINT}",
-                    crate::kit::components::alt_shortcut("Left")
-                )
-                .into(),
-            );
+            });
         let nav_back = self.lists_places(nav_back, false, nav_can_back && !self.canvas_covered, cx);
         let nav_forward = components::Button::new("global_nav_forward", "")
             .start_slot(icon(
@@ -896,20 +906,23 @@ impl BarItemOwner for ActionBarView {
                 },
             ))
             .style(components::ButtonStyle::Transparent)
-            .disabled(!nav_can_forward)
+            .disabled_when(
+                !nav_can_forward,
+                if self.canvas_covered {
+                    "Go back to the repository view before navigating forward."
+                } else {
+                    "There is no later location in your navigation history."
+                },
+            )
+            .tooltip(format!(
+                "Navigate Forward ({})\n{NAVIGATION_LIST_HINT}",
+                crate::kit::components::alt_shortcut("Right")
+            ))
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this
                     .root_view
                     .request(RootRequest::NavigateForward, None, cx);
-            })
-            .gitcomet_tooltip(
-                theme,
-                format!(
-                    "Navigate Forward ({})\n{NAVIGATION_LIST_HINT}",
-                    crate::kit::components::alt_shortcut("Right")
-                )
-                .into(),
-            );
+            });
         let nav_forward = self.lists_places(nav_forward, true, nav_can_forward, cx);
         let global_nav = div()
             .id("global_nav")
@@ -967,7 +980,8 @@ impl BarItemOwner for ActionBarView {
                     .style(components::ButtonStyle::Subtle)
                     .open(is_active)
                     .selected_bg(menu_selected_bg)
-                    .disabled(repo.is_bare())
+                    .disabled_when(repo.is_bare(), tooltip.clone())
+                    .tooltip(tooltip)
                     .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                         this.open_popover_for_bounds(
                             (PopoverKind::BranchPicker {
@@ -980,8 +994,7 @@ impl BarItemOwner for ActionBarView {
                         );
                     })
                     .min_w(badge_min_width)
-                    .debug_selector(|| "branch_badge".to_string())
-                    .gitcomet_tooltip(theme, tooltip),
+                    .debug_selector(|| "branch_badge".to_string()),
             )
         });
 
@@ -1072,19 +1085,23 @@ impl BarItemOwner for ActionBarView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == pull_picker_invoker.as_ref());
-        let pull_tracking_branch_name = tracking_branch_name.clone();
-        let pull_unavailable = self
-            .active_repo()
-            .and_then(|repo| pull_unavailable_reason(repo, &self.state.large_file_settings));
-        let pull_available = self.active_repo().is_some() && pull_unavailable.is_none();
+        let pull_unavailable = self.active_repo().map_or(Some(OPEN_REPO_REASON), |repo| {
+            pull_unavailable_reason(repo, &self.state.large_file_settings)
+        });
         let pull_menu_icon_color = if pull_picker_active {
             theme.colors.accent.foreground
         } else {
             icon_muted
         };
+        let pull_tooltip = pull_tooltip_text(pull_count, tracking_branch_name.as_deref());
         let pull_menu = components::Button::new("pull_menu", "")
             .start_slot(icon("icons/chevron_down.svg", pull_menu_icon_color))
             .style(components::ButtonStyle::Subtle)
+            .tooltip(if pull_unavailable.is_some() {
+                SharedString::from("Pull options")
+            } else {
+                pull_tooltip.clone()
+            })
             .open(pull_picker_active)
             .selected_bg(menu_selected_bg);
 
@@ -1094,7 +1111,9 @@ impl BarItemOwner for ActionBarView {
             .debug_selector(|| "pull".to_string())
             .child(
                 components::SplitButton::action_menu(
-                    pull_main.disabled(!pull_available),
+                    pull_main
+                        .disabled_reason(pull_unavailable)
+                        .tooltip(pull_tooltip),
                     pull_menu,
                     theme,
                     cx,
@@ -1122,13 +1141,6 @@ impl BarItemOwner for ActionBarView {
                 )
                 .style(components::SplitButtonStyle::Borderless)
                 .render(theme, ui_scale_percent),
-            )
-            .gitcomet_tooltip(
-                theme,
-                match pull_unavailable {
-                    Some(reason) => reason.into(),
-                    None => pull_tooltip_text(pull_count, pull_tracking_branch_name.as_deref()),
-                },
             );
 
         let push_color = if push_count > 0 {
@@ -1152,19 +1164,23 @@ impl BarItemOwner for ActionBarView {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == push_picker_invoker.as_ref());
-        let push_tracking_branch_name = tracking_branch_name.clone();
-        let push_unavailable = self.active_repo().and_then(|repo| {
+        let push_unavailable = self.active_repo().map_or(Some(OPEN_REPO_REASON), |repo| {
             push_request(repo, &self.state.large_file_settings).unavailable_reason()
         });
-        let push_available = self.active_repo().is_some() && push_unavailable.is_none();
         let push_menu_icon_color = if push_picker_active {
             theme.colors.accent.foreground
         } else {
             icon_muted
         };
+        let push_tooltip = push_tooltip_text(push_count, tracking_branch_name.as_deref());
         let push_menu = components::Button::new("push_menu", "")
             .start_slot(icon("icons/chevron_down.svg", push_menu_icon_color))
             .style(components::ButtonStyle::Subtle)
+            .tooltip(if push_unavailable.is_some() {
+                SharedString::from("Push options")
+            } else {
+                push_tooltip.clone()
+            })
             .open(push_picker_active)
             .selected_bg(menu_selected_bg);
 
@@ -1174,7 +1190,9 @@ impl BarItemOwner for ActionBarView {
             .debug_selector(|| "push".to_string())
             .child(
                 components::SplitButton::action_menu(
-                    push_main.disabled(!push_available),
+                    push_main
+                        .disabled_reason(push_unavailable)
+                        .tooltip(push_tooltip),
                     push_menu,
                     theme,
                     cx,
@@ -1209,13 +1227,6 @@ impl BarItemOwner for ActionBarView {
                 )
                 .style(components::SplitButtonStyle::Borderless)
                 .render(theme, ui_scale_percent),
-            )
-            .gitcomet_tooltip(
-                theme,
-                match push_unavailable {
-                    Some(reason) => reason.into(),
-                    None => push_tooltip_text(push_count, push_tracking_branch_name.as_deref()),
-                },
             );
 
         let stash_prompt_invoker: SharedString = "stash_btn".into();
@@ -1229,7 +1240,8 @@ impl BarItemOwner for ActionBarView {
                 .style(components::ButtonStyle::Subtle)
                 .open(stash_prompt_active)
                 .selected_bg(menu_selected_bg)
-                .disabled(!can_stash)
+                .disabled_reason(stash_disabled_reason(self.active_repo()))
+                .tooltip("Create stash")
                 .on_click_with_bounds(theme, cx, move |this, _e, bounds, window, cx| {
                     this.open_popover_for_bounds(
                         PopoverKind::stash_all().invoked_by(stash_prompt_invoker.clone()),
@@ -1237,17 +1249,7 @@ impl BarItemOwner for ActionBarView {
                         window,
                         cx,
                     );
-                })
-                .gitcomet_tooltip(
-                    theme,
-                    if is_bare {
-                        gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into()
-                    } else if can_stash {
-                        "Create stash".into()
-                    } else {
-                        "No changes to stash".into()
-                    },
-                ),
+                }),
         );
 
         let create_branch_invoker: SharedString = "create_branch_btn".into();
@@ -1393,7 +1395,7 @@ impl BarItemOwner for ActionBarView {
                             .child(
                                 components::Button::new("abort_merge", merge_abort_label)
                                     .style(components::ButtonStyle::Danger)
-                                    .disabled(is_bare)
+                                    .disabled_reason(bare_reason)
                                     .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
                                         if let Some(repo_id) = this.active_repo_id() {
                                             this.open_popover_at(
@@ -1403,13 +1405,6 @@ impl BarItemOwner for ActionBarView {
                                                 cx,
                                             );
                                         }
-                                    })
-                                    .when(is_bare, |button| {
-                                        button.gitcomet_tooltip(
-                                            theme,
-                                            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
-                                                .into(),
-                                        )
                                     }),
                             ),
                     )
@@ -1431,7 +1426,7 @@ impl BarItemOwner for ActionBarView {
                             .child(
                                 components::Button::new(banner.abort_id, "Abort")
                                     .style(components::ButtonStyle::Danger)
-                                    .disabled(is_bare || sequencer_step_busy)
+                                    .disabled_reason(sequencer_reason)
                                     .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
                                         if let Some(repo_id) = this.active_repo_id() {
                                             this.open_popover_at(
@@ -1441,45 +1436,21 @@ impl BarItemOwner for ActionBarView {
                                                 cx,
                                             );
                                         }
-                                    })
-                                    .when(is_bare || sequencer_step_busy, |button| {
-                                        button.gitcomet_tooltip(
-                                            theme,
-                                            if is_bare {
-                                                gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
-                                                    .into()
-                                            } else {
-                                                SEQUENCER_BUSY_TOOLTIP.into()
-                                            },
-                                        )
                                     }),
                             )
                             .child(
                                 components::Button::new(banner.continue_id, "Continue")
                                     .style(components::ButtonStyle::Outlined)
-                                    .disabled(
-                                        is_bare
-                                            || rebase_has_unstaged_conflicts
-                                            || sequencer_step_busy,
+                                    .disabled_reason(
+                                        sequencer_reason.or(rebase_has_unstaged_conflicts
+                                            .then_some("Resolve all conflicts before continuing")),
                                     )
+                                    .tooltip(banner.continue_tooltip)
                                     .on_click(theme, cx, |this, _e, _w, _cx| {
                                         if let Some(repo_id) = this.active_repo_id() {
                                             this.store.dispatch(Msg::RebaseContinue { repo_id });
                                         }
-                                    })
-                                    .gitcomet_tooltip(
-                                        theme,
-                                        if is_bare {
-                                            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
-                                                .into()
-                                        } else if sequencer_step_busy {
-                                            SEQUENCER_BUSY_TOOLTIP.into()
-                                        } else if rebase_has_unstaged_conflicts {
-                                            "Resolve all conflicts before continuing".into()
-                                        } else {
-                                            banner.continue_tooltip.into()
-                                        },
-                                    ),
+                                    }),
                             ),
                     )
                 });
@@ -1522,22 +1493,19 @@ impl BarItemOwner for ActionBarView {
                 .style(components::ButtonStyle::Subtle)
                 .selected(terminal_is_open)
                 .selected_bg(menu_selected_bg)
-                .disabled(self.active_repo_id().is_none())
+                .disabled_when(self.active_repo_id().is_none(), OPEN_REPO_REASON)
+                .tooltip(if terminal_opens_external {
+                    "Open external terminal"
+                } else if terminal_is_open {
+                    "Hide terminal"
+                } else {
+                    "Show terminal"
+                })
                 .on_click(theme, cx, |this, _, window, cx| {
                     let _ = this.root_view.update(cx, |root, cx| {
                         root.activate_terminal_button_for_active_repo(window, cx);
                     });
-                })
-                .gitcomet_tooltip(
-                    theme,
-                    if terminal_opens_external {
-                        "Open external terminal".into()
-                    } else if terminal_is_open {
-                        "Hide terminal".into()
-                    } else {
-                        "Show terminal".into()
-                    },
-                ),
+                }),
         );
         items.push(BuiltinBarItem::Terminal, terminal);
         items.push(BuiltinBarItem::CreateBranch, create_branch);
