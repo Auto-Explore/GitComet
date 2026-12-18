@@ -1,6 +1,6 @@
 use super::Msg;
 use crate::diff_session::{DiffSessionMsg, DiffStreamMsg};
-use crate::model::RepoId;
+use crate::model::{RepoId, UnpushedSubmodulesPrompt};
 use gitcomet_core::domain::{BlameSource, DiffTarget, FileSource, RepositoryRequirement};
 use gitcomet_core::services::ResetMode;
 
@@ -39,6 +39,7 @@ impl Msg {
             | Self::ApplyStash { repo_id, .. }
             | Self::ApplyWorktreePatch { repo_id, .. }
             | Self::ChangeSubmodulePointer { repo_id, .. }
+            | Self::PushSubmodules { repo_id, .. }
             | Self::CheckoutBranch { repo_id, .. }
             | Self::CheckoutCommit { repo_id, .. }
             | Self::CheckoutConflictBase { repo_id, .. }
@@ -194,6 +195,10 @@ impl Msg {
             | Self::ForcePush { repo_id, .. }
             | Self::ForcePushWithLease { repo_id, .. }
             | Self::PushSetUpstream { repo_id, .. }
+            | Self::AnswerUnpushedSubmodulesPrompt {
+                prompt: UnpushedSubmodulesPrompt { repo_id, .. },
+                ..
+            }
             | Self::SetUpstreamBranch { repo_id, .. }
             | Self::UnsetUpstreamBranch { repo_id, .. }
             | Self::DeleteRemoteBranch { repo_id, .. }
@@ -306,6 +311,7 @@ impl Msg {
             | Self::ShowBranchExistsPrompt { .. }
             | Self::DismissForceDeleteBranchPrompt { .. }
             | Self::DismissForceRemoveWorktreePrompt { .. }
+            | Self::DismissUnpushedSubmodulesPrompt { .. }
             | Self::CloneRepo { .. }
             | Self::AbortCloneRepo { .. }
             | Self::AnswerSubmoduleTrustPrompt { .. }

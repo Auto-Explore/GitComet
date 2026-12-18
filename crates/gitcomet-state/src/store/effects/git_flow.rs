@@ -16,6 +16,7 @@ use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::shared::{save_shared_file, use_shared_settings};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use std::sync::{Arc, RwLock};
 
 use super::load_tokens::repo_load_context;
@@ -118,6 +119,7 @@ pub(super) fn schedule_command(
         command,
         auth,
     }: GitFlowRun,
+    submodule_guard: SubmodulePushGuard,
 ) {
     let kind = RepoCommandKind::GitFlow(command.clone());
     schedule_recording_repo_command(executor, repos, msg_tx, repo_id, kind, move |repo, kind| {
@@ -140,28 +142,39 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::SaveSharedFile => {
                 save_shared_file(repo, &token).map(FlowOutcome::completed)
             }
-            GitFlowCommandKind::Start { options, plan } => {
-                execute(repo, &FlowOptions::Start(options), &plan, &token)
-            }
+            GitFlowCommandKind::Start { options, plan } => execute(
+                repo,
+                &FlowOptions::Start(options),
+                &plan,
+                submodule_guard,
+                &token,
+            ),
             GitFlowCommandKind::Finish { options, plan, .. } => execute_recording(
                 repo,
                 &FlowOptions::Finish(*options),
                 &plan,
+                submodule_guard,
                 &token,
                 recorded,
             ),
-            GitFlowCommandKind::Update { options, plan, .. } => {
-                execute_recording(repo, &FlowOptions::Update(options), &plan, &token, recorded)
-            }
+            GitFlowCommandKind::Update { options, plan, .. } => execute_recording(
+                repo,
+                &FlowOptions::Update(options),
+                &plan,
+                submodule_guard,
+                &token,
+                recorded,
+            ),
             GitFlowCommandKind::Integrate { options, plan, .. } => execute_recording(
                 repo,
                 &FlowOptions::Integrate(options),
                 &plan,
+                submodule_guard,
                 &token,
                 recorded,
             ),
             GitFlowCommandKind::Continue { .. } | GitFlowCommandKind::RetryPush { .. } => {
-                continue_operation(repo, &token)
+                continue_operation(repo, submodule_guard, &token)
             }
             GitFlowCommandKind::Abort => abort_operation(repo, &token).map(FlowOutcome::completed),
             GitFlowCommandKind::DiscardRecord => {

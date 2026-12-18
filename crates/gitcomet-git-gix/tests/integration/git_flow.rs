@@ -13,6 +13,7 @@ use gitcomet_core::git_flow::run::{FlowRefusal, execute};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::services::{CancellationToken, GitBackend};
+use gitcomet_core::submodule_push::SubmodulePushGuard;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -523,6 +524,7 @@ fn run_start(
         opened.as_ref(),
         &FlowOptions::Start(options),
         confirmed,
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     )
     .map(|_| ())
@@ -603,6 +605,7 @@ fn resuming_start_at_record_base_still_checks_the_new_branch() {
     assert!(
         gitcomet_core::git_flow::run::continue_operation(
             opened.as_ref(),
+            SubmodulePushGuard::Check,
             &CancellationToken::new()
         )
         .is_err()
@@ -669,6 +672,7 @@ fn a_failed_start_does_not_adopt_an_unrelated_branch_on_continue() {
     let opened = GixBackend.open(&repo).unwrap();
     let result = gitcomet_core::git_flow::run::continue_operation(
         opened.as_ref(),
+        SubmodulePushGuard::Check,
         &CancellationToken::new(),
     );
     assert!(matches!(
