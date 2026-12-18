@@ -95,6 +95,35 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
 }
 
 #[gpui::test]
+fn newly_attached_submodule_has_its_own_space_in_the_first_frame(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1780.), px(840.)));
+    let mut attached = with_submodules();
+    for (already_open, active) in [(false, 4), (true, 4), (true, 1)] {
+        attached.active_repo = Some(RepoId(active));
+        let mut initial = attached.clone();
+        if already_open {
+            initial.repos[3].superprojects = Arc::default();
+        } else {
+            initial.active_repo = Some(RepoId(1));
+            initial.repos.remove(3);
+        }
+        activate_with_reduced_motion(cx);
+        publish_tabs(&view, initial, cx);
+        cx.update(|_, app| {
+            app.set_reduce_motion(false);
+            view.update(app, |view, cx| {
+                test_support::push_test_state(view, Arc::new(attached.clone()), cx)
+            });
+        });
+        test_support::redraw(cx);
+        visible(cx, &[1, 4, 3, 5, 6, 7, 2]);
+    }
+}
+
+#[gpui::test]
 fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     cx: &mut gpui::TestAppContext,
 ) {

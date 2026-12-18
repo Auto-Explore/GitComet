@@ -236,6 +236,7 @@ struct RepoTabSlide {
     slot: Slot,
     scroll: components::TabBarScroll,
     band: gpui::Rgba,
+    animate: bool,
     drag: Option<(usize, Pixels)>,
 }
 
@@ -351,11 +352,10 @@ impl Element for RepoTabSlide {
         let now = Instant::now();
         let drag_offset = self.drag_offset();
         let layout_x = bounds.left() + self.scroll.scrolled();
-        let animate = window.is_window_active() && !cx.reduce_motion();
         let mut offset_x = window.with_element_state(
             global_id.expect("repo tab slide requires a stable element id"),
             |state: Option<RepoTabSlideState>, window| {
-                let mut state = state.filter(|_| animate).unwrap_or(RepoTabSlideState {
+                let mut state = state.filter(|_| self.animate).unwrap_or(RepoTabSlideState {
                     layout_x,
                     from_offset_x: px(0.0),
                     started_at: now - REPO_TAB_SLIDE_DURATION,
@@ -1738,7 +1738,7 @@ impl RepoTabsBarView {
             )
     }
 
-    fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) {
+    fn refresh_slots(&mut self, entries: &[layout::Entry<'_>], window: &mut Window) -> bool {
         let active = self.active_repo_id();
         let slots = entries.iter().map(|entry| entry.slot);
         let group_names = entries.iter().filter_map(|entry| match &entry.content {
@@ -1752,6 +1752,18 @@ impl RepoTabsBarView {
         }
         let width = window.viewport_size().width;
         let layout_changed = !self.slots.iter().copied().eq(slots.clone());
+        let attaching = layout_changed && {
+            let previous: FxHashSet<_> = self
+                .slots
+                .iter()
+                .copied()
+                .filter_map(Slot::attachment)
+                .collect();
+            slots
+                .clone()
+                .filter_map(Slot::attachment)
+                .any(|link| !previous.contains(&link))
+        };
         let keep_visible = self.repo_tab_drag_visual.is_none()
             && (renamed || layout_changed || width != self.window_width)
             && active.is_some_and(|id| {
@@ -1771,6 +1783,7 @@ impl RepoTabsBarView {
         }
         self.reveal_pending_repo_tab(window);
         self.drive_repo_tab_drag_scroll(window);
+        attaching
     }
 
     fn slide(
@@ -1778,6 +1791,7 @@ impl RepoTabsBarView {
         ix: usize,
         tab: gpui::Stateful<gpui::Div>,
         band: gpui::Rgba,
+        animate: bool,
         window: &Window,
     ) -> AnyElement {
         let slot = self.slots[ix];
@@ -1799,6 +1813,7 @@ impl RepoTabsBarView {
             slot,
             scroll: self.tab_scroll.clone(),
             band,
+            animate,
             drag,
         };
         if drag.is_some() {
@@ -1849,7 +1864,8 @@ impl Render for RepoTabsBarView {
         let sidebar = theme.colors.sidebar;
         let background = composite_over(theme.colors.surface.chrome, sidebar.background);
         let band = composite_over(background, sidebar.tab_track);
-        self.refresh_slots(&entries, window);
+        let attaching = self.refresh_slots(&entries, window);
+        let animate = !attaching && window.is_window_active() && !cx.reduce_motion();
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, entry) in entries.into_iter().enumerate() {
             let bg = if entry.slot.group.is_some() {
@@ -1863,7 +1879,7 @@ impl Render for RepoTabsBarView {
                     self.render_checkout(ix, tab, active_color, bg, window, cx)
                 }
             };
-            bar = bar.tab(self.slide(ix, tab, band, window));
+            bar = bar.tab(self.slide(ix, tab, band, animate, window));
         }
         let bar = bar.tab_end(self.add_button(theme, cx)).render();
         let external_drop_target = self.external_drop_target(theme, cx);

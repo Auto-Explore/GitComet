@@ -30,6 +30,13 @@ pub(super) struct Slot {
 }
 
 impl Slot {
+    pub(super) fn attachment(self) -> Option<(RepoId, RepoId)> {
+        match self.source {
+            RepoTabSource::Submodule { repo_id, parent_id } => Some((repo_id, parent_id)),
+            _ => None,
+        }
+    }
+
     pub(super) fn checkout(self) -> Option<RepoId> {
         match self.source {
             RepoTabSource::Group(_) => None,
