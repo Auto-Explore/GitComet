@@ -51,7 +51,7 @@ fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 240 
 fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 537 -
 fn-lines crates/gitcomet-state/src/store/reducer/prepared.rs::capture_internal 245 -
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_active_repo_inline_impl 207 -
-fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 194 -
+fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 171 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 490 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -

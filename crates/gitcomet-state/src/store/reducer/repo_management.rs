@@ -31,7 +31,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
+mod reset;
 mod retire;
+
+pub(super) use reset::reset_repository_reads;
 
 const HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW: Duration = Duration::from_secs(5);
 const REACTIVATED_FILE_HISTORY_LIMIT: usize = 200;
@@ -1699,31 +1702,8 @@ pub(super) fn repo_opened_ok(
                 mark_parked_reads_loading(repo_state);
             }
         } else {
-            repo_state.set_head_branch(Loadable::Loading);
-            repo_state.set_detached_head_commit(None);
             repo_state.set_upstream_divergence(Loadable::Loading);
-            repo_state.set_branches(Loadable::Loading);
-            repo_state.set_tags(Loadable::NotLoaded);
-            repo_state.set_remote_tags(Loadable::NotLoaded);
-            repo_state.set_remotes(Loadable::Loading);
-            repo_state.set_remote_branches(Loadable::Loading);
-            repo_state.set_status(Loadable::Loading);
-            repo_state.set_log(Loadable::Loading);
-            repo_state.set_log_loading_more(false);
-            repo_state.set_stashes(Loadable::NotLoaded);
-            repo_state.set_reflog(Loadable::NotLoaded);
-            repo_state.set_rebase_in_progress(Loadable::Loading);
-            repo_state.set_sequencer_state(Loadable::Loading);
-            repo_state.set_merge_commit_message(Loadable::Loading);
-            repo_state.history_state.clear_file_history();
-            repo_state.diff_state.blame_path = None;
-            repo_state.diff_state.blame_source = None;
-            repo_state.diff_state.blame = Loadable::NotLoaded;
-            repo_state.clear_retained_blame();
-            repo_state.set_worktrees(Loadable::NotLoaded);
-            repo_state.set_submodules(Loadable::NotLoaded);
-            repo_state.set_selected_commit(None);
-            repo_state.set_commit_details(Loadable::NotLoaded);
+            reset_repository_reads(repo_state);
             repo_state.set_diff_target(None);
             repo_state.diff_state.clear_loads();
             repo_state.diff_state.inline_submodule_diff = None;
