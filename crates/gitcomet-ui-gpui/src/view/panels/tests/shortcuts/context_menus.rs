@@ -271,6 +271,51 @@ fn branches_only_ref_menu_entries_stay_out_of_commit_menus(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn conflict_cut_only_removes_the_copied_selection_when_editable(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let renderer = diff_renderer(cx, &view);
+    for (current, protected, expected) in [
+        ("chosen", false, ""),
+        ("chosen", true, "chosen"),
+        ("other", false, "other"),
+    ] {
+        cx.update(|window, app| {
+            let input = renderer.read(app).conflict_resolver_input.clone();
+            input.update(app, |input, cx| {
+                input.set_text(current, cx);
+                input.select_all_text(window, cx);
+                if protected {
+                    input.set_protected_ranges(std::iter::once(0..current.len()).collect());
+                }
+            });
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::ConflictResolverOutputCut {
+                        text: "chosen".to_owned(),
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("chosen"));
+            });
+            assert_eq!(input.read(app).text(), expected);
+        });
+    }
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        let expected = ["cut", "copied", "copied"].map(|verb| {
+            (
+                components::ToastKind::Success,
+                format!("Selected text {verb} to clipboard"),
+            )
+        });
+        assert_eq!(notices, expected);
+    });
+}
+
+#[gpui::test]
 fn diff_copy_preserves_whitespace_selections_and_requires_a_target(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =

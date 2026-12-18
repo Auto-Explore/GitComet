@@ -1,6 +1,7 @@
 use super::shaping::primary_modifier_label;
 use super::state::*;
 use super::*;
+use crate::clipboard::CopySource;
 use crate::components::{ContextMenuEntry, ContextMenuText};
 
 impl TextInput {
@@ -22,36 +23,33 @@ impl TextInput {
         }
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        self.copy_with_source(crate::clipboard::CopySource::TextInputShortcut, cx);
+    pub(super) fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_with_source(CopySource::TextInputShortcut, window, cx);
     }
 
-    fn copy_with_source(&self, source: crate::clipboard::CopySource, cx: &mut Context<Self>) {
-        if !self.selection.range.is_empty() {
-            crate::clipboard::write_text(
-                cx,
-                self.content[self.selection.range.clone()].to_string(),
-                source,
-            );
-        }
+    fn copy_with_source(&self, source: CopySource, window: &Window, cx: &mut Context<Self>) {
+        crate::clipboard::copy_selected_text(
+            window.window_handle().window_id(),
+            self.selected_text(),
+            source,
+            cx,
+        );
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        self.cut_with_source(crate::clipboard::CopySource::TextInputShortcut, window, cx);
+        self.cut_with_source(CopySource::TextInputShortcut, window, cx);
     }
 
-    fn cut_with_source(
-        &mut self,
-        source: crate::clipboard::CopySource,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.selection.range.is_empty() {
-            self.copy_with_source(source, cx);
-            if !self.read_only {
-                self.replace_text_in_range(None, "", window, cx)
-            }
-        }
+    fn cut_with_source(&mut self, source: CopySource, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.selected_text() else {
+            return;
+        };
+        crate::clipboard::cut_text(window.window_handle().window_id(), text, source, cx, |cx| {
+            let before = self.content.len();
+            let selection = self.range_to_utf16(&self.selection.range);
+            self.replace_text_in_range(Some(selection), "", window, cx);
+            self.content.len() < before
+        });
     }
 
     pub(super) fn on_mouse_down_right(
@@ -167,13 +165,7 @@ impl TextInput {
             "Cut",
             format!("{primary}+X").into(),
             read_only.or(selection),
-            |this, window, cx| {
-                this.cut_with_source(
-                    crate::clipboard::CopySource::TextInputContextMenu,
-                    window,
-                    cx,
-                )
-            },
+            |this, window, cx| this.cut_with_source(CopySource::TextInputContextMenu, window, cx),
             cx,
         )
         .debug_selector(|| "text_input_context_cut".to_string());
@@ -181,9 +173,7 @@ impl TextInput {
             "Copy",
             format!("{primary}+C").into(),
             selection,
-            |this, _, cx| {
-                this.copy_with_source(crate::clipboard::CopySource::TextInputContextMenu, cx)
-            },
+            |this, window, cx| this.copy_with_source(CopySource::TextInputContextMenu, window, cx),
             cx,
         )
         .debug_selector(|| "text_input_context_copy".to_string());

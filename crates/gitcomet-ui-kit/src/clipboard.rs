@@ -103,6 +103,25 @@ pub fn copy_selected_text(
     }
 }
 
+pub fn cut_text<T: 'static>(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    cx: &mut gpui::Context<T>,
+    remove_selection: impl FnOnce(&mut gpui::Context<T>) -> bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let copied = write_text_with(cx, None, |cx| write_platform_text(cx, text, source));
+    let message = if copied && remove_selection(cx) {
+        "Selected text cut to clipboard"
+    } else {
+        "Selected text copied to clipboard"
+    };
+    notifications::report(window, copied, message.into(), cx);
+}
+
 fn confirm_text_write(
     window: gpui::WindowId,
     text: String,

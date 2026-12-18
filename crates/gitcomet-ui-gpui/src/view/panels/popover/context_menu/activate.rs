@@ -1311,9 +1311,8 @@ impl PopoverHost {
                 cx.notify();
             }
             ContextMenuAction::ConflictResolverOutputCut { text } => {
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
                 self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_output_delete_selection(cx);
+                    pane.conflict_resolver_output_cut(text, self.window_id, cx);
                 });
             }
             ContextMenuAction::ConflictResolverOutputPaste => {
