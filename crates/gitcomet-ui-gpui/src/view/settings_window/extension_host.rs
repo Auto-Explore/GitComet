@@ -487,13 +487,17 @@ impl Render for SettingsMenu {
                                 Some(path) => components::ContextMenuIconSlot::Icon(path.clone()),
                                 None => components::ContextMenuIconSlot::None,
                             };
+                            let tooltip = crate::view::extension_host::menu_action_tooltip(
+                                *disabled,
+                                tooltip.as_ref(),
+                            );
                             components::ContextMenuEntry::new(
                                 format!("settings_hosted_action_{index}"),
                                 action.label().clone(),
                             )
                             .icon(icon)
                             .tone(components::ContextMenuTone::Neutral)
-                            .disabled(*disabled)
+                            .disabled_reason(tooltip.clone().filter(|_| *disabled))
                             .on_select(self.theme, ui_scale, cx, move |_, _, window, cx| {
                                 let _ = parent
                                     .update(cx, |view, cx| view.close_hosted_dialog(window, cx));
@@ -501,16 +505,9 @@ impl Render for SettingsMenu {
                             })
                             .role(gpui::Role::MenuItem)
                             .debug_selector(move || format!("settings_hosted_action_{index}"))
-                            .when_some(
-                                crate::view::extension_host::menu_action_tooltip(
-                                    *disabled,
-                                    tooltip.as_ref(),
-                                ),
-                                |row, text| {
-                                    row.when(*disabled, |row| row.aria_description(text.clone()))
-                                        .gitcomet_tooltip(self.theme, text)
-                                },
-                            )
+                            .when_some(tooltip.filter(|_| !*disabled), |row, text| {
+                                row.gitcomet_tooltip(self.theme, text)
+                            })
                             .into_any_element()
                         }
                         _ => gpui::Empty.into_any_element(),

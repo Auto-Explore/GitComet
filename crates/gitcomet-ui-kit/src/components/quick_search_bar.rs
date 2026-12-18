@@ -124,6 +124,23 @@ pub enum QuickSearchStatus {
 }
 
 impl QuickSearchStatus {
+    fn navigation_blocker(self) -> &'static str {
+        match self {
+            Self::Empty => "Enter a search term first.",
+            Self::InvalidRegex => "Fix the regular expression first.",
+            Self::Searching => "Wait for search results.",
+            Self::Failed => "The search failed. Try another query.",
+            Self::NoMatches => "No matches were found.",
+            Self::Position {
+                complete: false, ..
+            }
+            | Self::Stream {
+                complete: false, ..
+            } => "Wait for search results.",
+            Self::Position { .. } | Self::Stream { .. } => "There are no matches to navigate to.",
+        }
+    }
+
     pub fn label(self) -> SharedString {
         match self {
             Self::Empty | Self::NoMatches => "No matches".into(),
@@ -393,7 +410,7 @@ impl QuickSearchState {
 }
 
 struct Navigation<V> {
-    can_step: bool,
+    disabled_reason: Option<&'static str>,
     on_prev: BarCallback<V>,
     on_next: BarCallback<V>,
 }
@@ -483,7 +500,7 @@ impl<V: 'static> QuickSearchBar<V> {
         on_next: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
         self.navigation = Some(Navigation {
-            can_step,
+            disabled_reason: (!can_step).then_some(self.status.navigation_blocker()),
             on_prev: Rc::new(on_prev),
             on_next: Rc::new(on_next),
         });
@@ -658,7 +675,11 @@ impl<V: 'static> QuickSearchBar<V> {
             } else {
                 status.brief_label()
             });
-        let Some(nav) = self.navigation.as_ref().filter(|nav| nav.can_step) else {
+        let Some(nav) = self
+            .navigation
+            .as_ref()
+            .filter(|nav| nav.disabled_reason.is_none())
+        else {
             return label.into_any_element();
         };
         let prev = nav.on_prev.clone();
@@ -1089,14 +1110,14 @@ impl BarLayout {
         ] {
             bar = bar.child(
                 self.icon_button(suffix, icon, theme.colors.foreground.primary)
-                    .disabled(!nav.can_step)
+                    .disabled_reason(nav.disabled_reason)
+                    .tooltip_keyed(tooltip, vec![key.into()])
                     .on_click(theme, cx, move |this, _e, window, cx| {
                         on_step(this, window, cx);
                     })
                     .flex_none()
                     .w(w.icon_button)
                     .h(w.row)
-                    .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()])
                     .debug_selector(self.selector(suffix)),
             );
         }
@@ -1237,7 +1258,7 @@ fn render_menu<V: 'static>(
                 ContextMenuEntry::new(id(suffix), label)
                     .icon(ContextMenuIconSlot::Icon(icon.into()))
                     .shortcut(Some(key.into()))
-                    .disabled(!nav.can_step)
+                    .disabled_reason(nav.disabled_reason)
                     .on_select(theme, ui_scale, cx, move |this, _, window, cx| {
                         on_step(this, window, cx);
                     })

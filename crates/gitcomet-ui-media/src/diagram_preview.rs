@@ -209,7 +209,7 @@ impl DiagramState {
             body = body.child(super::rendered_preview::mode_toggle(
                 RenderedPreviewKind::Diagram,
                 mode,
-                failed,
+                failed.then_some("The diagram could not be rendered."),
                 theme,
                 cx,
                 move |this, mode, _, cx| {

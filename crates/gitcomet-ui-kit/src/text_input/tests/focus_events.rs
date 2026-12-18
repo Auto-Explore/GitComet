@@ -2,6 +2,43 @@ use super::*;
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 
 #[gpui::test]
+fn disabled_edit_commands_explain_selection_clipboard_and_read_only_state(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_support::hover_tooltip;
+    let (input, cx) = multiline_input(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.interaction.context_menu = Some(TextInputContextMenuState {
+                can_paste: false,
+                anchor: point(px(10.), px(10.)),
+            });
+            cx.notify();
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_copy").as_deref(),
+        Some("Select text first.")
+    );
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_paste").as_deref(),
+        Some("The clipboard contains no text.")
+    );
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.read_only = true;
+            cx.notify();
+        });
+    });
+    crate::test_support::refresh_and_draw(cx);
+    assert_eq!(
+        hover_tooltip(cx, "text_input_context_cut").as_deref(),
+        Some("This field is read-only.")
+    );
+}
+
+#[gpui::test]
 fn context_menu_uses_the_shared_width_and_fits_the_window_edge(cx: &mut gpui::TestAppContext) {
     let (input, cx) = multiline_input(cx);
     for width in [650., 240.] {

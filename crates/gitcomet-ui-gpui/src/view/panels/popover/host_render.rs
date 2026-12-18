@@ -18,7 +18,7 @@ impl Render for PopoverHost {
             this.close_popover_and_restore_focus(window, cx);
         });
 
-        let popover = self.popover_view(kind, window, cx).into_any_element();
+        let popover = tooltip::overlay(self.popover_view(kind, window, cx).into_any_element());
         let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let mut layer = div()
             .id("popover_layer")

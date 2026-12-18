@@ -112,22 +112,33 @@ impl TextInput {
         let mut menu_theme = self.style.menu_theme;
         menu_theme.metrics = self.appearance_metrics;
         let primary = primary_modifier_label();
-        let undo_disabled = self.read_only || self.selection.undo_stack.is_empty();
-        let redo_disabled = self.read_only || self.selection.redo_stack.is_empty();
-        let cut_disabled = self.read_only || self.selection.range.is_empty();
-        let copy_disabled = self.selection.range.is_empty();
-        let paste_disabled = self.read_only || !state.can_paste;
-        let delete_disabled = self.read_only || self.selection.range.is_empty();
-        let select_all_disabled = self.content.is_empty();
+        let read_only = self.read_only.then_some("This field is read-only.");
+        let selection = self
+            .selection
+            .range
+            .is_empty()
+            .then_some("Select text first.");
+        let undo = read_only.or(self
+            .selection
+            .undo_stack
+            .is_empty()
+            .then_some("There are no edits to undo."));
+        let redo = read_only.or(self
+            .selection
+            .redo_stack
+            .is_empty()
+            .then_some("There are no edits to redo."));
+        let paste = read_only.or((!state.can_paste).then_some("The clipboard contains no text."));
+        let select_all = self.content.is_empty().then_some("This field is empty.");
 
         let item = |label: &'static str,
                     shortcut: SharedString,
-                    disabled: bool,
+                    disabled_reason: Option<&'static str>,
                     action: fn(&mut Self, &mut Window, &mut Context<Self>),
                     cx: &mut Context<Self>| {
             ContextMenuEntry::new(label, ContextMenuText::new(label).max_lines(1))
                 .shortcut(Some(shortcut))
-                .disabled(disabled)
+                .disabled_reason(disabled_reason)
                 .on_select(menu_theme, ui_scale, cx, move |this, _, window, cx| {
                     this.interaction.context_menu = None;
                     action(this, window, cx);
@@ -139,21 +150,21 @@ impl TextInput {
         let undo_row = item(
             "Undo",
             format!("{primary}+Z").into(),
-            undo_disabled,
+            undo,
             |this, window, cx| this.undo(&Undo, window, cx),
             cx,
         );
         let redo_row = item(
             "Redo",
             format!("{primary}+Shift+Z").into(),
-            redo_disabled,
+            redo,
             |this, window, cx| this.redo(&Redo, window, cx),
             cx,
         );
         let cut_row = item(
             "Cut",
             format!("{primary}+X").into(),
-            cut_disabled,
+            read_only.or(selection),
             |this, window, cx| {
                 this.cut_with_source(
                     crate::clipboard::CopySource::TextInputContextMenu,
@@ -167,7 +178,7 @@ impl TextInput {
         let copy_row = item(
             "Copy",
             format!("{primary}+C").into(),
-            copy_disabled,
+            selection,
             |this, _, cx| {
                 this.copy_with_source(crate::clipboard::CopySource::TextInputContextMenu, cx)
             },
@@ -177,7 +188,7 @@ impl TextInput {
         let paste_row = item(
             "Paste",
             format!("{primary}+V").into(),
-            paste_disabled,
+            paste,
             |this, window, cx| this.paste(&Paste, window, cx),
             cx,
         )
@@ -185,7 +196,7 @@ impl TextInput {
         let delete_row = item(
             "Delete",
             "Del".into(),
-            delete_disabled,
+            read_only.or(selection),
             |this, window, cx| {
                 if !this.selection.range.is_empty() && !this.read_only {
                     this.replace_text_in_range(None, "", window, cx);
@@ -196,7 +207,7 @@ impl TextInput {
         let select_all_row = item(
             "Select all",
             format!("{primary}+A").into(),
-            select_all_disabled,
+            select_all,
             |this, window, cx| this.select_all(&SelectAll, window, cx),
             cx,
         )

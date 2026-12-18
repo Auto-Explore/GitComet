@@ -1,4 +1,5 @@
 use crate::theme::AppTheme;
+use crate::tooltip::GitCometTooltipExt as _;
 use crate::tooltip_host::TooltipHost;
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
@@ -367,7 +368,7 @@ pub struct ContextMenuEntry {
     shortcut_keycaps: bool,
     submenu: Option<bool>,
     selected: bool,
-    disabled: bool,
+    disabled_reason: Option<SharedString>,
     tooltip_host: Option<WeakEntity<TooltipHost>>,
 }
 
@@ -383,7 +384,7 @@ impl ContextMenuEntry {
             shortcut_keycaps: false,
             submenu: None,
             selected: false,
-            disabled: false,
+            disabled_reason: None,
             tooltip_host: None,
         }
     }
@@ -423,8 +424,8 @@ impl ContextMenuEntry {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
+        self.disabled_reason = reason.map(Into::into);
         self
     }
 
@@ -452,7 +453,7 @@ impl ContextMenuEntry {
         handler: impl Fn(&mut V, &gpui::ClickEvent, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
     ) -> Stateful<Div> {
         use crate::interaction::ControlInteractionExt as _;
-        let disabled = self.disabled;
+        let disabled = self.disabled_reason.is_some();
         self.render(theme, ui_scale, cx)
             .on_menu_activate(disabled, cx.listener(handler))
     }
@@ -474,9 +475,11 @@ fn context_menu_entry<V: 'static>(
         shortcut_keycaps,
         submenu,
         selected,
-        disabled,
+        disabled_reason,
         tooltip_host,
     } = entry;
+    let disabled = disabled_reason.is_some();
+    let has_tooltip_host = tooltip_host.is_some();
     let ui_scale = ui_scale.into().with_appearance(theme.metrics);
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     let max_lines = label.resolved_max_lines(2);
@@ -526,9 +529,9 @@ fn context_menu_entry<V: 'static>(
                 None,
             )),
     };
+    let mut description = detail;
     let mut row = crate::menu::menu_item(id, theme, ui_scale, selected, disabled)
         .aria_label(label_text.clone())
-        .when_some(detail, |row, text| row.aria_description(text))
         .aria_disabled(disabled)
         .gap(scaled_px(14.0))
         .text_color(text_color)
@@ -582,14 +585,14 @@ fn context_menu_entry<V: 'static>(
                 theme.colors.foreground.secondary
             });
 
-        row = if shortcut
+        if shortcut
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'+')
         {
-            row.aria_keyshortcuts(shortcut.clone())
+            row = row.aria_keyshortcuts(shortcut.clone());
         } else {
-            row.aria_description(shortcut.clone())
-        };
+            description = Some(shortcut.clone());
+        }
         row = row.child(if shortcut_keycaps {
             end.child(shortcut_keys(shortcut.as_ref(), theme, ui_scale))
         } else {
@@ -597,11 +600,30 @@ fn context_menu_entry<V: 'static>(
         });
     }
 
-    if disabled {
+    describe_menu_entry(row, theme, description, disabled_reason, has_tooltip_host)
+}
+
+fn describe_menu_entry(
+    mut row: Stateful<Div>,
+    theme: AppTheme,
+    mut description: Option<SharedString>,
+    disabled_reason: Option<SharedString>,
+    has_tooltip_host: bool,
+) -> Stateful<Div> {
+    if let Some(reason) = disabled_reason {
         row = row.cursor(CursorStyle::Arrow);
+        if !has_tooltip_host {
+            row = crate::tooltip::with_overlay_tooltips(|| {
+                row.gitcomet_disabled_tooltip(theme, reason.clone())
+            });
+        }
+        description = Some(match description {
+            Some(hint) => format!("{hint}. {reason}").into(),
+            None => reason,
+        });
     }
 
-    row
+    row.when_some(description, |row, text| row.aria_description(text))
 }
 
 fn context_menu_entry_text_color(theme: AppTheme, disabled: bool) -> Rgba {

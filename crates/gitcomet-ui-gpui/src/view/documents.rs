@@ -1057,7 +1057,7 @@ impl StandaloneBuffer {
                 } else {
                     self.preview_mode
                 },
-                self.editing,
+                self.editing.then_some(rendered_preview::EDITING_REASON),
                 theme,
                 cx,
                 |this, mode, _, cx| {

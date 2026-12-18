@@ -110,7 +110,7 @@ impl gpui::Render for RowKinds {
             .child(
                 ContextMenuEntry::new("row_count", "Split")
                     .shortcut(Some("2 rows".into()))
-                    .disabled(true)
+                    .disabled_reason(Some("Resolve this conflict first."))
                     .render(theme, scale, cx)
                     .role(gpui::Role::MenuItem),
             )
@@ -181,7 +181,10 @@ fn accessible_menu_distinguishes_keyboard_bindings_and_descriptive_hints(
         assert_eq!(entry("Local branch").description(), Some("feat/login"));
         let hint = entry("Split");
         assert_eq!(hint.keyboard_shortcut(), None);
-        assert_eq!(hint.description(), Some("2 rows"));
+        assert_eq!(
+            hint.description(),
+            Some("2 rows. Resolve this conflict first.")
+        );
         assert!(hint.is_disabled());
     });
 }

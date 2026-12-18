@@ -218,7 +218,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 2
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 230 -
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 213 -
-fn-lines crates/gitcomet-ui-kit/src/components/button.rs::render 169 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 270 -
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 404 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 224 -

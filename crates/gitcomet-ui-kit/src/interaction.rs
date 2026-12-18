@@ -351,6 +351,7 @@ impl InteractionStyle {
         }
         if state.disabled {
             return control
+                .aria_disabled(true)
                 .tab_stop(false)
                 .cursor(CursorStyle::Arrow)
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, cx| {

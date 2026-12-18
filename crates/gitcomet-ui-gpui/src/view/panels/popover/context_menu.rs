@@ -1698,20 +1698,21 @@ impl PopoverHost {
                 .map(ToString::to_string)
                 .unwrap_or_else(|| context_menu_entry_debug_selector(label))
         };
-        let tooltip_text = menu_model.tooltip(ix).cloned().or(default_tooltip);
+        let tooltip_text = menu_model
+            .tooltip(ix)
+            .cloned()
+            .or(default_tooltip)
+            .or_else(|| disabled.then_some("There are no actions for this selection.".into()));
         let tooltip_text_for_move = tooltip_text.clone();
         let move_model = menu_model.clone();
         let activate_model = menu_model.clone();
         entry
             .detail(menu_model.entry_details.get(&ix).cloned())
             .selected(selected)
-            .disabled(disabled)
+            .disabled_reason(tooltip_text.clone().filter(|_| disabled))
             .tooltip_host(self.tooltip_host.clone())
             .render(theme, ui_scale, cx)
             .role(gpui::Role::MenuItem)
-            .when_some(item.disabled_reason(), |row, reason| {
-                row.aria_description(reason.clone())
-            })
             .when(selected && depth == self.submenus.active_depth(), |row| {
                 row.aria_active_descendant()
             })

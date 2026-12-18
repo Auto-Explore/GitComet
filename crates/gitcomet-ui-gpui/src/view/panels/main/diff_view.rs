@@ -2257,7 +2257,7 @@ impl DiffRenderer {
                 } else {
                     preview_mode
                 },
-                is_file_editor,
+                is_file_editor.then_some(crate::view::rendered_preview::EDITING_REASON),
                 theme,
                 cx,
                 move |this, mode, window, cx| {
