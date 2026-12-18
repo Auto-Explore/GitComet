@@ -71,7 +71,7 @@ fn unfinished_saves_report(view: &gpui::Entity<GitCometView>, app: &gpui::App) -
     let waiting: Vec<_> = main
         .editor_documents
         .pending()
-        .iter()
+        .values()
         .filter_map(|buffer| {
             let state = buffer.read();
             let save = state.saving().as_ref()?;

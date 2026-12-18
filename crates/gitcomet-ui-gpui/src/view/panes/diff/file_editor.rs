@@ -18,7 +18,7 @@ use super::*;
 use crate::kit::rope::Rope;
 use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
-use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit};
+use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
@@ -1166,18 +1166,17 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<gitcomet_core::filesystem::OperationId> {
         let mut completed = Vec::new();
+        let mut pending = None;
+        let mut handled_document = false;
         for result in &state.filesystem.completed {
             if self.finish_focused_save(result, cx) {
                 completed.push(result.id);
                 continue;
             }
-            let Some(document) = self.editor_documents.pending().into_iter().find(|buffer| {
-                buffer
-                    .read()
-                    .saving()
-                    .as_ref()
-                    .is_some_and(|save| save.operation == result.id)
-            }) else {
+            let Some(document) = pending
+                .get_or_insert_with(|| self.editor_documents.pending())
+                .remove(&result.id)
+            else {
                 continue;
             };
             let key = document.read().identity().clone();
@@ -1191,23 +1190,9 @@ impl DiffRenderer {
                     cx,
                 );
             }
-            let outcome = if result.succeeded() {
-                Ok(result.saved_version.clone())
-            } else {
-                Err(result
-                    .items
-                    .iter()
-                    .filter_map(|item| match &item.outcome {
-                        gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                            Some(message.as_str())
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-                    .into())
-            };
+            let outcome = save_outcome(result);
             document.finish_save(result.id, outcome.clone(), cx);
+            handled_document = true;
             completed.push(result.id);
             match outcome {
                 Ok(_) => {
@@ -1239,6 +1224,8 @@ impl DiffRenderer {
                     );
                 }
             }
+        }
+        if handled_document {
             self.editor_documents.release_inactive_clean();
             self.prune_orphaned_file_editor_stash(cx);
             cx.notify();
@@ -1324,7 +1311,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.editor_documents.pending().is_empty() || self.editor_documents.paused() {
+        if self.editor_documents.has_pending() || self.editor_documents.paused() {
             return;
         }
         self.stash_current_file_editor_buffer(cx);

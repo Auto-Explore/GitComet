@@ -559,35 +559,20 @@ impl StandaloneBuffer {
         state: &AppState,
         cx: &mut gpui::Context<Self>,
     ) -> Option<OperationId> {
-        let pending = self.saving()?;
+        let operation = self.document.read().saving().as_ref()?.operation;
         let result = state
             .filesystem
             .completed
             .iter()
-            .find(|r| r.id == pending.operation)
-            .cloned()?;
-        let outcome = if result.succeeded() {
-            Ok(result.saved_version.clone())
-        } else {
-            Err(result
-                .items
-                .iter()
-                .filter_map(|item| match &item.outcome {
-                    gitcomet_core::filesystem::ItemOutcome::Failed(message) => {
-                        Some(message.as_str())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into())
-        };
+            .find(|r| r.id == operation)?;
+        let outcome = buffers::save_outcome(result);
+        let succeeded = outcome.is_ok();
         self.document.capture_fingerprint(
             file_editor_text_fingerprint(&self.input.read(cx).text_snapshot()),
             cx,
         );
         self.document.finish_save(result.id, outcome, cx);
-        if result.succeeded() {
+        if succeeded {
             self.path_input.update(cx, |input, cx| {
                 input.set_text(self.identity().0.display().to_string(), cx)
             });
