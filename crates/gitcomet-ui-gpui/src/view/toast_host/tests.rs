@@ -11,7 +11,7 @@ fn errors_stay_until_closed_and_other_toasts_expire() {
 fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
     let host = cx.update(|app| {
         app.new(|cx| {
-            let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+            let mut host = ToastHost::new(None);
             // Only the live runtime gives toasts a TTL.
             crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
                 host.push_toast(components::ToastKind::Success, "Saved".into(), cx)
@@ -535,7 +535,7 @@ fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
     let dark = AppTheme::gitcomet_dark();
 
     let (host, cx) = cx.add_window_view(|_, cx| {
-        let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+        let mut host = ToastHost::new(None);
         host.push_survey_toast(
             "survey-id",
             "Survey",

@@ -841,7 +841,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|cx| ToastHost::for_window(weak_view.clone(), window, cx));
+        let toast_host = cx.new(|cx| ToastHost::for_window(Some(weak_view.clone()), window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));

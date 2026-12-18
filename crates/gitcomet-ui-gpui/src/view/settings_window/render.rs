@@ -6,18 +6,7 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 impl Render for SettingsWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         crate::view::perf::settings_rendered();
-        let metrics = crate::appearance::current(cx);
-        if self.appearance_metrics != metrics {
-            self.appearance_metrics = metrics;
-            for role in FontRole::ALL {
-                self.font_size_inputs[role.index()].update(cx, |input, cx| {
-                    input.set_text(metrics.size(role).to_string(), cx)
-                });
-            }
-        }
-        self.theme = self.theme.with_appearance(metrics);
-        let theme = self.theme;
-        crate::theme::set_window_theme(cx, window.window_handle().window_id(), theme);
+        let theme = self.sync_appearance(window, cx);
         #[cfg(test)]
         let show_overflow_probe =
             self.overflow_probe && matches!(self.current_view, SettingsView::Root);
@@ -53,53 +42,55 @@ impl Render for SettingsWindowView {
             cx,
         );
         let ui_scale = crate::ui_scale::UiScale::from_percent(self.ui_scale_percent);
-        let root = root.when_some(
-            self.extension_notice.clone(),
-            |root, (kind, notice, actions)| {
-                use gitcomet_extension_api::NotificationKind;
-                let kind = match kind {
-                    NotificationKind::Success => components::ToastKind::Success,
-                    NotificationKind::Error => components::ToastKind::Error,
-                    _ => components::ToastKind::Warning,
-                };
-                let buttons = div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(actions.into_iter().enumerate().map(|(ix, action)| {
-                        components::Button::new(
-                            format!("settings_notice_action_{ix}"),
-                            action.label().clone(),
-                        )
-                        .on_click(theme, cx, move |_, _, _, cx| action.invoke(cx))
-                    }))
-                    .child(
-                        components::Button::new("settings_notice_close", "Dismiss").on_click(
-                            theme,
-                            cx,
-                            |view, _, _, cx| {
-                                view.extension_notice = None;
-                                cx.notify();
-                            },
-                        ),
-                    );
-                root.child(
-                    div()
-                        .id("settings_notice")
-                        .debug_selector(|| "settings_notice".to_string())
-                        .absolute()
-                        .bottom_4()
-                        .right_4()
-                        .occlude()
-                        .child(components::toast(
-                            theme,
-                            ui_scale,
-                            kind,
-                            div().flex().flex_col().gap_2().child(notice).child(buttons),
-                        )),
-                )
-            },
-        );
+        let notices = ToastHost::layer(self.ui_scale_percent)
+            .child(self.toast_host.clone())
+            .when_some(
+                self.extension_notice
+                    .clone()
+                    .filter(|_| self.extension_dialog.is_none()),
+                |root, (kind, notice, actions)| {
+                    use gitcomet_extension_api::NotificationKind;
+                    let kind = match kind {
+                        NotificationKind::Success => components::ToastKind::Success,
+                        NotificationKind::Error => components::ToastKind::Error,
+                        _ => components::ToastKind::Warning,
+                    };
+                    let buttons = div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(actions.into_iter().enumerate().map(|(ix, action)| {
+                            components::Button::new(
+                                format!("settings_notice_action_{ix}"),
+                                action.label().clone(),
+                            )
+                            .on_click(theme, cx, move |_, _, _, cx| action.invoke(cx))
+                        }))
+                        .child(
+                            components::Button::new("settings_notice_close", "Dismiss").on_click(
+                                theme,
+                                cx,
+                                |view, _, _, cx| {
+                                    view.extension_notice = None;
+                                    cx.notify();
+                                },
+                            ),
+                        );
+                    root.child(
+                        div()
+                            .id("settings_notice")
+                            .debug_selector(|| "settings_notice".to_string())
+                            .self_end()
+                            .occlude()
+                            .child(components::toast(
+                                theme,
+                                ui_scale,
+                                kind,
+                                div().flex().flex_col().gap_2().child(notice).child(buttons),
+                            )),
+                    )
+                },
+            );
         let dialog = self.extension_dialog.as_ref().map(|dialog| {
             (
                 dialog.title.clone(),
@@ -203,6 +194,24 @@ impl Render for SettingsWindowView {
                     .into_any_element(),
             })
         })
+        .child(notices)
+    }
+}
+
+impl SettingsWindowView {
+    fn sync_appearance(&mut self, window: &Window, cx: &mut gpui::Context<Self>) -> AppTheme {
+        let metrics = crate::appearance::current(cx);
+        if self.appearance_metrics != metrics {
+            self.appearance_metrics = metrics;
+            for role in FontRole::ALL {
+                self.font_size_inputs[role.index()].update(cx, |input, cx| {
+                    input.set_text(metrics.size(role).to_string(), cx)
+                });
+            }
+        }
+        self.theme = self.theme.with_appearance(metrics);
+        crate::theme::set_window_theme(cx, window.window_handle().window_id(), self.theme);
+        self.theme
     }
 }
 

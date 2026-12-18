@@ -111,6 +111,7 @@ enum SaveState {
 }
 
 pub(crate) struct RepositoryWindow {
+    toast_host: Entity<super::ToastHost>,
     title_bar: TitleBarState,
     title: SharedString,
     theme_mode: ThemeMode,
@@ -193,6 +194,7 @@ impl RepositoryWindow {
         })
         .detach();
         Self {
+            toast_host: cx.new(|cx| super::ToastHost::for_window(None, window, cx)),
             title_bar: TitleBarState::default(),
             title,
             theme,
@@ -474,5 +476,6 @@ impl Render for RepositoryWindow {
             theme,
         );
         layout::frame(self, self.title.clone(), page, theme, percent, window, cx)
+            .child(super::ToastHost::layer(percent).child(self.toast_host.clone()))
     }
 }

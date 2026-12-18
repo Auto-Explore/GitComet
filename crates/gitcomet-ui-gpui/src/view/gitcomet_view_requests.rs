@@ -189,6 +189,18 @@ pub(in crate::view) trait RootRequests {
     ) -> bool;
 }
 
+impl RootRequests for Option<WeakEntity<GitCometView>> {
+    fn request(
+        &self,
+        request: RootRequest,
+        window: Option<&mut Window>,
+        cx: &mut gpui::App,
+    ) -> bool {
+        self.as_ref()
+            .is_some_and(|root| root.request(request, window, cx))
+    }
+}
+
 impl RootRequests for WeakEntity<GitCometView> {
     fn request(
         &self,
