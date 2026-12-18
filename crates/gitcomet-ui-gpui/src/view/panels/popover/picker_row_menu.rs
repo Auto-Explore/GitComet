@@ -124,15 +124,10 @@ impl PickerRowMenuTarget {
     fn row_position(&self, this: &PopoverHost, query: &str) -> Option<usize> {
         match self {
             Self::StashFiles(_) | Self::StashDiff { .. } => None,
-            Self::Repo(entry) => repo_picker::filtered_layout(this, query)
-                .0
-                .iter()
-                .position(|candidate| candidate == entry),
+            Self::Repo(entry) => repo_picker::cached(this, query).position(entry),
             Self::Branch { row, .. } => branch_picker::cached(this, query).position(row),
             Self::Worktree { repo_id, row } => {
-                worktree_badge_picker::nav_targets(this, *repo_id, query)
-                    .iter()
-                    .position(|candidate| candidate == row)
+                worktree_badge_picker::cached(this, *repo_id, query).position(row)
             }
         }
     }
@@ -404,9 +399,7 @@ pub(super) fn layer(
             4.0,
             ui_scale_percent,
         ));
-    // Same rule as the shared context menu: once any entry has an icon, the
-    // icon-less ones keep its column so every label starts at one edge.
-    let reserve_icon_column = model.has_icons();
+    let reserve_icon_column = model.reserves_icon_column();
     // Only enabled entries are keyboard targets, so the menu's own selection
     // index counts those alone. `child_nav` maps each list child to that index.
     let mut nav_ix = 0usize;

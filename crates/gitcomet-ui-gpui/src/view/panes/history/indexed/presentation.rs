@@ -66,6 +66,18 @@ fn empty_decoration() -> HistoryDecorationRowVm {
 }
 
 impl Presentation {
+    pub(in crate::view::panes::history) fn find_request(
+        &self,
+        query: gitcomet_core::history_find::HistoryFindQuery,
+    ) -> gitcomet_state::history_find::HistoryFindRequest {
+        gitcomet_state::history_find::HistoryFindRequest {
+            query,
+            projection: self.graph.projection.clone(),
+            stashes_rev: self.key.stashes_rev,
+            stashes: self.refs.stashes.clone(),
+        }
+    }
+
     pub(super) fn build(
         key: HistoryBaseCacheRequest,
         index: HistoryIndexHandle,
@@ -182,7 +194,7 @@ impl Presentation {
         &self,
         request: HistoryBaseCacheRequest,
         page: &LogPage,
-        rows: &[history_graph::GraphRow],
+        rows: Arc<[history_graph::GraphRow]>,
         row_vms: Vec<HistoryBaseRowVm>,
     ) -> HistoryBaseCache {
         HistoryBaseCache {
@@ -195,7 +207,7 @@ impl Presentation {
                     .map(|(ix, commit)| (commit.id.clone(), ix))
                     .collect(),
             ),
-            graph_rows: rows.into(),
+            graph_rows: rows,
             commit_lanes: self.graph.commit_lanes.clone(),
             graph_routes: self.graph.routes.clone(),
             row_vms,

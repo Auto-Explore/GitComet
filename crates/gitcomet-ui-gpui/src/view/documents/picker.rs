@@ -103,7 +103,7 @@ impl DocumentPicker {
                 TextInputOptions {
                     placeholder: "Search recent files or type a path…".into(),
                     leading_icon: Some("icons/zoom.svg"),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     // Tab walks the file list.
                     tab: TextInputTab::Report,
                     ..Default::default()

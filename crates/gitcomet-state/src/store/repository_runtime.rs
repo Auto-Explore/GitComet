@@ -77,6 +77,9 @@ impl Drop for RepositoryRuntime {
 #[derive(Default)]
 pub(super) struct RepositoryRuntimes {
     entries: FxHashMap<RepoId, RepositoryRuntime>,
+    /// Tab revision last published with the current roots and backend handles.
+    /// A handle, root or parked-state transition invalidates it.
+    pub(super) published_repo_tabs_rev: Option<u64>,
     descriptor_recovery_at: Option<SystemTime>,
     // Reducers retire entries under the state lock; the worker disposes them
     // after releasing that lock, before it schedules the returned effects.
@@ -130,6 +133,7 @@ impl RepositoryRuntimes {
         lifetime: RepoLifetime,
         repository: Arc<dyn GitRepository>,
     ) {
+        self.published_repo_tabs_rev = None;
         self.begin_opening(repo_id, lifetime).connection = RepositoryConnection::Opened(repository);
     }
 
@@ -240,6 +244,8 @@ impl RepositoryRuntimes {
     }
 
     pub(super) fn retire(&mut self, repo_id: &RepoId) {
+        // Parking can change an opening tab even without a live backend.
+        self.published_repo_tabs_rev = None;
         if let Some(runtime) = self.entries.remove(repo_id) {
             self.retired.push(runtime);
         }
@@ -255,6 +261,7 @@ impl RepositoryRuntimes {
     }
 
     pub(super) fn clear(&mut self) {
+        self.published_repo_tabs_rev = None;
         self.entries.clear();
         self.release_retired();
     }

@@ -1,5 +1,7 @@
 use super::disk::{DiskIdentity, PendingWrite};
-use gitcomet_core::filesystem::{DiskVersion, DocumentIdentity, OperationId, PathChange, Request};
+use gitcomet_core::filesystem::{
+    DiskVersion, DocumentIdentity, ItemOutcome, OperationId, OperationResult, PathChange, Request,
+};
 use gitcomet_core::text_format::{FormatSource, LineEndingStats, SideTextFormat};
 use gitcomet_state::diff_session::DiffViewId;
 use gitcomet_state::model::RepoId;
@@ -11,6 +13,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
+
+/// Decode a filesystem write once. Each presenter owns the follow-up actions.
+pub(in crate::view) fn save_outcome(
+    result: &OperationResult,
+) -> Result<Option<DiskVersion>, SharedString> {
+    if result.succeeded() {
+        return Ok(result.saved_version.clone());
+    }
+    let errors = result
+        .items
+        .iter()
+        .filter_map(|item| match &item.outcome {
+            ItemOutcome::Failed(message) => Some(message.as_str()),
+            ItemOutcome::Cancelled => Some("Save cancelled."),
+            ItemOutcome::Conflict(_) => Some("The destination conflicts with an existing file."),
+            ItemOutcome::Completed | ItemOutcome::Skipped => None,
+        })
+        .collect::<Vec<_>>();
+    Err(errors.join("\n").into())
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::view) struct BufferId(u64);

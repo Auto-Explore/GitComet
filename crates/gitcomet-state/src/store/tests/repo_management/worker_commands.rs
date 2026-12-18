@@ -1,3 +1,4 @@
+mod ordering;
 use super::*;
 use crate::msg::NavigationMsg;
 
@@ -28,8 +29,8 @@ fn worker_command_prioritizes_cancel_git_operation_over_queued_hook_output() {
     })))
     .expect("send cancellation");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     assert!(
         matches!(
             command,
@@ -62,8 +63,8 @@ fn worker_command_prioritizes_close_repo_over_queued_background_result() {
     })))
     .expect("send close");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::CloseRepo { repo_id: got } if got == repo_id));
@@ -71,7 +72,7 @@ fn worker_command_prioritizes_close_repo_over_queued_background_result() {
         _ => panic!("expected close repo command first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("deferred command");
+    let command = deferred.recv(&rx).expect("deferred command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(
@@ -105,8 +106,8 @@ fn worker_command_prioritizes_close_repo_over_queued_open_error() {
     })))
     .expect("send close");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::CloseRepo { repo_id: got } if got == repo_id));
@@ -114,7 +115,7 @@ fn worker_command_prioritizes_close_repo_over_queued_open_error() {
         _ => panic!("expected close repo command first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("deferred open error");
+    let command = deferred.recv(&rx).expect("deferred open error");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(
@@ -146,8 +147,8 @@ fn worker_command_prioritizes_close_repos_over_queued_background_result() {
     })))
     .expect("send close repos");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(
@@ -161,7 +162,7 @@ fn worker_command_prioritizes_close_repos_over_queued_background_result() {
         _ => panic!("expected close repos command first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("deferred tags result");
+    let command = deferred.recv(&rx).expect("deferred tags result");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(
@@ -192,8 +193,8 @@ fn worker_command_prioritizes_tab_switch_over_queued_background_result() {
     })))
     .expect("send tab switch");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::SetActiveRepo { repo_id: got } if got == repo_id));
@@ -201,7 +202,7 @@ fn worker_command_prioritizes_tab_switch_over_queued_background_result() {
         _ => panic!("expected tab switch first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("deferred tags result");
+    let command = deferred.recv(&rx).expect("deferred tags result");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(
@@ -230,8 +231,8 @@ fn worker_command_keeps_queued_open_repo_before_close_repo() {
     })))
     .expect("send close");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::OpenRepo(got) if got == path));
@@ -239,7 +240,7 @@ fn worker_command_keeps_queued_open_repo_before_close_repo() {
         _ => panic!("expected open repo command first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("queued close");
+    let command = deferred.recv(&rx).expect("queued close");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::CloseRepo { repo_id: got } if got == repo_id));
@@ -269,8 +270,8 @@ fn worker_command_prioritizes_open_repo_over_queued_background_result() {
     })))
     .expect("send close");
 
-    let mut deferred = std::collections::VecDeque::new();
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("queued open");
+    let mut deferred = DeferredCommands::default();
+    let command = deferred.recv(&rx).expect("queued open");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::OpenRepo(got) if got == path));
@@ -278,7 +279,7 @@ fn worker_command_prioritizes_open_repo_over_queued_background_result() {
         _ => panic!("expected open repo command first"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("queued close");
+    let command = deferred.recv(&rx).expect("queued close");
     match command {
         StoreWorkerCommand::Msg(msg) => {
             assert!(matches!(*msg, Msg::CloseRepo { repo_id: got } if got == repo_id));
@@ -286,7 +287,7 @@ fn worker_command_prioritizes_open_repo_over_queued_background_result() {
         _ => panic!("expected close repo command second"),
     }
 
-    let command = recv_next_worker_command(&rx, &mut deferred).expect("background result");
+    let command = deferred.recv(&rx).expect("background result");
     assert!(matches!(
         command,
         StoreWorkerCommand::Msg(msg)
@@ -361,24 +362,20 @@ fn worker_barrier_cannot_overtake_results_or_be_overtaken_by_later_controls() {
         },
     ))))
     .unwrap();
-    tx.send(StoreWorkerCommand::BarrierForTest(ack)).unwrap();
+    tx.send(StoreWorkerCommand::Barrier(ack)).unwrap();
     tx.send(StoreWorkerCommand::Msg(Box::new(Msg::CloseRepo {
         repo_id: RepoId(7),
     })))
     .unwrap();
-    let mut deferred = std::collections::VecDeque::new();
-    assert!(
-        matches!(recv_next_worker_command(&rx, &mut deferred).unwrap(),
-        StoreWorkerCommand::Msg(msg) if matches!(*msg, Msg::Internal(_)))
-    );
+    let mut deferred = DeferredCommands::default();
+    assert!(matches!(deferred.recv(&rx).unwrap(),
+        StoreWorkerCommand::Msg(msg) if matches!(*msg, Msg::Internal(_))));
     assert!(matches!(
-        recv_next_worker_command(&rx, &mut deferred).unwrap(),
-        StoreWorkerCommand::BarrierForTest(_)
+        deferred.recv(&rx).unwrap(),
+        StoreWorkerCommand::Barrier(_)
     ));
-    assert!(
-        matches!(recv_next_worker_command(&rx, &mut deferred).unwrap(),
-        StoreWorkerCommand::Msg(msg) if matches!(*msg, Msg::CloseRepo { .. }))
-    );
+    assert!(matches!(deferred.recv(&rx).unwrap(),
+        StoreWorkerCommand::Msg(msg) if matches!(*msg, Msg::CloseRepo { .. })));
 }
 
 #[test]
@@ -581,6 +578,7 @@ fn close_during_linked_worktree_open_does_not_retain_handle() {
 #[test]
 fn shutdown_releases_linked_worktree_handles() {
     let (_dir, main, linked) = repo_with_linked_worktree();
+    let _guard = crate::store::effects::worktree_eviction_test_lock();
     let WorktreeHandleLifecycle {
         store,
         events,
@@ -609,9 +607,9 @@ fn shutdown_releases_linked_worktree_handles() {
 
 fn next_msg(
     rx: &std::sync::mpsc::Receiver<StoreWorkerCommand>,
-    deferred: &mut std::collections::VecDeque<StoreWorkerCommand>,
+    deferred: &mut DeferredCommands,
 ) -> Msg {
-    match recv_next_worker_command(rx, deferred).expect("next command") {
+    match deferred.recv(rx).expect("next command") {
         StoreWorkerCommand::Msg(msg) => *msg,
         _ => panic!("expected a message"),
     }
@@ -634,7 +632,7 @@ fn a_navigation_acknowledgement_never_overtakes_the_message_sent_before_it() {
             .expect("send");
     }
 
-    let mut deferred = std::collections::VecDeque::new();
+    let mut deferred = DeferredCommands::default();
     assert!(matches!(
         next_msg(&rx, &mut deferred),
         Msg::SetActiveRepo { .. }

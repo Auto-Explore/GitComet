@@ -1,14 +1,15 @@
 //! Generic building blocks for clients preparing several related revisions.
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, run_git_capture, run_git_with_output, validate_hex_commit_id,
-    validate_ref_like_arg,
+    git_workdir_cmd_for, push_read_only_diff_flags, run_git_capture, run_git_capture_cancellable,
+    run_git_with_output, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::{
     domain::CommitId,
     error::{Error, ErrorKind},
     services::{
-        BranchUpdate, CommandOutput, GitBackend, RebaseRange, RefUpdate, RemoteRefUpdate, Result,
+        BranchUpdate, CancellationToken, CommandOutput, GitBackend, GitRepository, RebaseRange,
+        RefUpdate, RemoteRefUpdate, Result, SequencerState,
     },
 };
 use std::{
@@ -352,20 +353,8 @@ impl GixRepo {
                 {
                     return Err(failed("A checked-out branch changed"));
                 }
-                let mut marker_cmd = git_workdir_cmd_for(path);
-                marker_cmd.args([
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-path",
-                    "MERGE_HEAD",
-                ]);
-                let marker = run_git_capture(marker_cmd, "git merge marker")?;
-                if repo.sequencer_state(&gitcomet_core::services::CancellationToken::new())?
-                    != gitcomet_core::services::SequencerState::None
-                    || Path::new(marker.trim()).exists()
-                {
-                    return Err(failed("Finish the current Git operation before applying"));
-                }
+                let cancellation = CancellationToken::new();
+                require_idle_checkout(repo.as_ref(), path, &cancellation)?;
                 let old = u
                     .update
                     .expected
@@ -419,14 +408,7 @@ impl GixRepo {
                     }
                     from
                 } else {
-                    let mut status = git_workdir_cmd_for(path);
-                    status.args(["status", "--porcelain", "--untracked-files=all"]);
-                    if !run_git_capture(status, "git status")?.is_empty() {
-                        return Err(failed(format!(
-                            "Finish or save changes in {} before applying",
-                            path.display()
-                        )));
-                    }
+                    require_clean_checkout(path, &cancellation)?;
                     old.clone()
                 };
                 sync_tree(path, &from, &u.update.new, true)?;
@@ -468,31 +450,103 @@ impl GixRepo {
         if updates.is_empty() {
             return Err(failed("No branches were selected for publication"));
         }
-        let mut branches = BTreeSet::new();
+        let mut destinations = BTreeSet::new();
+        let mut leases = Vec::with_capacity(updates.len());
+        let mut refspecs = Vec::with_capacity(updates.len());
+        let mut deleted = Vec::new();
+        for update in updates {
+            let (destination, expected, source) = match update {
+                RemoteRefUpdate::Branch {
+                    branch,
+                    expected,
+                    new,
+                } => {
+                    validate_ref_like_arg(branch, "branch")?;
+                    validate_hex_commit_id(new)?;
+                    (
+                        format!("refs/heads/{branch}"),
+                        expected.as_ref(),
+                        new.to_string(),
+                    )
+                }
+                RemoteRefUpdate::Tag { tag, new } => {
+                    validate_ref_like_arg(tag, "tag")?;
+                    validate_hex_commit_id(new)?;
+                    (format!("refs/tags/{tag}"), None, new.to_string())
+                }
+                RemoteRefUpdate::DeleteBranch { branch, expected } => {
+                    validate_ref_like_arg(branch, "branch")?;
+                    deleted.push(branch.clone());
+                    (
+                        format!("refs/heads/{branch}"),
+                        Some(expected),
+                        String::new(),
+                    )
+                }
+            };
+            if let Some(expected) = expected {
+                validate_hex_commit_id(expected)?;
+            }
+            leases.push(format!(
+                "--force-with-lease={destination}:{}",
+                expected.map(AsRef::<str>::as_ref).unwrap_or_default()
+            ));
+            refspecs.push(format!("{source}:{destination}"));
+            if !destinations.insert(destination) {
+                return Err(failed("Duplicate publication ref"));
+            }
+        }
         let mut cmd = self.git_workdir_cmd();
-        cmd.args(["push", "--porcelain"]);
+        cmd.args(["push", "--porcelain", "--no-follow-tags"]);
         if atomic {
             cmd.arg("--atomic");
         }
-        for u in updates {
-            validate_ref_like_arg(&u.branch, "branch")?;
-            if !branches.insert(&u.branch) {
-                return Err(failed("Duplicate publication branch"));
-            }
-            validate_hex_commit_id(&u.expected)?;
-            validate_hex_commit_id(&u.new)?;
-            cmd.arg(format!(
-                "--force-with-lease=refs/heads/{}:{}",
-                u.branch, u.expected
-            ));
-        }
-        cmd.arg("--").arg(remote);
-        for u in updates {
-            cmd.arg(format!("{}:refs/heads/{}", u.new, u.branch));
-        }
-        run_git_with_output(cmd, "git push captured revisions with exact leases")
+        cmd.args(leases).arg("--").arg(remote).args(refspecs);
+        let output = run_git_with_output(cmd, "git push captured revisions with exact leases")?;
+        Ok(if deleted.is_empty() {
+            output
+        } else {
+            self.forget_pushed_deletes(remote, &deleted, output)
+        })
     }
 }
+pub(super) fn require_idle_checkout(
+    repo: &dyn GitRepository,
+    path: &Path,
+    cancellation: &CancellationToken,
+) -> Result<()> {
+    let mut marker_cmd = git_workdir_cmd_for(path);
+    marker_cmd.args([
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "MERGE_HEAD",
+    ]);
+    let marker = run_git_capture_cancellable(marker_cmd, "git merge marker", cancellation)?;
+    if repo.sequencer_state(cancellation)? != SequencerState::None
+        || Path::new(marker.trim()).exists()
+    {
+        return Err(failed(format!(
+            "Finish the current Git operation in {} first.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn require_clean_checkout(path: &Path, cancellation: &CancellationToken) -> Result<()> {
+    let mut status = git_workdir_cmd_for(path);
+    push_read_only_diff_flags(&mut status);
+    status.args(["status", "--porcelain", "--untracked-files=all"]);
+    if !run_git_capture_cancellable(status, "git status", cancellation)?.is_empty() {
+        return Err(failed(format!(
+            "Commit or stash changes in {} first, including untracked files.",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
 fn sync_tree(path: &Path, old: &CommitId, new: &CommitId, dry: bool) -> Result<CommandOutput> {
     let mut cmd = git_workdir_cmd_for(path);
     cmd.args(["read-tree", "-u", "-m"]);
@@ -750,14 +804,14 @@ mod tests {
         let new = id(git(d.path(), &["rev-parse", "HEAD"]));
         let repo = crate::GixBackend.open(d.path()).unwrap();
         let updates = vec![
-            RemoteRefUpdate {
+            RemoteRefUpdate::Branch {
                 branch: "one".into(),
-                expected: old.clone(),
+                expected: Some(old.clone()),
                 new: new.clone(),
             },
-            RemoteRefUpdate {
+            RemoteRefUpdate::Branch {
                 branch: "two".into(),
-                expected: id("a".repeat(40)),
+                expected: Some(id("a".repeat(40))),
                 new,
             },
         ];
@@ -767,6 +821,69 @@ mod tests {
         );
         assert_eq!(git(remote.path(), &["rev-parse", "one"]), old.as_ref());
         assert_eq!(git(remote.path(), &["rev-parse", "two"]), old.as_ref());
+    }
+    #[test]
+    fn atomic_publication_creates_tags_and_deletes_branches_under_exact_leases() {
+        let d = fixture();
+        let remote = tempfile::tempdir().unwrap();
+        git(remote.path(), &["init", "--bare"]);
+        git(
+            d.path(),
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        git(d.path(), &["push", "origin", "main:gone"]);
+        git(d.path(), &["fetch", "-q", "origin"]);
+        git(
+            d.path(),
+            &["branch", "-q", "--track", "tracker", "origin/gone"],
+        );
+        let old = id(git(d.path(), &["rev-parse", "HEAD"]));
+        git(d.path(), &["tag", "-a", "-m", "release", "v1"]);
+        let repo = crate::GixBackend.open(d.path()).unwrap();
+        let updates = [
+            RemoteRefUpdate::Branch {
+                branch: "fresh".into(),
+                expected: None,
+                new: old.clone(),
+            },
+            RemoteRefUpdate::Tag {
+                tag: "v1".into(),
+                new: id(git(d.path(), &["rev-parse", "refs/tags/v1"])),
+            },
+            RemoteRefUpdate::DeleteBranch {
+                branch: "gone".into(),
+                expected: old.clone(),
+            },
+        ];
+
+        repo.push_refs_with_lease_with_output("origin", &updates, true)
+            .unwrap();
+
+        assert_eq!(git(remote.path(), &["rev-parse", "fresh"]), old.as_ref());
+        assert_eq!(
+            git(remote.path(), &["rev-parse", "refs/tags/v1"]),
+            git(d.path(), &["rev-parse", "refs/tags/v1"])
+        );
+        assert!(git(remote.path(), &["branch", "--list", "gone"]).is_empty());
+        assert!(git(d.path(), &["branch", "-r", "--list", "origin/gone"]).is_empty());
+        assert!(
+            !git(d.path(), &["config", "--list"]).contains("branch.tracker.merge"),
+            "the branch tracking the deleted one is unlinked"
+        );
+        repo.push_refs_with_lease_with_output("origin", &updates[..2], true)
+            .expect("the same branch and tag again are up to date");
+        git(d.path(), &["tag", "-f", "-a", "-m", "moved", "v1"]);
+        repo.push_refs_with_lease_with_output("origin", &updates[1..2], true)
+            .expect("retry still sends the captured tag object");
+        let moved = RemoteRefUpdate::Tag {
+            tag: "v1".into(),
+            new: id(git(d.path(), &["rev-parse", "refs/tags/v1"])),
+        };
+        assert!(
+            repo.push_refs_with_lease_with_output("origin", &[moved], true)
+                .is_err(),
+            "a different tag already on the remote fails its lease"
+        );
     }
     #[test]
     fn recovery_accepts_only_recorded_trees_and_preserves_later_edits() {
@@ -929,9 +1046,9 @@ mod tests {
         git(d.path(), &["commit", "-am", "new"]);
         let new = id(git(d.path(), &["rev-parse", "HEAD"]));
         let repo = crate::GixBackend.open(d.path()).unwrap();
-        let updates = [RemoteRefUpdate {
+        let updates = [RemoteRefUpdate::Branch {
             branch: "one".into(),
-            expected: old.clone(),
+            expected: Some(old.clone()),
             new: new.clone(),
         }];
         assert!(

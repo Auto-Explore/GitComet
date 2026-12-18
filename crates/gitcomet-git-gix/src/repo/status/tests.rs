@@ -18,6 +18,165 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[test]
+fn index_snapshot_uses_only_the_trailer_of_the_index_it_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_test_repo(dir);
+    write_file(dir, "a", "base\n");
+    git_success(dir, &["add", "a"]);
+    let repo = open_repo(dir).repo();
+    let first = super::StatusIndex::read(&repo).unwrap();
+    let again = super::StatusIndex::read(&repo).unwrap();
+    assert_eq!(first.stamp, again.stamp);
+    assert!(std::sync::Arc::ptr_eq(&first.index, &again.index));
+    let before = first.stamp;
+    write_file(dir, "b", "more\n");
+    git_success(dir, &["add", "b"]);
+    let now = repo.open_index().unwrap();
+    let shared = gix::worktree::Index::new(gix_fs::FileSnapshot::new(now));
+    let raced = super::StatusIndex::open(&repo, before.clone(), Some(shared)).unwrap();
+    assert_eq!(raced.index.entries().len(), 2);
+    assert_ne!(raced.stamp, before);
+    assert!(raced.stamp.uncacheable_nonce.is_some());
+    let latest = super::StatusIndex::read(&repo).unwrap();
+    assert_eq!(latest.stamp.content_id, raced.index.checksum());
+    assert_eq!(latest.stamp.content_id, latest.index.checksum());
+}
+
+#[test]
+fn status_rechecks_a_checksumless_index_when_its_timestamp_collides() {
+    check_status_across_index_rewrites(true, true);
+}
+
+#[test]
+fn status_follows_hashed_and_newer_checksumless_indexes() {
+    check_status_across_index_rewrites(false, true);
+    check_status_across_index_rewrites(true, false);
+}
+
+fn check_status_across_index_rewrites(skip_hash: bool, restore: bool) {
+    use gitcomet_core::services::CancellationToken;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_test_repo(dir);
+    git_success(
+        dir,
+        &[
+            "config",
+            "index.skipHash",
+            if skip_hash { "true" } else { "false" },
+        ],
+    );
+    write_file(dir, "tracked.txt", "base\n");
+    git_success(dir, &["add", "tracked.txt"]);
+    git_success(dir, &["commit", "-m", "base"]);
+    let index = dir.join(".git/index");
+    let original = fs::metadata(&index).unwrap();
+    let timestamp = original.modified().unwrap();
+    let gix = open_repo(dir);
+    let cancellation = CancellationToken::new();
+    let check = |staged: bool, edited: bool| {
+        let changes = |yes| {
+            if yes {
+                vec![file_status("tracked.txt", FileStatusKind::Modified)]
+            } else {
+                Vec::new()
+            }
+        };
+        let lanes = (changes(staged), changes(edited));
+        for _ in 0..2 {
+            let both = gix.status_impl().unwrap();
+            assert_eq!(
+                both.staged.as_slice(),
+                lanes.0.as_slice(),
+                "staged, skipHash={skip_hash}, restored={restore}"
+            );
+            assert_eq!(
+                both.unstaged.as_slice(),
+                lanes.1.as_slice(),
+                "unstaged, skipHash={skip_hash}, restored={restore}"
+            );
+            assert_eq!(
+                gix.staged_status_cancellable_impl(&cancellation).unwrap(),
+                lanes.0
+            );
+            assert_eq!(
+                gix.worktree_status_cancellable_impl(&cancellation).unwrap(),
+                lanes.1
+            );
+        }
+    };
+    check(false, false);
+    write_file(dir, "tracked.txt", "updated content\n");
+    check(false, true);
+    for staged in [true, false] {
+        if staged {
+            git_success(dir, &["add", "tracked.txt"]);
+        } else {
+            git_success(dir, &["reset", "--quiet", "HEAD", "--", "tracked.txt"]);
+        }
+        let current = fs::read(&index).unwrap();
+        assert_eq!(current.ends_with(&[0; 20]), skip_hash);
+        let stamp = if restore {
+            timestamp
+        } else {
+            timestamp + std::time::Duration::from_secs(if staged { 1 } else { 2 })
+        };
+        fs::File::options()
+            .write(true)
+            .open(&index)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        // Keep the index unchanged when asking Git for the expected lanes.
+        let porcelain = git_output(dir, &["--no-optional-locks", "status", "--porcelain"]);
+        assert!(porcelain.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&porcelain.stdout).trim_end(),
+            if staged {
+                "M  tracked.txt"
+            } else {
+                " M tracked.txt"
+            }
+        );
+        check(staged, !staged);
+        assert_eq!(fs::read(&index).unwrap(), current);
+    }
+}
+
+#[test]
+fn a_missing_or_broken_index_cannot_reuse_a_cached_stage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    init_test_repo(dir);
+    write_file(dir, "tracked.txt", "base\n");
+    git_success(dir, &["add", "tracked.txt"]);
+    git_success(dir, &["commit", "-m", "base"]);
+    let gix = open_repo(dir);
+    let index = dir.join(".git/index");
+    assert!(gix.status_impl().unwrap().staged.is_empty());
+    let saved = fs::read(&index).unwrap();
+    let timestamp = fs::metadata(&index).unwrap().modified().unwrap();
+    fs::remove_file(&index).unwrap();
+    fs::write(&index, b"invalid index").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&index)
+        .unwrap()
+        .set_modified(timestamp)
+        .unwrap();
+    assert!(gix.status_impl().is_err());
+    fs::remove_file(&index).unwrap();
+    let status = gix.status_impl().unwrap();
+    assert_eq!(
+        status.staged.as_slice(),
+        &[file_status("tracked.txt", FileStatusKind::Deleted)]
+    );
+    fs::write(&index, saved).unwrap();
+    assert!(gix.status_impl().unwrap().staged.is_empty());
+}
+
 struct StatRefreshClock(Option<filetime::FileTime>);
 
 impl StatRefreshClock {
@@ -665,7 +824,7 @@ fn file_edited_after_staging_appears_in_both_staged_and_unstaged_lanes() {
 }
 
 #[test]
-fn staged_status_impl_on_unborn_head_uses_combined_status() {
+fn staged_status_on_unborn_head_agrees_with_combined_status() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let workdir = tmp.path();
     init_test_repo(workdir);
@@ -674,10 +833,10 @@ fn staged_status_impl_on_unborn_head_uses_combined_status() {
     git_success(workdir, &["add", "new.txt"]);
 
     let gix_repo = open_repo(workdir);
-    let combined = gix_repo.status_impl().expect("combined status");
     let staged = gix_repo
         .staged_status_cancellable_impl(&gitcomet_core::services::CancellationToken::new())
         .expect("staged status");
+    let combined = open_repo(workdir).status_impl().expect("combined status");
 
     assert_eq!(*combined.staged, staged);
     assert_eq!(staged, vec![file_status("new.txt", FileStatusKind::Added)]);
@@ -800,7 +959,7 @@ fn gitlink_capability_cache_invalidates_on_index_content_change_with_matching_le
 
     // Real state: no .gitmodules and no gitlink entries → no submodule supplement needed.
     assert!(
-        !gix_repo.may_have_gitlink_status_supplement(&repo, &super::repo_index_stamp(&repo)),
+        !gix_repo.may_have_gitlink_status_supplement(&super::StatusIndex::read(&repo).unwrap()),
         "a plain repo should not need the gitlink/submodule supplement"
     );
 
@@ -823,7 +982,7 @@ fn gitlink_capability_cache_invalidates_on_index_content_change_with_matching_le
     // The index fingerprint must reject the stale entry and recompute the real (false) answer
     // rather than serving the poisoned value.
     assert!(
-        !gix_repo.may_have_gitlink_status_supplement(&repo, &super::repo_index_stamp(&repo)),
+        !gix_repo.may_have_gitlink_status_supplement(&super::StatusIndex::read(&repo).unwrap()),
         "gitlink capability must not be served stale on an index len+mtime collision"
     );
 }
@@ -1166,9 +1325,21 @@ fn perf_uncommitted_line_stats_baseline() {
 /// The first full scan must warm the same cache that lane-only scans use.
 #[test]
 fn cold_status_retains_clean_file_stats_and_invalidates_them_after_staging() {
+    check_clean_file_stats(false);
+}
+
+#[test]
+fn checksumless_refresh_does_not_retain_unusable_index_copies() {
+    check_clean_file_stats(true);
+}
+
+fn check_clean_file_stats(skip_hash: bool) {
     let dir = tempfile::tempdir().unwrap();
     let workdir = dir.path();
     init_test_repo(workdir);
+    if skip_hash {
+        git_success(workdir, &["config", "index.skipHash", "true"]);
+    }
     let timestamp = filetime::FileTime::now().unix_seconds() - 30;
     let touched = STAT_REFRESH_MIN_ENTRIES + 16;
     for ix in 0..touched {
@@ -1192,7 +1363,11 @@ fn cold_status_retains_clean_file_stats_and_invalidates_them_after_staging() {
     let repo = open_repo(workdir);
     let status = repo.status_impl().unwrap();
     assert!(status.staged.is_empty() && status.unstaged.is_empty());
-    {
+    if skip_hash {
+        assert!(repo.tree_index_cache.lock().unwrap().is_none());
+        assert!(repo.stat_refreshed_index.lock().unwrap().is_none());
+        assert!(repo.gitlink_status_capability.lock().unwrap().is_none());
+    } else {
         let cache = repo.stat_refreshed_index.lock().unwrap();
         let cache = cache
             .as_ref()

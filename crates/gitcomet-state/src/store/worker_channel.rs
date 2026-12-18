@@ -23,18 +23,10 @@ impl StoreInstanceId {
     }
 }
 
-impl StoreWorkerCommand {
-    pub(super) fn msg(&self) -> Option<&Msg> {
-        match self {
-            Self::Msg(msg) | Self::Traced(msg, _) | Self::Input { msg, .. } => Some(msg),
-            _ => None,
-        }
-    }
-}
-
 pub(super) enum StoreWorkerCommand {
     Msg(Box<Msg>),
     SetAutoFetchAllowed(bool),
+    ForgetRecent(Arc<crate::session::PendingRecentRemoval>),
     /// A message sent while operation tracing is on, carrying the sender's
     /// operation and enqueue time. Handled exactly like [`Self::Msg`].
     Traced(Box<Msg>, op_trace::Stamp),
@@ -66,8 +58,7 @@ pub(super) enum StoreWorkerCommand {
     #[cfg(any(test, feature = "test-support"))]
     DisableRepoMonitorsForTest,
     /// An ordering barrier, never a priority control command.
-    #[cfg(any(test, feature = "test-support"))]
-    BarrierForTest(mpsc::Sender<u64>),
+    Barrier(mpsc::Sender<u64>),
     #[cfg(any(test, feature = "test-support"))]
     PauseForTest {
         parked: mpsc::Sender<()>,
@@ -126,6 +117,25 @@ impl StoreWorkerSender {
             &repo.spec().workdir,
             &super::auto_fetch::repository_key(repo),
         );
+    }
+
+    pub(super) fn forget_recent_repo(&self, path: &std::path::Path) {
+        let Some(session_file) = self.preferences.session_path.as_deref() else {
+            return;
+        };
+        match &self.inner {
+            StoreWorkerSenderInner::Command(tx) => {
+                let removal = crate::session::PendingRecentRemoval::new(session_file, path);
+                send_diagnostics::send_or_log(
+                    tx,
+                    StoreWorkerCommand::ForgetRecent(removal),
+                    SendFailureKind::StoreDispatch,
+                    "AppStore::forget_recent_repo",
+                );
+            }
+            #[cfg(test)]
+            StoreWorkerSenderInner::MsgForTest(_) => {}
+        }
     }
 
     pub(super) fn set_auto_fetch_allowed(&self, allowed: bool) {
@@ -224,7 +234,6 @@ impl StoreWorkerSender {
         auto_fetch: Arc<super::auto_fetch::AutoFetchCoordinator>,
         filesystem: &'static std::sync::Mutex<gitcomet_core::filesystem::Filesystem>,
     ) -> Self {
-        super::repository_registry::subscribe(store_id.get(), Arc::downgrade(&alive), tx.clone());
         let subscriber_tx = tx.clone();
         let subscriber_alive = Arc::downgrade(&alive);
         preferences.subscribe(
@@ -259,7 +268,9 @@ impl StoreWorkerSender {
     pub(super) fn for_test_msg_sender(tx: mpsc::Sender<Msg>) -> Self {
         Self {
             inner: StoreWorkerSenderInner::MsgForTest(tx),
-            preferences: super::repository_preferences::PreferenceHub::new(None),
+            preferences: super::repository_preferences::PreferenceHub::new(
+                crate::session::default_session_file_path(),
+            ),
             auto_fetch: super::auto_fetch::AutoFetchCoordinator::new(),
             auto_fetch_allowed: Arc::new(AtomicBool::new(true)),
             filesystem: super::isolated_filesystem(),
@@ -520,7 +531,6 @@ impl StoreWorkerSender {
         }
         self.preferences.unsubscribe(self.store_id.get());
         self.auto_fetch.unsubscribe(self.store_id.get());
-        super::repository_registry::unsubscribe(self.store_id.get());
 
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
@@ -537,7 +547,7 @@ impl StoreWorkerSender {
         if self.is_alive()
             && let StoreWorkerSenderInner::Command(sender) = &self.inner
         {
-            let _ = sender.send(StoreWorkerCommand::BarrierForTest(reply));
+            let _ = sender.send(StoreWorkerCommand::Barrier(reply));
         }
         receive
     }

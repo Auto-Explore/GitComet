@@ -1,4 +1,4 @@
-use super::RepoState;
+use super::{RepoId, RepoLifetime, RepoState};
 use gitcomet_core::domain::{CommitId, StashEntry};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -89,6 +89,8 @@ pub struct StashTarget {
     pub index: usize,
     pub key: StashKey,
     copies: usize,
+    // Targets made from the tab's snapshot cannot move to another opening.
+    opening: Option<RepoLifetime>,
 }
 
 impl StashTarget {
@@ -97,9 +99,23 @@ impl StashTarget {
         self.copies
     }
 
+    fn belongs_to(&self, repo: &RepoState) -> bool {
+        self.opening.is_none_or(|id| id == repo.lifetime_id())
+    }
+
+    /// A target captured from a tab is an action on the displayed checkout.
+    /// Callers with a complete raw reflog can address a repository directly.
+    pub(crate) fn can_act_in(&self, repo: &RepoState, active: Option<RepoId>) -> bool {
+        self.belongs_to(repo) && (self.opening.is_none() || active == Some(repo.id))
+    }
+
     /// Build all targets in two linear passes, counting indistinguishable
     /// entries from the oldest end, where a new stash won't move them.
-    fn list<'a>(entries: &'a [StashEntry], older: &'a [usize]) -> impl Iterator<Item = Self> {
+    fn list<'a>(
+        opening: RepoLifetime,
+        entries: &'a [StashEntry],
+        older: &'a [usize],
+    ) -> impl Iterator<Item = Self> {
         let mut counts = FxHashMap::default();
         for (i, entry) in entries.iter().enumerate() {
             let count = counts
@@ -114,6 +130,7 @@ impl StashTarget {
                 index: entry.index,
                 key: StashKey::new(entry, *copies - *seen),
                 copies: *copies,
+                opening: Some(opening),
             }
         })
     }
@@ -123,7 +140,12 @@ impl StashTarget {
     pub fn at(entries: &[StashEntry], index: usize) -> Option<Self> {
         let key = StashKey::find(entries, |entry| entry.index == index)?;
         let copies = key.copies(entries);
-        Some(Self { key, copies, index })
+        Some(Self {
+            key,
+            copies,
+            index,
+            opening: None,
+        })
     }
 
     pub fn resolve<'a>(&self, entries: &'a [StashEntry]) -> Option<&'a StashEntry> {
@@ -138,12 +160,16 @@ impl RepoState {
     pub fn stash_targets(&self) -> impl Iterator<Item = StashTarget> {
         let entries = self.stashes.ready().map_or(&[][..], |v| v.as_slice());
         StashTarget::list(
+            self.lifetime_id(),
             entries,
             self.stash_older_copies.as_deref().unwrap_or_default(),
         )
     }
 
     pub fn resolve_stash(&self, target: &StashTarget) -> Option<StashTarget> {
+        if !target.belongs_to(self) {
+            return None;
+        }
         self.stash_targets()
             .find(|stash| stash.key == target.key && stash.copies == target.copies)
     }

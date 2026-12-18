@@ -624,7 +624,7 @@ pub(in crate::view) const HISTORY_AUTHOR_RUN_MAX_LINK_ROWS: usize =
 
 pub(in crate::view) struct HistoryAuthorRunRow<'a> {
     pub(in crate::view) commit: &'a Commit,
-    pub(in crate::view) graph: &'a history_graph::GraphRow,
+    pub(in crate::view) lane: Option<history_graph::AuthorLane>,
     pub(in crate::view) is_stash: bool,
 }
 
@@ -634,16 +634,14 @@ pub(in crate::view) fn history_author_run_interiors(
     rows: &[HistoryAuthorRunRow<'_>],
     row_of: impl Fn(&CommitId) -> Option<usize>,
 ) -> Vec<bool> {
-    let ordinary = |row: &HistoryAuthorRunRow<'_>| {
-        !row.is_stash
-            && !row.graph.is_merge
-            && row.graph.joins_in.is_empty()
-            && row.graph.edges_out.is_empty()
-    };
     let mut neighbours = vec![0u8; rows.len()];
     for (ix, row) in rows.iter().enumerate() {
         let commit = row.commit;
-        if !ordinary(row) || commit.author.trim().is_empty() || commit.parent_ids.len() != 1 {
+        if row.is_stash
+            || row.lane.is_none()
+            || commit.author.trim().is_empty()
+            || commit.parent_ids.len() != 1
+        {
             continue;
         }
         let Some(parent_ix) = row_of(&commit.parent_ids[0]) else {
@@ -653,11 +651,7 @@ pub(in crate::view) fn history_author_run_interiors(
             continue;
         }
         let parent = &rows[parent_ix];
-        if ordinary(parent)
-            && row.graph.node_col == parent.graph.node_col
-            && row.graph.node_color_ix == parent.graph.node_color_ix
-            && commit.author == parent.commit.author
-        {
+        if !parent.is_stash && row.lane == parent.lane && commit.author == parent.commit.author {
             neighbours[ix] |= 1;
             neighbours[parent_ix] |= 2;
         }
@@ -673,7 +667,7 @@ pub(in crate::view) fn mark_history_author_runs(base: &mut HistoryBaseCache, pag
         .enumerate()
         .map(|(ix, commit_ix)| HistoryAuthorRunRow {
             commit: &page.commits[commit_ix],
-            graph: &base.graph_rows[ix],
+            lane: base.graph_rows[ix].author_lane(),
             is_stash: base.row_vms[ix].is_stash,
         })
         .collect::<Vec<_>>();

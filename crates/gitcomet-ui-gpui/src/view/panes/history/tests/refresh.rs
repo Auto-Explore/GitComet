@@ -1,4 +1,6 @@
 use super::*;
+
+mod window;
 use crate::view::lane_colors::LaneFocus;
 use gitcomet_core::domain::{LogPage, WorktreeDirtySummary};
 use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};

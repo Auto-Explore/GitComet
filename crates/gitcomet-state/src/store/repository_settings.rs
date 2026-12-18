@@ -2,10 +2,13 @@ use super::executor::{StoreExecutorPool, TaskExecutor};
 use super::repository_preferences::PreferenceHub;
 use crate::model::{RepositoryKey, RepositoryPreferenceUpdate};
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{GitBackend, RepositoryLocation, Result};
+use gitcomet_core::services::{GitBackend, GitRepository, RepositoryLocation, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+mod git_flow;
+pub use git_flow::{GitFlowSettings, GitFlowSettingsChange};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositorySettingsTarget {
@@ -84,11 +87,20 @@ impl RepositorySettings {
             target.verify(&snapshot.key)?;
             return Ok(());
         }
-        let repo = self.backend.open_for_settings(&target.workdir)?;
-        let key = RepositoryKey::for_repository(repo.as_ref(), &target.workdir);
-        target.verify(&key)?;
-        let (current, _) = self.hub.initialize(key, &target.workdir, repo.as_ref());
+        let repo = self.open_target(target)?;
+        let (current, _) = self
+            .hub
+            .initialize(target.key.clone(), &target.workdir, repo.as_ref());
         target.verify(&current.key)
+    }
+
+    fn open_target(&self, target: &RepositorySettingsTarget) -> Result<Arc<dyn GitRepository>> {
+        let repo = self.backend.open_for_settings(&target.workdir)?;
+        target.verify(&RepositoryKey::for_repository(
+            repo.as_ref(),
+            &target.workdir,
+        ))?;
+        Ok(repo)
     }
 }
 

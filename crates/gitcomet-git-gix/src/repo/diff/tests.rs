@@ -2,6 +2,58 @@ use super::*;
 use crate::test_support::{git_success, init_test_repo, open_repo};
 
 #[test]
+fn revision_entries_share_path_lookup_and_only_blob_metadata_requires_a_header() {
+    use crate::test_support::{git_stdout, open_gix};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    init_test_repo(root);
+    std::fs::create_dir(root.join("dir")).unwrap();
+    let path = Path::new("dir/file");
+    let bytes = b"example\n";
+    std::fs::write(root.join(path), bytes).unwrap();
+    git_success(root, &["add", "."]);
+    git_success(root, &["commit", "-m", "example"]);
+    let repo = open_gix(root);
+    let resolve =
+        |revision, path: &Path| gix_revision_path_blob_object_id_optional(&repo, revision, path);
+    let metadata =
+        |revision, path: &Path| gix_revision_path_blob_entry_optional(&repo, revision, path);
+    for (revision, path) in [("missing-branch", path), ("HEAD", Path::new("missing"))] {
+        assert!(resolve(revision, path).unwrap().is_none());
+        assert!(metadata(revision, path).unwrap().is_none());
+    }
+    let dir = Path::new("dir");
+    let tree = resolve("HEAD", dir).unwrap().unwrap();
+    assert!(metadata("HEAD", dir).unwrap().is_none());
+    let id = resolve("HEAD", path).unwrap().unwrap();
+    let entry = metadata("HEAD", path).unwrap().unwrap();
+    assert_eq!(
+        id.to_string(),
+        git_stdout(root, &["rev-parse", "HEAD:dir/file"])
+    );
+    assert_eq!(
+        entry.tree_id.to_string(),
+        git_stdout(root, &["rev-parse", "HEAD^{tree}"])
+    );
+    assert_eq!(entry.object_id, id);
+    assert_eq!(entry.size, bytes.len() as u64);
+    assert!(entry.mode.is_blob());
+    assert!(id.to_string().starts_with(&entry.short_id));
+    let remove_loose_object = |id: gix::ObjectId| {
+        let hex = id.to_string();
+        let file = root.join(".git/objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::remove_file(file).unwrap();
+    };
+    remove_loose_object(id);
+    assert_eq!(resolve("HEAD", path).unwrap(), Some(id));
+    assert!(metadata("HEAD", path).unwrap().is_none());
+    remove_loose_object(tree);
+    let fresh = open_gix(root);
+    assert!(gix_revision_path_blob_object_id_optional(&fresh, "HEAD", path).is_err());
+    assert!(gix_revision_path_blob_entry_optional(&fresh, "HEAD", path).is_err());
+}
+
+#[test]
 fn staged_rename_uses_the_original_path_in_patch_text_image_and_blame_views() {
     use gitcomet_core::domain::FileStatusKind;
     use gitcomet_core::services::GitRepository;

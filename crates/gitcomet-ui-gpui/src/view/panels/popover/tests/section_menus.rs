@@ -78,7 +78,7 @@ fn description(model: &ContextMenuModel) -> String {
         .expect("expected a description")
 }
 
-fn stash(index: usize, id: &str, message: &str) -> StashEntry {
+pub(super) fn stash(index: usize, id: &str, message: &str) -> StashEntry {
     StashEntry {
         index,
         id: CommitId(id.into()),
@@ -426,7 +426,7 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
     ));
 }
 
-fn replace_stashes(
+pub(super) fn replace_stashes(
     view: &Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     entries: Vec<StashEntry>,
@@ -584,6 +584,46 @@ fn the_stash_picker_does_not_transfer_a_keyboard_choice_to_a_new_occupant(
         assert!(!host.is_open(), "a changed list requires a fresh choice");
     });
     assert!(repo.actions().is_empty());
+}
+
+#[gpui::test]
+fn a_branch_name_survives_a_refresh_that_has_not_reached_the_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events, backend, _dir) =
+        super::branch::create_tracking_store("stash-branch-store-loading");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let chosen = stash(0, "aa", "chosen");
+    replace_stashes(&view, cx, vec![chosen.clone()]);
+    open_stash_branch(&view, cx, repo_id, &chosen);
+    let mut state = store.snapshot();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.stashes = Loadable::Loading;
+    repo.stashes_rev += 1;
+    store.replace_snapshot_for_test(state);
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.create_branch_input
+                .update(cx, |input, cx| input.set_text("restored", cx));
+            host.submit_stash_branch(window, cx);
+            assert!(host.is_open(), "keep the draft through a pending refresh");
+            assert_eq!(host.create_branch_input.read(cx).text(), "restored");
+        });
+    });
+    let updated = vec![stash(0, "new", "other"), StashEntry { index: 1, ..chosen }];
+    *backend.stashes.lock().unwrap() = updated.clone();
+    replace_stashes(&view, cx, updated);
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.submit_stash_branch(window, cx);
+            assert!(!host.is_open());
+        });
+    });
+    super::branch::wait_until("resume branch creation", || backend.actions().len() >= 2);
+    assert_eq!(
+        backend.actions(),
+        ["stash branch restored aa", "stash drop 1"]
+    );
 }
 
 #[gpui::test]
@@ -1169,4 +1209,161 @@ fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::Test
             title: "Coding agents".into()
         }]
     );
+}
+
+#[gpui::test]
+fn menu_and_picker_refuse_stale_inactive_and_read_only_stash_targets(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events, repo, _workdir) =
+        super::branch::create_tracking_store("stash-entry-points");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let entries = vec![stash(0, "chosen", "same message")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    let state = store.snapshot();
+    let target = state.repos[0].stash_targets().next().unwrap();
+    // Simulate each change after the list was drawn but before the UI observes it.
+    for case in [
+        "available",
+        "inactive",
+        "bare",
+        "replaced",
+        "renumbered",
+        "read-only",
+    ] {
+        store.replace_snapshot_for_test(stash_snapshot(&state, repo_id, case));
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                if case == "read-only" {
+                    host.store.disable_commands();
+                }
+                let allowed = case == "available";
+                let menu = ContextMenuAction::Stash {
+                    purpose: StashPickerPurpose::Drop,
+                    repo_id,
+                    stash: target.clone(),
+                };
+                host.context_menu_activate_action(menu, window, cx);
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "menu {case}"
+                );
+                host.close_popover(cx);
+                super::super::stash_picker_prompt::activate(
+                    host,
+                    repo_id,
+                    StashPickerPurpose::Drop,
+                    target.clone(),
+                    window,
+                    cx,
+                );
+                assert_eq!(
+                    matches!(host.popover, Some(PopoverKind::StashDropConfirm { .. })),
+                    allowed,
+                    "picker {case}"
+                );
+                host.close_popover(cx);
+            });
+        });
+    }
+    assert!(repo.actions().is_empty());
+}
+
+fn stash_snapshot(state: &AppState, repo_id: RepoId, case: &str) -> Arc<AppState> {
+    let mut live = state.clone();
+    match case {
+        "bare" => live.repos[0].repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare),
+        "inactive" => live.active_repo = None,
+        "replaced" => {
+            let mut other = RepoState::new_opening(repo_id, live.repos[0].spec.clone());
+            other.stashes = live.repos[0].stashes.clone();
+            other.open = Loadable::Ready(());
+            live.repos[0] = other;
+        }
+        "renumbered" => {
+            live.repos[0].stashes = Loadable::Ready(Arc::new(vec![
+                stash(0, "other", "same message"),
+                stash(1, "chosen", "same message"),
+            ]))
+        }
+        _ => {}
+    }
+    Arc::new(live)
+}
+
+#[gpui::test]
+fn stash_drop_rechecks_the_live_repository_after_the_confirmation_opens(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::test_support::drain_store_worker;
+
+    let (store, events, repo, _dir) = super::branch::create_tracking_store("stash-drop-live");
+    let repo_id = store.snapshot().active_repo.unwrap();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let entries = vec![stash(0, "chosen", "same message")];
+    *repo.stashes.lock().unwrap() = entries.clone();
+    replace_stashes(&view, cx, entries);
+    let shown = store.snapshot();
+    let target = shown.repos[0].stash_targets().next().unwrap();
+    // Only the live snapshot changes. The backend would happily drop slot 0.
+    for case in [
+        "inactive",
+        "replaced",
+        "bare",
+        "renumbered",
+        "read-only",
+        "available",
+    ] {
+        store.replace_snapshot_for_test(shown.clone());
+        // A load during the replacement case can retire the original backend.
+        // Restore the handle along with its repository lifetime for each click.
+        store.insert_repo_for_test(repo_id, repo.clone());
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.open_popover_centered(
+                    PopoverKind::StashDropConfirm {
+                        repo_id,
+                        stash: target.clone(),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        crate::test_support::refresh_and_draw(cx);
+        store.replace_snapshot_for_test(stash_snapshot(&shown, repo_id, case));
+        let original = cx.update(|_, app| {
+            view.read(app).popover_host.clone().update(app, |host, _| {
+                let original = host.store.clone();
+                if case == "read-only" {
+                    host.store.disable_commands();
+                }
+                original
+            })
+        });
+        super::branch::click_debug_selector(cx, "stash_drop_confirm_go");
+        cx.update(|_, app| {
+            view.read(app).popover_host.clone().update(app, |host, _| {
+                host.store = original;
+                assert!(!host.is_open(), "confirmation was not clicked in {case}");
+            });
+        });
+        drain_store_worker(&view, cx);
+        if case == "available" {
+            super::branch::wait_until("drop confirmed stash", || !repo.actions().is_empty());
+            assert_eq!(repo.actions(), ["stash drop 0"]);
+        } else {
+            assert_eq!(
+                store.snapshot().repos[0].ops_rev,
+                shown.repos[0].ops_rev,
+                "incorrect action in {case}"
+            );
+            assert!(repo.actions().is_empty(), "{case}");
+        }
+    }
 }

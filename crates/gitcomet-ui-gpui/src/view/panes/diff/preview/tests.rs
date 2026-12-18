@@ -2,6 +2,31 @@ use crate::perf_alloc::measure_allocations;
 
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn linked_text_previews_read_regular_targets_without_granting_write_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("linked.txt");
+    let target = dir.path().join("object");
+    std::fs::write(&target, b"linked contents\n").unwrap();
+    std::os::unix::fs::symlink("object", &path).unwrap();
+    let request = TextDecodeRequest {
+        kind: gitcomet_core::text_format::SideKind::Worktree,
+        attributes: Arc::default(),
+        encoding: None,
+    };
+    let preview = index_worktree_preview_file(&path, &request).unwrap();
+    assert_eq!(preview.source_text.as_deref(), Some("linked contents\n"));
+    let (text, stamp, _, _) = read_worktree_file_for_editing(&path, &request).unwrap();
+    assert_eq!(text.as_ref(), "linked contents\n");
+    assert_eq!(stamp, preview.stamp);
+    assert!(read_worktree_file_version_for_editing(&path).is_err());
+    assert!(gitcomet_core::filesystem::open_regular_file(&path).is_err());
+    std::fs::remove_file(&target).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    assert!(index_worktree_preview_file(&path, &request).is_err());
+}
+
 #[test]
 fn crlf_preview_indexes_keep_tail_metadata_across_scan_chunks() {
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -16,8 +41,8 @@ fn crlf_preview_indexes_keep_tail_metadata_across_scan_chunks() {
         encoding: None,
     };
     let indexed = index_worktree_preview_file(file.path(), &request).unwrap();
-    let (_, memory_flags) = index_text_lines(&text);
-    for flags in [indexed.line_flags.as_ref(), memory_flags.as_slice()] {
+    let memory_flags = LineIndexBuilder::from_text(&text, LineIndexMode::Preview).flags;
+    for flags in [indexed.line_flags.as_ref(), memory_flags.as_ref()] {
         assert_eq!(
             flags
                 .iter()
@@ -94,16 +119,6 @@ fn build_conflict_markdown_preview_documents_parses_each_side() {
     assert!(matches!(documents.base, Loadable::Ready(_)));
     assert!(matches!(documents.ours, Loadable::Ready(_)));
     assert!(matches!(documents.theirs, Loadable::Ready(_)));
-}
-
-#[test]
-fn worktree_preview_index_line_capacity_hint_is_bounded_for_massive_files() {
-    assert_eq!(worktree_preview_index_line_capacity_hint(0), 1);
-    assert_eq!(worktree_preview_index_line_capacity_hint(128), 3);
-    assert_eq!(
-        worktree_preview_index_line_capacity_hint(usize::MAX),
-        WORKTREE_PREVIEW_INDEX_LINE_CAPACITY_MAX
-    );
 }
 
 #[test]

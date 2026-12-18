@@ -755,7 +755,8 @@ fn forcing_answers_the_prompt_and_keeps_the_branch_request() {
     assert_eq!(state.force_remove_worktree_prompt, None);
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::ForceRemoveWorktree {
+        [Effect::RepoCommand(RepoCommandEffect::RemoveWorktree {
+            removal: crate::msg::WorktreeRemoval::Force,
             repo_id: RepoId(1),
             path,
             delete_branch: Some(branch),
@@ -802,7 +803,7 @@ fn dismissing_clears_only_the_prompt_it_answers() {
 fn removal_deletes_the_requested_branch_only_once_the_worktree_is_gone() {
     let deletes_branch = |effects: &[Effect]| {
         effects.iter().any(|effect| {
-            matches!(effect, Effect::DeleteBranch { repo_id: RepoId(1), name } if name == "feat/x")
+            matches!(effect, Effect::DeleteBranch { repo_id: RepoId(1), name, force: false } if name == "feat/x")
         })
     };
     for force in [false, true] {

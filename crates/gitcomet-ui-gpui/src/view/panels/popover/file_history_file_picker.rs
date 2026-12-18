@@ -82,10 +82,6 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<PathBuf> {
-    cached(this, query).filtered_payloads()
-}
-
 pub(super) fn activate(
     this: &mut PopoverHost,
     repo_id: RepoId,

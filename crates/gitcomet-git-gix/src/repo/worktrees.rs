@@ -1,15 +1,18 @@
 use super::GixRepo;
 use crate::util::{
-    path_buf_from_git_bytes, run_git_capture_bytes_cancellable, run_git_with_output,
-    validate_ref_like_arg,
+    git_workdir_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
+    run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
-use gitcomet_core::error::ErrorKind;
+use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, CommandOutput, Result, WorktreeCheckout};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, GitBackend, GitRepository, Result, WorktreeCheckout,
+};
 use gix::bstr::ByteSlice as _;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 mod native_config;
@@ -131,6 +134,37 @@ impl GixRepo {
         self.remove_or_unregister_worktree(cmd, &label, path)
     }
 
+    pub(super) fn unregister_missing_worktree_impl(&self, path: &Path) -> Result<CommandOutput> {
+        let wanted = self.spec.workdir.join(path);
+        self.remove_stale_registration(&wanted).ok_or_else(|| {
+            Error::new(ErrorKind::Backend(format!(
+                "The worktree at '{}' can no longer be unregistered. Refresh its status.",
+                wanted.display()
+            )))
+        })?;
+        Ok(CommandOutput {
+            command: "Unregister missing worktree".to_string(),
+            stdout: format!(
+                "Removed the stale worktree registration for {}.\n",
+                wanted.display()
+            ),
+            stderr: String::new(),
+            exit_code: Some(0),
+        })
+    }
+
+    pub(super) fn detach_worktree_head_impl(&self, path: &Path) -> Result<CommandOutput> {
+        let mut cmd = git_workdir_cmd_for(path);
+        cmd.arg("checkout").arg("--detach");
+        run_git_with_output(cmd, "git checkout --detach")
+    }
+
+    /// Opened through the backend, so a handle already open for the worktree
+    /// is shared.
+    pub(super) fn open_worktree_impl(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        crate::GixBackend.open(path)
+    }
+
     fn remove_or_unregister_worktree(
         &self,
         cmd: Command,
@@ -147,6 +181,27 @@ impl GixRepo {
         })
     }
 
+    fn remove_stale_registration(&self, wanted: &Path) -> Option<()> {
+        let repo = self.repo();
+        let proxy = repo.worktrees().ok()?.into_iter().find(|proxy| {
+            proxy
+                .base()
+                .is_ok_and(|base| canonicalize_or_original(base) == wanted)
+        })?;
+        if !proxy.is_prunable()
+            || !matches!(std::fs::symlink_metadata(wanted.join(".git")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return None;
+        }
+        let admin_dir = proxy.git_dir();
+        std::fs::remove_dir_all(admin_dir).ok()?;
+        if let Some(registrations) = admin_dir.parent() {
+            let _ = std::fs::remove_dir(registrations);
+        }
+        Some(())
+    }
+
     /// Git lists a worktree as prunable once its `.git` link is gone, but
     /// `git worktree remove` only accepts that when the whole directory is
     /// gone too: a directory that outlived its link (a temp cleaner deletes
@@ -159,22 +214,7 @@ impl GixRepo {
     /// the link Git cannot tell whether it holds changes.
     fn unregister_stale_worktree(&self, path: &Path, label: &str) -> Option<CommandOutput> {
         let wanted = canonicalize_or_original(self.spec.workdir.join(path));
-        let repo = self.repo();
-        let proxy = repo.worktrees().ok()?.into_iter().find(|proxy| {
-            proxy
-                .base()
-                .is_ok_and(|base| canonicalize_or_original(base) == wanted)
-        })?;
-        // Git's own test: not locked, and the link the registration names is gone.
-        if !proxy.is_prunable() {
-            return None;
-        }
-        let admin_dir = proxy.git_dir();
-        std::fs::remove_dir_all(admin_dir).ok()?;
-        // Like Git, leave no empty `worktrees` directory behind.
-        if let Some(registrations) = admin_dir.parent() {
-            let _ = std::fs::remove_dir(registrations);
-        }
+        self.remove_stale_registration(&wanted)?;
         let directory = if remove_directory_husk(&wanted) {
             "Only empty folders were left of its directory, so it was deleted too."
         } else {
@@ -475,6 +515,18 @@ fn last_activity(
 
 fn canonicalize_worktree_path(worktree: &mut Worktree) {
     worktree.path = canonicalize_or_original(worktree.path.clone());
+}
+
+/// Nothing is at `path`, or an empty directory.
+pub(super) fn worktree_path_available(path: &Path) -> Result<bool> {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
+        Err(error) => {
+            Err(Error::from(error).with_context("read the new worktree's folder", Some(path)))
+        }
+    }
 }
 
 #[cfg(test)]

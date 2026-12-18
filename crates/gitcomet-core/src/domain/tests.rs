@@ -930,3 +930,22 @@ fn stash_messages_split_into_branch_subject_and_base() {
     assert_eq!(StashMessage::parse("On main: ").title(), "Stash");
     assert_eq!(StashMessage::parse("").title(), "Stash");
 }
+
+#[cfg(unix)]
+#[test]
+fn diff_source_identity_distinguishes_a_replacement_with_the_same_length_and_mtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    std::fs::write(&path, "old").unwrap();
+    let original = FileDiffTextSource::new(path.clone());
+    let replacement = dir.path().join("other");
+    std::fs::write(&replacement, "new").unwrap();
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap();
+    file.set_modified(std::fs::metadata(&path).unwrap().modified().unwrap())
+        .unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert_ne!(original.identity, FileDiffTextSource::new(path).identity);
+}

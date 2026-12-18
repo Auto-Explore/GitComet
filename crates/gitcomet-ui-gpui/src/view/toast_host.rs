@@ -269,6 +269,9 @@ fn submodule_add_progress_url_label(url: &str) -> String {
     gitcomet_core::text_utils::redact_url_userinfo(url)
 }
 
+/// The size of a toast's detail under its title, as error toasts use.
+const DETAIL_TEXT_SIZE: f32 = 13.0;
+
 impl ToastHost {
     pub(super) fn new(root_view: WeakEntity<GitCometView>) -> Self {
         Self {
@@ -309,6 +312,34 @@ impl ToastHost {
         );
     }
 
+    /// A command's success, with the buttons it offers.
+    pub(super) fn push_success_toast(
+        &mut self,
+        message: String,
+        actions: Vec<ToastAction>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = components::ToastKind::Success;
+        // A multi-line summary, such as a Git Flow finish with its steps,
+        // reads as a title over secondary detail.
+        let (title, message) = match message.split_once('\n') {
+            Some((title, detail)) => (
+                Some(SharedString::from(title.to_owned())),
+                detail.to_owned(),
+            ),
+            None => (None, message),
+        };
+        let _ = self.push_text_toast(
+            kind,
+            title,
+            message,
+            actions,
+            ToastDismissBehavior::Remove,
+            toast_ttl(kind),
+            cx,
+        );
+    }
+
     /// Show `report` until the user closes it. The same message again bumps
     /// the toast already showing it instead of stacking a copy.
     pub(super) fn push_error(&mut self, report: ErrorReport, cx: &mut gpui::Context<Self>) {
@@ -316,7 +347,9 @@ impl ToastHost {
             return;
         }
         let existing = self.toasts.iter().position(|toast| {
-            matches!(&toast.body, ToastBody::Error(notice) if notice.message == report.message)
+            matches!(&toast.body, ToastBody::Error(notice)
+                if notice.message == report.message && notice.git_flow_pause == report.git_flow_pause
+                && (!report.git_flow_pause || notice.repo_id == report.repo_id))
         });
         if let Some(ix) = existing {
             let mut toast = self.toasts.remove(ix);
@@ -352,23 +385,25 @@ impl ToastHost {
     }
 
     pub(super) fn dismiss_all_errors(&mut self, cx: &mut gpui::Context<Self>) {
-        let before = self.toasts.len();
-        self.toasts
-            .retain(|toast| !matches!(toast.body, ToastBody::Error(_)));
-        if self.toasts.len() != before {
-            cx.notify();
-        }
+        self.retain_errors(|_| false, cx);
     }
 
-    /// Drop the errors of repositories that are no longer open.
     pub(super) fn retain_errors_of_open_repos(
         &mut self,
         is_open: impl Fn(RepoId) -> bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.retain_errors(|notice| notice.repo_id.is_none_or(&is_open), cx);
+    }
+
+    pub(super) fn retain_errors(
+        &mut self,
+        keep: impl Fn(&ErrorNotice) -> bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let before = self.toasts.len();
         self.toasts.retain(|toast| match &toast.body {
-            ToastBody::Error(notice) => notice.repo_id.is_none_or(&is_open),
+            ToastBody::Error(notice) => keep(notice),
             ToastBody::Text { .. } => true,
         });
         if self.toasts.len() != before {
@@ -555,6 +590,19 @@ impl ToastHost {
         ttl: Option<Duration>,
         cx: &mut gpui::Context<Self>,
     ) -> u64 {
+        self.push_text_toast(kind, None, message, actions, dismiss_behavior, ttl, cx)
+    }
+
+    fn push_text_toast(
+        &mut self,
+        kind: components::ToastKind,
+        title: Option<SharedString>,
+        message: String,
+        actions: Vec<ToastAction>,
+        dismiss_behavior: ToastDismissBehavior,
+        ttl: Option<Duration>,
+        cx: &mut gpui::Context<Self>,
+    ) -> u64 {
         let id = self.next_id();
         let is_code_message = looks_like_code_message(&message);
         let display_message = if is_code_message {
@@ -567,8 +615,10 @@ impl ToastHost {
                 components::TextInputOptions {
                     multiline: true,
                     read_only: true,
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     soft_wrap: true,
+                    text_size: title.is_some().then_some(DETAIL_TEXT_SIZE),
+                    secondary_text: title.is_some(),
                     ..Default::default()
                 },
                 cx,
@@ -589,6 +639,7 @@ impl ToastHost {
             id,
             kind,
             body: ToastBody::Text {
+                title,
                 input,
                 is_code_message,
             },
@@ -635,6 +686,19 @@ impl ToastHost {
         self.toasts.len()
     }
 
+    /// Each toast button's debug selector and label, oldest toast first.
+    #[cfg(test)]
+    pub(in crate::view) fn toast_buttons_for_test(&self) -> Vec<(String, String)> {
+        self.toasts
+            .iter()
+            .flat_map(|toast| {
+                toast.actions.iter().enumerate().map(move |(ix, action)| {
+                    (format!("toast_action_{}_{ix}", toast.id), action.label())
+                })
+            })
+            .collect()
+    }
+
     /// The kind and wording of every toast on screen, oldest first.
     #[cfg(test)]
     pub(super) fn toasts_for_tests(&self, cx: &gpui::App) -> Vec<(components::ToastKind, String)> {
@@ -642,7 +706,13 @@ impl ToastHost {
             .iter()
             .map(|toast| {
                 let text = match &toast.body {
-                    ToastBody::Text { input, .. } => input.read(cx).text().to_string(),
+                    ToastBody::Text { title, input, .. } => {
+                        let detail = input.read(cx).text().to_string();
+                        match title {
+                            Some(title) => format!("{title}\n{detail}"),
+                            None => detail,
+                        }
+                    }
                     ToastBody::Error(notice) => notice.message.clone(),
                 };
                 (toast.kind, text)
@@ -766,23 +836,35 @@ impl ToastHost {
                 operation_id,
                 ..
             } => {
-                let root_view = self.root_view.clone();
-                let window_handle = window.window_handle();
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        let _ = root_view.request(
-                            RootRequest::open_centered(PopoverKind::HookActivity {
-                                repo_id,
-                                operation_id: Some(operation_id),
-                            }),
-                            Some(window),
-                            cx,
-                        );
-                    });
-                });
-                self.remove_toast(id, cx);
+                let popover = PopoverKind::HookActivity {
+                    repo_id,
+                    operation_id: Some(operation_id),
+                };
+                self.open_centered_from_toast(id, popover, window, cx);
+            }
+            ToastAction::UndoGitFlowFinish { repo_id } => {
+                let popover = PopoverKind::git_flow(repo_id, GitFlowPopoverKind::UndoConfirm);
+                self.open_centered_from_toast(id, popover, window, cx);
             }
         }
+    }
+
+    /// Opens `popover` in the middle of the window, then closes the toast.
+    fn open_centered_from_toast(
+        &mut self,
+        id: u64,
+        popover: PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        let window_handle = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = root_view.request(RootRequest::open_centered(popover), Some(window), cx);
+            });
+        });
+        self.remove_toast(id, cx);
     }
 
     pub(super) fn sync_clone_progress(
@@ -1633,6 +1715,80 @@ impl ToastHost {
             .into_any_element()
     }
 
+    /// A text toast's body: its title, the selectable message and the
+    /// action buttons under them.
+    fn render_text_toast_body(
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        toast_id: u64,
+        title: Option<SharedString>,
+        input: Entity<components::TextInput>,
+        is_code_message: bool,
+        actions: &[ToastAction],
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let message_scroll = div()
+            .id(("toast_message_scroll", toast_id))
+            .max_h(scaled_px(200.0))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .when(is_code_message, |this| {
+                        this.font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                            .bg(with_alpha(
+                                theme.colors.surface.canvas,
+                                if theme.is_dark { 0.28 } else { 0.75 },
+                            ))
+                            .rounded(px(theme.radii.row))
+                            .px_2()
+                            .py_1()
+                    })
+                    .child(input),
+            );
+
+        let action_buttons = (!actions.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(actions.iter().enumerate().map(|(ix, action)| {
+                    let style = action.button_style();
+                    let label = action.label();
+                    let action = action.clone();
+                    components::Button::new(format!("toast_action_{}_{}", toast_id, ix), label)
+                        .style(style)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            this.handle_toast_action(toast_id, action.clone(), window, cx);
+                        })
+                }))
+        });
+
+        // As tall as the badge, so a one-line message centres on it.
+        div()
+            .flex()
+            .flex_col()
+            .gap(scaled_px(8.0))
+            .child(
+                div()
+                    .min_h(scaled_px(components::TOAST_BADGE_PX))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(scaled_px(2.0))
+                    .when_some(title, |this, title| {
+                        this.child(
+                            div()
+                                .debug_selector(move || format!("toast_title_{toast_id}"))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                    })
+                    .child(message_scroll),
+            )
+            .when_some(action_buttons, |this, buttons| this.child(buttons))
+    }
+
     /// An error in brief: what failed, where the output starts, and Show for
     /// the rest.
     fn render_error_toast_body(
@@ -1677,6 +1833,26 @@ impl ToastHost {
                     })
                     .debug_selector(move || format!("toast_error_review_{id}"))
             });
+        let retry_push = notice
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                ErrorAction::RetryGitFlowPush { repo_id } => Some(*repo_id),
+                _ => None,
+            })
+            .map(|repo_id| {
+                components::Button::new(format!("toast_error_retry_push_{id}"), "Retry push")
+                    .style(components::ButtonStyle::Filled)
+                    .on_click(theme, cx, move |this, _e, _w, cx| {
+                        if let Some(root) = this.root_view.upgrade() {
+                            root.read(cx).store.dispatch(Msg::GitFlow(
+                                super::panels::GitFlowResume::RetryPush.message(repo_id),
+                            ));
+                        }
+                        this.remove_toast(id, cx);
+                    })
+                    .debug_selector(move || format!("toast_error_retry_push_{id}"))
+            });
         div()
             .flex()
             .flex_col()
@@ -1694,6 +1870,7 @@ impl ToastHost {
                             .min_w(px(0.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_clamp(2)
+                            .text_ellipsis()
                             .overflow_hidden()
                             .child(summary),
                     )
@@ -1721,6 +1898,7 @@ impl ToastHost {
                         .text_size(theme.ui_text(13.0))
                         .text_color(theme.colors.foreground.secondary)
                         .line_clamp(2)
+                        .text_ellipsis()
                         .overflow_hidden()
                         .child(preview.to_string()),
                 )
@@ -1732,6 +1910,7 @@ impl ToastHost {
                     .items_center()
                     .gap_2()
                     .children(review)
+                    .children(retry_push)
                     .child(show),
             )
     }
@@ -1847,99 +2026,26 @@ impl Render for ToastHost {
                     .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
-                let (input, is_code_message) = match &t.body {
+                let body = match &t.body {
                     ToastBody::Text {
+                        title,
                         input,
                         is_code_message,
-                    } => (input.clone(), *is_code_message),
+                    } => Self::render_text_toast_body(
+                        theme,
+                        ui_scale_percent,
+                        toast_id,
+                        title.clone(),
+                        input.clone(),
+                        *is_code_message,
+                        &t.actions,
+                        cx,
+                    ),
                     ToastBody::Error(notice) => {
-                        let body = Self::render_error_toast_body(
-                            theme,
-                            ui_scale_percent,
-                            toast_id,
-                            notice,
-                            cx,
-                        );
-                        return Self::render_toast_frame(theme, ui_scale_percent, &t, body, close);
+                        Self::render_error_toast_body(theme, ui_scale_percent, toast_id, notice, cx)
                     }
                 };
-                let message_scroll = div()
-                    .id(("toast_message_scroll", t.id))
-                    .max_h(scaled_px(200.0))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .when(is_code_message, |this| {
-                                this.font_family(
-                                    crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY,
-                                )
-                                .bg(with_alpha(
-                                    theme.colors.surface.canvas,
-                                    if theme.is_dark { 0.28 } else { 0.75 },
-                                ))
-                                .rounded(px(theme.radii.row))
-                                .px_2()
-                                .py_1()
-                            })
-                            .child(input),
-                    );
-
-                let action_buttons = (!t.actions.is_empty()).then(|| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .children(t.actions.iter().enumerate().map(|(ix, action)| {
-                            let label = match action {
-                                ToastAction::Hosted(action) => action.label().to_string(),
-                                ToastAction::OpenUrl { label, .. }
-                                | ToastAction::OpenSurvey { label, .. }
-                                | ToastAction::PostponeSurvey { label, .. }
-                                | ToastAction::OpenHookActivity { label, .. } => label.clone(),
-                            };
-                            let style = match action {
-                                ToastAction::PostponeSurvey { .. } => {
-                                    components::ButtonStyle::Transparent
-                                }
-                                ToastAction::Hosted(_)
-                                | ToastAction::OpenUrl { .. }
-                                | ToastAction::OpenSurvey { .. }
-                                | ToastAction::OpenHookActivity { .. } => {
-                                    components::ButtonStyle::Outlined
-                                }
-                            };
-                            let action = action.clone();
-                            components::Button::new(
-                                format!("toast_action_{}_{}", toast_id, ix),
-                                label,
-                            )
-                            .style(style)
-                            .on_click(
-                                theme,
-                                cx,
-                                move |this, _e, window, cx| {
-                                    this.handle_toast_action(toast_id, action.clone(), window, cx);
-                                },
-                            )
-                        }))
-                });
-
-                // As tall as the badge, so a one-line message centres on it.
-                let message = div()
-                    .flex()
-                    .flex_col()
-                    .gap(scaled_px(8.0))
-                    .child(
-                        div()
-                            .min_h(scaled_px(components::TOAST_BADGE_PX))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .child(message_scroll),
-                    )
-                    .when_some(action_buttons, |this, buttons| this.child(buttons));
-
-                Self::render_toast_frame(theme, ui_scale_percent, &t, message, close)
+                Self::render_toast_frame(theme, ui_scale_percent, &t, body, close)
             })
             .collect::<Vec<_>>();
         children.extend(more_errors);
@@ -1948,14 +2054,13 @@ impl Render for ToastHost {
         let root = div()
             .id("toast_layer")
             .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+            .inset_0()
             .p(scaled_px(16.0))
             .flex()
             .child(
                 div()
                     .id("toast_stack")
+                    .debug_selector(|| "toast_stack".to_owned())
                     .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
                     .occlude()
                     .flex()

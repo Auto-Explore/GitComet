@@ -502,6 +502,17 @@ pub(super) struct TextInputStyle {
     pub(super) selection: Rgba,
 }
 
+/// Two pixels show inside the border, one wider than the hover ring.
+const INVALID_FOCUS_RING_PX: f32 = 3.0;
+const INVALID_HOVER_RING_ALPHA: f32 = 0.45;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InvalidMarks {
+    pub(super) border: Rgba,
+    pub(super) hover_ring: gpui::BoxShadow,
+    pub(super) focus_ring: gpui::BoxShadow,
+}
+
 /// A request to put a line at the top of the vertical scroll container.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TopReveal {
@@ -587,19 +598,55 @@ impl TextInputStyle {
             selection: theme.colors.editor.selection_background,
         }
     }
+
+    /// An invalid field's danger border, with a faint ring inside it on
+    /// hover and a solid one on focus, so both states still show.
+    pub(super) fn invalid_marks(self) -> InvalidMarks {
+        let danger = self.menu_theme.colors.status.danger.foreground;
+        InvalidMarks {
+            border: danger,
+            hover_ring: crate::interaction::inset_outline(
+                with_alpha(danger, INVALID_HOVER_RING_ALPHA),
+                crate::interaction::FOCUS_RING_WIDTH_PX,
+            ),
+            focus_ring: crate::interaction::inset_outline(danger, INVALID_FOCUS_RING_PX),
+        }
+    }
+}
+
+/// A field's padding between its border and its text.
+pub(super) const FIELD_PADDING_X_PX: f32 = 8.0;
+const FIELD_BORDER_PX: f32 = 1.0;
+/// From a field's edge to its text, for labels that line up with it.
+pub const TEXT_INPUT_FIELD_TEXT_INSET_PX: f32 = FIELD_PADDING_X_PX + FIELD_BORDER_PX;
+
+/// What a [`TextInput`] draws around its text.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum TextInputChrome {
+    /// A filled, bordered field.
+    #[default]
+    Field,
+    /// A field's geometry with no fill or border until the pointer is over
+    /// it, or over the element group named here, such as its table row.
+    /// Focus and an invalid value show as on a field.
+    Quiet { group: Option<SharedString> },
+    /// Bare text, for a surface that draws its own frame.
+    None,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct TextInputOptions {
     /// Text size in design pixels. `None` follows the surrounding font role.
     pub text_size: Option<f32>,
+    /// Draw the text in the theme's secondary colour, as detail under a title.
+    pub secondary_text: bool,
     pub placeholder: SharedString,
     /// Optional icon rendered before the editable text using the input's
     /// placeholder color.
     pub leading_icon: Option<&'static str>,
     pub multiline: bool,
     pub read_only: bool,
-    pub chromeless: bool,
+    pub chrome: TextInputChrome,
     pub soft_wrap: bool,
     /// Minimum number of visible text rows. Only effective when `multiline: true`.
     pub min_lines: u32,
@@ -629,7 +676,7 @@ impl TextInputOptions {
     pub fn selectable() -> Self {
         Self {
             read_only: true,
-            chromeless: true,
+            chrome: TextInputChrome::None,
             ..Self::default()
         }
     }
@@ -722,14 +769,62 @@ impl PlainLineLayouts {
     }
 }
 
+/// Wrapped measurements can uncover new rows on each shaping pass. Keep
+/// the lines each pass actually shapes, including edits and the caret outside
+/// the viewport. An unmeasured row has the same empty layout as before.
+#[derive(Debug)]
+pub(super) struct WrappedLines {
+    line_count: usize,
+    shaped: FxHashMap<usize, EditorLine>,
+    empty: EditorLine,
+}
+
+impl WrappedLines {
+    pub(super) fn new(line_count: usize) -> Self {
+        Self {
+            line_count,
+            shaped: FxHashMap::default(),
+            empty: EditorLine::default(),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.line_count
+    }
+
+    pub(super) fn get(&self, ix: usize) -> Option<&EditorLine> {
+        (ix < self.line_count).then(|| self.shaped.get(&ix).unwrap_or(&self.empty))
+    }
+
+    pub(super) fn is_shaped(&self, ix: usize) -> bool {
+        self.shaped.contains_key(&ix)
+    }
+
+    pub(super) fn insert(&mut self, ix: usize, layout: EditorLine) {
+        debug_assert!(ix < self.line_count);
+        self.shaped.insert(ix, layout);
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> usize {
+        self.shaped.capacity()
+    }
+}
+
+impl std::ops::Index<usize> for WrappedLines {
+    type Output = EditorLine;
+    fn index(&self, ix: usize) -> &Self::Output {
+        self.get(ix).expect("line within wrapped layout")
+    }
+}
+
 #[derive(Debug)]
 pub(super) enum TextInputLayout {
     Plain(PlainLineLayouts),
     TruncatedSingleLine(Arc<TruncatedLineLayout>),
     Wrapped {
-        lines: Vec<EditorLine>,
-        y_offsets: Vec<Pixels>,
-        row_counts: Vec<usize>,
+        lines: WrappedLines,
+        y_offsets: Arc<[Pixels]>,
     },
 }
 
@@ -810,6 +905,7 @@ impl LayoutState {
 }
 
 pub(super) struct WrapState {
+    pub(super) geometry: super::wrap::WrapGeometry,
     pub(super) cache: Option<WrapCache>,
     pub(super) last_rows: Option<usize>,
     pub(super) row_counts: Vec<usize>,
@@ -831,6 +927,7 @@ impl WrapState {
         Self {
             cache: None,
             last_rows: None,
+            geometry: Default::default(),
             row_counts: Vec::new(),
             row_counts_current: Vec::new(),
             row_counts_width: None,
@@ -1006,6 +1103,7 @@ impl ContentWidthCache {
 
 pub struct TextInput {
     pub(super) text_size: Option<f32>,
+    pub(super) secondary_text: bool,
     pub(super) probe_action: u64,
     pub(super) appearance_metrics: crate::appearance::Appearance,
     pub(super) editor_font: bool,
@@ -1017,7 +1115,9 @@ pub struct TextInput {
     pub(super) leading_icon: Option<&'static str>,
     pub(super) multiline: bool,
     pub(super) read_only: bool,
-    pub(super) chromeless: bool,
+    pub(super) chrome: TextInputChrome,
+    /// Draws the border in the danger colour, focused or not.
+    pub(super) invalid: bool,
     /// Read-only labels inherit surrounding typography and size to their text.
     pub(super) display_text: bool,
     pub(super) soft_wrap: bool,
@@ -1066,6 +1166,26 @@ mod semantic_theme_tests {
         assert_eq!(style.focus_border, theme.colors.interaction.focus_ring);
         assert_eq!(style.cursor, theme.colors.editor.cursor);
         assert_eq!(style.selection, theme.colors.editor.selection_background);
+    }
+
+    #[test]
+    fn invalid_input_keeps_a_danger_border_and_rings_hover_and_focus_inside_it() {
+        for theme in [AppTheme::gitcomet_light(), AppTheme::gitcomet_dark()] {
+            let marks = TextInputStyle::from_theme(theme).invalid_marks();
+            let danger = theme.colors.status.danger.foreground;
+            assert_eq!(marks.border, danger);
+            assert_eq!(marks.focus_ring.color, danger.into());
+            assert_eq!(marks.hover_ring.color, with_alpha(danger, 0.45).into());
+            assert!(marks.focus_ring.inset && marks.hover_ring.inset);
+            assert!(
+                marks.focus_ring.spread_radius > marks.hover_ring.spread_radius,
+                "focus reads stronger than hover"
+            );
+            assert!(
+                marks.hover_ring.spread_radius > gpui::px(1.0),
+                "a pixel shows inside the border"
+            );
+        }
     }
 
     #[test]

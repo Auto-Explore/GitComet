@@ -813,8 +813,6 @@ impl DiffRenderer {
                 "resolver_two_way_split_theirs_input_menu",
             ),
         };
-        let conflict_choices = this.conflict_resolver.conflict_choices.clone();
-
         let mut needs_chunk_poll = false;
         let mut elements = Vec::with_capacity(range.len());
         for vi in range {
@@ -832,82 +830,13 @@ impl DiffRenderer {
 
             match visible_item {
                 conflict_resolver::ThreeWayVisibleItem::CollapsedBlock(range_ix) => {
-                    let label: SharedString = if matches!(side, ConflictPickSide::Ours) {
-                        format!("  {}", collapsed_block_summary(&conflict_choices, range_ix)).into()
-                    } else {
-                        "".into()
-                    };
-                    let has_base = this
-                        .conflict_resolver
-                        .conflict_has_base
-                        .get(range_ix)
-                        .copied()
-                        .unwrap_or(false);
-                    let selected_choices =
-                        this.conflict_resolver_selected_choices_for_conflict_ix(range_ix);
-                    let collapsed = div()
-                        .id((div_id_prefix, vi))
-                        .relative()
-                        .w_full()
-                        .h(theme.editor_row_height(ui_scale_percent))
-                        .flex()
-                        .items_center()
-                        .bg(with_alpha(
-                            theme.colors.status.success.foreground,
-                            if theme.is_dark { 0.08 } else { 0.06 },
-                        ))
-                        .when(
-                            Some(range_ix) == this.conflict_resolver.active_conflict,
-                            |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top_0()
-                                        .bottom_0()
-                                        .w(conflict_scaled_px(
-                                            CONFLICT_ROW_ACCENT_BAR_WIDTH_PX,
-                                            ui_scale_percent,
-                                        ))
-                                        .bg(theme.colors.accent.foreground),
-                                )
-                            },
-                        )
-                        .px_2()
-                        .text_size(theme.editor_font_size(ui_scale_percent))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(label)
-                        .cursor(CursorStyle::PointingHand)
-                        .on_pointer_click(
-                            MouseButton::Left,
-                            cx.listener(move |this, _e: &MouseDownEvent, _window, cx| {
-                                // Clicking a conflict block body selects it.
-                                this.conflict_resolver_select_conflict(range_ix, cx);
-                            }),
-                        )
-                        .on_pointer_click(
-                            MouseButton::Right,
-                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                cx.stop_propagation();
-                                let invoker: SharedString = format!(
-                                    "resolver_two_way_collapsed_chunk_menu_{}_{}",
-                                    range_ix, vi
-                                )
-                                .into();
-                                this.open_conflict_resolver_chunk_context_menu(
-                                    invoker,
-                                    range_ix,
-                                    has_base,
-                                    false,
-                                    selected_choices.clone(),
-                                    None,
-                                    e.position,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        );
-                    elements.push(collapsed.into_any_element());
+                    elements.push(this.collapsed_conflict_row(
+                        collapsed_row::Column::TwoWay(side),
+                        range_ix,
+                        vi,
+                        ui_scale_percent,
+                        cx,
+                    ));
                 }
                 conflict_resolver::ThreeWayVisibleItem::CollapsedContext {
                     source_line_start,
@@ -1647,7 +1576,7 @@ impl DiffRenderer {
         let theme = this.theme;
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let show_ws = this.reveal_whitespace_chars;
-        if let Some(projection) = this.conflict_resolved_output_projection.as_ref() {
+        if let Some(projection) = this.conflict_output_preview().projection.as_ref() {
             let unresolved_row_bg = with_alpha(
                 theme.colors.status.danger.foreground,
                 if theme.is_dark { 0.18 } else { 0.10 },
@@ -2248,6 +2177,7 @@ fn conflict_diff_text_cell(
 
 #[cfg(test)]
 use super::diff_text::{whitespace_visible_text, whitespace_visible_text_and_highlights};
+mod collapsed_row;
 mod three_way_rows;
 
 fn resolved_output_source_badge_colors(

@@ -707,7 +707,7 @@ impl GixRepo {
                 None => return Ok(true),
             },
         };
-        Ok(!self.commit_is_ancestor(&tip, &reference)?)
+        Ok(!self.commit_is_ancestor_impl(&tip, &reference)?)
     }
 
     /// The commit `rev` names; exit status 1 from `--verify --quiet` means none.
@@ -1276,7 +1276,7 @@ impl GixRepo {
     }
 
     pub(super) fn commit_with_outcome_impl(&self, message: &str) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
+        let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
         self.commit_identity_impl(message, None, false, GitHooks::Run)?;
         let post_head = self.head_commit_id_impl()?;
@@ -1303,7 +1303,7 @@ impl GixRepo {
         amend: bool,
         hooks: GitHooks,
     ) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
+        let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
         self.commit_identity_impl(message, identity, amend, hooks)?;
         let post_head = self.head_commit_id_impl()?;
@@ -1318,7 +1318,7 @@ impl GixRepo {
         &self,
         message: &str,
     ) -> Result<CommitOperationOutcome> {
-        let local_branch = self.current_branch_name_for_outcome()?;
+        let local_branch = self.current_branch_name()?;
         let pre_head = self.head_commit_id_impl()?;
         self.commit_amend_impl(message)?;
         let post_head = self.head_commit_id_impl()?;
@@ -1327,17 +1327,6 @@ impl GixRepo {
             pre_head,
             post_head,
         })
-    }
-}
-
-impl GixRepo {
-    fn current_branch_name_for_outcome(&self) -> Result<Option<String>> {
-        let head = self.current_branch_impl()?;
-        let head = head.trim();
-        if head.is_empty() || head == "HEAD" {
-            return Ok(None);
-        }
-        Ok(Some(head.to_string()))
     }
 }
 

@@ -33,6 +33,8 @@ use super::{RepoPath, RepoPathList};
 #[derive(Clone, Debug)]
 pub struct LoadedRemotes {
     pub remotes: Vec<Remote>,
+    pub push_destinations:
+        std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,
     pub ssh_config: Arc<gitcomet_core::ssh_config::SshConfig>,
 }
 
@@ -103,6 +105,14 @@ pub enum BranchExistsChoice {
 }
 
 impl RepoActionKind {
+    pub(crate) fn delete_branch(force: bool) -> Self {
+        if force {
+            Self::ForceDeleteBranch
+        } else {
+            Self::DeleteBranch
+        }
+    }
+
     pub(crate) fn changes_tracking(self) -> bool {
         matches!(
             self,
@@ -273,9 +283,40 @@ pub struct ConflictRegionResolutionUpdate {
     pub resolution: gitcomet_core::conflict_session::ConflictRegionResolution,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorktreeSaveOutcome {
+    WriteFailed,
+    Written,
+    WrittenAndStaged,
+    WrittenButStageFailed,
+}
+
+impl Msg {
+    pub fn reject_worktree_save(&self) {
+        if let Self::SaveWorktreeFile {
+            completion: Some(reply),
+            ..
+        } = self
+        {
+            let _ = reply.try_send(WorktreeSaveOutcome::WriteFailed);
+        }
+    }
+}
+
+impl WorktreeSaveOutcome {
+    pub fn written(self) -> bool {
+        !matches!(self, Self::WriteFailed)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorktreeSaveBaseline {
     DeriveFromLoadedConflict,
+    /// An editor can outlive a close and reopen of the same repository.
+    Resolver {
+        lifetime: u64,
+        contents: Option<Arc<[u8]>>,
+    },
     Absent,
     Present(Arc<[u8]>),
 }
@@ -649,10 +690,9 @@ pub enum Msg {
         repo_id: RepoId,
         commit_id: CommitId,
     },
-    LoadFileHistory {
+    FileHistory {
         repo_id: RepoId,
-        path: PathBuf,
-        limit: usize,
+        action: super::FileHistoryAction,
     },
     LoadBlame {
         repo_id: RepoId,
@@ -986,8 +1026,10 @@ pub enum Msg {
         path: PathBuf,
         approved_sources: Vec<SubmoduleTrustTarget>,
     },
-    ConfirmSubmoduleTrustPrompt,
-    CancelSubmoduleTrustPrompt,
+    /// The user answered the submodule trust prompt.
+    AnswerSubmoduleTrustPrompt {
+        confirmed: bool,
+    },
     ChangeSubmodulePointer {
         repo_id: RepoId,
         path: PathBuf,
@@ -1027,9 +1069,7 @@ pub enum Msg {
         contents: ContentBytes,
         expected_contents: WorktreeSaveBaseline,
         stage: bool,
-        /// Reports whether this exact write succeeded. A closed channel also
-        /// means failure; callers must not infer success from an idle queue.
-        completion: Option<smol::channel::Sender<bool>>,
+        completion: Option<smol::channel::Sender<WorktreeSaveOutcome>>,
     },
     /// Append patterns to the repository-root `.gitignore`, creating it when
     /// absent. Patterns already present are skipped, so re-running is a no-op.
@@ -1070,6 +1110,7 @@ pub enum Msg {
         context: SafePushAfterCommitContext,
     },
     Fetch(super::FetchMsg),
+    GitFlow(super::GitFlowMsg),
     PruneMergedBranches {
         repo_id: RepoId,
     },
@@ -1104,10 +1145,11 @@ pub enum Msg {
     },
     PushWithTags {
         repo_id: RepoId,
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
     },
     PreviewTagPush {
         repo_id: RepoId,
+        opening: crate::model::RepoLifetime,
         request: gitcomet_core::tag_push::TagPushRequest,
         cancellation: gitcomet_core::services::CancellationToken,
     },
@@ -1672,7 +1714,7 @@ pub enum InternalMsg {
     WorktreeDirtyLoaded {
         repo_id: RepoId,
         scope: crate::model::WorktreeDirtyScope,
-        result: Result<Vec<WorktreeDirtySummary>, Error>,
+        result: Result<crate::model::WorktreeDirtyScan, Error>,
     },
     RefMetadataLoaded {
         repo_id: RepoId,
@@ -1686,6 +1728,7 @@ pub enum InternalMsg {
         repo_id: RepoId,
         result: Result<gitcomet_core::large_files::LargeFileSupport, Error>,
     },
+    GitFlow(super::GitFlowInternalMsg),
     LfsLocksLoaded {
         repo_id: RepoId,
         result: Result<Vec<gitcomet_core::large_files::LfsLock>, Error>,
@@ -1705,22 +1748,9 @@ pub enum InternalMsg {
         source: FileSource,
         result: Result<Vec<FileEntry>, Error>,
     },
-    SubmoduleAddTrustChecked {
+    SubmoduleTrustChecked {
         repo_id: RepoId,
-        url: String,
-        path: PathBuf,
-        branch: Option<String>,
-        name: Option<String>,
-        force: bool,
-        result: Result<SubmoduleTrustDecision, Error>,
-    },
-    SubmoduleUpdateTrustChecked {
-        repo_id: RepoId,
-        result: Result<SubmoduleTrustDecision, Error>,
-    },
-    SubmoduleLoadTrustChecked {
-        repo_id: RepoId,
-        path: PathBuf,
+        operation: crate::model::SubmoduleTrustPromptOperation,
         result: Result<SubmoduleTrustDecision, Error>,
     },
     CommitDetailsLoaded {
@@ -1886,6 +1916,10 @@ pub struct ContentBytes(std::sync::Arc<[u8]>);
 impl ContentBytes {
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    pub fn into_bytes(self) -> std::sync::Arc<[u8]> {
+        self.0
     }
 
     /// Nothing but whitespace.

@@ -69,8 +69,9 @@ pub(crate) fn update_repo_tabs(state: &mut AppState, message: RepoTabsMsg) -> Re
             insert_before,
         } => {
             if reorder(state, source, insert_before) {
+                state.bump_repo_tabs_rev();
                 effects.push(persist_session_effect(
-                    state,
+                    Vec::new(),
                     state.active_repo,
                     "reordering repository tabs",
                 ));

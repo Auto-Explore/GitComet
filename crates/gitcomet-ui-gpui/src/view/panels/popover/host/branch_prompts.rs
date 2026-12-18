@@ -308,7 +308,7 @@ impl PopoverHost {
         let PopoverKind::StashBranchPrompt { repo_id, stash } = self.popover.as_ref()? else {
             return None;
         };
-        let repo = self.state.repos.iter().find(|repo| repo.id == *repo_id)?;
+        let repo = self.stash_repository(*repo_id).ok()?;
         Some((*repo_id, repo.resolve_stash(stash)?))
     }
 
@@ -336,12 +336,11 @@ impl PopoverHost {
         if !is_submittable_branch_name(&name) {
             return;
         }
-        self.dismiss_inline_popover(window, cx);
-        self.store.dispatch(Msg::StashBranch {
-            repo_id,
-            name,
-            stash,
-        });
+        if let stash_actions::Outcome::Submitted =
+            self.act_on_stash(repo_id, &stash, stash_actions::Intent::Branch(name), cx)
+        {
+            self.dismiss_inline_popover(window, cx);
+        }
     }
 
     pub(in crate::view::panels::popover) fn can_submit_checkout_remote_branch(

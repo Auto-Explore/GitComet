@@ -5,8 +5,8 @@ use super::effects::append_ensure_sidebar_data_effects;
 use super::util::{
     EffectAccumulator, SelectedConflictTarget, append_auto_background_metadata_effects,
     append_refresh_full_effects, append_refresh_primary_effects,
-    background_metadata_effect_capacity, format_failure_summary, handle_session_persist_result,
-    push_diagnostic, push_notification, refresh_full_effect_capacity, refresh_full_effects,
+    background_metadata_effect_capacity, format_failure_summary, push_diagnostic,
+    push_notification, refresh_full_effect_capacity, refresh_full_effects,
     refresh_primary_effect_capacity, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
@@ -16,20 +16,26 @@ use crate::model::{
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
-use crate::session;
+use crate::session::{self, RecentRepoChange};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::RepoSpec;
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CommandOutput, GitRepository};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
+
+mod reset;
+mod retire;
+
+pub(super) use reset::reset_repository_reads;
 
 const HOT_REPO_SWITCH_SECONDARY_REFRESH_WINDOW: Duration = Duration::from_secs(5);
 const REACTIVATED_FILE_HISTORY_LIMIT: usize = 200;
@@ -82,11 +88,15 @@ fn is_missing_repo_error(error: &Error) -> bool {
 }
 
 pub(super) fn persist_session_effect(
-    _state: &AppState,
+    recent: Vec<RecentRepoChange>,
     repo_id: Option<RepoId>,
     action: &'static str,
 ) -> Effect {
-    Effect::Persistence(PersistenceEffect::PersistSession { repo_id, action })
+    Effect::Persistence(PersistenceEffect::PersistSession {
+        repo_id,
+        action,
+        recent,
+    })
 }
 
 fn persist_recent_repo_effect(repo_id: Option<RepoId>, workdir: PathBuf) -> Effect {
@@ -134,6 +144,8 @@ fn clear_loading<T>(loadable: &mut Loadable<T>) -> bool {
 }
 
 fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
+    repo_state.pending.git_flow_reload |=
+        repo_state.loads_in_flight.is_in_flight(LoadKind::GitFlow);
     if repo_state
         .loads_in_flight
         .is_in_flight(LoadKind::UpstreamDivergence)
@@ -213,7 +225,7 @@ fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
     if repo_state.submodules.is_loading() {
         repo_state.set_submodules(Loadable::NotLoaded);
     }
-    clear_loading(&mut repo_state.history_state.file_history);
+    repo_state.history_state.clear_incomplete_file_history();
     if repo_state.history_state.range_files_in_flight {
         repo_state.release_range_files();
     }
@@ -259,9 +271,18 @@ pub(in crate::store::reducer) fn append_cancel_repo_loads_effect_for_repo(
     let Some(repo_id) = repo_id else {
         return;
     };
-    let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return;
-    };
+    if let Some(index) = state.repos.iter().position(|repo| repo.id == repo_id) {
+        append_cancel_repo_loads_at(state, index, effects);
+    }
+}
+
+fn append_cancel_repo_loads_at(
+    state: &mut AppState,
+    index: usize,
+    effects: &mut impl Extend<Effect>,
+) {
+    let repo_state = &mut state.repos[index];
+    let repo_id = repo_state.id;
     let load_epoch = repo_state.bump_load_epoch();
     repo_load_trace::trace!(
         "reducer_cancel_repo_loads repo_id={:?} cancel_epoch={} next_epoch={} workdir={}",
@@ -287,20 +308,22 @@ pub(in crate::store::reducer) fn append_cancel_repo_loads_effect_for_repo(
     }
 }
 
-/// Cancels the loads of the tab being switched away from, except a dropped
-/// folder still being validated: its open is all it has in flight, and
-/// cancelling it would strand the tab unvalidated until it is clicked again.
+/// Keep an open running when it validates a dropped folder or a confirmed
+/// Finish depends on it. Cancelling would defer that work until activation.
 fn append_cancel_loads_for_deactivated_repo(
     state: &mut AppState,
     repo_id: Option<RepoId>,
     effects: &mut impl Extend<Effect>,
 ) {
-    let validating_drop = repo_id.is_some_and(|repo_id| {
+    let open_required = repo_id.is_some_and(|repo_id| {
         state.repos.iter().any(|repo| {
-            repo.id == repo_id && repo.is_provisional_external_drop_open() && repo.open.is_loading()
+            repo.id == repo_id
+                && repo.open.is_loading()
+                && (repo.is_provisional_external_drop_open()
+                    || repo.pending.git_flow_finish.is_some())
         })
     });
-    if !validating_drop {
+    if !open_required {
         append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
         if let Some(repo) = repo_id.and_then(|id| state.repos.iter_mut().find(|r| r.id == id)) {
             // Search, rail popovers and shared folds can change while away.
@@ -524,14 +547,15 @@ pub(in crate::store::reducer) fn append_selected_history_reload_effects(
     for reload in reloads {
         match reload {
             SelectedHistoryReload::FileHistory(path) => {
-                let request = repo_state.history_state.begin_file_history(path.clone());
-                effects.push_effect(Effect::LoadFileHistory {
-                    request,
-                    repo_id,
-                    path,
-                    limit: REACTIVATED_FILE_HISTORY_LIMIT,
-                    cursor: None,
-                });
+                let opening = repo_state.history_state.file_history_cancellation.clone();
+                if !opening.is_cancelled() {
+                    effects.push_effect(super::file_history::begin_read(
+                        repo_state,
+                        path,
+                        REACTIVATED_FILE_HISTORY_LIMIT,
+                        opening,
+                    ));
+                }
             }
             SelectedHistoryReload::Blame { path, source } => {
                 repo_state.diff_state.blame = Loadable::Loading;
@@ -649,7 +673,16 @@ fn open_repo_with_mode(
         // status/diff data gets reconciled immediately.
         let mut effects = set_active_repo(inputs, state, repo_id);
         if mode == OpenRepoMode::Standard || !existing_is_provisional_drop {
-            effects.push(persist_recent_repo_effect(Some(repo_id), path));
+            if let Some(recent) = effects.iter_mut().find_map(|effect| match effect {
+                Effect::Persistence(PersistenceEffect::PersistSession { recent, .. }) => {
+                    Some(recent)
+                }
+                _ => None,
+            }) {
+                recent.push(RecentRepoChange::Promote(path));
+            } else {
+                effects.push(persist_recent_repo_effect(Some(repo_id), path));
+            }
         }
         return effects;
     }
@@ -699,6 +732,7 @@ fn open_repo_with_mode(
         repo_state
     });
     let mut effects = Vec::new();
+    state.bump_repo_tabs_rev();
     if mode != OpenRepoMode::DocumentBackground {
         state.active_repo = Some(repo_id);
         append_cancel_loads_for_deactivated_repo(state, previous_active, &mut effects);
@@ -708,12 +742,8 @@ fn open_repo_with_mode(
         path: spec.workdir.clone(),
     });
     if mode != OpenRepoMode::ProvisionalExternalDrop {
-        effects.push(persist_recent_repo_effect(
-            Some(repo_id),
-            spec.workdir.clone(),
-        ));
         effects.push(persist_session_effect(
-            state,
+            vec![RecentRepoChange::Promote(spec.workdir.clone())],
             Some(repo_id),
             "opening a repository",
         ));
@@ -800,6 +830,7 @@ pub(super) fn restore_session(
         };
         repo_state.set_open(Loadable::NotLoaded);
         state.repos.push(repo_state);
+        state.bump_repo_tabs_rev();
         if saved_history_mode.is_none() {
             history_mode_persist_updates.push((spec.workdir.clone(), history_mode));
         }
@@ -829,11 +860,50 @@ pub(super) fn restore_session(
     }
 
     effects.push(persist_session_effect(
-        state,
+        Vec::new(),
         state.active_repo,
         "restoring repository session",
     ));
     effects
+}
+
+pub(super) fn apply_worktree_cleanup(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    cleanup: WorktreeCleanup,
+    effects: &mut Vec<Effect>,
+) {
+    match cleanup {
+        WorktreeCleanup::Removed(path) => {
+            let tabs: Vec<_> = state
+                .repos
+                .iter()
+                .filter(|repo| repo.spec.workdir == path)
+                .map(|repo| repo.id)
+                .collect();
+            for repo_id in tabs {
+                effects.extend(move_repo_out(inputs, repos, state, repo_id));
+            }
+        }
+        WorktreeCleanup::Detached(path) => {
+            for tab in state
+                .repos
+                .iter_mut()
+                .filter(|repo| repo.spec.workdir == path)
+            {
+                tab.set_head_branch(Loadable::NotLoaded);
+                if !tab.backend_parked
+                    && matches!(tab.open, Loadable::Ready(()))
+                    && tab.loads_in_flight.request(LoadKind::HeadBranch)
+                {
+                    effects.push(Effect::References(ReferenceEffect::LoadHeadBranch {
+                        repo_id: tab.id,
+                    }));
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn close_repo(
@@ -861,39 +931,17 @@ fn remove_repo(
     repo_id: RepoId,
     record_recent: bool,
 ) -> Vec<Effect> {
-    if state
-        .branch_exists_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.branch_exists_prompt = None;
-    }
-    if state
-        .force_delete_branch_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.force_delete_branch_prompt = None;
-    }
-    if state
-        .force_remove_worktree_prompt
-        .as_ref()
-        .is_some_and(|prompt| prompt.repo_id == repo_id)
-    {
-        state.force_remove_worktree_prompt = None;
-    }
-    super::auth::discard_auth_prompt_for_repo(state, repo_id);
     let mut effects = Vec::with_capacity(3 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
     let Some(removed_repo_ix) = state.repos.iter().position(|repo| repo.id == repo_id) else {
         effects.push(persist_session_effect(
-            state,
+            Vec::new(),
             state.active_repo,
             "closing a repository",
         ));
         return effects;
     };
 
-    append_cancel_repo_loads_effect_for_repo(state, Some(repo_id), &mut effects);
+    append_cancel_repo_loads_at(state, removed_repo_ix, &mut effects);
     let was_active = state.active_repo == Some(repo_id);
     let next_active_repo = was_active
         .then(|| state.adjacent_after_close(repo_id))
@@ -902,17 +950,13 @@ fn remove_repo(
     // the Recently Closed list is ordered by when repositories were closed no
     // matter which of them (tab `x`, tab menu, picker row menu, close-others)
     // the user reached for.
-    let closed_repo = &state.repos[removed_repo_ix];
-    closed_repo
-        .history_state
-        .commit_signatures_cancellation
-        .cancel();
-    let closed_workdir = closed_repo.spec.workdir.clone();
-    let persist_closed_recent = !closed_repo.is_provisional_external_drop_open();
-    state.repos.remove(removed_repo_ix);
-    repos.retire(&repo_id);
-    if record_recent && persist_closed_recent {
-        effects.push(persist_recent_repo_effect(Some(repo_id), closed_workdir));
+    retire::retire_repository(state, repos, repo_id);
+    let closed_repo = state.repos.remove(removed_repo_ix);
+    state.bump_repo_tabs_rev();
+    closed_repo.history_state.cancel_pending_reads();
+    let mut recent = Vec::new();
+    if record_recent && !closed_repo.is_provisional_external_drop_open() {
+        recent.push(RecentRepoChange::Promote(closed_repo.spec.workdir));
     }
     if was_active {
         if let Some(active_repo_id) = next_active_repo {
@@ -932,7 +976,7 @@ fn remove_repo(
         }
     }
     effects.push(persist_session_effect(
-        state,
+        recent,
         state.active_repo,
         "closing a repository",
     ));
@@ -964,21 +1008,15 @@ pub(super) fn close_repos(
     repo_ids: Vec<RepoId>,
     activate_after: Option<RepoId>,
 ) -> Vec<Effect> {
-    let mut close_ids = FxHashSet::default();
-    for repo_id in repo_ids {
-        if state.repos.iter().any(|repo| repo.id == repo_id) {
-            close_ids.insert(repo_id);
-        }
-    }
-    if close_ids.is_empty() {
+    let close_ids: FxHashSet<_> = repo_ids.into_iter().collect();
+    let closing: FxHashMap<_, _> = state
+        .repos
+        .iter()
+        .enumerate()
+        .filter_map(|(index, repo)| close_ids.contains(&repo.id).then_some((repo.id, index)))
+        .collect();
+    if closing.is_empty() {
         return Vec::new();
-    }
-    if state
-        .branch_exists_prompt
-        .as_ref()
-        .is_some_and(|prompt| close_ids.contains(&prompt.repo_id))
-    {
-        state.branch_exists_prompt = None;
     }
 
     let original_order = state.repo_tab_order();
@@ -990,37 +1028,31 @@ pub(super) fn close_repos(
     );
 
     let mut effects =
-        Vec::with_capacity(2 * close_ids.len() + 2 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
+        Vec::with_capacity(closing.len() + 1 + SET_ACTIVE_REPO_INLINE_EFFECT_CAPACITY);
+    let mut recent = Vec::with_capacity(closing.len());
     // Tab order, not `close_ids` iteration order: a `FxHashSet` would leave the
     // Recently Closed entries for one bulk close in an order that varies run to
     // run. Walking left to right puts the rightmost tab at the top of the list.
-    for repo_id in original_order.iter().copied() {
-        if !close_ids.contains(&repo_id) {
+    for repo_id in original_order {
+        let Some(&index) = closing.get(&repo_id) else {
             continue;
+        };
+        append_cancel_repo_loads_at(state, index, &mut effects);
+        let repo = &state.repos[index];
+        if !repo.is_provisional_external_drop_open() {
+            recent.push(RecentRepoChange::Promote(repo.spec.workdir.clone()));
         }
-        append_cancel_repo_loads_effect_for_repo(state, Some(repo_id), &mut effects);
-        if let Some(repo) = state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .filter(|repo| !repo.is_provisional_external_drop_open())
-        {
-            effects.push(persist_recent_repo_effect(
-                Some(repo_id),
-                repo.spec.workdir.clone(),
-            ));
-        }
-        repos.retire(&repo_id);
+        retire::retire_repository(state, repos, repo_id);
     }
 
     state.repos.retain(|repo| {
         let keep = !close_ids.contains(&repo.id);
         if !keep {
-            repo.history_state.commit_signatures_cancellation.cancel();
-            repo.history_state.authors.cancellation.cancel();
+            repo.history_state.cancel_pending_reads();
         }
         keep
     });
+    state.bump_repo_tabs_rev();
 
     if let Some(active_repo_id) = next_active_repo {
         if state.active_repo != Some(active_repo_id) {
@@ -1043,7 +1075,7 @@ pub(super) fn close_repos(
     }
 
     effects.push(persist_session_effect(
-        state,
+        recent,
         state.active_repo,
         "closing repositories",
     ));
@@ -1273,7 +1305,7 @@ fn fill_set_active_repo_inline_impl(
     }
     state.active_repo = Some(repo_id);
     let persist_effect = (changed && persist_on_change)
-        .then(|| persist_session_effect(state, Some(repo_id), "switching active repository"));
+        .then(|| persist_session_effect(Vec::new(), Some(repo_id), "switching active repository"));
     let git_log_settings = state.git_log_settings;
     let maintenance_settings = state.maintenance_settings;
     let sidebar_mode = state.sidebar_mode;
@@ -1588,6 +1620,7 @@ pub(super) fn repo_opened_ok(
     let maintenance_settings = state.maintenance_settings;
 
     let mut committed_external_drop = None;
+    let mut pending_finish = None;
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1623,6 +1656,7 @@ pub(super) fn repo_opened_ok(
             ));
         }
         repo_state.set_open(Loadable::Ready(()));
+        pending_finish = repo_state.pending.git_flow_finish.take();
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1632,31 +1666,8 @@ pub(super) fn repo_opened_ok(
                 mark_parked_reads_loading(repo_state);
             }
         } else {
-            repo_state.set_head_branch(Loadable::Loading);
-            repo_state.set_detached_head_commit(None);
             repo_state.set_upstream_divergence(Loadable::Loading);
-            repo_state.set_branches(Loadable::Loading);
-            repo_state.set_tags(Loadable::NotLoaded);
-            repo_state.set_remote_tags(Loadable::NotLoaded);
-            repo_state.set_remotes(Loadable::Loading);
-            repo_state.set_remote_branches(Loadable::Loading);
-            repo_state.set_status(Loadable::Loading);
-            repo_state.set_log(Loadable::Loading);
-            repo_state.set_log_loading_more(false);
-            repo_state.set_stashes(Loadable::NotLoaded);
-            repo_state.set_reflog(Loadable::NotLoaded);
-            repo_state.set_rebase_in_progress(Loadable::Loading);
-            repo_state.set_sequencer_state(Loadable::Loading);
-            repo_state.set_merge_commit_message(Loadable::Loading);
-            repo_state.history_state.clear_file_history();
-            repo_state.diff_state.blame_path = None;
-            repo_state.diff_state.blame_source = None;
-            repo_state.diff_state.blame = Loadable::NotLoaded;
-            repo_state.clear_retained_blame();
-            repo_state.set_worktrees(Loadable::NotLoaded);
-            repo_state.set_submodules(Loadable::NotLoaded);
-            repo_state.set_selected_commit(None);
-            repo_state.set_commit_details(Loadable::NotLoaded);
+            reset_repository_reads(repo_state);
             repo_state.set_diff_target(None);
             repo_state.diff_state.clear_loads();
             repo_state.diff_state.inline_submodule_diff = None;
@@ -1671,10 +1682,12 @@ pub(super) fn repo_opened_ok(
     }
 
     let mut effects = Vec::new();
+    if let Some(command) = pending_finish {
+        effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+    }
     if let Some((workdir, history_mode)) = committed_external_drop {
-        effects.push(persist_recent_repo_effect(Some(repo_id), workdir.clone()));
         effects.push(persist_session_effect(
-            state,
+            vec![RecentRepoChange::Promote(workdir.clone())],
             Some(repo_id),
             "opening a dropped repository",
         ));
@@ -1696,30 +1709,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         effects.extend(refresh_full_effects(repo_state, git_log_settings));
         if resuming {
-            let reloads = selected_history_reloads_for_activation(repo_state, true);
-            append_selected_history_reload_effects(repo_id, repo_state, reloads, &mut effects);
-            if let Some(target) = repo_state.diff_state.diff_target.clone() {
-                let conflict = (!repo_state.diff_state.content_preview)
-                    .then(|| selected_conflict_target(repo_state, &target))
-                    .flatten();
-                match conflict {
-                    Some(SelectedConflictTarget::Current) => {
-                        append_start_current_conflict_target_reload(&mut effects, repo_state);
-                    }
-                    Some(SelectedConflictTarget::Path(path)) => {
-                        let path = path.to_path_buf();
-                        append_start_conflict_target_reload(&mut effects, repo_state, &path);
-                    }
-                    None => {
-                        effects.extend(super::util::diff_reload_effects(
-                            inputs, repo_state, repo_id, target,
-                        ));
-                    }
-                }
-                // A file selected while the backend was reopening may still
-                // be waiting for attributes before its editor can decode it.
-                effects.extend(super::util::reload_selected_text_attributes(repo_state));
-            }
+            append_resumed_selection_reloads(inputs, repo_id, repo_state, &mut effects);
         }
         super::diff_session::resume_queued_loads(repo_state, &mut effects);
         if let Some(effect) = super::effects::request_worktrees_effect(repo_state) {
@@ -1734,6 +1724,7 @@ pub(super) fn repo_opened_ok(
         if let Some(effect) = super::effects::request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::git_flow::request_load(repo_state));
         if should_refresh_worktrees {
             append_ensure_sidebar_data_effects(repo_state, &mut effects);
             super::effects::sync_file_browser_to_selection(
@@ -1758,6 +1749,39 @@ pub(super) fn repo_opened_ok(
     effects
 }
 
+/// A parked backend reopened: reload what the selection showed before.
+fn append_resumed_selection_reloads(
+    inputs: &ReducerInputs,
+    repo_id: RepoId,
+    repo_state: &mut RepoState,
+    effects: &mut Vec<Effect>,
+) {
+    let reloads = selected_history_reloads_for_activation(repo_state, true);
+    append_selected_history_reload_effects(repo_id, repo_state, reloads, effects);
+    if let Some(target) = repo_state.diff_state.diff_target.clone() {
+        let conflict = (!repo_state.diff_state.content_preview)
+            .then(|| selected_conflict_target(repo_state, &target))
+            .flatten();
+        match conflict {
+            Some(SelectedConflictTarget::Current) => {
+                append_start_current_conflict_target_reload(effects, repo_state);
+            }
+            Some(SelectedConflictTarget::Path(path)) => {
+                let path = path.to_path_buf();
+                append_start_conflict_target_reload(effects, repo_state, &path);
+            }
+            None => {
+                effects.extend(super::util::diff_reload_effects(
+                    inputs, repo_state, repo_id, target,
+                ));
+            }
+        }
+        // A file selected while the backend was reopening may still
+        // be waiting for attributes before its editor can decode it.
+        effects.extend(super::util::reload_selected_text_attributes(repo_state));
+    }
+}
+
 fn discard_failed_repo_open(
     inputs: &ReducerInputs,
     repos: &mut RepositoryRuntimes,
@@ -1771,18 +1795,7 @@ fn discard_failed_repo_open(
     let mut effects = Vec::new();
     push_notification(inputs, state, AppNotificationKind::Warning, message);
 
-    if remove_from_recents {
-        let remove_recent_result = session::remove_recent_repo(workdir);
-        handle_session_persist_result(
-            inputs,
-            state,
-            Some(repo_id),
-            "removing an invalid repository from recent repositories",
-            remove_recent_result,
-        );
-    }
-
-    repos.retire(&repo_id);
+    retire::retire_repository(state, repos, repo_id);
     if let Some(ix) = state.repos.iter().position(|r| r.id == repo_id) {
         // Drops opened after this one fall back past it, so several failed
         // drops in a row still land on the tab that was active before them.
@@ -1796,11 +1809,9 @@ fn discard_failed_repo_open(
         let adjacent_repo = was_active
             .then(|| state.adjacent_after_close(repo_id))
             .flatten();
-        state.repos[ix]
-            .history_state
-            .commit_signatures_cancellation
-            .cancel();
+        state.repos[ix].history_state.cancel_pending_reads();
         state.repos.remove(ix);
+        state.bump_repo_tabs_rev();
         if was_active {
             let next_active_repo = match activation {
                 FailedOpenActivation::AdjacentTab => adjacent_repo,
@@ -1832,14 +1843,15 @@ fn discard_failed_repo_open(
                 state.active_repo = None;
             }
         }
-        let persist_result = session::persist_from_state(state);
-        handle_session_persist_result(
-            inputs,
-            state,
+        let mut recent = Vec::new();
+        if remove_from_recents {
+            recent.push(RecentRepoChange::Remove(workdir.to_owned()));
+        }
+        effects.push(persist_session_effect(
+            recent,
             state.active_repo,
             "discarding a failed repository open from the session",
-            persist_result,
-        );
+        ));
     }
     effects
 }
@@ -1916,7 +1928,13 @@ pub(super) fn repo_opened_err(
     }
 
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        if repo_state.spec != spec
+            || (error.is_file_descriptor_exhaustion() && !repo_state.backend_parked)
+        {
+            repos.published_repo_tabs_rev = None;
+        }
         repo_state.set_spec(spec);
+        repo_state.pending.git_flow_finish = None;
         repo_state.set_open(Loadable::Error(error.to_string()));
         if error.is_file_descriptor_exhaustion() {
             // Explicit activation can retry even if the first open never

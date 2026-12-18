@@ -82,6 +82,24 @@ fn status_description(status: Option<SubmoduleStatus>) -> Option<&'static str> {
     }
 }
 
+/// The menu a submodule popover shows; the others are dialogs and pickers.
+pub(super) fn menu_model(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    kind: &SubmodulePopoverKind,
+) -> Option<ContextMenuModel> {
+    match kind {
+        SubmodulePopoverKind::SectionMenu => Some(super::submodule_section::model(repo_id)),
+        SubmodulePopoverKind::Menu { path } => Some(model(this, repo_id, path)),
+        SubmodulePopoverKind::AddPrompt
+        | SubmodulePopoverKind::ChangePointerPrompt { .. }
+        | SubmodulePopoverKind::TrustConfirm
+        | SubmodulePopoverKind::OpenPicker
+        | SubmodulePopoverKind::RemovePicker
+        | SubmodulePopoverKind::RemoveConfirm { .. } => None,
+    }
+}
+
 /// A submodule's menu: what its status means, using it (open, load or check
 /// out the recorded commit, change the pointer), finding it on disk, copying
 /// it, and removing it.

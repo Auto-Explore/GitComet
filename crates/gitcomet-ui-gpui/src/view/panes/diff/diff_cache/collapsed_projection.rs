@@ -100,7 +100,7 @@ impl DiffRenderer {
 
     pub(super) fn collapsed_hunk_row_range_for_parsed(
         &self,
-        parsed: &crate::view::diff_utils::ParsedHunkHeader,
+        parsed: &crate::view::diff_utils::ParsedHunkHeader<'_>,
     ) -> Option<(usize, usize)> {
         let (old_line_to_row, new_line_to_row, _row_count) =
             self.current_file_diff_line_to_row_maps();
@@ -193,7 +193,7 @@ impl DiffRenderer {
             }
             .unwrap_or_default();
             let (_, _, total_rows) = self.current_file_diff_line_to_row_maps();
-            for block in blocks {
+            for block in blocks.iter() {
                 let start = block.start.saturating_sub(3);
                 let end = block.end.saturating_add(3).min(total_rows);
                 if let Some(previous) = self.collapsed_diff_hunks.last_mut()
@@ -629,9 +629,9 @@ impl DiffRenderer {
         let (old_start, new_start) = if managed {
             (0, 0)
         } else {
-            let parsed = self.patch_diff_row(src_ix).and_then(|line| {
-                crate::view::diff_utils::parse_unified_hunk_header_for_display(line.text.as_ref())
-            })?;
+            let line = self.patch_diff_row(src_ix)?;
+            let parsed =
+                crate::view::diff_utils::parse_unified_hunk_header_for_display(line.text.as_ref())?;
             (parsed.old_start_line, parsed.new_start_line)
         };
         let mut old_min = None;

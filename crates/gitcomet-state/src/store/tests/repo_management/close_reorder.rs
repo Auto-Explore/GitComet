@@ -286,6 +286,23 @@ fn closing_grouped_worktrees_activates_the_previous_logical_tab() {
 }
 
 #[test]
+fn closing_interleaved_repositories_records_recents_in_grouped_tab_order() {
+    let mut state = interleaved_worktrees();
+    let effects = tab_action(
+        &mut state,
+        Msg::CloseRepos {
+            repo_ids: vec![RepoId(2), RepoId(5), RepoId(3)],
+            activate_after: None,
+        },
+    );
+    assert_eq!(
+        recent_repo_effect_workdirs(&effects),
+        ["feature", "fix", "clone/project"].map(PathBuf::from)
+    );
+    assert_eq!(state.active_repo, Some(RepoId(1)));
+}
+
+#[test]
 fn close_repo_removes_and_moves_active() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(10);
@@ -342,10 +359,13 @@ fn recent_repo_effect_workdirs(effects: &[Effect]) -> Vec<PathBuf> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            Effect::Persistence(PersistenceEffect::PersistRecentRepo { workdir, .. }) => {
-                Some(workdir.clone())
-            }
+            Effect::Persistence(PersistenceEffect::PersistSession { recent, .. }) => Some(recent),
             _ => None,
+        })
+        .flatten()
+        .filter_map(|change| match change {
+            crate::session::RecentRepoChange::Promote(path) => Some(path.clone()),
+            crate::session::RecentRepoChange::Remove(_) => None,
         })
         .collect()
 }

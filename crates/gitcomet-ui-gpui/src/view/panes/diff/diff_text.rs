@@ -105,7 +105,7 @@ impl DiffRenderer {
         // which move the row indices these spans were projected onto.
         self.diff_text_pair_match = None;
         self.diff_text_occurrences.clear();
-        self.diff_text_pending_syntax_click = None;
+        self.syntax_clicks.pending = None;
     }
 
     pub(in super::super::super) fn clear_diff_selection_state(&mut self) {
@@ -867,7 +867,7 @@ impl DiffRenderer {
         self.diff_text_selection_owner.adopt(window, cx);
         self.diff_text_pair_match = None;
         self.diff_text_occurrences.clear();
-        self.diff_text_pending_syntax_click = None;
+        self.syntax_clicks.pending = None;
         match SelectionUnit::from_click_count(click_count) {
             unit @ (SelectionUnit::Word | SelectionUnit::Line) => {
                 self.select_diff_text_unit_at_mouse(unit, visible_ix, region, position, cx);
@@ -961,7 +961,7 @@ impl DiffRenderer {
         self.diff_text_selection_owner.adopt(window, cx);
         self.diff_text_pair_match = None;
         self.diff_text_occurrences.clear();
-        self.diff_text_pending_syntax_click = None;
+        self.syntax_clicks.pending = None;
         self.diff_text_selecting = true;
         self.diff_text_drag.unit = None;
         self.diff_focused_change_block = None;
@@ -994,10 +994,11 @@ impl DiffRenderer {
         self.set_diff_text_span(pos, pos);
         self.diff_text_drag.last_mouse_pos = position;
         self.diff_suppress_clicks_remaining = 0;
+        self.syntax_clicks.pending = None;
         if let Some(document_region) =
-            self.set_diff_text_click_highlights(&pos, hit.past_painted_text)
+            self.set_diff_text_click_highlights(&pos, hit.past_painted_text, None)
         {
-            self.diff_text_pending_syntax_click = Some((pos, document_region));
+            self.syntax_clicks.defer(pos, document_region);
             // The preview builds its own document from the render path and
             // replays the click when that lands; the file-diff worker reads
             // `file_diff_*` state, which is not the preview's document.
@@ -1081,7 +1082,7 @@ impl DiffRenderer {
             // a pair lit at each end of it reads as part of the selection.
             self.diff_text_pair_match = None;
             self.diff_text_occurrences.clear();
-            self.diff_text_pending_syntax_click = None;
+            self.syntax_clicks.pending = None;
             self.sync_diff_focus_to_text_selection();
             self.diff_suppress_clicks_remaining = 1;
         }
@@ -1177,6 +1178,7 @@ impl DiffRenderer {
         &mut self,
         source_visible_ix: usize,
         region: DiffTextRegion,
+        verified_side: Option<DiffTextRegion>,
     ) -> DiffTextPairDocumentLookup {
         if self.is_markdown_preview_active() {
             return DiffTextPairDocumentLookup::Unavailable;
@@ -1242,7 +1244,9 @@ impl DiffRenderer {
                 let Some(line_ix) = zero_based(line) else {
                     return DiffTextPairDocumentLookup::Unavailable;
                 };
-                let Some(document) = self.file_diff_pair_syntax_document(document_region) else {
+                let Some(document) =
+                    self.file_diff_pair_syntax_document(document_region, verified_side)
+                else {
                     return DiffTextPairDocumentLookup::Pending(document_region);
                 };
                 DiffTextPairDocumentLookup::Ready(document, line_ix, side)
@@ -1259,7 +1263,8 @@ impl DiffRenderer {
                 let Some(line_ix) = zero_based(line) else {
                     return DiffTextPairDocumentLookup::Unavailable;
                 };
-                let Some(document) = self.file_diff_pair_syntax_document(region) else {
+                let Some(document) = self.file_diff_pair_syntax_document(region, verified_side)
+                else {
                     return DiffTextPairDocumentLookup::Pending(region);
                 };
                 DiffTextPairDocumentLookup::Ready(document, line_ix, side)
@@ -1318,16 +1323,13 @@ impl DiffRenderer {
 
     /// Both of a click's highlights, off one resolution of the row.
     ///
-    /// The pair and the occurrences need the same three answers -- is this row's
-    /// text a truncated stand-in, which document does it belong to, and which
-    /// line of it -- and that resolution is the expensive half: it re-fetches
-    /// the row model through the paged providers, and on a cold cache it reads a
-    /// source-backed side's file back off disk and parses it. Asking for the two
-    /// highlights separately paid all of it twice on every mouse-down.
+    /// Only resident documents can be used immediately. A source-backed
+    /// document is usable during replay of a verified click on that side.
     fn set_diff_text_click_highlights(
         &mut self,
         pos: &DiffTextPos,
         past_painted_text: bool,
+        verified_side: Option<DiffTextRegion>,
     ) -> Option<DiffTextRegion> {
         self.diff_text_pair_match = None;
         self.diff_text_occurrences.clear();
@@ -1342,9 +1344,11 @@ impl DiffRenderer {
         if self.diff_text_row_is_display_truncated(pos.source_visible_ix, pos.region) {
             return None;
         }
-        let (document, line_ix, side) = match self
-            .diff_text_pair_document_for_row(pos.source_visible_ix, pos.region)
-        {
+        let (document, line_ix, side) = match self.diff_text_pair_document_for_row(
+            pos.source_visible_ix,
+            pos.region,
+            verified_side,
+        ) {
             DiffTextPairDocumentLookup::Ready(document, line_ix, side) => (document, line_ix, side),
             DiffTextPairDocumentLookup::Pending(region) => return Some(region),
             DiffTextPairDocumentLookup::Unavailable => return None,
@@ -1357,16 +1361,25 @@ impl DiffRenderer {
     /// Replays a click whose full syntax document was cold when the pointer
     /// landed. The byte/row position is valid only while it is still the active
     /// caret and no projection rebuild has cleared it.
-    pub(in crate::view) fn retry_pending_diff_text_syntax_click(&mut self) {
-        let Some((pos, document_region)) = self.diff_text_pending_syntax_click.take() else {
+    pub(in crate::view) fn retry_pending_diff_text_syntax_click(
+        &mut self,
+        verified_side: Option<DiffTextRegion>,
+    ) {
+        let Some((pos, document_region)) = self.syntax_clicks.pending.take() else {
             return;
         };
+        if verified_side.is_some_and(|side| side != document_region) {
+            self.syntax_clicks.pending = Some((pos, document_region));
+            return;
+        }
         if self.diff_text_head != Some(pos) {
             return;
         }
-        if let Some(still_pending_region) = self.set_diff_text_click_highlights(&pos, false) {
+        if let Some(still_pending_region) =
+            self.set_diff_text_click_highlights(&pos, false, verified_side)
+        {
             debug_assert_eq!(still_pending_region, document_region);
-            self.diff_text_pending_syntax_click = Some((pos, still_pending_region));
+            self.syntax_clicks.pending = Some((pos, still_pending_region));
         }
     }
 
@@ -1375,10 +1388,11 @@ impl DiffRenderer {
         document_region: DiffTextRegion,
     ) {
         if self
-            .diff_text_pending_syntax_click
+            .syntax_clicks
+            .pending
             .is_some_and(|(_, pending_region)| pending_region == document_region)
         {
-            self.diff_text_pending_syntax_click = None;
+            self.syntax_clicks.pending = None;
         }
     }
 

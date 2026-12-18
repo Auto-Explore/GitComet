@@ -367,8 +367,8 @@ fn a_line_changed_on_one_side_is_one_row_showing_that_side() {
         split.structural_ranges(1, false).unwrap().as_ref(),
         &[0..5, 9..10]
     );
-    assert_eq!(split.change_blocks(), vec![1..4]);
-    assert_eq!(inline.change_blocks(), vec![1..5]);
+    assert_eq!(split.change_blocks().as_ref(), vec![1..4]);
+    assert_eq!(inline.change_blocks().as_ref(), vec![1..5]);
 }
 
 /// Applies `diff` with the inline-row maps of `source`'s own plan.

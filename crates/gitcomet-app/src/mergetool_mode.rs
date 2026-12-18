@@ -1,4 +1,5 @@
 use crate::cli::{MergetoolConfig, exit_code};
+use gitcomet_core::filesystem::{DiskVersion, Filesystem};
 use gitcomet_core::text_format::{
     SideKind, TextAttributes, TextEncoding, TextFormat, decode_bytes,
 };
@@ -31,7 +32,34 @@ pub struct MergetoolRunResult {
 /// - Exit 1: merge has unresolved conflicts (MERGED contains markers)
 /// - Exit ≥2: operational error (bad input, I/O failure, etc.)
 pub fn run_mergetool(config: &MergetoolConfig) -> Result<MergetoolRunResult, String> {
-    // Read the three input sides.
+    run_mergetool_with_filesystem(config, &mut Filesystem::default())
+}
+
+fn run_mergetool_with_filesystem(
+    config: &MergetoolConfig,
+    filesystem: &mut Filesystem,
+) -> Result<MergetoolRunResult, String> {
+    let path = &config.merged;
+    crate::cli::validate_existing_merged_output_path(path)?;
+    let write_error = |error| {
+        format!(
+            "Failed to write merged output to {}: {error}",
+            path.display()
+        )
+    };
+    let expected = match DiskVersion::read_file(path, u64::MAX) {
+        Ok(version) => Some(version),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(write_error(error)),
+    };
+    let (bytes, result) = merge_output(config)?;
+    filesystem
+        .save_merge(path, &bytes, expected.as_ref())
+        .map_err(write_error)?;
+    Ok(result)
+}
+
+fn merge_output(config: &MergetoolConfig) -> Result<(Vec<u8>, MergetoolRunResult), String> {
     let local_bytes = fs::read(&config.local)
         .map_err(|e| format!("Failed to read local file {}: {e}", config.local.display()))?;
     let remote_bytes = fs::read(&config.remote).map_err(|e| {
@@ -67,15 +95,6 @@ pub fn run_mergetool(config: &MergetoolConfig) -> Result<MergetoolRunResult, Str
             None,
         ),
     };
-    let encode_output = |text: &str| -> Result<Vec<u8>, String> {
-        match output_format {
-            Some(format) => gitcomet_core::text_format::encode(text, format)
-                .map(|bytes| bytes.into_owned())
-                .map_err(|unmappable| format!("Failed to write merged output: {unmappable}")),
-            None => Ok(text.as_bytes().to_vec()),
-        }
-    };
-
     // Build merge options from config labels and algorithm preferences.
     let options = MergeOptions {
         style: config.conflict_style,
@@ -94,58 +113,67 @@ pub fn run_mergetool(config: &MergetoolConfig) -> Result<MergetoolRunResult, Str
     ) {
         Ok(result) => result,
         Err(MergeError::BinaryContent) => {
-            return handle_binary_merge(
+            return Ok(binary_merge(
                 config,
-                config.base.is_some(),
-                base_bytes.as_deref().unwrap_or_default(),
-                &local_bytes,
-                &remote_bytes,
-            );
+                base_bytes.as_deref(),
+                local_bytes,
+                remote_bytes,
+            ));
         }
     };
-    let result = render_merge_plan(&plan, &options);
-    let is_clean = result.is_clean();
-    let conflict_count = result.conflict_count;
-
-    // Write merged output to MERGED path.
-    let bytes = match encode_output(&result.output) {
-        Ok(bytes) => bytes,
-        Err(error) => return handle_encoding_conflict(config, &local_bytes, &error),
-    };
-    write_merged_output(config, &bytes)?;
-
-    let display_name = path_label(&config.merged);
-    if is_clean {
-        return Ok(MergetoolRunResult {
-            stdout: String::new(),
-            stderr: format!("Auto-merged {display_name}\n"),
-            exit_code: exit_code::SUCCESS,
-        });
-    }
-    // Auto mode tries heuristic passes on the conflict blocks; when they
-    // resolve everything the clean output replaces the markers.
-    if config.auto
-        && let Some(clean_output) = try_autosolve_merge_plan(&plan, &options)
+    let name = path_label(&config.merged);
+    let (text, exit, message) = if config.auto
+        && !plan.unresolved_block_indices().is_empty()
+        && let Some(clean) = try_autosolve_merge_plan(&plan, &options)
     {
-        let bytes = match encode_output(&clean_output) {
-            Ok(bytes) => bytes,
-            Err(error) => return handle_encoding_conflict(config, &local_bytes, &error),
-        };
-        write_merged_output(config, &bytes)?;
-        return Ok(MergetoolRunResult {
-            stdout: String::new(),
-            stderr: format!("Auto-resolved {display_name}\n"),
-            exit_code: exit_code::SUCCESS,
-        });
-    }
-    Ok(MergetoolRunResult {
+        (clean, exit_code::SUCCESS, format!("Auto-resolved {name}\n"))
+    } else {
+        let result = render_merge_plan(&plan, &options);
+        if result.is_clean() {
+            (
+                result.output,
+                exit_code::SUCCESS,
+                format!("Auto-merged {name}\n"),
+            )
+        } else {
+            let count = result.conflict_count;
+            (
+                result.output,
+                exit_code::CANCELED,
+                format!(
+                    "Auto-merging {name}\nCONFLICT (content): Merge conflict in {name}\n\
+                 Automatic merge failed; {count} conflict(s) remain.\n",
+                ),
+            )
+        }
+    };
+    let bytes = if let Some(format) = output_format {
+        match gitcomet_core::text_format::encode(&text, format) {
+            Ok(bytes) => bytes.into_owned(),
+            Err(error) => {
+                return Ok((
+                    local_bytes,
+                    report(
+                        exit_code::CANCELED,
+                        format!(
+                            "CONFLICT (encoding): {name} — keeping local version.\nFailed to write merged output: {error}\n"
+                        ),
+                    ),
+                ));
+            }
+        }
+    } else {
+        text.into_bytes()
+    };
+    Ok((bytes, report(exit, message)))
+}
+
+fn report(exit_code: i32, stderr: String) -> MergetoolRunResult {
+    MergetoolRunResult {
         stdout: String::new(),
-        stderr: format!(
-            "Auto-merging {display_name}\nCONFLICT (content): Merge conflict in {display_name}\n\
-             Automatic merge failed; {conflict_count} conflict(s) remain.\n",
-        ),
-        exit_code: exit_code::CANCELED,
-    })
+        stderr,
+        exit_code,
+    }
 }
 
 /// The inputs decoded to UTF-8, and the format to write the result in, when
@@ -238,90 +266,38 @@ pub(crate) fn path_label(path: &Path) -> String {
 /// - clean when both sides are identical
 /// - clean when exactly one side changed from BASE (if BASE exists)
 /// - conflict fallback when both sides changed differently
-fn handle_binary_merge(
+fn binary_merge(
     config: &MergetoolConfig,
-    has_base: bool,
-    base_bytes: &[u8],
-    local_bytes: &[u8],
-    remote_bytes: &[u8],
-) -> Result<MergetoolRunResult, String> {
-    let filename = path_label(&config.merged);
-
-    if local_bytes == remote_bytes {
-        write_merged_output(config, local_bytes)?;
-        return Ok(MergetoolRunResult {
-            stdout: String::new(),
-            stderr: format!("Auto-merged {filename} (binary identical on both sides)\n"),
-            exit_code: exit_code::SUCCESS,
-        });
-    }
-
-    if has_base && local_bytes == base_bytes && remote_bytes != base_bytes {
-        write_merged_output(config, remote_bytes)?;
-        return Ok(MergetoolRunResult {
-            stdout: String::new(),
-            stderr: format!("Auto-merged {filename} (binary remote changed from base)\n"),
-            exit_code: exit_code::SUCCESS,
-        });
-    }
-
-    if has_base && remote_bytes == base_bytes && local_bytes != base_bytes {
-        write_merged_output(config, local_bytes)?;
-        return Ok(MergetoolRunResult {
-            stdout: String::new(),
-            stderr: format!("Auto-merged {filename} (binary local changed from base)\n"),
-            exit_code: exit_code::SUCCESS,
-        });
-    }
-
-    // Conflict fallback: keep local bytes in output so users can resolve by
-    // explicitly choosing a side in follow-up tooling.
-    write_merged_output(config, local_bytes)?;
-
-    Ok(MergetoolRunResult {
-        stdout: String::new(),
-        stderr: format!(
-            "warning: Cannot merge binary files: {filename}\n\
-             CONFLICT (binary): {filename} — keeping local version.\n"
+    base: Option<&[u8]>,
+    local: Vec<u8>,
+    remote: Vec<u8>,
+) -> (Vec<u8>, MergetoolRunResult) {
+    let name = path_label(&config.merged);
+    let (bytes, reason) = if local == remote {
+        (local, "binary identical on both sides")
+    } else if base == Some(&local) {
+        (remote, "binary remote changed from base")
+    } else if base == Some(&remote) {
+        (local, "binary local changed from base")
+    } else {
+        return (
+            local,
+            report(
+                exit_code::CANCELED,
+                format!(
+                    "warning: Cannot merge binary files: {name}\n\
+             CONFLICT (binary): {name} — keeping local version.\n"
+                ),
+            ),
+        );
+    };
+    (
+        bytes,
+        report(
+            exit_code::SUCCESS,
+            format!("Auto-merged {name} ({reason})\n"),
         ),
-        exit_code: exit_code::CANCELED,
-    })
-}
-
-fn write_merged_output(config: &MergetoolConfig, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = config.merged.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent).map_err(|e| {
-            format!(
-                "Failed to create merged output directory {}: {e}",
-                parent.display()
-            )
-        })?;
-    }
-
-    fs::write(&config.merged, bytes).map_err(|e| {
-        format!(
-            "Failed to write merged output to {}: {e}",
-            config.merged.display()
-        )
-    })
-}
-
-/// An encoding mismatch needs a user's decision, just like a binary conflict.
-/// Preserve LOCAL exactly and leave Git's stages unresolved.
-fn handle_encoding_conflict(
-    config: &MergetoolConfig,
-    local: &[u8],
-    error: &str,
-) -> Result<MergetoolRunResult, String> {
-    write_merged_output(config, local)?;
-    Ok(MergetoolRunResult {
-        stdout: String::new(),
-        stderr: format!(
-            "CONFLICT (encoding): {} — keeping local version.\n{error}\n",
-            path_label(&config.merged)
-        ),
-        exit_code: exit_code::CANCELED,
-    })
+    )
 }
 
 #[cfg(test)]

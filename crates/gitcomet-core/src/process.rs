@@ -7,8 +7,9 @@ use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
+/// Keep background processes hidden when a launcher supplies its own creation flags.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub enum GitExecutablePreference {

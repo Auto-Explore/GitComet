@@ -227,10 +227,10 @@ pub(super) fn nav_targets(
     this: &mut PopoverHost,
     repo_id: RepoId,
     query: &str,
-) -> Vec<AuthorTarget> {
+) -> std::rc::Rc<super::rows_cache::CachedRows<AuthorTarget>> {
     #[cfg(test)]
     NAV_TARGET_BUILDS.with(|count| count.set(count.get() + 1));
-    cached(this, repo_id, query).filtered_payloads()
+    cached(this, repo_id, query)
 }
 
 pub(super) fn apply(
@@ -295,7 +295,7 @@ pub(super) fn panel(
     // A chromeless input with a leading magnifier, matching the repository
     // picker's search field.
     search.update(cx, |input, cx| {
-        input.set_chromeless(true, cx);
+        input.set_chrome(components::TextInputChrome::None, cx);
         input.set_leading_icon(Some("icons/zoom.svg"), cx);
     });
 

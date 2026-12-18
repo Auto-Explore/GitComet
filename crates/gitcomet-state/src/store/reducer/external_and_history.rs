@@ -20,7 +20,7 @@ use crate::model::{
 use crate::msg::{Effect, RepoActionKind, RepoExternalChange, RepoPathList};
 use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
-use gitcomet_core::domain::{DiffArea, DiffTarget, LogCursor, LogPage, LogScope};
+use gitcomet_core::domain::{Commit, DiffArea, DiffTarget, LogCursor, LogPage, LogScope};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{InteractiveRebaseEntry, SequencerState};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -38,35 +38,46 @@ fn should_reserve_log_append_exact(existing_len: usize, additional: usize) -> bo
 }
 
 fn reserve_log_append_capacity<T>(existing: &mut Vec<T>, additional: usize) {
-    if additional == 0 {
-        return;
-    }
-
-    let spare = existing.capacity().saturating_sub(existing.len());
-    if spare >= additional {
-        return;
-    }
-
-    let missing = additional - spare;
+    // Both reserve methods count from len(), including when there is already
+    // spare capacity for part of the incoming page.
     if should_reserve_log_append_exact(existing.len(), additional) {
-        existing.reserve_exact(missing);
+        existing.reserve_exact(additional);
     } else {
-        existing.reserve(missing);
+        existing.reserve(additional);
     }
 }
 
 fn reserve_initial_paginated_log_append_slack<T>(commits: &mut Vec<T>) {
-    if commits.is_empty() {
-        return;
-    }
+    commits.reserve_exact(commits.len().min(INITIAL_PAGINATED_LOG_APPEND_SLACK_CAP));
+}
 
-    let desired_spare = commits.len().min(INITIAL_PAGINATED_LOG_APPEND_SLACK_CAP);
-    let spare = commits.capacity().saturating_sub(commits.len());
-    if spare >= desired_spare {
-        return;
+fn append_log_page(existing: &mut Arc<LogPage>, incoming: Arc<LogPage>) {
+    let additional = incoming.commits.len();
+    let append = |commits: &mut Vec<Commit>| match Arc::try_unwrap(incoming) {
+        Ok(page) => {
+            commits.extend(page.commits);
+            page.next_cursor
+        }
+        Err(page) => {
+            // The backend retained this page. Copy straight into the result.
+            commits.extend_from_slice(&page.commits);
+            page.next_cursor.clone()
+        }
+    };
+    if let Some(page) = Arc::get_mut(existing) {
+        reserve_log_append_capacity(&mut page.commits, additional);
+        page.next_cursor = append(&mut page.commits);
+    } else {
+        // A displayed snapshot still owns the prefix. Cloning the Vec first
+        // would allocate it at its old length, then grow it immediately.
+        let mut commits = Vec::with_capacity(existing.commits.len() + additional);
+        commits.extend_from_slice(&existing.commits);
+        let next_cursor = append(&mut commits);
+        *existing = Arc::new(LogPage {
+            commits,
+            next_cursor,
+        });
     }
-
-    commits.reserve_exact(desired_spare - spare);
 }
 
 pub(super) fn reload_repo(
@@ -100,31 +111,8 @@ pub(super) fn reload_repo(
         repo_state.clear_commit_signatures();
     }
 
-    repo_state.set_head_branch(Loadable::Loading);
-    repo_state.set_detached_head_commit(None);
-    repo_state.set_branches(Loadable::Loading);
-    repo_state.set_tags(Loadable::NotLoaded);
-    repo_state.set_remote_tags(Loadable::NotLoaded);
-    repo_state.set_remotes(Loadable::Loading);
-    repo_state.set_remote_branches(Loadable::Loading);
-    repo_state.set_status(Loadable::Loading);
-    repo_state.set_log(Loadable::Loading);
-    repo_state.set_log_loading_more(false);
-    repo_state.set_stashes(Loadable::NotLoaded);
-    repo_state.set_reflog(Loadable::NotLoaded);
-    repo_state.set_rebase_in_progress(Loadable::Loading);
-    repo_state.set_sequencer_state(Loadable::Loading);
-    repo_state.set_merge_commit_message(Loadable::Loading);
-    repo_state.history_state.clear_file_history();
-    repo_state.diff_state.blame_path = None;
-    repo_state.diff_state.blame_source = None;
-    repo_state.diff_state.blame = Loadable::NotLoaded;
-    repo_state.clear_retained_blame();
-    repo_state.set_worktrees(Loadable::NotLoaded);
-    repo_state.set_submodules(Loadable::NotLoaded);
+    repo_management::reset_repository_reads(repo_state);
     repo_state.clear_head_dependent_cached_state();
-    repo_state.set_selected_commit(None);
-    repo_state.set_commit_details(Loadable::NotLoaded);
     // A reload can follow a reset or a dropped branch, which may have taken the
     // marked commit with it. `set_selected_commit(None)` already dissolved the
     // active comparison; the mark is the same kind of stale reference, and
@@ -143,6 +131,7 @@ pub(super) fn reload_repo(
     effects.extend(super::effects::request_large_file_support_effect(
         repo_state,
     ));
+    effects.extend(super::git_flow::request_load(repo_state));
     effects.extend(super::util::reload_selected_text_attributes(repo_state));
     append_auto_background_metadata_effects(repo_state, git_log_settings, &mut effects);
     // Linked-worktree rows survive a reload, so their dirty counts have to be
@@ -212,6 +201,16 @@ pub(super) fn external_change_reloads_diff(
                 .is_some_and(|path| change.paths.may_have_changed(path)))
 }
 
+fn reverify_signatures_after_config_change(state: &mut AppState, change: &RepoExternalChange) {
+    if change.verification_context && state.git_log_settings.verify_commit_signatures {
+        // Config includes and control-file replacements can change the verifier
+        // or trust settings without changing any commit. Wait for fresh tool
+        // discovery; the GUI republishes its viewport for the new epoch.
+        state.signing_tools = Default::default();
+        super::util::reverify_all_commit_signatures_effects(state);
+    }
+}
+
 pub(super) fn repo_externally_changed(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -221,13 +220,7 @@ pub(super) fn repo_externally_changed(
     if super::maintenance::defer_external_change(state, repo_id, &change) {
         return Vec::new();
     }
-    if change.verification_context && state.git_log_settings.verify_commit_signatures {
-        // Config includes and control-file replacements can change the verifier
-        // or trust settings without changing any commit. Wait for fresh tool
-        // discovery; the GUI republishes its viewport for the new epoch.
-        state.signing_tools = Default::default();
-        super::util::reverify_all_commit_signatures_effects(state);
-    }
+    reverify_signatures_after_config_change(state, &change);
     let sidebar_shows_this_files_tree =
         state.sidebar_mode == SidebarMode::Files && state.active_repo == Some(repo_id);
     if change.git_state {
@@ -309,6 +302,9 @@ pub(super) fn repo_externally_changed(
     if change.text_attributes || change.verification_context {
         effects.extend(super::util::reload_selected_text_attributes(repo_state));
     }
+    effects.extend(super::git_flow::reload_after_external_change(
+        repo_state, &change,
+    ));
 
     // Tag reloads are driven by the `tags` flag alone, independent of
     // `git_state`, so any change that sets `tags` refreshes them regardless of
@@ -670,14 +666,7 @@ pub(super) fn log_loaded(
             Ok(gitcomet_core::services::HistoryReadResult::Page { mut page, snapshot }) => {
                 if is_load_more && let Loadable::Ready(existing) = &mut repo_state.history_state.log
                 {
-                    // In place, unless a published snapshot still shares the page.
-                    let existing = Arc::make_mut(existing);
-                    // A page the backend still holds in its cache is copied
-                    // once here; a freshly walked page is moved.
-                    let mut page = Arc::unwrap_or_clone(page);
-                    reserve_log_append_capacity(&mut existing.commits, page.commits.len());
-                    existing.commits.append(&mut page.commits);
-                    existing.next_cursor = page.next_cursor;
+                    append_log_page(existing, page);
                     repo_state.bump_log_rev();
                 } else if !is_load_more {
                     // Slack for later appends only when the page is ours alone;
@@ -1075,12 +1064,22 @@ mod tests {
     }
 
     #[test]
+    fn append_reserves_the_whole_page_even_if_there_is_some_spare_capacity() {
+        for (len, additional) in [(100, 70), (5000, 200)] {
+            let mut commits = Vec::with_capacity(len + 50);
+            commits.extend(0..len);
+            reserve_log_append_capacity(&mut commits, additional);
+            assert!(commits.capacity() >= len + additional, "length {len}");
+        }
+    }
+
+    #[test]
     fn initial_paginated_log_keeps_bounded_append_slack() {
-        let mut values = Vec::with_capacity(600);
-        values.extend(0..600);
-
-        reserve_initial_paginated_log_append_slack(&mut values);
-
-        assert!(values.capacity() >= values.len() + 512);
+        for capacity in [600, 800] {
+            let mut values = Vec::with_capacity(capacity);
+            values.extend(0..600);
+            reserve_initial_paginated_log_append_slack(&mut values);
+            assert!(values.capacity() >= values.len() + 512);
+        }
     }
 }

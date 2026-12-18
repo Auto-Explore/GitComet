@@ -71,7 +71,7 @@ fn unfinished_saves_report(view: &gpui::Entity<GitCometView>, app: &gpui::App) -
     let waiting: Vec<_> = main
         .editor_documents
         .pending()
-        .iter()
+        .values()
         .filter_map(|buffer| {
             let state = buffer.read();
             let save = state.saving().as_ref()?;
@@ -1419,6 +1419,17 @@ pub(super) const DEFAULT_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(12);
 pub(super) const BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(20);
+
+pub(super) fn wait_for_conflict_save(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+) {
+    let renderer = crate::view::test_support::diff_renderer(cx, view);
+    shortcuts::wait_until(cx, "conflict save receipt", |cx| {
+        crate::view::test_support::redraw_from_store(view, cx);
+        cx.update(|_, app| !renderer.read(app).conflict_save_pending())
+    });
+}
 
 pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(
     cx: &mut gpui::VisualTestContext,

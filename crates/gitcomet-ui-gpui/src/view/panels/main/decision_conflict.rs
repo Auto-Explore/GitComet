@@ -46,12 +46,13 @@ impl DiffRenderer {
     /// the removal) or restore from any available staged source.
     pub(super) fn render_decision_conflict_resolver(
         &mut self,
-        theme: AppTheme,
+        frame: ConflictFrame,
         repo_id: RepoId,
         path: std::path::PathBuf,
         file: &gitcomet_state::model::ConflictFile,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        let theme = frame.theme;
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
         let restore = decision_restore_availability(file);
@@ -63,9 +64,6 @@ impl DiffRenderer {
         let restore_theirs_path = path.clone();
         let mergetool_path = path.clone();
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
-
-        let title: SharedString =
-            format!("Resolve conflict: {}", self.cached_path_display(&path)).into();
 
         let action_section = div()
             .flex()
@@ -197,42 +195,14 @@ impl DiffRenderer {
                 )
             });
 
-        div()
-            .id("decision_conflict_resolver_panel")
-            .flex()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .px_2()
-            .py_2()
-            .gap_2()
-            // Header
-            .child(
-                div().flex().items_center().gap_2().child(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(title),
-                ),
-            )
-            // Content panel
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_1()
-                    .border_color(theme.colors.stroke.default)
-                    .rounded(px(theme.radii.row))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
+        frame.render(
+            "decision_conflict_resolver_panel",
+            action_section,
+            |panel| {
+                panel
                     .items_center()
                     .justify_center()
                     .gap_4()
-                    .bg(theme.colors.surface.canvas)
                     .child(
                         div()
                             .text_size(theme.ui_text(18.0))
@@ -258,9 +228,8 @@ impl DiffRenderer {
                                 .child(summary),
                         )
                     })
-                    .child(action_section),
-            )
-            .into_any_element()
+            },
+        )
     }
 }
 

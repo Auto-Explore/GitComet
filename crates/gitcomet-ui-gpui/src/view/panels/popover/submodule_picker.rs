@@ -70,14 +70,6 @@ pub(super) fn cached(
     })
 }
 
-pub(super) fn nav_targets(
-    this: &PopoverHost,
-    repo_id: RepoId,
-    query: &str,
-) -> Vec<std::path::PathBuf> {
-    cached(this, repo_id, query).filtered_payloads()
-}
-
 /// Opens the submodule, or the confirmation for removing it. Shared by the click
 /// handler and by Enter, so the two cannot drift apart — `position` is where the
 /// click landed, and `None` for a keyboard activation, which has nowhere in

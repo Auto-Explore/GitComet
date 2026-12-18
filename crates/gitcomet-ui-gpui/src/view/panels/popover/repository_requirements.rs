@@ -1,5 +1,23 @@
 use super::*;
-use gitcomet_core::domain::{FileSource, RepositoryRequirement, WORKING_TREE_REQUIRED_MESSAGE};
+use gitcomet_core::domain::{FileSource, WORKING_TREE_REQUIRED_MESSAGE};
+
+/// The diff reads this repository's working tree.
+fn reads_own_working_tree(target: &DiffTarget) -> bool {
+    match target {
+        DiffTarget::WorkingTree { worktree: None, .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: None, ..
+        } => true,
+        DiffTarget::WorkingTree {
+            worktree: Some(_), ..
+        }
+        | DiffTarget::Commit { .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: Some(_),
+            ..
+        } => false,
+    }
+}
 
 impl PopoverKind {
     pub(in crate::view) fn working_tree_repository(
@@ -40,7 +58,9 @@ impl PopoverKind {
                 | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => Some(*repo_id),
                 BranchExistsPromptOperation::RenameBranch { .. } => None,
             },
-            Self::Repo { repo_id, kind } => kind.working_tree_repository(*repo_id),
+            Self::Repo { repo_id, kind } => {
+                repo_popover_needs_working_tree(kind).then_some(*repo_id)
+            }
             Self::Hosted { .. }
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
@@ -123,53 +143,21 @@ impl PopoverKind {
     }
 }
 
-impl RepoPopoverKind {
-    fn working_tree_repository(&self, repo_id: RepoId) -> Option<RepoId> {
-        match self {
-            Self::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
-            | Self::Submodule(
-                SubmodulePopoverKind::AddPrompt
-                | SubmodulePopoverKind::ChangePointerPrompt { .. }
-                | SubmodulePopoverKind::TrustConfirm
-                | SubmodulePopoverKind::OpenPicker
-                | SubmodulePopoverKind::RemovePicker
-                | SubmodulePopoverKind::RemoveConfirm { .. },
-            ) => Some(repo_id),
-            Self::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
-                (!paths.is_empty()).then_some(repo_id)
-            }
-            Self::RepositoryModeMenu
-            | Self::DisableBareModeConfirm
-            | Self::Remote(_)
-            | Self::Worktree(_)
-            | Self::Submodule(
-                SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-            )
-            | Self::Annex(
-                AnnexPopoverKind::SectionMenu
-                | AnnexPopoverKind::RepositoryMenu { .. }
-                | AnnexPopoverKind::Prompt(
-                    AnnexPrompt::AddSpecialRemote
-                    | AnnexPrompt::EnableSpecialRemote { .. }
-                    | AnnexPrompt::Describe { .. }
-                    | AnnexPrompt::Numcopies { .. }
-                    | AnnexPrompt::Trust { .. }
-                    | AnnexPrompt::Unused,
-                ),
-            ) => None,
-        }
-    }
-}
-
 impl PopoverHost {
-    pub(super) fn explain_working_tree_required(&self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn popover_unavailable_reason(&self, kind: &PopoverKind) -> Option<&'static str> {
+        if let Some(reason) = self.stash_prompt_reason(kind) {
+            return Some(reason);
+        }
+        let repo_id = kind.working_tree_repository(self.active_repo_id())?;
+        self.repository_is_bare(repo_id)
+            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
+    }
+
+    pub(super) fn explain_unavailable(&self, message: &'static str, cx: &mut gpui::Context<Self>) {
         let root = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root.request(
-                RootRequest::Toast(
-                    components::ToastKind::Warning,
-                    WORKING_TREE_REQUIRED_MESSAGE.to_owned(),
-                ),
+                RootRequest::Toast(components::ToastKind::Warning, message.to_owned()),
                 None,
                 cx,
             );
@@ -186,7 +174,7 @@ impl PopoverHost {
         };
         if self.repository_is_bare(repo_id) {
             self.close_popover(cx);
-            self.explain_working_tree_required(cx);
+            self.explain_unavailable(WORKING_TREE_REQUIRED_MESSAGE, cx);
         }
     }
 
@@ -197,7 +185,7 @@ impl PopoverHost {
                 .extension_app_menu
                 .iter()
                 .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
+                .filter(|entry| entry.repository_requirement.needs_working_tree())
                 .and(self.active_repo_id()),
             AppMenuAction::CommandPalette
             | AppMenuAction::LocateFileInExplorer
@@ -249,23 +237,17 @@ impl PopoverHost {
             | ContextMenuAction::PullBranch { repo_id, .. }
             | ContextMenuAction::MergeRef { repo_id, .. }
             | ContextMenuAction::SquashRef { repo_id, .. }
-            | ContextMenuAction::ApplyStash { repo_id, .. }
-            | ContextMenuAction::PopStash { repo_id, .. }
-            | ContextMenuAction::DropStashConfirm { repo_id, .. }
             | ContextMenuAction::LoadInteractiveRebaseSetup { repo_id, .. }
             | ContextMenuAction::OpenInteractiveCherryPickSetup { repo_id, .. }
             | ContextMenuAction::ApplyIndexPatch { repo_id, .. }
             | ContextMenuAction::ApplyWorktreePatch { repo_id, .. }
             | ContextMenuAction::StageHunk { repo_id, .. }
-            | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
+            | ContextMenuAction::UnstageHunk { repo_id, .. }
+            | ContextMenuAction::GitFlow { repo_id, .. } => Some(*repo_id),
             ContextMenuAction::SelectDiff { repo_id, target }
-            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => match target {
-                DiffTarget::WorkingTree { worktree, .. } => worktree.is_none().then_some(*repo_id),
-                DiffTarget::CommitRange { to_commit_id, .. } => {
-                    to_commit_id.is_none().then_some(*repo_id)
-                }
-                DiffTarget::Commit { .. } => None,
-            },
+            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => {
+                reads_own_working_tree(target).then_some(*repo_id)
+            }
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..
             } => match source {
@@ -273,17 +255,15 @@ impl PopoverHost {
                 FileSource::Commit(_) | FileSource::Branch(_) => None,
             },
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
-                (command.repository_requirement() == RepositoryRequirement::WorkingTree)
-                    .then_some(*repo_id)
+                command.repository_requirement().needs_working_tree().then_some(*repo_id)
             }
-            ContextMenuAction::OpenPopover { kind } => {
-                kind.working_tree_repository(self.active_repo_id())
-            }
+            ContextMenuAction::Stash { repo_id, .. } => return self.stash_repository(*repo_id).err(),
+            ContextMenuAction::OpenPopover { kind } => return self.popover_unavailable_reason(kind),
             ContextMenuAction::RunExtensionCommand { id, repo_id } => self
                 .extension_repo_tab_menu
                 .iter()
                 .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
+                .filter(|entry| entry.repository_requirement.needs_working_tree())
                 .map(|_| *repo_id),
             // An extension entry needs nothing of the working tree to run;
             // the extension checks what it goes on to do.
@@ -439,5 +419,43 @@ impl PopoverHost {
             }
         }
         model
+    }
+}
+
+/// Whether the repository popover acts on files in a working tree.
+fn repo_popover_needs_working_tree(kind: &RepoPopoverKind) -> bool {
+    match kind {
+        RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::AddPrompt
+            | SubmodulePopoverKind::ChangePointerPrompt { .. }
+            | SubmodulePopoverKind::TrustConfirm
+            | SubmodulePopoverKind::OpenPicker
+            | SubmodulePopoverKind::RemovePicker
+            | SubmodulePopoverKind::RemoveConfirm { .. },
+        ) => true,
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
+        | RepoPopoverKind::GitFlow(_) => true,
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
+            !paths.is_empty()
+        }
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::Remote(_)
+        | RepoPopoverKind::Worktree(_)
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu
+            | AnnexPopoverKind::RepositoryMenu { .. }
+            | AnnexPopoverKind::Prompt(
+                AnnexPrompt::AddSpecialRemote
+                | AnnexPrompt::EnableSpecialRemote { .. }
+                | AnnexPrompt::Describe { .. }
+                | AnnexPrompt::Numcopies { .. }
+                | AnnexPrompt::Trust { .. }
+                | AnnexPrompt::Unused,
+            ),
+        ) => false,
     }
 }

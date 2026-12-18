@@ -1,4 +1,5 @@
 use gitcomet_core::domain::{CommitId, Upstream};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{
     ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
     RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
@@ -58,7 +59,7 @@ pub enum RepoCommandKind {
     },
     Push,
     PushWithTags {
-        request: gitcomet_core::tag_push::TagPushRequest,
+        push: super::TagPushCommand,
     },
     PushAfterCommit {
         target: SafePushAfterCommitTarget,
@@ -252,6 +253,7 @@ pub enum RepoCommandKind {
     LargeFile {
         command: gitcomet_core::large_files::LargeFileCommand,
     },
+    GitFlow(super::GitFlowCommandKind),
 }
 
 impl RepoCommandKind {
@@ -372,7 +374,8 @@ impl RepoCommandKind {
             | Self::RemoveSubmodule { .. }
             | Self::StageHunk
             | Self::UnstageHunk
-            | Self::ApplyWorktreePatch { .. } => WorkingTree,
+            | Self::ApplyWorktreePatch { .. }
+            | Self::GitFlow(_) => WorkingTree,
         }
     }
 
@@ -453,6 +456,31 @@ impl RepoCommandKind {
             | Self::StageHunk
             | Self::UnstageHunk => false,
             Self::LargeFile { command } => command.writes_worktree(),
+            Self::GitFlow(command) => command.changes_head(),
+        }
+    }
+
+    pub(crate) fn may_clean_up_worktree(&self) -> bool {
+        match self {
+            Self::RemoveWorktree { .. } | Self::ForceRemoveWorktree { .. } => true,
+            // Continue reads the remaining steps from disk after taking the gate.
+            Self::GitFlow(super::GitFlowCommandKind::Continue { .. }) => true,
+            Self::GitFlow(command) => command.worktree_cleanup().is_some(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn worktree_cleanup(&self, succeeded: bool) -> Option<WorktreeCleanup> {
+        match self {
+            Self::RemoveWorktree { path, .. } | Self::ForceRemoveWorktree { path, .. }
+                if succeeded =>
+            {
+                Some(WorktreeCleanup::Removed(path.clone()))
+            }
+            Self::GitFlow(command) if succeeded || command.finished_locally().is_some() => {
+                command.worktree_cleanup()
+            }
+            _ => None,
         }
     }
 
@@ -464,6 +492,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree(),
             _ => None,
         }
     }
@@ -475,6 +504,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree_mut(),
             _ => None,
         }
     }
@@ -544,7 +574,8 @@ impl RepoCommandKind {
             | Self::ForceRemoveWorktree { .. }
             | Self::StageHunk
             | Self::UnstageHunk
-            | Self::LargeFile { .. } => true,
+            | Self::LargeFile { .. }
+            | Self::GitFlow(_) => true,
         }
     }
 
@@ -577,7 +608,7 @@ impl RepoCommandKind {
             Self::SquashRef { .. } | Self::SquashCommits { .. } => "Squash",
             Self::RewordCommit { .. } => "Edit commit message",
             Self::Push | Self::PushAfterCommit { .. } => "Push",
-            Self::PushWithTags { request } => request.mode.label(),
+            Self::PushWithTags { push } => push.request.mode.label(),
             Self::ForcePush | Self::ForcePushWithLease { .. } => "Force push",
             Self::PushSetUpstream { .. } => "Push and set upstream",
             Self::SetUpstreamBranch { .. } => "Set upstream",
@@ -621,6 +652,7 @@ impl RepoCommandKind {
             Self::UnstageHunk => "Unstage hunk",
             Self::ApplyWorktreePatch { .. } => "Apply worktree patch",
             Self::LargeFile { command } => command.label(),
+            Self::GitFlow(command) => command.label(),
         }
     }
 }

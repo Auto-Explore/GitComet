@@ -177,9 +177,7 @@ fn push_request_offers_standard_remote_for_untracked_branch() {
 
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "origin".to_string()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
     assert!(!head_branch_has_live_upstream(&repo));
 }
@@ -197,9 +195,7 @@ fn push_request_uses_first_remote_when_origin_is_absent() {
 
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "upstream".to_string()
-        }
+        PushRequest::SetUpstream { remote: "upstream" }
     );
 }
 
@@ -236,9 +232,7 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     };
     assert_eq!(
         push_request(&repo, &settings),
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
     for support in [
         Loadable::NotLoaded,
@@ -251,9 +245,7 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
     repo.large_file_support = Loadable::Ready(Arc::default());
     assert_eq!(
         push_request(&repo, &Default::default()),
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
+        PushRequest::SetUpstream { remote: "origin" }
     );
 }
 
@@ -280,10 +272,7 @@ fn push_request_distinguishes_no_remotes_from_loading_data() {
     );
     assert_eq!(PushRequest::Push.unavailable_reason(), None);
     assert_eq!(
-        PushRequest::SetUpstream {
-            remote: "origin".into()
-        }
-        .unavailable_reason(),
+        PushRequest::SetUpstream { remote: "origin" }.unavailable_reason(),
         None
     );
 }

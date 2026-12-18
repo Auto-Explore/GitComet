@@ -413,6 +413,7 @@ impl SettingsWindowView {
             .child(components::settings_subsection_heading(
                 "workspace_repositories",
                 format!("Repositories ({})", paths.len()),
+                None,
                 theme,
                 scale,
             ));

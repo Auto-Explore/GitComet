@@ -110,10 +110,11 @@ pub(super) fn home_repositories(pinned: &[PathBuf], recent: &[PathBuf]) -> Vec<P
     repositories
 }
 
-/// What Home asks its window to open.
+/// Work Home requests from its window.
 pub(super) enum HomeEvent {
     OpenWorkspace(WorkspaceId),
     OpenRepository(PathBuf),
+    ForgetRepository(PathBuf),
 }
 
 /// Home's search box and lists: the window's other workspaces, then pinned
@@ -469,7 +470,7 @@ impl HomeView {
             let _ = crate::session_writes::remove_pinned_repo(path);
             self.pinned_repos.retain(|pinned| pinned != path);
         }
-        let _ = crate::session_writes::remove_recent_repo(path);
+        cx.emit(HomeEvent::ForgetRepository(path.to_owned()));
         self.recent_repos.retain(|recent| recent != path);
         self.sync_rows(cx);
         cx.notify();
@@ -839,6 +840,21 @@ impl Render for HomeView {
 }
 
 impl GitCometView {
+    pub(super) fn handle_home_event(
+        &mut self,
+        _: Entity<HomeView>,
+        event: &HomeEvent,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match event {
+            HomeEvent::OpenWorkspace(id) => self.open_workspace_from_home(*id, cx),
+            HomeEvent::OpenRepository(path) => self.open_repo_path(path.clone(), cx),
+            HomeEvent::ForgetRepository(path) => {
+                crate::session_writes::remove_recent_repo(&self.store, path)
+            }
+        }
+    }
+
     pub(super) fn open_workspace_from_home(
         &mut self,
         id: WorkspaceId,

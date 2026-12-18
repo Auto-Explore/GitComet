@@ -61,14 +61,6 @@ fn within_steady_radius(armed_at: Point<Pixels>, pointer: Point<Pixels>) -> bool
     (pointer.x - armed_at.x).abs() <= radius && (pointer.y - armed_at.y).abs() <= radius
 }
 
-#[derive(Clone, Copy, Debug)]
-struct CommitMessageHoverLayout {
-    anchor: Point<Pixels>,
-    anchor_corner: Anchor,
-    panel_w: Pixels,
-    max_panel_h: Pixels,
-}
-
 /// The shaped form of the card's body, kept so a re-render that changes nothing
 /// does not copy and re-scan the message again.
 ///
@@ -308,60 +300,6 @@ impl CommitMessageHoverHost {
     }
 }
 
-/// Places the card against the hovered row, preferring below and flipping above
-/// when there is more room there, and keeps it inside the window.
-#[allow(clippy::too_many_arguments)]
-fn commit_message_hover_layout(
-    source: Bounds<Pixels>,
-    source_pointer_x: Pixels,
-    window_size: Size<Pixels>,
-    preferred_panel_w: Pixels,
-    preferred_max_panel_h: Pixels,
-    pointer_inset: Pixels,
-    gap: Pixels,
-    margin: Pixels,
-) -> CommitMessageHoverLayout {
-    let horizontal_margin = margin.min(window_size.width * 0.5);
-    let min_x = horizontal_margin;
-    let max_right = (window_size.width - horizontal_margin).max(min_x);
-    let available_w = (max_right - min_x).max(px(0.0));
-    let panel_w = preferred_panel_w.min(available_w);
-    let max_x = (max_right - panel_w).max(min_x);
-    let pointer_inset = pointer_inset.min(panel_w * 0.5).max(px(0.0));
-
-    let mut preferred_x = source.left();
-    if source_pointer_x < preferred_x + pointer_inset {
-        preferred_x = source_pointer_x - pointer_inset;
-    } else if source_pointer_x > preferred_x + panel_w - pointer_inset {
-        preferred_x = source_pointer_x - panel_w + pointer_inset;
-    }
-    let anchor_x = preferred_x.max(min_x).min(max_x);
-
-    let vertical_margin = margin.min(window_size.height * 0.5);
-    let min_y = vertical_margin;
-    let max_y = (window_size.height - vertical_margin).max(min_y);
-    let below_anchor_y = (source.bottom() + gap).max(min_y).min(max_y);
-    let above_anchor_y = (source.top() - gap).max(min_y).min(max_y);
-    let below_h = preferred_max_panel_h.min((max_y - below_anchor_y).max(px(0.0)));
-    let above_h = preferred_max_panel_h.min((above_anchor_y - min_y).max(px(0.0)));
-
-    if above_h > below_h {
-        CommitMessageHoverLayout {
-            anchor: point(anchor_x, above_anchor_y),
-            anchor_corner: Anchor::BottomLeft,
-            panel_w,
-            max_panel_h: above_h,
-        }
-    } else {
-        CommitMessageHoverLayout {
-            anchor: point(anchor_x, below_anchor_y),
-            anchor_corner: Anchor::TopLeft,
-            panel_w,
-            max_panel_h: below_h,
-        }
-    }
-}
-
 /// Message the card shows: the loaded body when it has arrived, otherwise the
 /// subject already known from the log page.
 fn hover_card_message(state: &CommitMessageHoverState, loaded: Option<&Arc<str>>) -> SharedString {
@@ -431,12 +369,14 @@ impl Render for CommitMessageHoverHost {
         let message_text = gpui::StyledText::new(body.message.clone())
             .with_default_highlights(&window.text_style(), body.highlights.iter().cloned());
 
-        let layout = commit_message_hover_layout(
+        let layout = hover_layout::place(
             state.source_bounds,
             state.source_pointer_x,
             window.viewport_size(),
-            ui_scale.px(COMMIT_MESSAGE_HOVER_WIDTH_PX),
-            ui_scale.px(COMMIT_MESSAGE_HOVER_MAX_HEIGHT_PX),
+            size(
+                ui_scale.px(COMMIT_MESSAGE_HOVER_WIDTH_PX),
+                ui_scale.px(COMMIT_MESSAGE_HOVER_MAX_HEIGHT_PX),
+            ),
             ui_scale.px(COMMIT_MESSAGE_HOVER_POINTER_INSET_PX),
             ui_scale.px(4.0),
             ui_scale.px(8.0),
@@ -761,12 +701,11 @@ mod tests {
         let window = size(px(1000.0), px(600.0));
         // Row near the bottom: below has no room, so the card goes above.
         let low = Bounds::new(point(px(0.0), px(560.0)), size(px(400.0), px(28.0)));
-        let layout = commit_message_hover_layout(
+        let layout = hover_layout::place(
             low,
             px(120.0),
             window,
-            px(420.0),
-            px(320.0),
+            size(px(420.0), px(320.0)),
             px(16.0),
             px(4.0),
             px(8.0),
@@ -774,12 +713,11 @@ mod tests {
         assert_eq!(layout.anchor_corner, Anchor::BottomLeft);
 
         let high = Bounds::new(point(px(0.0), px(40.0)), size(px(400.0), px(28.0)));
-        let layout = commit_message_hover_layout(
+        let layout = hover_layout::place(
             high,
             px(120.0),
             window,
-            px(420.0),
-            px(320.0),
+            size(px(420.0), px(320.0)),
             px(16.0),
             px(4.0),
             px(8.0),
@@ -791,12 +729,11 @@ mod tests {
     fn card_stays_inside_the_window_next_to_a_row_at_the_right_edge() {
         let window = size(px(500.0), px(600.0));
         let row = Bounds::new(point(px(420.0), px(100.0)), size(px(400.0), px(28.0)));
-        let layout = commit_message_hover_layout(
+        let layout = hover_layout::place(
             row,
             px(480.0),
             window,
-            px(420.0),
-            px(320.0),
+            size(px(420.0), px(320.0)),
             px(16.0),
             px(4.0),
             px(8.0),

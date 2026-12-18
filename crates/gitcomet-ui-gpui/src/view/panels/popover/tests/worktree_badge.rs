@@ -1,3 +1,4 @@
+use super::super::picker_nav::PickerNavRows;
 use super::super::worktree_badge_picker::{self, WorktreeBadgeRow};
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
@@ -200,7 +201,7 @@ fn worktree_badge_picker_create_row_survives_a_query_matching_no_worktree(
 
     let targets = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        worktree_badge_picker::nav_targets(host, repo_id, "totally-new-thing")
+        worktree_badge_picker::cached(host, repo_id, "totally-new-thing").to_vec()
     });
 
     // `match_items` drops rows whose match text lacks the query, so the create
@@ -220,7 +221,7 @@ fn worktree_badge_picker_nav_targets_follow_the_rendered_row_order(cx: &mut gpui
     let (targets, rendered) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
         let query = "feat";
-        let targets = worktree_badge_picker::nav_targets(host, repo_id, query);
+        let targets = worktree_badge_picker::cached(host, repo_id, query).to_vec();
         // What the panel renders, resolved exactly the way PickerPrompt does.
         let built = worktree_badge_picker::cached(host, repo_id, query);
         let layout = crate::view::components::picker_prompt_layout(&built.items, query);
@@ -248,7 +249,7 @@ fn worktree_badge_picker_filters_worktrees_by_name_branch_and_path(cx: &mut gpui
 
     let by_branch = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        worktree_badge_picker::nav_targets(host, repo_id, "badges")
+        worktree_badge_picker::cached(host, repo_id, "badges").to_vec()
     });
 
     assert_eq!(
@@ -263,7 +264,7 @@ fn worktree_badge_picker_filters_worktrees_by_name_branch_and_path(cx: &mut gpui
     // The path sits on the row's secondary line; it must still filter from there.
     let by_path = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        worktree_badge_picker::nav_targets(host, repo_id, "ws/detached")
+        worktree_badge_picker::cached(host, repo_id, "ws/detached").to_vec()
     });
 
     assert_eq!(
@@ -826,6 +827,14 @@ mod badges {
         assert!(cx.debug_bounds("worktree_badge").is_none());
         assert!(cx.debug_bounds("branch_badge").is_none());
     }
+
+    #[gpui::test]
+    fn filtered_worktree_menu_enter_requires_a_highlighted_action(cx: &mut gpui::TestAppContext) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+        super::super::check_filtered_row_menu_enter("picker_prompt_item_2", &view, cx);
+    }
+
     /// Right-clicking a worktree row floats the very menu that worktree's sidebar
     /// row opens — asserted against that model, so the two cannot drift apart.
     #[gpui::test]

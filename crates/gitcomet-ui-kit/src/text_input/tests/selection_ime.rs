@@ -315,7 +315,7 @@ fn truncated_read_only_select_all_returns_full_source_text(cx: &mut gpui::TestAp
             TextInputOptions {
                 multiline: false,
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 soft_wrap: false,
                 ..Default::default()
             },

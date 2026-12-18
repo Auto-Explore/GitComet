@@ -13,6 +13,34 @@ pub struct FocusedMergetoolConfig {
     pub label_base: String,
 }
 
+impl FocusedMergetoolConfig {
+    pub fn validated(mut self) -> std::io::Result<Self> {
+        use gitcomet_core::path_utils::{
+            strip_windows_verbatim_prefix, symlink_free_write_target, validated_repo_relative_path,
+        };
+        use std::io::{Error, ErrorKind};
+        let root = strip_windows_verbatim_prefix(self.repo_path);
+        let canonical = gitcomet_core::path_utils::canonical_worktree_root(&root)?;
+        let path = strip_windows_verbatim_prefix(self.conflicted_file_path);
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&root)
+                .or_else(|_| path.strip_prefix(&canonical))
+                .map_err(|_| {
+                    Error::new(
+                        ErrorKind::InvalidInput,
+                        "merge target is outside the worktree",
+                    )
+                })?
+        } else {
+            &path
+        };
+        self.conflicted_file_path = validated_repo_relative_path(relative)?;
+        symlink_free_write_target(&canonical, &self.conflicted_file_path)?;
+        self.repo_path = canonical;
+        Ok(self)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiRunOutcome {
     CleanShutdown,
@@ -386,6 +414,13 @@ fn run_mergetool_with_extensions(
     on_shutdown: Option<ShutdownCallback>,
     on_fatal_panic: Option<FatalPanicObserver>,
 ) -> i32 {
+    let config = match config.validated() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("Invalid mergetool destination: {err}");
+            return FOCUSED_MERGETOOL_EXIT_ERROR;
+        }
+    };
     install_live_kit_policy();
     if let Err(err) = ensure_graphics_device_available("focused mergetool GPUI launch") {
         eprintln!("Failed to launch focused mergetool window: {err}");
@@ -596,6 +631,7 @@ pub(super) fn run_windowed_app(
         configure_filesystem_journal_storage();
         cx.on_app_quit(|_| {
             AppStore::shutdown_background_fetches();
+            AppStore::flush_session_updates();
             // GPUI only waits 200 ms for returned futures. Journal directories
             // can be large, so finish cleanup before that timeout starts.
             gitcomet_core::filesystem::cleanup_on_shutdown();
@@ -705,7 +741,7 @@ pub(super) fn open_initial_gitcomet_windows(
         return;
     }
 
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     crate::view::repository_names::initialize(ui_session.has_custom_repository_names, cx);
     let all_workspaces = ui_session.workspaces.clone();
     crate::workspaces::initialize(cx, all_workspaces.clone());
@@ -848,7 +884,7 @@ pub(super) fn open_gitcomet_window(
     launch: &WindowLaunchConfig,
 ) -> gpui::WindowHandle<GitCometView> {
     clear_clean_shutdown_request(cx);
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     {
         let _stage = gitcomet_core::startup_trace::span("register_ui_font");
         if let Err(err) =
@@ -922,8 +958,12 @@ pub(super) fn open_gitcomet_window(
     // The store's own workers can open the active repository while the native
     // window initializes its renderer. Entry gates and store settings are applied
     // before any repository request, and the view consumes this decision once.
-    let bootstrap =
-        crate::view::window_bootstrap::PreparedWindowBootstrap::new(&store, view_config, cx);
+    let bootstrap = crate::view::window_bootstrap::PreparedWindowBootstrap::new(
+        &store,
+        view_config,
+        ui_session,
+        cx,
+    );
 
     let window = crate::ui_probe::time_section("open main window", || {
         let _stage = gitcomet_core::startup_trace::span("open_window");

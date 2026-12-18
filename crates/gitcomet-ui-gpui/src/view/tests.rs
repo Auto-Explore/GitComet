@@ -307,6 +307,7 @@ fn state_with_active_diff(path: &str, kind: FileStatusKind) -> AppState {
     }
 }
 
+mod branch_actions;
 mod open_remote_in_browser;
 
 /// A Home window with the given saved workspaces and recent repositories, and
