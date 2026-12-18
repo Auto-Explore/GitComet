@@ -2590,39 +2590,6 @@ impl DiffRenderer {
         }
         self.sync_diff_focus_to_text_selection();
     }
-
-    pub(super) fn split_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(&PatchSplitRow) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let row_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            let row = self.patch_diff_split_row(row_ix)?;
-            if is_boundary(&row) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
-    }
-
-    pub(super) fn diff_next_boundary_visible_ix(
-        &self,
-        from_visible_ix: usize,
-        is_boundary: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let visible_len = self.diff_visible_len();
-        let from_visible_ix = from_visible_ix.min(visible_len.saturating_sub(1));
-        for visible_ix in (from_visible_ix + 1)..visible_len {
-            let src_ix = self.diff_mapped_ix_for_visible_ix(visible_ix)?;
-            if is_boundary(src_ix) {
-                return Some(visible_ix.saturating_sub(1));
-            }
-        }
-        None
-    }
 }
 
 /// Decide whether a blame (re)load should be dispatched for the rendered target.

@@ -25,6 +25,7 @@ mod media;
 pub(in crate::view) use media::image_menu_request;
 mod preview;
 mod review_navigation;
+mod row_selection;
 mod scroll;
 pub(in crate::view) mod services;
 pub(in crate::view) mod stream;
