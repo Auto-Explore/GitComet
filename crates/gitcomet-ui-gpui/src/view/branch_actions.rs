@@ -113,55 +113,76 @@ impl<'a> BranchActions<'a> {
         }
     }
 
-    /// The two tag policies differ only after the destination is known.
-    fn tag_destination(&self) -> Option<(&'a Branch, &'a str, &'a str, bool)> {
+    /// Tag previews name a remote explicitly. A configured upstream can
+    /// outlive the remote itself, or its tracking ref may not exist yet.
+    fn tag_destination(&self) -> Result<TagDestination<'a>, &'static str> {
         if self.repo.detached_head_commit.is_some() {
-            return None;
+            return Err("HEAD is detached — check out a branch first");
         }
-        let branch = self.local?;
-        if let Some(upstream) = self.upstream() {
-            Some((branch, &upstream.remote, &upstream.branch, false))
-        } else if let PushRequest::SetUpstream { remote } = self.push() {
-            Some((branch, remote, &branch.name, true))
-        } else {
-            None
+        let local = self.local.ok_or(REPOSITORY_LOADING_REASON)?;
+        if let Some(upstream) = &local.upstream {
+            let remotes = self.repo.remotes.ready().ok_or(REPOSITORY_LOADING_REASON)?;
+            if !remotes.iter().any(|r| r.name == upstream.remote) {
+                return Err("The configured upstream remote is unavailable");
+            }
+            return Ok(TagDestination {
+                local,
+                remote: &upstream.remote,
+                target: &upstream.branch,
+                configure: false,
+            });
+        }
+        match self.push() {
+            PushRequest::SetUpstream { remote } => Ok(TagDestination {
+                local,
+                remote,
+                target: &local.name,
+                configure: true,
+            }),
+            other => Err(other
+                .unavailable_reason()
+                .unwrap_or("The current branch cannot be pushed")),
         }
     }
 
     pub fn tag_push_unavailable(&self) -> Option<&'static str> {
-        if self.repo.detached_head_commit.is_some() {
-            return Some("HEAD is detached — check out a branch first");
-        }
-        self.push().unavailable_reason().or_else(|| {
-            self.tag_destination()
-                .is_none()
-                .then_some("The current branch cannot be pushed")
-        })
+        self.tag_destination().err()
     }
 
     pub fn matches_tag_request(&self, original: &TagPushRequest) -> bool {
-        self.tag_destination()
-            .is_some_and(|(local, remote, target, configure)| {
-                local.name == original.local_branch
-                    && local.target == original.head
-                    && configure == original.set_upstream
-                    // A set-upstream prompt has its own remote and branch fields.
-                    && (configure || (remote == original.remote && target == original.branch && self.repo.push_destinations.get(remote).copied()==original.expected_destinations))
-            })
+        self.tag_destination().is_ok_and(|destination| {
+            // A set-upstream prompt has its own remote and branch fields.
+            let matches_target = destination.configure
+                || (destination.remote == original.remote
+                    && destination.target == original.branch
+                    && self.repo.push_destinations.get(destination.remote).copied()
+                        == original.expected_destinations);
+            matches_target
+                && destination.local.name == original.local_branch
+                && destination.local.target == original.head
+                && destination.configure == original.set_upstream
+        })
     }
 
     pub fn tag_request(&self, mode: TagPushMode) -> Option<TagPushRequest> {
-        let (local, remote, target, set_upstream) = self.tag_destination()?;
+        let destination = self.tag_destination().ok()?;
         Some(TagPushRequest {
             mode,
-            remote: remote.to_owned(),
-            expected_destinations: self.repo.push_destinations.get(remote).copied(),
-            branch: target.to_owned(),
-            local_branch: local.name.clone(),
-            head: local.target.clone(),
-            set_upstream,
+            remote: destination.remote.to_owned(),
+            expected_destinations: self.repo.push_destinations.get(destination.remote).copied(),
+            branch: destination.target.to_owned(),
+            local_branch: destination.local.name.clone(),
+            head: destination.local.target.clone(),
+            set_upstream: destination.configure,
         })
     }
+}
+
+struct TagDestination<'a> {
+    local: &'a Branch,
+    remote: &'a str,
+    target: &'a str,
+    configure: bool,
 }
 
 pub(super) fn upstream_is_live(repo: &RepoState, upstream: Option<&Upstream>) -> bool {

@@ -22,10 +22,12 @@ pub(super) fn preview_tag_push(
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return vec![];
     };
-    // The debounce timer may outlive the displayed repository.
+    // A debounce timer may outlive the repository or its remote configuration.
+    // Reject it before it can cancel the current preview.
     if repo.lifetime_id() != opening
         || !matches!(repo.open, Loadable::Ready(()))
         || cancellation.is_cancelled()
+        || !repo.matches_tag_destination(&request)
     {
         return vec![];
     }

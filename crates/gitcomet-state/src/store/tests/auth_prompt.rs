@@ -1477,6 +1477,63 @@ fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
     );
 }
 
+fn tag_remotes(names: &[&str]) -> crate::model::Loadable<Vec<gitcomet_core::domain::Remote>> {
+    crate::model::Loadable::Ready(
+        names
+            .iter()
+            .map(|name| gitcomet_core::domain::Remote {
+                name: name.to_string(),
+                url: None,
+                default_branch: None,
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_late_tag_preview_timer_cannot_replace_the_current_push_destination() {
+    use gitcomet_core::services::CancellationToken;
+    use gitcomet_core::tag_push::{PushDestinations, TagPushMode, TagPushRequest};
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
+    let opening = state.repos[0].lifetime_id();
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
+    let current = PushDestinations::from_urls(["current"]);
+    let mut timer = |state: &mut AppState, expected_destinations, cancellation| {
+        reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            state,
+            Msg::PreviewTagPush {
+                repo_id,
+                opening,
+                request: TagPushRequest {
+                    expected_destinations,
+                    mode: TagPushMode::All,
+                    remote: "publish".into(),
+                    branch: "main".into(),
+                    local_branch: "main".into(),
+                    head: gitcomet_core::domain::CommitId("1234567".into()),
+                    set_upstream: false,
+                },
+                cancellation,
+            },
+        )
+    };
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
+    state.repos[0].set_push_destinations([("publish".into(), current)].into());
+    let live = CancellationToken::new();
+    assert!(!timer(&mut state, Some(current), live.clone()).is_empty());
+    for stale in [None, Some(PushDestinations::from_urls(["earlier"]))] {
+        assert!(timer(&mut state, stale, CancellationToken::new()).is_empty());
+        assert!(!live.is_cancelled());
+    }
+    state.repos[0].set_remotes(crate::model::Loadable::Loading);
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+    state.repos[0].set_remotes(tag_remotes(&["origin"]));
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+}
+
 #[test]
 fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
     tag_auth_retry(false);
@@ -1495,6 +1552,7 @@ fn tag_auth_retry(replaced: bool) {
         let repo_id = RepoId(1);
         let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-push-auth");
         state.repos[0].set_open(crate::model::Loadable::Ready(()));
+        state.repos[0].set_remotes(tag_remotes(&["publish"]));
         let destination =
             gitcomet_core::tag_push::PushDestinations::from_urls(["origin", "mirror"]);
         state.repos[0].set_push_destinations([("publish".into(), destination)].into());
@@ -1526,6 +1584,8 @@ fn tag_auth_retry(replaced: bool) {
         if replaced {
             state.repos[0].retire_repository_lifetime();
             state.repos[0].set_open(crate::model::Loadable::Ready(()));
+            state.repos[0].set_remotes(tag_remotes(&["publish"]));
+            state.repos[0].set_push_destinations([("publish".into(), destination)].into());
         }
         let effects = reduce(
             &mut repos,
@@ -1564,6 +1624,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
     state.repos[0].set_open(crate::model::Loadable::Ready(()));
     let id_alloc = AtomicU64::new(1);
+    state.repos[0].set_remotes(tag_remotes(&["origin", "publish"]));
     let mut request = TagPushRequest {
         expected_destinations: None,
         mode: TagPushMode::All,
@@ -1676,6 +1737,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         )
     };
     let next = state.repos[0].lifetime_id();
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
     assert!(dispatch(&mut state, next).is_empty(), "still opening");
     state.repos[0].set_open(crate::model::Loadable::Ready(()));
     assert!(

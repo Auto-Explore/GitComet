@@ -688,6 +688,16 @@ impl RepoState {
         self.bump_branch_sidebar_rev();
     }
 
+    pub(crate) fn matches_tag_destination(
+        &self,
+        request: &gitcomet_core::tag_push::TagPushRequest,
+    ) -> bool {
+        self.remotes
+            .ready()
+            .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == request.remote))
+            && self.push_destinations.get(&request.remote).copied() == request.expected_destinations
+    }
+
     pub(crate) fn set_push_destinations(
         &mut self,
         destinations: std::collections::BTreeMap<String, gitcomet_core::tag_push::PushDestinations>,

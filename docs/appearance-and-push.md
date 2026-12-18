@@ -430,10 +430,14 @@ The Push dropdown has two additional actions:
 - **Push with all tags** pushes the current branch and all local tags, including
   lightweight tags and tags outside that branch (`--tags`).
 
-Both show a background preview of new tags for the selected destination.
-Up-to-date tags are excluded from the count; conflicting tags are listed
-separately. Hover for tag names or choose **View tags to push…** to search the
-full list. Multiple push URLs are checked and tag names are counted once.
+Both actions become available when GitComet loads the destination remote.
+If the branch has an upstream, that remote must still be configured. You can
+push a new branch before its remote tracking ref exists.
+
+The background preview counts new tags for the selected destination and
+lists conflicting tags separately. Hover for tag names or choose **View tags
+to push…** to search the full list. Multiple push URLs are checked and tag
+names are counted once.
 
 Previews use a cancellable Git dry run without hooks, signing or authentication
 dialogs. If a preview needs credentials or cannot reach the remote, it shows

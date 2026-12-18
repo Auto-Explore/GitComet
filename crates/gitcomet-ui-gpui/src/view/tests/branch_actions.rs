@@ -27,6 +27,11 @@ fn command_decisions_resolve_only_the_branch_they_need(cx: &mut gpui::TestAppCon
             })
             .collect(),
     ));
+    repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
+        name: "origin".into(),
+        url: None,
+        default_branch: None,
+    }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".into(),
         name: "main".into(),
@@ -51,4 +56,44 @@ fn command_decisions_resolve_only_the_branch_they_need(cx: &mut gpui::TestAppCon
             assert_eq!((full, unrelated), (COUNT, 0));
         });
     });
+}
+
+#[test]
+fn tag_actions_need_the_configured_remote_but_allow_a_missing_tracking_ref() {
+    use gitcomet_core::tag_push::TagPushMode;
+    let upstream = Some(Upstream {
+        remote: "publish".into(),
+        branch: "new-branch".into(),
+    });
+    let remote = |name: &str| Remote {
+        name: name.into(),
+        url: None,
+        default_branch: None,
+    };
+    let mut repo = repo_with_push_state(upstream, Loadable::Loading);
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![]));
+    for remotes in [
+        Loadable::Loading,
+        Loadable::Ready(Arc::new(vec![])),
+        Loadable::Ready(Arc::new(vec![remote("origin")])),
+    ] {
+        repo.remotes = remotes;
+        let actions = BranchActions::new(&repo, &Default::default());
+        assert_eq!(actions.push(), PushRequest::Push);
+        assert!(actions.tag_push_unavailable().is_some());
+        for mode in TagPushMode::ALL {
+            assert!(actions.tag_request(mode).is_none());
+        }
+    }
+
+    repo.remotes = Loadable::Ready(Arc::new(vec![remote("publish")]));
+    let actions = BranchActions::new(&repo, &Default::default());
+    assert!(!actions.has_live_upstream());
+    assert_eq!(actions.tag_push_unavailable(), None);
+    for mode in TagPushMode::ALL {
+        let request = actions.tag_request(mode).unwrap();
+        assert_eq!(request.remote, "publish");
+        assert_eq!(request.branch, "new-branch");
+        assert!(!request.set_upstream);
+    }
 }

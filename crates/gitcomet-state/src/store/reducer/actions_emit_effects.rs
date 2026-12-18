@@ -382,9 +382,7 @@ pub(super) fn push_with_tags(
     if repo.lifetime_id() != push.opening || repo.open.ready().is_none() {
         return Vec::new();
     }
-    if repo.push_destinations.get(&push.request.remote).copied()
-        != push.request.expected_destinations
-    {
+    if !repo.matches_tag_destination(&push.request) {
         repo.feedback_mut().last_error =
             Some("The push destinations changed. Open Push again to confirm them.".into());
         return Vec::new();
