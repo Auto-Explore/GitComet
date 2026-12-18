@@ -307,7 +307,20 @@ impl DiffRenderer {
             return;
         };
         let lifetime = repo.lifetime();
-        let load_request = repo.conflict_state.load_request();
+        // A watcher read may already be in the store but not yet in the pane.
+        // Supersede those reads on success, keeping the displayed bytes as
+        // the guard against overwriting an external edit.
+        let load_request = self
+            .store
+            .snapshot()
+            .and_then(|state| {
+                state
+                    .repos
+                    .iter()
+                    .find(|live| live.id == repo_id && live.lifetime() == lifetime)
+                    .map(|live| live.conflict_state.load_request())
+            })
+            .unwrap_or_else(|| repo.conflict_state.load_request());
         let root = repo.spec.workdir.clone();
         let Some(file) = self
             .conflict_resolver

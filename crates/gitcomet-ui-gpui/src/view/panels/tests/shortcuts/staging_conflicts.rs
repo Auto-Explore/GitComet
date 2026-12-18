@@ -1044,7 +1044,7 @@ fn a_mergetool_resolver_closes_from_the_bottom_bar(cx: &mut gpui::TestAppContext
     });
     let repo_id = RepoId(70577);
     let commit_id = CommitId("abcdef0011223394".into());
-    let workdir = tempfile::tempdir().unwrap();
+    let workdir = crate::test_support::canonical_tempdir();
     let path = std::path::PathBuf::from("conflicted.rs");
     let mut repo = simple_conflict_repo(repo_id, workdir.path(), &commit_id, path.as_path());
     let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
@@ -1120,7 +1120,7 @@ fn a_mergetool_write_failure_keeps_the_editor_and_allows_retry(cx: &mut gpui::Te
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     let repo_id = RepoId(70579);
-    let workdir = tempfile::tempdir().unwrap();
+    let workdir = crate::test_support::canonical_tempdir();
     let path = std::path::Path::new("nested/a.txt");
     let target = workdir.path().join(path);
     let parked = workdir.path().join("parked");
@@ -1219,7 +1219,7 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
-    let workdir = tempfile::tempdir().unwrap();
+    let workdir = crate::test_support::canonical_tempdir();
     let root = workdir.path();
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.name", "GitComet"]);

@@ -1273,6 +1273,9 @@ fn stash_drop_rechecks_the_live_repository_after_the_confirmation_opens(
         "available",
     ] {
         store.replace_snapshot_for_test(shown.clone());
+        // A load during the replacement case can retire the original backend.
+        // Restore the handle along with its repository lifetime for each click.
+        store.insert_repo_for_test(repo_id, repo.clone());
         cx.update(|window, app| {
             view.read(app).popover_host.clone().update(app, |host, cx| {
                 host.open_popover_centered(

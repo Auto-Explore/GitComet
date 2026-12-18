@@ -120,6 +120,9 @@ fn open_status_window<'a>(
     repo.staged_status = Loadable::Ready(status.staged.clone());
     repo.status = Loadable::Ready(Arc::new(status));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    // These scenarios drive conflict reloads explicitly, including reads
+    // that finish between a save and the next UI snapshot.
+    store.disable_repo_monitors_for_test();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
@@ -1349,7 +1352,7 @@ fn open_resolver_on(
     Entity<DiffRenderer>,
     &mut gpui::VisualTestContext,
 ) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_support::canonical_tempdir();
     fixture(dir.path());
     let (store, view, cx) = open_status_window(cx, dir.path());
     store.dispatch(Msg::SelectDiff {

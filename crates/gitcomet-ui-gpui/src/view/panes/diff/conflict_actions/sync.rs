@@ -163,7 +163,10 @@ impl DiffRenderer {
         }
         let before_write = same_target
             && !confirmed
-            && self.conflict_edits.superseded == Some(conflict.load_request());
+            && self
+                .conflict_edits
+                .superseded
+                .is_some_and(|last| conflict.load_request() <= last);
         // A sample is only a rendering hint. On a new load compare the
         // actual bytes too, while ignoring a delayed pre-write snapshot.
         let changed = !confirmed

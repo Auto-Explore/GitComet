@@ -350,7 +350,7 @@ fn focused_restore_keeps_decoded_stage_bytes_without_a_worktree_format(
         assert_eq!(file.base_bytes.as_deref(), Some(original));
         // Ours changed the file and theirs deleted it, so the index holds
         // the original as the base.
-        let workdir = tempfile::tempdir().unwrap();
+        let workdir = crate::test_support::canonical_tempdir();
         let root = workdir.path();
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["config", "user.name", "GitComet"]);

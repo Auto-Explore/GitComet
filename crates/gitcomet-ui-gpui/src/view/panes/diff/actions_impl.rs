@@ -249,10 +249,16 @@ impl DiffRenderer {
             return;
         };
         let revs = self.diff_content_revs();
-        let rows_built = self.diff_cache_rev == revs.0
-            && (!self.lists_file_diff_rows()
-                || (self.file_diff_cache_rev == revs.1 && self.file_diff_cache_inflight.is_none()));
-        if revs == advance.revs || self.diff_actions_busy() || !rows_built {
+        // The patch can arrive first and clear diff_reload_in_flight. Advancing
+        // on the retained file rows would lose the outline at the provider swap.
+        let rows_ready = if self.lists_file_diff_rows() {
+            revs.1 != advance.revs.1
+                && self.file_diff_cache_rev == revs.1
+                && self.file_diff_cache_inflight.is_none()
+        } else {
+            revs.0 != advance.revs.0
+        };
+        if self.diff_cache_rev != revs.0 || self.diff_actions_busy() || !rows_ready {
             return;
         }
         self.diff_stage_advance = None;

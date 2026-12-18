@@ -105,26 +105,33 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let folder = root.join(OsStr::from_bytes(b"repo-\xff"));
+        // APFS rejects invalid UTF-8 filenames. A missing repository must
+        // still round-trip, independently of the live symlink below.
+        let native = root.join(OsStr::from_bytes(b"repo-\xff"));
+        let folder = root.join("repo");
         fs::create_dir(&folder).unwrap();
         let alias = root.join("alias");
         symlink(&folder, &alias).unwrap();
         let path = root.join("session.json");
         RepoUpdate {
-            tabs: tabs(&folder),
-            recent: vec![Promote(folder.clone()), Promote(alias.clone())],
+            tabs: tabs(&native),
+            recent: vec![
+                Promote(native.clone()),
+                Promote(folder.clone()),
+                Promote(alias.clone()),
+            ],
         }
         .persist(&path)
         .unwrap();
         let saved = load_from_path(&path);
-        assert_eq!(saved.active_repo.as_ref(), Some(&folder));
-        assert_eq!(saved.recent_repos, [folder.clone()]);
+        assert_eq!(saved.active_repo.as_ref(), Some(&native));
+        assert_eq!(saved.recent_repos, [folder, native.clone()]);
         RepoUpdate {
-            tabs: tabs(&folder),
+            tabs: tabs(&native),
             recent: vec![Remove(alias)],
         }
         .persist(&path)
         .unwrap();
-        assert!(load_from_path(&path).recent_repos.is_empty());
+        assert_eq!(load_from_path(&path).recent_repos, [native]);
     }
 }

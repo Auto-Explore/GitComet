@@ -327,6 +327,7 @@ fn scan_publishes_complete_worktree_list_before_opening_checkouts() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    let missing = canonicalize_or_original(missing);
     std::fs::remove_dir_all(&missing).unwrap();
     let repo_id = RepoId(4105);
     let worker = ScanTestWorker::new();

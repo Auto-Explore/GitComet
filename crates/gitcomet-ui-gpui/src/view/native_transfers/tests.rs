@@ -29,7 +29,7 @@ fn dropping_a_drag_task_retires_its_registration(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn drag_keeps_the_receipt_and_operation_for_native_completion(cx: &mut TestAppContext) {
     let (root, cx) = window(cx);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_support::canonical_tempdir();
     let path = dir.path().join("drag");
     std::fs::create_dir(&path).unwrap();
     let task = cx.update(|_, app| {
@@ -56,7 +56,7 @@ async fn drag_keeps_the_receipt_and_operation_for_native_completion(cx: &mut Tes
 #[gpui::test]
 fn cut_respects_the_clipboard_owner_and_does_not_count_as_an_active_drag(cx: &mut TestAppContext) {
     let (root, cx) = window(cx);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_support::canonical_tempdir();
     let path = dir.path().join("cut");
     std::fs::write(&path, "cut").unwrap();
     cx.update(|_, app| {

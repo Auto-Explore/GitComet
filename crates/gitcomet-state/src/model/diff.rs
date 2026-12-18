@@ -430,7 +430,8 @@ pub struct InlineSubmoduleDiffState {
     pub diff_file_image: Loadable<Option<Shared<FileDiffImage>>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Conflict reads are numbered in start order within one repository lifetime.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConflictLoadRequestId(pub(crate) u64);
 
 /// An automatic refresh can supersede an explicit read, or arrive before

@@ -393,6 +393,71 @@ fn kept_rows_do_not_supply_change_stops_after_the_provider_swap(
 }
 
 #[gpui::test]
+fn stage_advance_waits_for_the_file_when_the_patch_arrives_first(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Diff, FileDiffText};
+    use gitcomet_state::model::Loadable;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let stops = activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70683),
+        "stage_patch_first",
+        DiffViewMode::Split,
+        build_full_diff_first_row_change_fixture_texts(),
+        2,
+    );
+    let renderer = diff_renderer(cx, &view);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, _| pane.arm_stage_advance(stops[0]));
+        view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let diff = &mut state.repos[0].diff_state;
+            diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(
+                diff.diff_target.clone().unwrap(),
+                "@@ -1,3 +1,3 @@\n new first\n keep\n-old last\n+new last\n",
+            )));
+            diff.diff_rev += 1;
+            diff.diff_state_rev += 1;
+            push_test_state(view, state.into(), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, _| {
+            assert!(pane.file_diff_cache_inflight.is_none());
+            pane.maybe_advance_after_stage();
+            assert!(pane.diff_stage_advance.is_some());
+        });
+        view.update(app, |view, cx| {
+            let mut state = (*view.state).clone();
+            let diff = &mut state.repos[0].diff_state;
+            diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+                "src/lib.rs".into(),
+                Some("new first\nkeep\nold last\n".into()),
+                Some("new first\nkeep\nnew last\n".into()),
+            ))));
+            diff.diff_file_rev += 1;
+            diff.diff_state_rev += 1;
+            push_test_state(view, state.into(), cx);
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "outline the remaining block after the file reload",
+        |pane| pane.diff_stage_advance.is_none() && pane.live_focused_change_block().is_some(),
+        |pane| (pane.diff_stage_advance, pane.diff_selection_anchor),
+    );
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert_eq!(pane.live_focused_change_block().unwrap().anchor, stops[1]);
+    });
+}
+
+#[gpui::test]
 fn same_length_refresh_replaces_the_visible_stops(cx: &mut gpui::TestAppContext) {
     kept_rows_do_not_supply_change_stops_after_the_provider_swap(cx, false);
 }

@@ -236,6 +236,22 @@ fn save_while_typing(
 
 fn save_later_edits(cx: &mut gpui::TestAppContext, stage: bool) {
     let (dir, store, view, renderer, cx) = save_while_typing(cx, stage);
+    if !stage {
+        // A watcher has read the first write, but the pane still shows the
+        // previous snapshot when the user submits the second write.
+        let previous = store.snapshot().repos[0].conflict_state.load_request();
+        store.dispatch(Msg::LoadConflictFile {
+            repo_id: REPO,
+            path: "a.txt".into(),
+            mode: ConflictFileLoadMode::Full,
+        });
+        super::super::shortcuts::wait_until(cx, "first save read back by the store", |_| {
+            let snapshot = store.snapshot();
+            let conflict = &snapshot.repos[0].conflict_state;
+            conflict.load_request() != previous
+                && matches!(&conflict.conflict_file, Loadable::Ready(Some(file)) if file.current.as_deref() == Some("ours\n"))
+        });
+    }
     click(cx, "conflict_save");
     wait_for_conflict_save(cx, &view);
     assert_eq!(
@@ -247,6 +263,10 @@ fn save_later_edits(cx: &mut gpui::TestAppContext, stage: bool) {
         assert!(!pane.conflict_resolved_output_is_modified());
         assert_eq!(pane.conflict_resolver.output_save_format, None);
         if pane.conflict_resolver.repo_id == Some(REPO) {
+            assert_eq!(
+                pane.conflict_resolver_input.read(app).text(),
+                "ours\nlater\n"
+            );
             assert_eq!(pane.conflict_output_text_format().unwrap().format, LATIN);
         } else {
             assert!(stage, "only resolved conflicts should leave the resolver");
