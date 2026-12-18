@@ -1174,7 +1174,7 @@ impl SettingsWindowView {
         title: &'static str,
         theme: AppTheme,
     ) -> Stateful<gpui::Div> {
-        components::settings_subsection_heading(id, title, theme, self.row_scale(theme))
+        components::settings_subsection_heading(id, title, None, theme, self.row_scale(theme))
     }
 
     pub(super) fn settings_nav_item(

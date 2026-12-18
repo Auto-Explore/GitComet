@@ -1001,6 +1001,15 @@ fn settings_window_frame(
     }
 }
 
+/// The width [`settings_window_frame`] leaves the window's content.
+fn settings_window_content_width(window: &Window, ui_scale_percent: u32) -> Pixels {
+    if cfg!(target_os = "windows") {
+        window.viewport_size().width
+    } else {
+        crate::kit::window_chrome::window_frame_content_width(window, ui_scale_percent)
+    }
+}
+
 fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
     if max_offset <= px(0.0) {
         return px(0.0);

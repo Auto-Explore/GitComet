@@ -1,7 +1,7 @@
 use super::super::RepositoryWindow;
 use super::SaveStatus;
 use super::setup::SetupPreset;
-use crate::view::components::{TextInput, TextInputOptions};
+use crate::view::components::{TextInput, TextInputChrome, TextInputOptions};
 use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, TopicType};
 use gitcomet_core::git_flow::settings::SettingsError;
 use gitcomet_state::store::repository_settings::GitFlowSettings;
@@ -92,10 +92,21 @@ fn text(input: &Entity<TextInput>, cx: &App) -> String {
     input.read(cx).text().trim().to_owned()
 }
 
+/// The table row of a base branch: its selector and its hover group.
+pub(super) fn base_group(key: usize) -> gpui::SharedString {
+    format!("git_flow_base_{key}").into()
+}
+
+/// The table row of a branch type: its selector and its hover group.
+pub(super) fn topic_group(key: usize) -> gpui::SharedString {
+    format!("git_flow_type_{key}").into()
+}
+
 /// A field that repaints the section as it changes and submits it on Enter.
 fn field(
     value: &str,
     placeholder: &'static str,
+    chrome: TextInputChrome,
     window: &mut Window,
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> (Entity<TextInput>, Subscription) {
@@ -103,6 +114,7 @@ fn field(
         let mut input = TextInput::new(
             TextInputOptions {
                 placeholder: placeholder.into(),
+                chrome,
                 ..Default::default()
             },
             window,
@@ -260,9 +272,12 @@ impl SettingsForm {
         cx: &mut gpui::Context<RepositoryWindow>,
     ) {
         let key = self.take_key();
-        let (name, name_subscription) = field(&base.name, "branch", window, cx);
+        let cell = || TextInputChrome::Quiet {
+            group: Some(base_group(key)),
+        };
+        let (name, name_subscription) = field(&base.name, "branch", cell(), window, cx);
         let parent_name = base.parent.as_deref().unwrap_or_default();
-        let (parent, parent_subscription) = field(parent_name, "none", window, cx);
+        let (parent, parent_subscription) = field(parent_name, "none", cell(), window, cx);
         self.bases.push(BaseRow {
             key,
             name,
@@ -283,11 +298,21 @@ impl SettingsForm {
         cx: &mut gpui::Context<RepositoryWindow>,
     ) {
         let key = self.take_key();
-        let (id, id_subscription) = field(&topic.id, "type", window, cx);
-        let (prefix, prefix_subscription) = field(&topic.prefix, "prefix/", window, cx);
-        let (parent, parent_subscription) = field(&topic.parent, "branch", window, cx);
-        let (start_point, start_subscription) = field(&topic.start_point, "branch", window, cx);
-        let (tag_prefix, tag_prefix_subscription) = field(&topic.tag_prefix, "none", window, cx);
+        let cell = || TextInputChrome::Quiet {
+            group: Some(topic_group(key)),
+        };
+        let (id, id_subscription) = field(&topic.id, "type", cell(), window, cx);
+        let (prefix, prefix_subscription) = field(&topic.prefix, "prefix/", cell(), window, cx);
+        let (parent, parent_subscription) = field(&topic.parent, "branch", cell(), window, cx);
+        let (start_point, start_subscription) =
+            field(&topic.start_point, "branch", cell(), window, cx);
+        let (tag_prefix, tag_prefix_subscription) = field(
+            &topic.tag_prefix,
+            "prefix",
+            TextInputChrome::Field,
+            window,
+            cx,
+        );
         self.topics.push(TopicRow {
             key,
             id,

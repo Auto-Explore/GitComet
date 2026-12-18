@@ -94,6 +94,17 @@ pub(super) fn navigation(
         )
 }
 
+/// The padding `page` puts around the active card, three quarters of a rem.
+const PAGE_PADDING_REMS: f32 = 0.75;
+
+/// The width `page` leaves the active card in a window of this size.
+pub(super) fn card_width(window: &Window, ui_scale_percent: u32) -> gpui::Pixels {
+    super::settings_window_content_width(window, ui_scale_percent)
+        - UiScale::from_percent(ui_scale_percent).px(components::SETTINGS_NAV_COLUMN_WIDTH_PX)
+        - window.rem_size() * PAGE_PADDING_REMS * 2.0
+        - components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+}
+
 pub(super) fn page(
     navigation: impl IntoElement,
     active_card: impl IntoElement,
@@ -114,7 +125,7 @@ pub(super) fn page(
     .flex()
     .flex_col()
     .gap_3()
-    .p_3()
+    .p(gpui::rems(PAGE_PADDING_REMS))
     .child(active_card);
 
     let content_pane = div()

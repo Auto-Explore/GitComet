@@ -91,7 +91,11 @@ impl Render for TextInput {
         let content_width_layout =
             multiline && self.interaction.content_width_layout && !self.soft_wrap;
         let scaled_px = |value: f32| crate::ui_scale::design_px_from_window(value, window);
-        let pad_x = if chromeless { px(0.0) } else { scaled_px(8.0) };
+        let pad_x = if chromeless {
+            px(0.0)
+        } else {
+            scaled_px(FIELD_PADDING_X_PX)
+        };
         let pad_y = if chromeless || !multiline {
             px(0.0)
         } else {

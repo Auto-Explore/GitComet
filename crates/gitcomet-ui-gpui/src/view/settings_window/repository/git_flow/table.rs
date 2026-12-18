@@ -1,13 +1,16 @@
 use super::super::RepositoryWindow;
-use super::form::{MERGE_METHODS, SettingsForm, merge_method_label};
+use super::form::{MERGE_METHODS, SettingsForm, base_group, merge_method_label, topic_group};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
-use crate::view::components::{self, ControlInteractionExt as _};
+use crate::view::components::{
+    self, ControlInteractionExt as _, SettingsTable, SettingsTableColumn, SettingsTableLayout,
+};
 use crate::view::icons::svg_icon;
 use gitcomet_core::git_flow::config::MergeStrategy;
 use gpui::prelude::*;
-use gpui::{ClickEvent, FontWeight, anchored, deferred, div, px};
+use gpui::{AnyElement, ClickEvent, FocusHandle, SharedString, anchored, deferred, div, px};
+use std::sync::Arc;
 
 /// "Finish by": a button naming the method, with a list of the four below
 /// it while open.
@@ -85,195 +88,237 @@ fn merge_picker(
     ))
 }
 
-fn row() -> gpui::Div {
-    div().flex().min_w(px(0.)).items_center().gap_2()
-}
+const BRANCH_FIELD_MIN_PX: f32 = 90.0;
+const ARROW_COLUMN_PX: f32 = 16.0;
+const SYNC_COLUMN_PX: f32 = 220.0;
+const FINISH_COLUMN_PX: f32 = 116.0;
+const TAG_COLUMN_PX: f32 = 150.0;
+const WORKTREE_COLUMN_PX: f32 = 84.0;
+const REMOVE_COLUMN_PX: f32 = 24.0;
+/// Each section's inset from the card's edges, matching the card title's.
+const SECTION_INSET_PX: f32 = 8.0;
 
-fn field(theme: AppTheme, label: &'static str, content: impl IntoElement) -> gpui::Div {
-    div()
-        .flex_1()
-        .min_w(px(0.))
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_size(theme.ui_text(12.))
-                .text_color(theme.colors.foreground.secondary)
-                .child(label),
-        )
-        .child(content)
-}
+const SYNC_HELP: &str = "Before a branch starts or finishes, bring new commits from the parent \
+     into this branch.";
+const TAG_HELP: &str = "Tag the commit a finished branch leaves, named with the prefix and the \
+     branch's own name.";
+const WORKTREE_HELP: &str = "Start each branch of this type in a worktree of its own, beside the \
+     repository.";
 
-fn heading(
-    title: &'static str,
-    id: &'static str,
-    action: &'static str,
+fn checkbox(
+    id: String,
+    label: Option<SharedString>,
+    checked: bool,
+    disabled: bool,
+    focus: &FocusHandle,
     theme: AppTheme,
     scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
-    add: fn(&mut SettingsForm, &mut gpui::Window, &mut gpui::Context<RepositoryWindow>),
-) -> gpui::Div {
-    row()
-        .justify_between()
-        .flex_wrap()
-        .child(
-            div()
-                .text_size(theme.ui_text(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(
-            components::Button::new(id, action)
-                .start_slot(svg_icon(
-                    "icons/plus.svg",
-                    theme.colors.foreground.secondary,
-                    scale.px(12.),
-                ))
-                .borderless()
-                .on_click(theme, cx, move |view, _, window, cx| {
-                    if let Some(form) = view.git_flow.form_mut() {
-                        add(form, window, cx);
-                        cx.notify();
-                    }
-                }),
+    toggle: impl Fn(&mut SettingsForm) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    components::checkbox(id, label, checked.into(), disabled, theme, scale)
+        .track_focus(focus)
+        .on_activate(
+            disabled,
+            ControlActivation::Action,
+            cx.listener(move |view, _: &ClickEvent, _, cx| {
+                if let Some(form) = view.git_flow.form_mut() {
+                    toggle(form);
+                    cx.notify();
+                }
+            }),
         )
 }
 
 fn remove_button(
-    id: String,
+    id_prefix: &'static str,
+    key: usize,
+    group: SharedString,
+    layout: SettingsTableLayout,
     theme: AppTheme,
+    scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
-    remove: impl Fn(&mut SettingsForm, &mut gpui::App) + 'static,
-) -> gpui::Div {
-    div().flex_none().child(
-        components::Button::new(id, "Remove")
-            .style(components::ButtonStyle::Transparent)
-            .on_click(theme, cx, move |view, _, _, cx| {
+    remove: fn(&mut SettingsForm, usize, &mut gpui::App),
+) -> AnyElement {
+    components::remove_row_button(
+        id_prefix,
+        theme,
+        scale,
+        key,
+        group,
+        layout == SettingsTableLayout::Stacked,
+        None,
+        None,
+        Arc::new(
+            move |view: &mut RepositoryWindow, key, _: &mut gpui::Window, cx| {
                 if let Some(form) = view.git_flow.form_mut() {
-                    remove(form, cx);
+                    remove(form, key, cx);
                     cx.notify();
                 }
-            }),
+            },
+        ),
+        cx,
+    )
+    .into_any_element()
+}
+
+fn add_button(
+    id: &'static str,
+    label: &'static str,
+    theme: AppTheme,
+    scale: UiScale,
+    cx: &mut gpui::Context<RepositoryWindow>,
+    add: fn(&mut SettingsForm, &mut gpui::Window, &mut gpui::Context<RepositoryWindow>),
+) -> impl IntoElement {
+    components::settings_table_add_button(id, label, theme, scale).on_click(
+        theme,
+        cx,
+        move |view, _, window, cx| {
+            if let Some(form) = view.git_flow.form_mut() {
+                add(form, window, cx);
+                cx.notify();
+            }
+        },
     )
 }
 
-fn group(id: String, first: bool, theme: AppTheme) -> gpui::Div {
-    div()
-        .debug_selector(move || id.clone())
-        .flex()
-        .flex_col()
-        .w_full()
-        .min_w(px(0.))
-        .gap_2()
-        .p_2()
-        .when(!first, |row| {
-            row.border_t_1()
-                .border_color(components::settings_row_separator_color(theme))
-        })
+/// A table as wide as a section of a card `card_width` wide.
+fn table(
+    id: &'static str,
+    columns: Vec<SettingsTableColumn>,
+    card_width: gpui::Pixels,
+    scale: UiScale,
+) -> SettingsTable {
+    let available = card_width - scale.px(SECTION_INSET_PX) * 2.0;
+    SettingsTable::new(id, columns, available, scale)
 }
 
-fn section() -> gpui::Div {
-    div().flex().flex_col().px_2().pt_2().gap_1().min_w(px(0.))
+fn section(
+    id: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    table: SettingsTable,
+    theme: AppTheme,
+    scale: UiScale,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w(px(0.))
+        .child(components::settings_subsection_heading(
+            id,
+            title,
+            Some(hint.into()),
+            theme,
+            scale,
+        ))
+        .child(
+            div()
+                .px(scale.px(SECTION_INSET_PX))
+                .child(table.render(theme)),
+        )
 }
 
 pub(super) fn branches(
     form: &SettingsForm,
-    compact: bool,
+    card_width: gpui::Pixels,
     theme: AppTheme,
     scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
-    let title = heading(
-        "Base branches",
+    let columns = vec![
+        SettingsTableColumn::field("Branch", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::separator(ARROW_COLUMN_PX),
+        SettingsTableColumn::field("Parent", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::control("Keep in sync", SYNC_COLUMN_PX).help(SYNC_HELP),
+        SettingsTableColumn::action(REMOVE_COLUMN_PX),
+    ];
+    let mut table = table("git_flow_bases", columns, card_width, scale);
+    let layout = table.layout();
+    for base in &form.bases {
+        let key = base.key;
+        let group = base_group(key);
+        let parent = base.parent.read(cx).text().trim().to_owned();
+        let arrow = if parent.is_empty() {
+            div().into_any_element()
+        } else {
+            components::settings_table_mark("icons/arrow_left.svg", theme, scale).into_any_element()
+        };
+        let update = (!parent.is_empty()).then(|| {
+            checkbox(
+                format!("git_flow_base_auto_update_{key}"),
+                Some(format!("Update from {parent}").into()),
+                base.auto_update,
+                false,
+                &base.auto_update_focus,
+                theme,
+                scale,
+                cx,
+                move |form| form.toggle_auto_update(key),
+            )
+        });
+        let remove = remove_button(
+            "git_flow_base_remove",
+            key,
+            group.clone(),
+            layout,
+            theme,
+            scale,
+            cx,
+            SettingsForm::remove_base,
+        );
+        table = table.row(
+            group,
+            vec![
+                base.name.clone().into_any_element(),
+                arrow,
+                base.parent.clone().into_any_element(),
+                div().min_w(px(0.)).children(update).into_any_element(),
+                remove,
+            ],
+        );
+    }
+    let table = table.footer(add_button(
         "git_flow_add_base",
         "Add base branch",
         theme,
         scale,
         cx,
         SettingsForm::add_base,
-    );
-    let mut list = components::settings_detail_container("git_flow_bases", theme);
-    for (index, base) in form.bases.iter().enumerate() {
-        let key = base.key;
-        let inputs = row()
-            .flex_1()
-            .w_full()
-            .child(field(theme, "Name", base.name.clone()))
-            .child(field(theme, "Parent", base.parent.clone()));
-        let update = (!base.parent.read(cx).text().trim().is_empty()).then(|| {
-            components::checkbox(
-                format!("git_flow_base_auto_update_{key}"),
-                Some("Update from parent".into()),
-                base.auto_update.into(),
-                false,
-                theme,
-                scale,
-            )
-            .track_focus(&base.auto_update_focus)
-            .on_activate(
-                false,
-                ControlActivation::Action,
-                cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    if let Some(form) = view.git_flow.form_mut() {
-                        form.toggle_auto_update(key);
-                        cx.notify();
-                    }
-                }),
-            )
-        });
-        let remove = remove_button(
-            format!("git_flow_base_remove_{key}"),
-            theme,
-            cx,
-            move |form, cx| form.remove_base(key, cx),
-        );
-        let actions = row()
-            .when(compact, |row| row.w_full())
-            .when(!compact, |row| row.w(scale.px(320.)).pt_5())
-            .child(div().flex_1().min_w(px(0.)).children(update))
-            .child(remove);
-        list = list.child(
-            group(format!("git_flow_base_{key}"), index == 0, theme)
-                .when(!compact, |row| row.flex_row().items_center())
-                .child(inputs)
-                .child(actions),
-        );
-    }
-    section()
-        .child(title)
-        .when(!form.bases.is_empty(), |el| el.child(list))
+    ));
+    section(
+        "git_flow_bases_heading",
+        "Base branches",
+        "Long-lived branches. Each one can follow its parent.",
+        table,
+        theme,
+        scale,
+    )
 }
 
 pub(super) fn topics(
     form: &SettingsForm,
-    compact: bool,
+    card_width: gpui::Pixels,
     theme: AppTheme,
     scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
-    let title = heading(
-        "Branch types",
-        "git_flow_add_type",
-        "Add branch type",
-        theme,
-        scale,
-        cx,
-        SettingsForm::add_topic,
-    );
-    let mut list = components::settings_detail_container("git_flow_types", theme);
-    for (index, topic) in form.topics.iter().enumerate() {
+    let columns = vec![
+        SettingsTableColumn::field("Type", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::field("Prefix", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::field("Starts from", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::separator(ARROW_COLUMN_PX),
+        SettingsTableColumn::field("Finishes into", BRANCH_FIELD_MIN_PX),
+        SettingsTableColumn::fixed_field("Finish by", FINISH_COLUMN_PX),
+        SettingsTableColumn::control("Create tag", TAG_COLUMN_PX).help(TAG_HELP),
+        SettingsTableColumn::control("Worktree", WORKTREE_COLUMN_PX).help(WORKTREE_HELP),
+        SettingsTableColumn::action(REMOVE_COLUMN_PX),
+    ];
+    let mut table = table("git_flow_types", columns, card_width, scale);
+    let layout = table.layout();
+    for topic in &form.topics {
         let key = topic.key;
-        let name = row()
-            .w_full()
-            .when(!compact, |row| row.flex_1())
-            .child(field(theme, "Type", topic.id.clone()))
-            .child(field(theme, "Prefix", topic.prefix.clone()));
-        let branches = row()
-            .w_full()
-            .when(!compact, |row| row.flex_1())
-            .child(field(theme, "Starts from", topic.start_point.clone()))
-            .child(field(theme, "Finishes into", topic.parent.clone()));
+        let group = topic_group(key);
         let method = merge_picker(
             key,
             topic.upstream,
@@ -284,88 +329,84 @@ pub(super) fn topics(
             theme,
             cx,
         );
-        let finish = field(theme, "Finish by", method)
-            .flex_none()
-            .w(scale.px(116.));
         let never = topic.upstream == MergeStrategy::None;
-        let tag = components::checkbox(
+        let tag = checkbox(
             format!("git_flow_type_tag_{key}"),
-            Some("Create tag".into()),
-            topic.tag.into(),
+            None,
+            topic.tag,
             never,
+            &topic.tag_focus,
             theme,
             scale,
-        )
-        .track_focus(&topic.tag_focus)
-        .on_activate(
-            never,
-            ControlActivation::Action,
-            cx.listener(move |view, _: &ClickEvent, _, cx| {
-                if let Some(form) = view.git_flow.form_mut() {
-                    form.toggle_tag(key);
-                    cx.notify();
-                }
-            }),
-        );
-        let worktree = components::checkbox(
-            format!("git_flow_type_worktree_{key}"),
-            Some("Worktree".into()),
-            topic.worktree.into(),
-            false,
-            theme,
-            scale,
-        )
-        .track_focus(&topic.worktree_focus)
-        .on_activate(
-            false,
-            ControlActivation::Action,
-            cx.listener(move |view, _: &ClickEvent, _, cx| {
-                if let Some(form) = view.git_flow.form_mut() {
-                    form.toggle_worktree(key);
-                    cx.notify();
-                }
-            }),
-        );
-        let toggles = row()
-            .w_full()
-            .when(!compact, |row| row.flex_1())
-            .child(div().flex_1().min_w(px(0.)).child(tag))
-            .child(div().flex_1().min_w(px(0.)).child(worktree));
-        let prefix = (topic.tag && !never).then(|| {
-            field(theme, "Tag prefix", topic.tag_prefix.clone())
-                .debug_selector(move || format!("git_flow_type_tag_prefix_{key}"))
-        });
-        let remove = remove_button(
-            format!("git_flow_type_remove_{key}"),
-            theme,
             cx,
-            move |form, cx| form.remove_topic(key, cx),
+            move |form| form.toggle_tag(key),
         );
-        let mut item = group(format!("git_flow_type_{key}"), index == 0, theme);
-        if compact {
-            item = item
-                .child(name)
-                .child(branches)
-                .child(
-                    row()
-                        .child(finish)
-                        .child(div().flex_1().min_w(px(0.)).children(prefix)),
-                )
-                .child(toggles)
-                .child(row().justify_end().child(remove));
-        } else {
-            item = item
-                .child(row().child(name).child(branches).child(finish))
-                .child(
-                    row()
-                        .child(toggles)
-                        .child(div().w(scale.px(195.)).children(prefix))
-                        .child(remove),
-                );
-        }
-        list = list.child(item);
+        let tag_prefix = (topic.tag && !never).then(|| {
+            div()
+                .debug_selector(move || format!("git_flow_type_tag_prefix_{key}"))
+                .flex_1()
+                .min_w(px(0.))
+                .child(topic.tag_prefix.clone())
+        });
+        let worktree = checkbox(
+            format!("git_flow_type_worktree_{key}"),
+            None,
+            topic.worktree,
+            false,
+            &topic.worktree_focus,
+            theme,
+            scale,
+            cx,
+            move |form| form.toggle_worktree(key),
+        );
+        let remove = remove_button(
+            "git_flow_type_remove",
+            key,
+            group.clone(),
+            layout,
+            theme,
+            scale,
+            cx,
+            SettingsForm::remove_topic,
+        );
+        table = table.row(
+            group,
+            vec![
+                topic.id.clone().into_any_element(),
+                topic.prefix.clone().into_any_element(),
+                topic.start_point.clone().into_any_element(),
+                components::settings_table_mark("icons/arrow_right.svg", theme, scale)
+                    .into_any_element(),
+                topic.parent.clone().into_any_element(),
+                method.into_any_element(),
+                div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(tag)
+                    .children(tag_prefix)
+                    .into_any_element(),
+                worktree.into_any_element(),
+                remove,
+            ],
+        );
     }
-    section()
-        .child(title)
-        .when(!form.topics.is_empty(), |el| el.child(list))
+    let table = table.footer(add_button(
+        "git_flow_add_type",
+        "Add branch type",
+        theme,
+        scale,
+        cx,
+        SettingsForm::add_topic,
+    ));
+    section(
+        "git_flow_types_heading",
+        "Branch types",
+        "Short-lived branches you start and finish.",
+        table,
+        theme,
+        scale,
+    )
 }

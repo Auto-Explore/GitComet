@@ -413,6 +413,43 @@ fn the_git_flow_shortcut_reuses_the_editor_and_clears_an_unrelated_search(
 }
 
 #[gpui::test]
+fn a_branch_type_is_one_line_under_a_header_until_the_window_is_narrow(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = repository("main");
+    configure(&settings, &target, FlowPreset::Classic.config("main"));
+    let (handle, mut editor) = open_editor(settings, target, cx);
+    let key = handle
+        .read_with(cx, |view, _| view.git_flow.form().unwrap().topics[0].key)
+        .unwrap();
+    let method: &'static str = format!("git_flow_type_merge_{key}").leak();
+    let worktree: &'static str = format!("git_flow_type_worktree_{key}").leak();
+
+    editor.simulate_resize(size(px(1400.), px(2000.)));
+    redraw(&mut editor);
+    let card = editor.debug_bounds("repository_git_flow").unwrap();
+    let expected =
+        editor.update(|window, _| crate::view::settings_window::layout::card_width(window, 100));
+    assert_eq!(card.size.width, expected);
+    assert!(editor.debug_bounds("git_flow_types_header_0").is_some());
+    let method_bounds = editor.debug_bounds(method).unwrap();
+    let worktree_bounds = editor.debug_bounds(worktree).unwrap();
+    assert!(
+        worktree_bounds.center().y > method_bounds.top()
+            && worktree_bounds.center().y < method_bounds.bottom(),
+        "{worktree_bounds:?} beside {method_bounds:?}"
+    );
+
+    editor.simulate_resize(size(px(MIN_WIDTH), px(2000.)));
+    redraw(&mut editor);
+    assert!(editor.debug_bounds("git_flow_types_header_0").is_none());
+    assert!(
+        editor.debug_bounds(worktree).unwrap().top()
+            > editor.debug_bounds(method).unwrap().bottom()
+    );
+}
+
+#[gpui::test]
 fn the_narrow_editor_keeps_branch_controls_inside_the_content_pane(cx: &mut gpui::TestAppContext) {
     let (_dir, settings, target) = repository("main");
     let (handle, mut editor) = open_editor(settings, target, cx);
@@ -441,7 +478,7 @@ fn the_narrow_editor_keeps_branch_controls_inside_the_content_pane(cx: &mut gpui
             assert!(
                 item.left() >= pane.left()
                     && item.right() <= pane.right()
-                    && item.size.width >= px(24.)
+                    && item.size.width >= px(16.)
                     && item.size.height >= px(16.),
                 "{selector} at {width} is {item:?} inside {pane:?}"
             );

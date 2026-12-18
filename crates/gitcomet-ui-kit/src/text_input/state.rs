@@ -614,6 +614,12 @@ impl TextInputStyle {
     }
 }
 
+/// A field's padding between its border and its text.
+pub(super) const FIELD_PADDING_X_PX: f32 = 8.0;
+const FIELD_BORDER_PX: f32 = 1.0;
+/// From a field's edge to its text, for labels that line up with it.
+pub const TEXT_INPUT_FIELD_TEXT_INSET_PX: f32 = FIELD_PADDING_X_PX + FIELD_BORDER_PX;
+
 /// What a [`TextInput`] draws around its text.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum TextInputChrome {

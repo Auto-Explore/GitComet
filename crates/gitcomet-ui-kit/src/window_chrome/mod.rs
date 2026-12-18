@@ -405,6 +405,16 @@ pub fn resize_edge(
     }
 }
 
+/// The width [`window_frame`] leaves its content: the window less the
+/// frame's side insets and its outline.
+pub fn window_frame_content_width(window: &Window, ui_scale_percent: u32) -> Pixels {
+    let decorations = window.window_decorations();
+    let insets = frame_insets(decorations, window_frame_visual_inset(ui_scale_percent));
+    let outlined = !should_suppress_window_frame(decorations) && should_draw_window_frame_outline();
+    let outline = if outlined { px(2.0) } else { px(0.0) };
+    window.viewport_size().width - insets.left - insets.right - outline
+}
+
 pub fn window_frame(
     theme: AppTheme,
     decorations: Decorations,

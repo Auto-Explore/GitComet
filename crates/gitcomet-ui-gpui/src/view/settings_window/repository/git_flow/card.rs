@@ -181,9 +181,8 @@ impl RepositoryWindow {
                     .debug_selector(|| "git_flow_creations".into()),
             );
         }
-        let compact = window.viewport_size().width
-            < scale.px(components::SETTINGS_NAV_COLUMN_WIDTH_PX + 740.);
-        card.child(table::branches(form, compact, theme, scale, cx))
-            .child(table::topics(form, compact, theme, scale, cx))
+        let width = crate::view::settings_window::layout::card_width(window, percent);
+        card.child(table::branches(form, width, theme, scale, cx))
+            .child(table::topics(form, width, theme, scale, cx))
     }
 }

@@ -335,6 +335,7 @@ pub fn settings_card_with_action(
 pub fn settings_subsection_heading(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
+    hint: Option<SharedString>,
     theme: AppTheme,
     ui_scale: UiScale,
 ) -> Stateful<Div> {
@@ -344,13 +345,30 @@ pub fn settings_subsection_heading(
         .id(id)
         .debug_selector(move || debug.clone())
         .w_full()
+        .min_w(px(0.0))
         .px_2()
         .pt(ui_scale.px(24.0))
         .pb_2()
-        .text_size(theme.ui_text(14.0))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme.colors.foreground.primary)
-        .child(title.into())
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme.ui_text(14.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.colors.foreground.primary)
+                .child(title.into()),
+        )
+        .children(hint.map(|hint| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(theme.ui_text(13.0))
+                .text_color(theme.colors.foreground.secondary)
+                .truncate()
+                .child(hint)
+        }))
 }
 
 /// A bordered container for option lists and details below a row.
