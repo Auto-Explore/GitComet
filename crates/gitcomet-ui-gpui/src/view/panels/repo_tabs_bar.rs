@@ -355,10 +355,11 @@ impl Element for RepoTabSlide {
         let now = Instant::now();
         let drag_offset = self.drag_offset(bounds);
         let layout_x = bounds.left() + self.scroll.scrolled();
+        let animate = window.is_window_active() && !cx.reduce_motion();
         let mut offset_x = window.with_element_state(
             global_id.expect("repo tab slide requires a stable element id"),
             |state: Option<RepoTabSlideState>, window| {
-                let mut state = state.unwrap_or(RepoTabSlideState {
+                let mut state = state.filter(|_| animate).unwrap_or(RepoTabSlideState {
                     layout_x,
                     from_offset_x: px(0.0),
                     started_at: now - REPO_TAB_SLIDE_DURATION,

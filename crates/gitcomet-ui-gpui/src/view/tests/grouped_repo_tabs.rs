@@ -167,6 +167,51 @@ fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext
     }
 }
 
+fn activate_with_reduced_motion(cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, app| {
+        app.set_reduce_motion(true);
+        window.activate();
+    });
+    cx.run_until_parked();
+    cx.update(|window, _| assert!(window.is_window_active()));
+}
+
+#[gpui::test]
+fn repo_tab_layout_changes_immediately_when_inactive_or_motion_is_reduced(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.deactivate_window();
+    cx.update(|window, app| {
+        assert!(!window.is_window_active());
+        app.set_reduce_motion(false);
+    });
+    let mut flat = interleaved();
+    flat.repo_tab_mode = gitcomet_state::model::RepoTabMode::Flat;
+    publish_tabs(&view, flat.clone(), cx);
+    let first = cx.debug_bounds("repo_tab_1").unwrap();
+    publish_tabs(&view, interleaved(), cx);
+    let header = cx.debug_bounds("repo_tab_group_1").unwrap();
+    let primary = cx.debug_bounds("repo_tab_1").unwrap();
+    let linked = cx.debug_bounds("repo_tab_3").unwrap();
+    let other = cx.debug_bounds("repo_tab_2").unwrap();
+    assert!(
+        header.right() <= primary.left(),
+        "{header:?} overlaps {primary:?}"
+    );
+    assert!(primary.right() <= linked.left() && linked.right() <= other.left());
+    activate_with_reduced_motion(cx);
+    publish_tabs(&view, flat, cx);
+    assert!(cx.debug_bounds("repo_tab_group_1").is_none());
+    assert_eq!(cx.debug_bounds("repo_tab_1"), Some(first));
+    assert!(
+        cx.debug_bounds("repo_tab_2").unwrap().right()
+            <= cx.debug_bounds("repo_tab_3").unwrap().left()
+    );
+}
+
 #[gpui::test]
 fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     cx: &mut gpui::TestAppContext,
@@ -210,18 +255,12 @@ fn grouped_repo_tabs_fold_around_the_active_checkout_and_split_on_close(
     assert!(cx.debug_bounds("repo_tab_3").is_some());
 }
 
-fn drag_tab(
+fn hold_tab_at(
     cx: &mut gpui::VisualTestContext,
     source: &'static str,
-    target: &'static str,
-    fraction: f32,
+    end: gpui::Point<gpui::Pixels>,
 ) {
     let start = cx.debug_bounds(source).expect("drag source").center();
-    let bounds = cx.debug_bounds(target).expect("drag target");
-    let end = gpui::point(
-        bounds.left() + bounds.size.width * fraction,
-        bounds.center().y,
-    );
     let modifiers = gpui::Modifiers::default();
     let left = gpui::MouseButton::Left;
     cx.simulate_mouse_move(start, None, modifiers);
@@ -229,8 +268,48 @@ fn drag_tab(
     let step = if start.x < end.x { px(10.0) } else { px(-10.0) };
     cx.simulate_mouse_move(gpui::point(start.x + step, start.y), Some(left), modifiers);
     cx.simulate_mouse_move(end, Some(left), modifiers);
-    cx.simulate_mouse_up(end, left, modifiers);
+}
+
+fn drag_tab(
+    cx: &mut gpui::VisualTestContext,
+    source: &'static str,
+    target: &'static str,
+    fraction: f32,
+) {
+    let bounds = cx.debug_bounds(target).expect("drag target");
+    let end = gpui::point(
+        bounds.left() + bounds.size.width * fraction,
+        bounds.center().y,
+    );
+    hold_tab_at(cx, source, end);
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn reduced_motion_keeps_a_dragged_repo_tab_group_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    activate_with_reduced_motion(cx);
+    publish_tabs(&view, interleaved(), cx);
+    let header = "repo_tab_group_1";
+    let start = cx.debug_bounds(header).unwrap().center();
+    let tab = cx.debug_bounds("repo_tab_1").unwrap();
+    let end = gpui::point(start.x + px(60.0), start.y);
+    hold_tab_at(cx, header, end);
+    test_support::redraw(cx);
+    let moved = cx.debug_bounds(header).unwrap();
+    assert!(moved.contains(&end));
+    let shift = moved.center().x - start.x;
+    assert!(shift > px(40.0), "group moved only {shift:?}");
+    assert_eq!(
+        cx.debug_bounds("repo_tab_1").unwrap().left(),
+        tab.left() + shift
+    );
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert_eq!(cx.debug_bounds(header).unwrap().center(), start);
 }
 
 #[gpui::test]
