@@ -139,32 +139,6 @@ fn indexed_dotted_rows(
     Ok(dotted.into())
 }
 
-/// Stash helper commits are absent from both the log and its lane coordinates.
-fn history_projection(
-    index: HistoryIndexHandle,
-    stashes: &[StashEntry],
-    cancellation: &CancellationToken,
-) -> Result<HistoryProjection> {
-    let mut hidden = Vec::new();
-    let mut hide_helpers = |raw| -> Result<()> {
-        cancellation.check_cancelled()?;
-        hidden.extend(index.parents(raw).iter().skip(1).copied());
-        Ok(())
-    };
-    if stashes.is_empty() {
-        for &raw in index.probable_stash_rows() {
-            hide_helpers(raw as usize)?;
-        }
-    } else {
-        for stash in stashes {
-            if let Some(raw) = index.position(stash.id.as_ref()) {
-                hide_helpers(raw)?;
-            }
-        }
-    }
-    Ok(HistoryProjection::new(index, hidden))
-}
-
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
     pub(super) commit_lanes: Arc<CommitLanes>,
@@ -375,7 +349,7 @@ impl IndexedGraph {
             }
             _ => indexed_dotted_rows(&index, &line_tips, cancellation)?,
         };
-        let projection = history_projection(index, stashes, cancellation)?;
+        let projection = HistoryProjection::for_stashes(index, stashes, cancellation)?;
         let branch_heads: FxHashSet<usize> =
             graph_branch_heads(projection.index.mode, branches, remotes)
                 .filter_map(|id| projection.position(id))

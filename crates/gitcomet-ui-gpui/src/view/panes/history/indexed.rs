@@ -707,7 +707,7 @@ impl HistoryView {
             .as_ref()
             .map(|old| Arc::clone(&old.graph))
         {
-            self.carry_history_find_matches(&old, &next.graph);
+            self.carry_history_find_matches(&old, &next.graph, next.key.stashes_rev);
         }
         self.indexed.presentation = Some(next.clone());
         self.store.dispatch(Msg::IndexedHistory(Event::Publish {
