@@ -6,7 +6,7 @@ use crate::view::conflict_resolver::ConflictChoice;
 use crate::view::panes::diff::input::DiffPaneInput;
 use gitcomet_core::filesystem::DiskVersion;
 use gitcomet_core::text_format::{TextEncoding, TextFormat};
-use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_state::model::{ConflictFileLoadMode, Loadable, RepoId, RepoState};
 use std::fs;
 
 fn pick_ours(
@@ -355,6 +355,46 @@ fn retry_after_failed_stage(cx: &mut gpui::TestAppContext, change: bool) {
 }
 
 #[gpui::test]
+fn the_resolver_accepts_markers_restored_after_a_save_is_confirmed(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let path = dir.path().join("a.txt");
+    let markers = fs::read_to_string(&path).unwrap();
+    pick_ours(cx, &renderer, &view, &store);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    let refresh = |cx: &mut gpui::VisualTestContext, expected: &str| {
+        store.dispatch(Msg::LoadConflictFile {
+            repo_id: REPO,
+            path: "a.txt".into(),
+            mode: ConflictFileLoadMode::Full,
+        });
+        wait_for(
+            cx,
+            &view,
+            &store,
+            "updated worktree contents",
+            |repo| matches!(&repo.conflict_state.conflict_file, Loadable::Ready(Some(file)) if file.current.as_deref() == Some(expected)),
+        );
+    };
+    refresh(cx, "ours\n");
+    fs::write(&path, &markers).unwrap();
+    refresh(cx, &markers);
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert_eq!(
+            pane.conflict_resolver
+                .loaded_file
+                .as_ref()
+                .unwrap()
+                .current
+                .as_deref(),
+            Some(markers.as_str())
+        );
+    });
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
 fn the_resolver_protects_the_confirmed_baseline_and_new_edits_across_refreshes(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -633,6 +673,62 @@ fn the_resolver_blocks_moving_only_the_origin_of_a_visible_or_parked_draft(
             }
         }
     });
+    finish(cx, &view, &store);
+}
+
+#[gpui::test]
+fn the_resolver_rejoins_text_choices_after_status_row_selection(cx: &mut gpui::TestAppContext) {
+    rejoin_text_choice(cx, false);
+}
+
+#[gpui::test]
+fn the_resolver_rejoins_choices_after_an_identical_file_replacement(cx: &mut gpui::TestAppContext) {
+    rejoin_text_choice(cx, true);
+}
+
+fn rejoin_text_choice(cx: &mut gpui::TestAppContext, replace: bool) {
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    let (dir, store, view, renderer, cx) = super::open_resolver_on(cx, |dir| {
+        super::conflicted_merge_files(dir, false, &["a.txt", "b.txt"]);
+    });
+    pick_ours(cx, &renderer, &view, &store);
+    let select = |cx: &mut gpui::VisualTestContext, name: &str| {
+        store.dispatch(if replace {
+            Msg::SelectDiff {
+                repo_id: REPO,
+                target: DiffTarget::working_tree(name.into(), DiffArea::Unstaged),
+            }
+        } else {
+            Msg::SelectConflictDiff {
+                repo_id: REPO,
+                path: name.into(),
+            }
+        });
+        wait_for(
+            cx,
+            &view,
+            &store,
+            "the selected conflict",
+            |repo| matches!(&repo.conflict_state.conflict_file, Loadable::Ready(Some(file)) if file.path.as_path() == std::path::Path::new(name)),
+        );
+    };
+    select(cx, "b.txt");
+    let path = dir.path().join("a.txt");
+    if replace {
+        let copy = dir.path().join("copy.txt");
+        fs::copy(&path, &copy).unwrap();
+        fs::rename(copy, &path).unwrap();
+    }
+    select(cx, "a.txt");
+    cx.update(|_, app| {
+        let pane = renderer.read(app);
+        assert_eq!(pane.conflict_resolver_input.read(app).text(), "ours\n");
+        assert!(pane.conflict_resolved_output_is_modified());
+    });
+    wait_for_full_ours_choice(cx, &view, &store);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(fs::read(path).unwrap(), b"ours\n");
     finish(cx, &view, &store);
 }
 

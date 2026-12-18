@@ -9,6 +9,16 @@ use super::bootstrap::{
     generate_bootstrap_resolved_output, prepare_three_way_syntax_documents,
 };
 use super::*;
+use gitcomet_state::model::{ConflictFile, ConflictFileLoadMode, ConflictState};
+
+fn same_stages(loaded: &ConflictFile, file: &ConflictFile) -> bool {
+    loaded.base == file.base
+        && loaded.base_bytes == file.base_bytes
+        && loaded.ours == file.ours
+        && loaded.ours_bytes == file.ours_bytes
+        && loaded.theirs == file.theirs
+        && loaded.theirs_bytes == file.theirs_bytes
+}
 
 /// View options a same-conflict rebuild carries over from the previous state.
 struct CarriedConflictViewState {
@@ -78,7 +88,7 @@ impl DiffRenderer {
     // A watcher that caught up with a confirmed save may still carry a
     // different source hash (the old hash includes the marker document).
     // Only the session's choices need updating in this case.
-    fn confirms_worktree_save(&self, file: &gitcomet_state::model::ConflictFile) -> bool {
+    fn confirms_worktree_save(&self, file: &ConflictFile) -> bool {
         if self.conflict_resolver.output_saved_format.is_none() {
             return false;
         }
@@ -92,12 +102,7 @@ impl DiffRenderer {
                             .current_bytes
                             .as_deref()
                             .or_else(|| file.current.as_deref().map(str::as_bytes))
-                    && loaded.base == file.base
-                    && loaded.base_bytes == file.base_bytes
-                    && loaded.ours == file.ours
-                    && loaded.ours_bytes == file.ours_bytes
-                    && loaded.theirs == file.theirs
-                    && loaded.theirs_bytes == file.theirs_bytes
+                    && same_stages(loaded, file)
             })
     }
 
@@ -137,50 +142,51 @@ impl DiffRenderer {
     fn should_rebuild_conflict(
         &mut self,
         repo_id: RepoId,
-        file: &gitcomet_state::model::ConflictFile,
+        file: &ConflictFile,
         source_hash: u64,
-        conflict_rev: u64,
+        conflict: &ConflictState,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.conflict_edits.rejoining
-            && self
-                .conflict_resolver
-                .loaded_file
-                .as_ref()
-                .is_some_and(|loaded| {
-                    loaded.base_bytes.is_some()
-                        || loaded.ours_bytes.is_some()
-                        || loaded.theirs_bytes.is_some()
-                })
-            && file.base_bytes.is_none()
-            && file.ours_bytes.is_none()
-            && file.theirs_bytes.is_none()
-            && self
-                .request_conflict_file_load_mode(gitcomet_state::model::ConflictFileLoadMode::Full)
+            && self.request_conflict_file_load_mode(ConflictFileLoadMode::Full)
         {
             return false;
         }
         let same_target = self
             .conflict_resolver
             .matches_target(repo_id, file.path.as_path());
-        let before_write = self
-            .conflict_edits
-            .superseded
-            .as_deref()
-            .is_some_and(|previous| {
-                Some(previous)
-                    == file
-                        .current_bytes
-                        .as_deref()
-                        .or_else(|| file.current.as_deref().map(str::as_bytes))
-            });
+        let conflict_rev = conflict.conflict_rev;
+        let new_revision = self.conflict_resolver.conflict_rev != conflict_rev;
+        let confirmed = same_target && self.confirms_worktree_save(file);
+        if confirmed {
+            self.conflict_resolver.source_hash = Some(source_hash);
+        }
+        let before_write = same_target
+            && !confirmed
+            && self.conflict_edits.superseded == Some(conflict.load_request());
         // A sample is only a rendering hint. On a new load compare the
         // actual bytes too, while ignoring a delayed pre-write snapshot.
-        let changed = (self.conflict_resolver.source_hash != Some(source_hash)
-            || (!before_write
-                && self.conflict_resolver.conflict_rev != conflict_rev
-                && self.conflict_resolver.loaded_file.as_ref() != Some(file)))
-            && !self.confirms_worktree_save(file);
+        let changed = !confirmed
+            && (self.conflict_resolver.source_hash != Some(source_hash)
+                || (!before_write
+                    && new_revision
+                    && self
+                        .conflict_resolver
+                        .loaded_file
+                        .as_ref()
+                        .is_none_or(|loaded| {
+                            loaded.current != file.current
+                                || loaded.current_bytes != file.current_bytes
+                                || !same_stages(loaded, file)
+                        })));
+        if same_target
+            && new_revision
+            && !changed
+            && !before_write
+            && let Some(loaded) = &mut self.conflict_resolver.loaded_file
+        {
+            loaded.disk_version.clone_from(&file.disk_version);
+        }
         self.conflict_resolver.refresh_deferred = same_target
             && (self.conflict_save_pending()
                 || (changed && before_write)
@@ -202,7 +208,7 @@ impl DiffRenderer {
             return false;
         }
         // Update choices and visibility without rebuilding the diff or syntax.
-        if self.conflict_resolver.conflict_rev != conflict_rev {
+        if new_revision {
             self.resync_conflict_resolver_from_state(cx);
         }
         false
@@ -265,13 +271,7 @@ impl DiffRenderer {
         }
 
         let source_hash = conflict_file_source_fingerprint(file);
-        if !self.should_rebuild_conflict(
-            repo_id,
-            file,
-            source_hash,
-            repo.conflict_state.conflict_rev,
-            cx,
-        ) {
+        if !self.should_rebuild_conflict(repo_id, file, source_hash, &repo.conflict_state, cx) {
             return;
         }
         let is_same_conflict = self.conflict_resolver.matches_target(repo_id, &path);

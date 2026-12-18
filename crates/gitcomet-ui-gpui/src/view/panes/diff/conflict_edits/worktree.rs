@@ -2,6 +2,7 @@ use super::{DiffCommand, DiffRenderer, OperationId, RepoId, TextModelSnapshot, c
 use crate::view::{ConflictResolverUiState, conflict_resolver::ResolvedOutputBlockMap};
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_core::text_format::{SideTextFormat, TextFormat};
+use gitcomet_state::model::ConflictLoadRequestId;
 use gitcomet_state::msg::{Msg, WorktreeSaveBaseline, WorktreeSaveOutcome};
 use gpui::Context;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub(super) struct SubmittedEdit {
     snapshot: TextModelSnapshot,
     text: Arc<str>,
     bytes: Arc<[u8]>,
-    previous: Option<Arc<[u8]>>,
+    load_request: ConflictLoadRequestId,
     chosen_format: Option<TextFormat>,
     format: Option<SideTextFormat>,
 }
@@ -44,7 +45,7 @@ pub(super) struct Draft {
     current: TextModelSnapshot,
     saved: Option<TextModelSnapshot>,
     source_format: Option<SideTextFormat>,
-    superseded: Option<Arc<[u8]>>,
+    superseded: Option<ConflictLoadRequestId>,
     save: Save,
 }
 
@@ -52,7 +53,7 @@ struct Output<'a> {
     resolver: &'a mut ConflictResolverUiState,
     current: &'a TextModelSnapshot,
     saved: &'a mut Option<TextModelSnapshot>,
-    superseded: &'a mut Option<Arc<[u8]>>,
+    superseded: &'a mut Option<ConflictLoadRequestId>,
 }
 
 impl Output<'_> {
@@ -73,9 +74,7 @@ impl Save {
             return;
         };
         if written && let Some(file) = output.resolver.loaded_file.as_mut() {
-            if edit.previous.as_ref() != Some(&edit.bytes) {
-                *output.superseded = edit.previous;
-            }
+            *output.superseded = Some(edit.load_request);
             file.current_bytes = Some(edit.bytes);
             file.current = Some(edit.text);
             *output.saved = Some(edit.snapshot);
@@ -308,6 +307,7 @@ impl DiffRenderer {
             return;
         };
         let lifetime = repo.lifetime();
+        let load_request = repo.conflict_state.load_request();
         let root = repo.spec.workdir.clone();
         let Some(file) = self
             .conflict_resolver
@@ -321,7 +321,7 @@ impl DiffRenderer {
             .or_else(|| file.current.as_ref().map(|text| Arc::from(text.as_bytes())));
         let expected_contents = WorktreeSaveBaseline::Resolver {
             lifetime,
-            contents: previous.clone(),
+            contents: previous,
         };
         self.ensure_conflict_resolved_output_materialized(cx);
         let text = self.current_conflict_resolved_output_text(cx);
@@ -343,7 +343,7 @@ impl DiffRenderer {
             snapshot: self.conflict_resolver_input.read(cx).text_snapshot(),
             text: saved_text,
             bytes: bytes.clone(),
-            previous,
+            load_request,
             chosen_format: self.conflict_resolver.output_save_format,
             format: self.conflict_output_text_format(),
         }));

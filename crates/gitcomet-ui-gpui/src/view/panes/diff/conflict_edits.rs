@@ -41,7 +41,7 @@ pub(super) struct ConflictEditSession {
     /// Format supplied by this conflict's session, before any pending conversion.
     pub(super) source_format: Option<gitcomet_core::text_format::SideTextFormat>,
     /// A watcher load started before the last write can arrive afterwards.
-    pub(super) superseded: Option<std::sync::Arc<[u8]>>,
+    pub(super) superseded: Option<gitcomet_state::model::ConflictLoadRequestId>,
     focused: FocusedSave,
     pub(super) lifetime: Option<u64>,
     worktree: worktree::Save,

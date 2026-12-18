@@ -492,7 +492,7 @@ impl ConflictState {
         }
     }
 
-    pub(crate) fn load_request(&self) -> ConflictLoadRequestId {
+    pub fn load_request(&self) -> ConflictLoadRequestId {
         self.load_request
     }
 
