@@ -1234,14 +1234,16 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
         ] {
             git(root, &["config", key, value]);
         }
-        attributes.push_str("secret.txt filter=rot13\n");
-        cases.push(("secret.txt", "ours\n"));
+        std::fs::create_dir(root.join("nested")).unwrap();
+        attributes.push_str("nested/secret.txt filter=rot13\n");
+        cases.push(("nested/secret.txt", "ours\n"));
     }
     std::fs::write(root.join(".gitattributes"), attributes).unwrap();
     let commit = |side: &str| {
         std::fs::write(root.join("notes.txt"), format!("{side}\r\n")).unwrap();
         if cfg!(unix) {
-            std::fs::write(root.join("secret.txt"), format!("{side}\n")).unwrap();
+            std::fs::write(root.join("secret.txt"), format!("root {side}\n")).unwrap();
+            std::fs::write(root.join("nested/secret.txt"), format!("{side}\n")).unwrap();
         }
         git(root, &["add", "."]);
         git(root, &["commit", "-qm", side]);
@@ -1263,11 +1265,18 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
     let commit_id = CommitId("abcdef0011223395".into());
     let diff_renderer = crate::view::test_support::diff_renderer(cx, &view);
     for (path, checked_out) in cases {
+        let filtered = path == "nested/secret.txt";
+        let original = std::fs::read(root.join(path)).unwrap();
+        let other = filtered.then(|| std::fs::read(root.join("secret.txt")).unwrap());
+        if filtered {
+            git(root, &["config", "filter.rot13.required", "true"]);
+            git(root, &["config", "filter.rot13.smudge", "false"]);
+        }
         let mut repo = simple_conflict_repo(repo_id, root, &commit_id, std::path::Path::new(path));
         let Loadable::Ready(Some(file)) = &mut repo.conflict_state.conflict_file else {
             panic!("missing conflict")
         };
-        file.current_bytes = Some(std::fs::read(root.join(path)).unwrap().into());
+        file.current_bytes = Some(original.clone().into());
         file.capture_disk_version(root);
         apply_state(cx, &view, app_state_with_active_repo(repo));
         let exit_code = Arc::new(std::sync::atomic::AtomicI32::new(-1));
@@ -1284,6 +1293,23 @@ fn a_mergetool_side_is_written_as_git_checks_it_out(cx: &mut gpui::TestAppContex
             });
         });
         wait_for_conflict_save(cx, &view);
+        if let Some(other) = other {
+            assert_eq!(exit_code.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert_eq!(std::fs::read(root.join(path)).unwrap(), original);
+            assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
+            git(
+                root,
+                &["config", "filter.rot13.smudge", "tr A-Za-z N-ZA-Mn-za-m"],
+            );
+            cx.update(|_, app| {
+                diff_renderer.update(app, |pane, cx| {
+                    assert_eq!(pane.focused_retry_available(), Some(true));
+                    pane.retry_focused_save(cx);
+                })
+            });
+            wait_for_conflict_save(cx, &view);
+            assert_eq!(std::fs::read(root.join("secret.txt")).unwrap(), other);
+        }
         assert_eq!(
             exit_code.load(std::sync::atomic::Ordering::SeqCst),
             0,

@@ -1529,6 +1529,11 @@ fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppCo
         cx.update(|_, app| renderer.read(app).focused_retry_available()),
         Some(false)
     );
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| pane.clear_diff_selection_or_exit(REPO, cx));
+    });
+    assert_eq!(exit.load(Ordering::SeqCst), 1, "explicit abort");
+    assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(&view, cx);
 }
