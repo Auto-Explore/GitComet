@@ -916,6 +916,32 @@ pub struct Submodule {
     /// Where `.gitmodules` says it comes from, without credentials; `None`
     /// when unmapped or unreadable.
     pub url: Option<Arc<str>>,
+    /// Listed inside another submodule rather than directly in this
+    /// repository.
+    pub nested: bool,
+    /// How the checkout stands against the recorded commit. `None` for
+    /// nested or unloaded rows, or when the facts could not be read.
+    pub sync: Option<SubmoduleSync>,
+}
+
+/// What a loaded first-level submodule's checkout holds beyond its recorded
+/// commit.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleSync {
+    /// How far the checkout moved, zero when in sync; `None` when either
+    /// commit is missing locally.
+    pub drift: Option<SubmoduleDrift>,
+    /// Uncommitted changes to tracked files inside, as the parent's status
+    /// reports them, so `submodule.<name>.ignore` applies.
+    pub has_inner_changes: bool,
+}
+
+/// Commits the checked-out submodule commit has that the recorded one lacks
+/// (`ahead`), and the reverse (`behind`).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SubmoduleDrift {
+    pub ahead: u32,
+    pub behind: u32,
 }
 
 /// A first-level submodule and a commit its parent records for it.

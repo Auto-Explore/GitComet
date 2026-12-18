@@ -22,6 +22,8 @@ fn listed_submodule(path: &str) -> Submodule {
         status: SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }
 }
 
