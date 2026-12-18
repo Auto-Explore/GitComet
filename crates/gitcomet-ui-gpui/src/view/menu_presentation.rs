@@ -71,14 +71,12 @@ fn action_tone(action: &ContextMenuAction) -> Option<ContextMenuTone> {
                     ..
                 },
         } => ContextMenuTone::Danger,
-        // Discarding cannot be undone from the index or the editor, but the
-        // icons are the ordinary refresh and undo.
         ContextMenuAction::DiscardWorktreeChangesSelectionOrPath { .. }
         | ContextMenuAction::ApplyWorktreePatch { reverse: true, .. }
         | ContextMenuAction::DiscardFileEdits { .. }
         | ContextMenuAction::OpenPopover {
             kind: PopoverKind::DiscardFolderChangesConfirm { .. },
-        } => ContextMenuTone::Warning,
+        } => ContextMenuTone::Danger,
         // Publishing, though the icons name what is published.
         ContextMenuAction::PushWithTags { .. }
         | ContextMenuAction::RunLargeFileCommand {
@@ -116,11 +114,15 @@ fn is_extension_entry(action: &ContextMenuAction) -> bool {
 
 // The extension API has no way yet to give a menu entry its colour, so an
 // extension's entries are still coloured from their English labels, as every
-// entry was before. These two go once the API can carry a tone, which belongs
-// with making extension labels translatable.
+// entry was before.
+
+fn is_extension_discard(label: &str) -> bool {
+    label.starts_with("Discard ") || label.trim_end_matches(['.', '…']) == "Discard"
+}
 
 fn extension_label_tone(label: &str, icon_path: Option<&str>) -> ContextMenuTone {
     if label.starts_with("Force push")
+        || is_extension_discard(label)
         || label.contains("Delete")
         || label.contains("Drop")
         || label.contains("Remove")
@@ -145,6 +147,9 @@ fn extension_label_tone(label: &str, icon_path: Option<&str>) -> ContextMenuTone
 fn extension_label_icon(label: &str) -> Option<&'static str> {
     if label.starts_with("Force push") {
         return Some("icons/warning.svg");
+    }
+    if is_extension_discard(label) {
+        return Some("icons/refresh.svg");
     }
     if label.starts_with("Pull") {
         return Some("icons/arrow_down.svg");

@@ -15,6 +15,10 @@ shows an unstaged deletion. Use Undo in the Files sidebar to restore the working
 copy. Folders, submodules, unresolved conflicts, and missing files cannot be
 deleted through this action.
 
+**Discard changes** has a red icon because it can permanently remove local
+edits. The same color marks discard actions for selections, folders, unsaved
+edits, lines, and hunks.
+
 ## Explorer
 
 Click a file to preview it. Click a folder or its chevron to expand or collapse it

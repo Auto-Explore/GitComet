@@ -1,6 +1,7 @@
 use super::*;
-use crate::view::RepoId;
 use crate::view::panes::ExplorerAction;
+use crate::view::{RepoId, StatusSection};
+use gitcomet_core::domain::DiffArea;
 
 const REPO: RepoId = RepoId(1);
 
@@ -73,6 +74,8 @@ fn icons_imply_their_tones() {
         ("icons/minus.svg", ContextMenuTone::Warning),
         ("icons/arrow_up.svg", ContextMenuTone::Success),
         ("icons/plus.svg", ContextMenuTone::Success),
+        ("icons/refresh.svg", ContextMenuTone::Neutral),
+        ("icons/undo.svg", ContextMenuTone::Neutral),
         ("icons/copy.svg", ContextMenuTone::Neutral),
         ("icons/cloud.svg", ContextMenuTone::Neutral),
     ] {
@@ -97,12 +100,41 @@ fn actions_whose_colour_is_not_their_icons_say_so() {
             ContextMenuTone::Danger,
         ),
         (
+            "icons/refresh.svg",
+            ContextMenuAction::DiscardWorktreeChangesSelectionOrPath {
+                repo_id: REPO,
+                area: DiffArea::Unstaged,
+                path: "a.txt".into(),
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/refresh.svg",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::DiscardFolderChangesConfirm {
+                    repo_id: REPO,
+                    section: StatusSection::Unstaged,
+                    folder: std::path::Path::new("src").into(),
+                },
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/refresh.svg",
+            ContextMenuAction::ApplyWorktreePatch {
+                repo_id: REPO,
+                patch: "discard patch".into(),
+                reverse: true,
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
             "icons/undo.svg",
             ContextMenuAction::DiscardFileEdits {
                 repo_id: REPO,
                 path: "a.txt".into(),
             },
-            ContextMenuTone::Warning,
+            ContextMenuTone::Danger,
         ),
         (
             "icons/trash.svg",
@@ -169,6 +201,9 @@ fn destructive_extension_entries_without_icons_keep_a_warning_cue() {
     for (label, icon) in [
         ("Remove review", "icons/trash.svg"),
         ("Delete draft", "icons/trash.svg"),
+        ("Discard", "icons/refresh.svg"),
+        ("Discard…", "icons/refresh.svg"),
+        ("Discard changes", "icons/refresh.svg"),
         ("Force push review", "icons/warning.svg"),
     ] {
         assert_eq!(
