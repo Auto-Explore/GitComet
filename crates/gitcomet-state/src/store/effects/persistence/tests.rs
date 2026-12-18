@@ -303,3 +303,37 @@ fn forget_follows_a_pending_close_and_preserves_another_windows_tabs() {
     assert_eq!(saved.open_repos, [other]);
     assert!(saved.recent_repos.is_empty(), "{:?}", saved.recent_repos);
 }
+
+#[test]
+fn preference_changes_keep_their_order_and_destination_until_exit() {
+    use crate::store::{AppStore, StoreExecutorPool};
+    use session::UiSettings;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    {
+        let _guard = session::push_test_session_file_path_override(path.clone());
+        for patch in [
+            UiSettings {
+                diff_engine: Some("difftastic".into()),
+                diff_word_wrap: Some(true),
+                ..Default::default()
+            },
+            UiSettings {
+                sidebar_width: Some(480),
+                ..Default::default()
+            },
+            UiSettings {
+                diff_engine: Some("line_by_line".into()),
+                ..Default::default()
+            },
+        ] {
+            AppStore::enqueue_ui_settings(patch);
+        }
+    }
+    let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+    crate::store::flush_session_updates(std::iter::empty(), &writer);
+    let read = session::load_from_path(&path);
+    assert_eq!(read.diff_engine.as_deref(), Some("line_by_line"));
+    assert_eq!(read.diff_word_wrap, Some(true));
+    assert_eq!(read.sidebar_width, Some(480));
+}

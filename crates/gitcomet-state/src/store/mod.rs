@@ -887,6 +887,20 @@ fn flush_session_updates(
 }
 
 impl AppStore {
+    /// Order changes from every window on the shared session writer. Resolve
+    /// the target before handing off so queued work keeps its original path.
+    pub fn enqueue_ui_settings(settings: crate::session::UiSettings) {
+        let Some(path) = crate::session::default_session_file_path() else {
+            return;
+        };
+        let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+        writer.spawn(move || {
+            if let Err(error) = crate::session::persist_ui_settings_to_path(settings, &path) {
+                eprintln!("Could not save UI settings: {error}");
+            }
+        });
+    }
+
     /// On exit, let live and retiring stores schedule their accepted tab changes,
     /// then drain the shared session writer, including work from closed windows.
     pub fn flush_session_updates() {
