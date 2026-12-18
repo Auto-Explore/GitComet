@@ -11,7 +11,11 @@
 //! back at the same line.
 
 use super::helpers::first_not_before;
-use super::*;
+use super::helpers::state::DiffListBuilt;
+use super::{
+    DiffBody, DiffPaneInput, DiffRenderer, DiffTarget, DiffViewMode, Loadable, Pixels, Point,
+    RenderedPreviewKind, RenderedPreviewMode, RepoId, UniformListScrollHandle, point, px,
+};
 
 /// Scroll state shared across file previews, reloads and the Edit toggle.
 #[derive(Default)]

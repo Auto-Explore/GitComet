@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::Upstream;
+use gitcomet_core::services::MergeOptions;
 
 static MERGETOOL_TRACE_TEST_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
@@ -226,13 +227,13 @@ impl GitRepository for UnsupportedRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         if let Some(calls) = self.merge_ref_calls.as_ref() {
             calls
                 .lock()
                 .expect("merge ref recording mutex")
-                .push((reference.to_string(), fast_forward));
+                .push((reference.to_string(), options.fast_forward));
         }
         unsupported_repo_result()
     }

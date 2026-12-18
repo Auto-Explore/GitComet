@@ -262,28 +262,20 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    /// The main window's side panes as they are now: widths, then whether
-    /// each is collapsed. A hosted pane has none.
-    pub(super) fn side_pane_layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)> {
+    fn live_side_panes_width(&self, cx: &App) -> Option<Pixels> {
         if self.hosted_decor.is_some() {
             return None;
         }
         self.commands
             .navigation
             .as_ref()
-            .and_then(|nav| nav.layout(cx))
+            .and_then(|nav| nav.side_panes_width(cx))
     }
 
     pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) =
-            self.side_pane_layout(cx)
-        else {
-            return;
-        };
-        self.layout_sidebar_render_width = sidebar;
-        self.layout_details_render_width = details;
-        self.layout_sidebar_collapsed = sidebar_collapsed;
-        self.layout_details_collapsed = details_collapsed;
+        if let Some(width) = self.live_side_panes_width(cx) {
+            self.layout_side_panes_width = width;
+        }
     }
 
     pub(in crate::view) fn set_theme(&mut self, theme: AppTheme, cx: &mut gpui::Context<Self>) {
@@ -521,6 +513,68 @@ impl DiffRenderer {
         } else {
             self.conflict_edits.blocks = conflict_resolver::ResolvedOutputBlockMap::default();
         }
+    }
+
+    /// Follows an edit of the resolved output: folds it into the block map and
+    /// the syntax tree, tracks whether the output differs from what was saved,
+    /// and schedules the outline for the new text.
+    fn on_conflict_resolver_input_changed(
+        &mut self,
+        input: Entity<components::TextInput>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _perf_scope =
+            crate::view::perf::span(crate::view::perf::ViewPerfSpan::ResolvedOutputEditObserve);
+        let (output_snapshot, edit_deltas) = input.update(cx, |input, _| {
+            (input.text_snapshot(), input.drain_recent_utf8_edit_deltas())
+        });
+        let outline_edit_delta = (edit_deltas.len() == 1)
+            .then(|| edit_deltas.first().cloned())
+            .flatten();
+        // Fold the tree forward before anything else looks at the
+        // buffer, so the very next frame paints from a tree that
+        // already describes what was just typed.
+        let syntax_edit = coalesce_resolved_output_edit_deltas(&edit_deltas);
+        self.conflict_edits.apply_output_edits(
+            &self.conflict_resolver.marker_segments,
+            edit_deltas,
+            &output_snapshot.rope(),
+        );
+        if !self.conflict_resolved_output_is_streamed() {
+            self.refresh_conflict_resolved_output_syntax(&output_snapshot, syntax_edit, cx);
+        }
+        let source_revision = ResolvedOutputSourceRevision::from_snapshot(&output_snapshot);
+        let output_modified = resolved_output_snapshot_is_modified(
+            self.conflict_edits.saved_snapshot.as_ref(),
+            &output_snapshot,
+        );
+        if self.conflict_edits.modified != output_modified {
+            self.conflict_edits.modified = output_modified;
+            cx.notify();
+        }
+        let outline_delta = resolved_outline_delta_for_snapshot_transition(
+            &self.conflict_edits.preview.text,
+            &output_snapshot,
+            outline_edit_delta,
+        );
+
+        let path = self.conflict_resolver.path.clone();
+        if self
+            .conflict_edits
+            .preview
+            .matches(path.as_ref(), source_revision)
+        {
+            return;
+        }
+
+        self.conflict_edits
+            .preview
+            .observe(path.as_ref(), source_revision);
+        self.schedule_conflict_resolved_outline_recompute(path, source_revision, outline_delta, cx);
+        // The Save gates derive effective resolutions from the live
+        // editor text, so the containing toolbar must re-render for
+        // every edit even while session state remains deferred.
+        cx.notify();
     }
 
     pub(in crate::view) fn conflict_resolved_output_is_modified(&self) -> bool {

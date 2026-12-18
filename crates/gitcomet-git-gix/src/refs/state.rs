@@ -20,6 +20,17 @@ pub(crate) fn root_ref(repo: &gix::Repository, root: RootRef) -> Result<Option<g
         .map(|(id, _)| id))
 }
 
+pub(crate) fn single_merge_head(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> {
+    let path = repo.git_dir().join("MERGE_HEAD");
+    let heads = std::fs::read(&path).map_err(|error| {
+        failure(&error)
+            .with_source(error)
+            .with_context("read merge heads", Some(&path))
+    })?;
+    let id = gix::ObjectId::from_hex(heads.trim_ascii()).ok();
+    Ok(id.filter(|id| id.kind() == repo.object_hash()))
+}
+
 pub(crate) fn operation_state(repo: &gix::Repository) -> Result<Option<gix::state::InProgress>> {
     use gix::state::InProgress as S;
     let files = repo.state();

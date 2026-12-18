@@ -1,5 +1,4 @@
 use super::{SettingsCategory, ThemeMode, layout, settings_window_options};
-use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::kit::window_chrome::{TitleBarState, TitledWindow};
 use crate::menu_labels::REPOSITORY_SETTINGS;
 use crate::theme::AppTheme;
@@ -9,19 +8,32 @@ use gitcomet_state::model::RepoState;
 use gitcomet_state::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Entity, FontWeight, Render, ScrollHandle, SharedString, Stateful, Window, div,
-    px,
+    App, Entity, FontWeight, Render, ScrollHandle, SharedString, Stateful, Window, div, px,
 };
 use std::path::{Path, PathBuf};
 
+mod git_flow;
+mod navigation;
 #[cfg(test)]
 mod tests;
+
+use git_flow::GitFlowPage;
+pub(super) use navigation::RepositorySection;
 
 pub(crate) fn menu_path(repo: &RepoState) -> Option<&Path> {
     (!repo.is_provisional_external_drop_open()).then_some(&repo.spec.workdir)
 }
 
 pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
+    open_section(path, RepositorySection::General, origin, cx)
+}
+
+pub(super) fn open_section(
+    path: PathBuf,
+    section: RepositorySection,
+    origin: gpui::AnyWindowHandle,
+    cx: &mut App,
+) {
     let Some(settings) = crate::app::repository_settings(cx) else {
         return;
     };
@@ -35,7 +47,7 @@ pub(crate) fn open(path: PathBuf, origin: gpui::AnyWindowHandle, cx: &mut App) {
         })
         .await;
         cx.update(move |cx| match result {
-            Ok(target) => show(settings, target, cx),
+            Ok(target) => show_section(settings, target, section, cx),
             Err((path, reason)) => {
                 let _ = origin.update(cx, |_, window, cx| {
                     window.prompt(
@@ -60,7 +72,12 @@ pub(super) fn open_windows(
         .filter_map(|window| window.downcast::<RepositoryWindow>())
 }
 
-fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut App) {
+fn show_section(
+    settings: RepositorySettings,
+    target: RepositorySettingsTarget,
+    section: RepositorySection,
+    cx: &mut App,
+) {
     let title: SharedString = format!(
         "{REPOSITORY_SETTINGS} — {}",
         path_display::path_display_string(&target.workdir)
@@ -72,13 +89,28 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
             .unwrap_or(false)
         {
             let _ = handle.update(cx, |view, window, cx| {
-                if !view.dirty(cx) && matches!(view.save_state, SaveState::Idle) {
+                window.activate();
+                if view.target.workdir != target.workdir {
+                    if view.dirty(cx) || view.saving() {
+                        if section == RepositorySection::GitFlow {
+                            drop(window.prompt(
+                                gpui::PromptLevel::Warning,
+                                "Another worktree has unsaved settings",
+                                Some("Save or discard the changes in this window before opening Git Flow for another worktree."),
+                                &[gpui::PromptButton::new("OK")],
+                                cx,
+                            ));
+                        }
+                        return;
+                    }
                     view.target.workdir = target.workdir;
                     view.target.linked = target.linked;
                     view.title = title;
+                    view.git_flow = GitFlowPage::default();
                     window.set_window_title(&view.title);
                 }
-                window.activate();
+                view.search_input.update(cx, |input, cx| input.set_text("", cx));
+                view.select_section(section, window, cx);
                 cx.notify();
             });
             cx.activate(true);
@@ -97,7 +129,11 @@ fn show(settings: RepositorySettings, target: RepositorySettingsTarget, cx: &mut
             }
             false
         });
-        cx.new(|cx| RepositoryWindow::new(settings, target, title, window, cx))
+        cx.new(|cx| {
+            let mut view = RepositoryWindow::new(settings, target, title, window, cx);
+            view.select_section(section, window, cx);
+            view
+        })
     })
     .expect("failed to open Repository Settings");
     cx.activate(true);
@@ -120,6 +156,8 @@ pub(crate) struct RepositoryWindow {
     search_query: String,
     nav_scroll: ScrollHandle,
     settings_window_scroll: ScrollHandle,
+    section: RepositorySection,
+    git_flow: GitFlowPage,
     input: Entity<components::TextInput>,
     save_state: SaveState,
     confirming: bool,
@@ -156,10 +194,17 @@ impl RepositoryWindow {
         })
         .detach();
         let search_input = layout::search_input(window, cx);
-        cx.observe(&search_input, |view, input, cx| {
+        cx.observe_in(&search_input, window, |view, input, window, cx| {
             let query = input.read(cx).text().trim().to_lowercase();
             if view.search_query != query {
                 view.search_query = query;
+                if !view.section.matches(&view.search_query)
+                    && let Some(section) = RepositorySection::ALL
+                        .into_iter()
+                        .find(|section| section.matches(&view.search_query))
+                {
+                    view.show_section(section, window, cx);
+                }
                 cx.notify();
             }
         })
@@ -176,7 +221,6 @@ impl RepositoryWindow {
             input.set_text(target.custom_name.clone().unwrap_or_default(), cx);
             input
         });
-        window.focus(&input.read(cx).focus_handle(), cx);
         cx.observe(&input, |this, input, cx| {
             if let SaveState::Failed { name, .. } = &this.save_state
                 && input.read(cx).text().trim() != name
@@ -200,6 +244,8 @@ impl RepositoryWindow {
             search_query: String::new(),
             nav_scroll: ScrollHandle::default(),
             settings_window_scroll: ScrollHandle::default(),
+            section: RepositorySection::General,
+            git_flow: GitFlowPage::default(),
             input,
             save_state: SaveState::Idle,
             confirming: false,
@@ -217,12 +263,20 @@ impl RepositoryWindow {
         cx.notify();
     }
 
+    fn saving(&self) -> bool {
+        matches!(self.save_state, SaveState::Saving) || self.git_flow.saving()
+    }
+
     fn dirty(&self, cx: &App) -> bool {
+        self.name_dirty(cx) || self.git_flow.dirty(cx)
+    }
+
+    fn name_dirty(&self, cx: &App) -> bool {
         self.input.read(cx).text().trim() != self.target.custom_name.as_deref().unwrap_or_default()
     }
 
     fn save(&mut self, cx: &mut gpui::Context<Self>) {
-        if matches!(self.save_state, SaveState::Saving) || !self.dirty(cx) {
+        if matches!(self.save_state, SaveState::Saving) || !self.name_dirty(cx) {
             return;
         }
         let name = self.input.read(cx).text().trim().to_owned();
@@ -265,7 +319,7 @@ impl RepositoryWindow {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.confirming || matches!(self.save_state, SaveState::Saving) {
+        if self.confirming || self.saving() {
             if quitting {
                 crate::app::cancel_pending_restart(cx);
             }
@@ -279,7 +333,11 @@ impl RepositoryWindow {
         self.confirming = true;
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            "Discard unsaved repository name?",
+            if self.git_flow.dirty(cx) {
+                "Discard unsaved repository settings?"
+            } else {
+                "Discard unsaved repository name?"
+            },
             Some(&self.target.workdir.display().to_string()),
             &[
                 gpui::PromptButton::cancel("Keep editing"),
@@ -305,39 +363,6 @@ impl RepositoryWindow {
         .detach();
     }
 
-    fn navigation(
-        &self,
-        theme: AppTheme,
-        percent: u32,
-        cx: &mut gpui::Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let scale = ui_scale::UiScale::from_percent(percent).with_appearance(theme.metrics);
-        let mut items = Vec::new();
-        if "general custom repository name display name custom name rename alias folder checkout worktree workspace"
-            .contains(&self.search_query)
-        {
-            let general = SettingsCategory::General;
-            items.push(
-                components::settings_nav_item(
-                    general.nav_id(),
-                    general.icon(),
-                    general.label(),
-                    true,
-                    theme,
-                    scale,
-                )
-                .on_activate(
-                    false,
-                    ControlActivation::Action,
-                    cx.listener(|view, _: &ClickEvent, window, cx| {
-                        window.focus(&view.input.read(cx).focus_handle(), cx);
-                    }),
-                ),
-            );
-        }
-        layout::navigation(&self.search_input, &self.nav_scroll, items, theme, scale)
-    }
-
     fn general_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         let target = &self.target;
         let name = repository_names::label(
@@ -352,9 +377,9 @@ impl RepositoryWindow {
                 .text_color(theme.colors.foreground.secondary)
         };
         let (button, enabled) = match self.save_state {
-            SaveState::Idle => ("Save", self.dirty(cx)),
+            SaveState::Idle => ("Save", self.name_dirty(cx)),
             SaveState::Saving => ("Saving…", false),
-            SaveState::Failed { .. } => ("Retry", self.dirty(cx)),
+            SaveState::Failed { .. } => ("Retry", self.name_dirty(cx)),
         };
         let save = components::Button::new("repository_name_save", button)
             .style(components::ButtonStyle::Filled)
@@ -431,9 +456,7 @@ impl RepositoryWindow {
 pub(crate) fn guard_quit(cx: &mut App) -> bool {
     for handle in open_windows(cx) {
         if handle
-            .read_with(cx, |view, cx| {
-                view.dirty(cx) || matches!(view.save_state, SaveState::Saving)
-            })
+            .read_with(cx, |view, cx| view.dirty(cx) || view.saving())
             .unwrap_or(false)
         {
             let _ = handle.update(cx, |view, window, cx| {
@@ -464,7 +487,10 @@ impl Render for RepositoryWindow {
         crate::theme::set_window_theme(cx, id, theme);
         let page = layout::page(
             self.navigation(theme, percent, cx),
-            self.general_card(theme, cx),
+            match self.section {
+                RepositorySection::General => self.general_card(theme, cx),
+                RepositorySection::GitFlow => self.git_flow_card(theme, percent, window, cx),
+            },
             &self.settings_window_scroll,
             theme,
         );

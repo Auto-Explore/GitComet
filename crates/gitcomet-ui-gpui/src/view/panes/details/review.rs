@@ -387,9 +387,12 @@ impl DetailsPaneView {
         cx.notify();
     }
 
+    /// The list's focus and key container. A header that holds the list's
+    /// search toggle goes in `header`, so the filter bar opens below it.
     pub(in crate::view) fn review_file_container(
         &self,
         list: FileListId,
+        header: Option<AnyElement>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         div()
@@ -415,6 +418,7 @@ impl DetailsPaneView {
                     }
                 }),
             )
+            .children(header)
             .children(self.review_search_bar(list, cx))
     }
 

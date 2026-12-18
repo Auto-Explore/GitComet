@@ -295,7 +295,7 @@ pub(super) fn panel(
     // A chromeless input with a leading magnifier, matching the repository
     // picker's search field.
     search.update(cx, |input, cx| {
-        input.set_chromeless(true, cx);
+        input.set_chrome(components::TextInputChrome::None, cx);
         input.set_leading_icon(Some("icons/zoom.svg"), cx);
     });
 

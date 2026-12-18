@@ -1,5 +1,5 @@
 use super::{InternalMsg, RepoCommandKind, WorktreeSaveOutcome};
-use crate::model::RepoId;
+use crate::model::{RepoId, SubmoduleTrustPromptOperation};
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -30,6 +30,14 @@ impl WorktreeRemoval {
             },
         }
     }
+}
+
+/// A Git Flow command, with the sign-in a retry after a prompt staged.
+#[derive(Clone, Debug)]
+pub struct GitFlowRun {
+    pub repo_id: RepoId,
+    pub command: super::GitFlowCommandKind,
+    pub auth: Option<StagedGitAuth>,
 }
 
 #[derive(Clone, Debug, strum::IntoStaticStr)]
@@ -332,6 +340,7 @@ pub enum RepoCommandEffect {
     MergeAbort {
         repo_id: RepoId,
     },
+    GitFlow(GitFlowRun),
     CreateTag {
         repo_id: RepoId,
         name: String,
@@ -418,7 +427,8 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::RebaseContinue { auth: $auth, .. }
             | RepoCommandEffect::RewordCommit { auth: $auth, .. }
             | RepoCommandEffect::PushTag { auth: $auth, .. }
-            | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. } => $then,
+            | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
+            | RepoCommandEffect::GitFlow(GitFlowRun { auth: $auth, .. }) => $then,
             RepoCommandEffect::SaveWorktreeFile { .. }
             | RepoCommandEffect::AppendGitignorePatterns { .. }
             | RepoCommandEffect::AppendGitattributesRule { .. }
@@ -488,6 +498,69 @@ fn failed_save(
 }
 
 impl RepoCommandEffect {
+    /// The failure reply of a conflict resolution command; `None` for others.
+    fn conflict_resolution_failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
+        match self {
+            RepoCommandEffect::CheckoutConflictSide {
+                repo_id,
+                path,
+                side,
+            } => {
+                Some(RepoCommandKind::CheckoutConflict { path, side }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::AcceptConflictDeletion { repo_id, path } => {
+                Some(RepoCommandKind::AcceptConflictDeletion { path }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
+                Some(RepoCommandKind::CheckoutConflictBase { path }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::LaunchMergetool { repo_id, merge } => {
+                Some(RepoCommandKind::LaunchMergetool { merge }.finished(repo_id, Err(error)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The failure reply of a submodule trust check; `None` for other commands.
+    fn submodule_trust_failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
+        match self {
+            RepoCommandEffect::CheckSubmoduleAddTrust {
+                repo_id,
+                url,
+                path,
+                branch,
+                name,
+                force,
+                ..
+            } => Some(InternalMsg::SubmoduleTrustChecked {
+                repo_id,
+                operation: SubmoduleTrustPromptOperation::Add {
+                    url,
+                    path,
+                    branch,
+                    name,
+                    force,
+                },
+                result: Err(error),
+            }),
+            RepoCommandEffect::CheckSubmoduleUpdateTrust { repo_id, .. } => {
+                Some(InternalMsg::SubmoduleTrustChecked {
+                    repo_id,
+                    operation: SubmoduleTrustPromptOperation::Update,
+                    result: Err(error),
+                })
+            }
+            RepoCommandEffect::CheckSubmoduleLoadTrust { repo_id, path, .. } => {
+                Some(InternalMsg::SubmoduleTrustChecked {
+                    repo_id,
+                    operation: SubmoduleTrustPromptOperation::Load { path },
+                    result: Err(error),
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
         match self {
             RepoCommandEffect::SaveWorktreeFile {
@@ -585,35 +658,10 @@ impl RepoCommandEffect {
                     .command(path, delete_branch)
                     .finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::CheckSubmoduleAddTrust {
-                repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
-                ..
-            } => Some(InternalMsg::SubmoduleAddTrustChecked {
-                repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
-                result: Err(error),
-            }),
-            RepoCommandEffect::CheckSubmoduleUpdateTrust { repo_id, .. } => {
-                Some(InternalMsg::SubmoduleUpdateTrustChecked {
-                    repo_id,
-                    result: Err(error),
-                })
-            }
-            RepoCommandEffect::CheckSubmoduleLoadTrust { repo_id, path, .. } => {
-                Some(InternalMsg::SubmoduleLoadTrustChecked {
-                    repo_id,
-                    path,
-                    result: Err(error),
-                })
+            effect @ (RepoCommandEffect::CheckSubmoduleAddTrust { .. }
+            | RepoCommandEffect::CheckSubmoduleUpdateTrust { .. }
+            | RepoCommandEffect::CheckSubmoduleLoadTrust { .. }) => {
+                effect.submodule_trust_failed(error)
             }
             RepoCommandEffect::AddSubmodule {
                 repo_id,
@@ -874,6 +922,9 @@ impl RepoCommandEffect {
             RepoCommandEffect::MergeAbort { repo_id } => {
                 Some(RepoCommandKind::MergeAbort.finished(repo_id, Err(error)))
             }
+            RepoCommandEffect::GitFlow(run) => {
+                Some(RepoCommandKind::GitFlow(run.command).finished(run.repo_id, Err(error)))
+            }
             RepoCommandEffect::CreateTag {
                 repo_id,
                 name,
@@ -921,21 +972,11 @@ impl RepoCommandEffect {
             } => Some(
                 RepoCommandKind::SetRemoteUrl { name, url, kind }.finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::CheckoutConflictSide {
-                repo_id,
-                path,
-                side,
-            } => {
-                Some(RepoCommandKind::CheckoutConflict { path, side }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::AcceptConflictDeletion { repo_id, path } => {
-                Some(RepoCommandKind::AcceptConflictDeletion { path }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
-                Some(RepoCommandKind::CheckoutConflictBase { path }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::LaunchMergetool { repo_id, merge } => {
-                Some(RepoCommandKind::LaunchMergetool { merge }.finished(repo_id, Err(error)))
+            effect @ (RepoCommandEffect::CheckoutConflictSide { .. }
+            | RepoCommandEffect::AcceptConflictDeletion { .. }
+            | RepoCommandEffect::CheckoutConflictBase { .. }
+            | RepoCommandEffect::LaunchMergetool { .. }) => {
+                effect.conflict_resolution_failed(error)
             }
         }
     }

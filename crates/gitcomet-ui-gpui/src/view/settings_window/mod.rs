@@ -820,6 +820,7 @@ pub(crate) fn open_settings_window(cx: &mut App) {
 pub(in crate::view) enum SettingsDestination {
     Workspace(session::WorkspaceId),
     Repository(PathBuf),
+    GitFlow(PathBuf),
 }
 
 impl SettingsDestination {
@@ -827,6 +828,9 @@ impl SettingsDestination {
         match self {
             Self::Workspace(id) => open_settings_window_to_workspace(cx, id),
             Self::Repository(path) => repository::open(path, origin, cx),
+            Self::GitFlow(path) => {
+                repository::open_section(path, repository::RepositorySection::GitFlow, origin, cx)
+            }
         }
     }
 }
@@ -993,6 +997,15 @@ fn settings_window_frame(
     }
 }
 
+/// The width [`settings_window_frame`] leaves the window's content.
+fn settings_window_content_width(window: &Window, ui_scale_percent: u32) -> Pixels {
+    if cfg!(target_os = "windows") {
+        window.viewport_size().width
+    } else {
+        crate::kit::window_chrome::window_frame_content_width(window, ui_scale_percent)
+    }
+}
+
 fn normalize_scroll_offset(raw_offset: Pixels, max_offset: Pixels) -> Pixels {
     if max_offset <= px(0.0) {
         return px(0.0);
@@ -1109,6 +1122,32 @@ fn initial_external_editor_setting(
 }
 
 impl SettingsWindowView {
+    /// Re-resolves an automatic theme when the OS switches light and dark.
+    fn follow_window_appearance(
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Subscription {
+        let view = cx.weak_entity();
+        let mut first = true;
+        window.observe_window_appearance(move |window, app| {
+            if first {
+                first = false;
+                return;
+            }
+
+            let _ = view.update(app, |this, cx| {
+                if !this.theme_mode.is_automatic() {
+                    return;
+                }
+                this.theme = this
+                    .theme_mode
+                    .resolve_theme(window.appearance())
+                    .with_appearance(this.appearance_metrics);
+                cx.notify();
+            });
+        })
+    }
+
     pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
         crate::environment::track_window(window, cx);
         cx.observe_global::<crate::environment::Environment>(|this, cx| {
@@ -1217,27 +1256,7 @@ impl SettingsWindowView {
                 this.load_workspace_repositories(cx);
             }
         });
-        let appearance_subscription = {
-            let view = cx.weak_entity();
-            let mut first = true;
-            window.observe_window_appearance(move |window, app| {
-                if first {
-                    first = false;
-                    return;
-                }
-
-                let _ = view.update(app, |this, cx| {
-                    if !this.theme_mode.is_automatic() {
-                        return;
-                    }
-                    this.theme = this
-                        .theme_mode
-                        .resolve_theme(window.appearance())
-                        .with_appearance(this.appearance_metrics);
-                    cx.notify();
-                });
-            })
-        };
+        let appearance_subscription = Self::follow_window_appearance(window, cx);
 
         let terminal_external_program_input = cx.new(|cx| {
             let mut input = components::TextInput::new(

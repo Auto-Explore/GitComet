@@ -1,15 +1,18 @@
 use super::GixRepo;
 use crate::util::{
-    path_buf_from_git_bytes, run_git_capture_bytes_cancellable, run_git_with_output,
-    validate_ref_like_arg,
+    git_workdir_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
+    run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, CommandOutput, Result, WorktreeCheckout};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, GitBackend, GitRepository, Result, WorktreeCheckout,
+};
 use gix::bstr::ByteSlice as _;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 mod native_config;
@@ -148,6 +151,18 @@ impl GixRepo {
             stderr: String::new(),
             exit_code: Some(0),
         })
+    }
+
+    pub(super) fn detach_worktree_head_impl(&self, path: &Path) -> Result<CommandOutput> {
+        let mut cmd = git_workdir_cmd_for(path);
+        cmd.arg("checkout").arg("--detach");
+        run_git_with_output(cmd, "git checkout --detach")
+    }
+
+    /// Opened through the backend, so a handle already open for the worktree
+    /// is shared.
+    pub(super) fn open_worktree_impl(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        crate::GixBackend.open(path)
     }
 
     fn remove_or_unregister_worktree(
@@ -500,6 +515,18 @@ fn last_activity(
 
 fn canonicalize_worktree_path(worktree: &mut Worktree) {
     worktree.path = canonicalize_or_original(worktree.path.clone());
+}
+
+/// Nothing is at `path`, or an empty directory.
+pub(super) fn worktree_path_available(path: &Path) -> Result<bool> {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
+        Err(error) => {
+            Err(Error::from(error).with_context("read the new worktree's folder", Some(path)))
+        }
+    }
 }
 
 #[cfg(test)]

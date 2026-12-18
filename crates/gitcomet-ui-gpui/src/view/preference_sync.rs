@@ -630,6 +630,32 @@ impl GitCometView {
         true
     }
 
+    /// Takes a diff setting changed in a pane as the window's preference.
+    pub(in crate::view) fn sync_diff_preference_from_pane(
+        &mut self,
+        preference: super::panes::diff::services::DiffPreference,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use super::panes::diff::services::DiffPreference;
+        match preference {
+            DiffPreference::Content(value) => self.sync_diff_content_mode_from_pane(value, cx),
+            DiffPreference::Stream(on) => self.set_diff_stream(on, cx),
+            DiffPreference::Whitespace(value) => {
+                self.sync_diff_whitespace_mode_from_pane(value, cx)
+            }
+            DiffPreference::Case(value) => self.sync_diff_case_mode_from_pane(value, cx),
+            DiffPreference::RevealWhitespace(value) => {
+                self.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
+            }
+            DiffPreference::Wrap(value) => self.sync_diff_word_wrap_from_pane(value, cx),
+            DiffPreference::LineNumbers(value) => {
+                self.sync_diff_show_line_numbers_from_pane(value, cx)
+            }
+            DiffPreference::Layout(value) => self.set_diff_view_mode(value, cx),
+            DiffPreference::Annotate(value) => self.set_annotate_enabled(value, cx),
+        }
+    }
+
     /// Shows every file of the list as one stream, or one at a time, and
     /// remembers the choice.
     pub(in crate::view) fn set_diff_stream(&mut self, on: bool, cx: &mut gpui::Context<Self>) {

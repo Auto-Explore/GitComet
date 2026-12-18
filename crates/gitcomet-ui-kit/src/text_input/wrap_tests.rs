@@ -32,7 +32,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
                 let mut input = TextInput::new(
                     TextInputOptions {
                         multiline: true,
-                        chromeless: true,
+                        chrome: TextInputChrome::None,
                         soft_wrap,
                         text_size: Some(16.0),
                         ..Default::default()

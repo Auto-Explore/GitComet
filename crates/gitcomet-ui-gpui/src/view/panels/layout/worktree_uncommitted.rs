@@ -144,8 +144,9 @@ impl DetailsPaneView {
                 Some((plan.row_len(), projection.counts))
             })
             .unwrap_or((loaded_file_count, Default::default()));
+        let file_list = crate::view::rows::FileListId::WorktreeFiles;
         let worktree_controls = self.file_list_controls(
-            crate::view::rows::FileListId::WorktreeFiles,
+            file_list,
             repo_id,
             "worktree_file",
             loaded_file_count == 0,
@@ -158,7 +159,7 @@ impl DetailsPaneView {
             .map(|b| b.size.width)
             .unwrap_or(Pixels::MAX);
         let worktree_filters = self.commit_file_filter_tabs(
-            crate::view::rows::FileListId::WorktreeFiles,
+            file_list,
             "worktree_file",
             worktree_filters_width,
             worktree_counts,
@@ -185,16 +186,8 @@ impl DetailsPaneView {
                 ("worktree_files_container", repo_id.0),
                 ("worktree_files_scrollbar", repo_id.0),
                 &self.worktree_files_scroll,
-                Some(
-                    self.review_file_focus(crate::view::rows::FileListId::WorktreeFiles)
-                        .clone(),
-                ),
-                self.changed_file_list(
-                    repo_id,
-                    crate::view::rows::FileListId::WorktreeFiles,
-                    worktree_row_count,
-                    cx,
-                ),
+                Some(self.review_file_focus(file_list).clone()),
+                self.changed_file_list(repo_id, file_list, worktree_row_count, cx),
             )
             .into_any_element()
         };
@@ -282,15 +275,12 @@ impl DetailsPaneView {
                             .border_color(theme.colors.stroke.subtle)
                             .pt_2()
                             .child(
-                                self.review_file_container(
-                                    crate::view::rows::FileListId::WorktreeFiles,
-                                    cx,
-                                )
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .child(files_body),
+                                self.review_file_container(file_list, None, cx)
+                                    .flex()
+                                    .flex_col()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .child(files_body),
                             ),
                     ),
             )

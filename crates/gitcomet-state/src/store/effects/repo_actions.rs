@@ -6,7 +6,10 @@ use crate::msg::{
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
-use gitcomet_core::services::{CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository};
+use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
+use gitcomet_core::services::{
+    CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -96,7 +99,7 @@ fn schedule_repo_action_with_hook<F, H, M>(
     hook: H,
     finish: M,
 ) where
-    F: FnOnce(Arc<dyn GitRepository>) -> Result<(), Error> + Send + 'static,
+    F: FnOnce(Arc<dyn GitRepository>, &CancellationToken) -> Result<(), Error> + Send + 'static,
     H: FnOnce(&StoreWorkerSender, RepoId, &Result<(), Error>) + Send + 'static,
     M: FnOnce(RepoId, Result<(), Error>) -> InternalMsg + Send + 'static,
 {
@@ -111,7 +114,7 @@ fn schedule_repo_action_with_hook<F, H, M>(
                 GitOperationTask::start(repo_id, action.hook_activity_label(), context, &msg_tx);
             let result = {
                 let _scope = operation.attach();
-                run(repo)
+                run(repo, operation.cancellation())
             };
             hook(&msg_tx, repo_id, &result);
             let outcome = GitOperationTask::outcome(&result);
@@ -192,7 +195,7 @@ fn schedule_repo_action<F>(
         repo_id,
         action,
         context,
-        run,
+        move |repo, _cancellation| run(repo),
         |_msg_tx, _repo_id, _result| {},
         repo_action_finished(action),
     );
@@ -244,6 +247,7 @@ fn open_worktree_holding_branch(
     origin: &dyn GitRepository,
     path: &Path,
     branch: &str,
+    cancellation: &CancellationToken,
 ) -> Result<Arc<dyn GitRepository>, Error> {
     let handle = backend.open(path)?;
     if handle.spec().workdir == origin.spec().workdir {
@@ -252,7 +256,7 @@ fn open_worktree_holding_branch(
             path.display()
         ))));
     }
-    let current = handle.current_branch(&gitcomet_core::services::CancellationToken::new())?;
+    let current = handle.current_branch(cancellation)?;
     if current != branch {
         return Err(Error::new(ErrorKind::Backend(format!(
             "the worktree at '{}' no longer has branch '{branch}' checked out",
@@ -314,7 +318,7 @@ fn schedule_branch_action(
     context: Option<String>,
     branch: String,
     redirect: WorktreeRedirect,
-    run: impl FnOnce(&dyn GitRepository) -> Result<(), Error> + Send + 'static,
+    run: impl FnOnce(&dyn GitRepository, &CancellationToken) -> Result<(), Error> + Send + 'static,
 ) {
     spawn_repo_action(
         executor,
@@ -329,13 +333,23 @@ fn schedule_branch_action(
                 let _scope = operation.attach();
                 match branch_action_host(&*repo, &branch) {
                     Err(err) => (BranchActionHost::Here, Err(err), false),
-                    Ok(BranchActionHost::Here) => (BranchActionHost::Here, run(&*repo), true),
+                    Ok(BranchActionHost::Here) => (
+                        BranchActionHost::Here,
+                        run(&*repo, operation.cancellation()),
+                        true,
+                    ),
                     Ok(BranchActionHost::OtherWorktree(path)) => {
                         let (result, ran) = match redirect {
                             WorktreeRedirect::OpenOnly => (Ok(()), false),
                             WorktreeRedirect::RunThere => (
-                                open_worktree_holding_branch(&*backend, &*repo, &path, &branch)
-                                    .and_then(|handle| run(&*handle)),
+                                open_worktree_holding_branch(
+                                    &*backend,
+                                    &*repo,
+                                    &path,
+                                    &branch,
+                                    operation.cancellation(),
+                                )
+                                .and_then(|handle| run(&*handle, operation.cancellation())),
                                 true,
                             ),
                         };
@@ -387,7 +401,7 @@ pub(super) fn schedule_checkout_branch(
         context,
         branch,
         WorktreeRedirect::OpenOnly,
-        move |repo| repo.checkout_branch(&name),
+        move |repo, _cancellation| repo.checkout_branch(&name),
     );
 }
 
@@ -412,7 +426,9 @@ pub(super) fn schedule_checkout_remote_branch(
             repo_id,
             RepoActionKind::CheckoutRemoteBranch,
             context,
-            move |repo| repo.checkout_remote_branch(&remote, &branch, &local_branch, mode),
+            move |repo, _cancellation| {
+                repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
+            },
             send_refresh_branches_on_success,
             repo_action_finished(RepoActionKind::CheckoutRemoteBranch),
         ),
@@ -428,7 +444,9 @@ pub(super) fn schedule_checkout_remote_branch(
                 context,
                 target,
                 WorktreeRedirect::RunThere,
-                move |repo| repo.checkout_remote_branch(&remote, &branch, &local_branch, mode),
+                move |repo, _cancellation| {
+                    repo.checkout_remote_branch(&remote, &branch, &local_branch, mode)
+                },
             )
         }
     }
@@ -449,7 +467,7 @@ pub(super) fn schedule_checkout_commit(
         repo_id,
         RepoActionKind::CheckoutCommit,
         context,
-        move |repo| repo.checkout_commit(&commit_id),
+        move |repo, _cancellation| repo.checkout_commit(&commit_id),
         |_msg_tx, _repo_id, _result| {},
         repo_action_finished(RepoActionKind::CheckoutCommit),
     );
@@ -471,7 +489,7 @@ pub(super) fn schedule_create_branch(
         repo_id,
         RepoActionKind::CreateBranch,
         context,
-        move |repo| {
+        move |repo, _cancellation| {
             let target = gitcomet_core::domain::CommitId(target.into());
             repo.create_branch(&name, &target)
         },
@@ -504,7 +522,7 @@ pub(super) fn schedule_create_branch_and_checkout(
             context,
             branch,
             WorktreeRedirect::RunThere,
-            move |repo| {
+            move |repo, _cancellation| {
                 let target_id = gitcomet_core::domain::CommitId(target.into());
                 repo.create_branch_force_and_checkout(&name, &target_id)
             },
@@ -591,7 +609,10 @@ pub(super) fn schedule_rename_branch(
             context,
             branch,
             WorktreeRedirect::RunThere,
-            move |repo| repo.rename_branch_force(&old_name, &new_name),
+            move |repo, cancellation| {
+                repo.rename_branch_force(&old_name, &new_name)?;
+                move_branch_keys(repo, &old_name, &new_name, cancellation)
+            },
         );
         return;
     }
@@ -611,7 +632,14 @@ pub(super) fn schedule_rename_branch(
             );
             let result = {
                 let _scope = operation.attach();
-                repo.rename_branch(&old_name, &new_name)
+                repo.rename_branch(&old_name, &new_name).and_then(|()| {
+                    move_branch_keys(
+                        repo.as_ref(),
+                        &old_name,
+                        &new_name,
+                        operation.cancellation(),
+                    )
+                })
             };
             if is_branch_already_exists(&result) {
                 finish_branch_collision(
@@ -648,7 +676,12 @@ pub(super) fn schedule_delete_branch(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     name: String,
+    force: bool,
 ) {
+    if force {
+        schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
+        return;
+    }
     let context = single_line_context(&name);
     let refused_name = name.clone();
     schedule_repo_action_with_hook(
@@ -658,7 +691,10 @@ pub(super) fn schedule_delete_branch(
         repo_id,
         RepoActionKind::DeleteBranch,
         context,
-        move |repo| repo.delete_branch(&name),
+        move |repo, cancellation| {
+            repo.delete_branch(&name)?;
+            clear_branch_keys(repo.as_ref(), &[&name], cancellation)
+        },
         send_refresh_branches_on_success,
         move |repo_id, result| {
             if is_branch_not_fully_merged(&result) {
@@ -706,7 +742,7 @@ pub(super) fn schedule_delete_branches(
         repo_id,
         RepoActionKind::DeleteBranches,
         context,
-        move |repo| {
+        move |repo, cancellation| {
             let total = names.len();
             let mut failed: Vec<String> = Vec::new();
             let mut first_error: Option<String> = None;
@@ -715,7 +751,8 @@ pub(super) fn schedule_delete_branches(
                     repo.delete_branch_force(name)
                 } else {
                     repo.delete_branch(name)
-                };
+                }
+                .and_then(|()| clear_branch_keys(repo.as_ref(), &[name], cancellation));
                 if let Err(err) = result {
                     if matches!(err.kind(), gitcomet_core::error::ErrorKind::Cancelled) {
                         return Err(err);
@@ -767,7 +804,7 @@ fn delete_branches_failure_message(
     message
 }
 
-pub(super) fn schedule_force_delete_branch(
+fn schedule_force_delete_branch(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
@@ -782,7 +819,10 @@ pub(super) fn schedule_force_delete_branch(
         repo_id,
         RepoActionKind::ForceDeleteBranch,
         context,
-        move |repo| repo.delete_branch_force(&name),
+        move |repo, cancellation| {
+            repo.delete_branch_force(&name)?;
+            clear_branch_keys(repo.as_ref(), &[&name], cancellation)
+        },
         send_refresh_branches_on_success,
         repo_action_finished(RepoActionKind::ForceDeleteBranch),
     );
@@ -808,13 +848,12 @@ pub(super) fn schedule_stage(
         repo_id,
         action,
         context,
-        move |repo| {
+        move |repo, cancellation| {
             if let Some(guard) = guard {
                 let conflicts = match guard {
                     StageGuard::Scanned(paths) => paths,
                     StageGuard::CurrentStatus => {
-                        let status = repo
-                            .worktree_status(&gitcomet_core::services::CancellationToken::new())?;
+                        let status = repo.worktree_status(cancellation)?;
                         crate::msg::conflicted_stage_paths(&status, selection.paths()).into()
                     }
                 };
@@ -864,7 +903,7 @@ pub(super) fn schedule_unstage_path(
         repo_id,
         RepoActionKind::UnstagePath,
         context,
-        move |repo| {
+        move |repo, _cancellation| {
             let path_ref: &Path = &path;
             repo.unstage(&[path_ref])
         },
@@ -894,7 +933,7 @@ pub(super) fn schedule_unstage_paths(
         repo_id,
         RepoActionKind::UnstagePaths,
         context,
-        move |repo| {
+        move |repo, _cancellation| {
             let unique = dedup_paths(paths.as_slice().to_vec());
             let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
             repo.unstage(&refs)
@@ -925,7 +964,7 @@ pub(super) fn schedule_discard_worktree_changes_path(
         repo_id,
         RepoActionKind::DiscardWorktreeChangesPath,
         context,
-        move |repo| {
+        move |repo, _cancellation| {
             let path_ref: &Path = &path;
             repo.discard_worktree_changes(&[path_ref])
         },
@@ -955,7 +994,7 @@ pub(super) fn schedule_discard_worktree_changes_paths(
         repo_id,
         RepoActionKind::DiscardWorktreeChangesPaths,
         context,
-        move |repo| {
+        move |repo, _cancellation| {
             let unique = dedup_paths(paths);
             let refs = unique.iter().map(|p| p.as_path()).collect::<Vec<_>>();
             repo.discard_worktree_changes(&refs)
@@ -1128,7 +1167,7 @@ fn schedule_stash_all(
         repo_id,
         RepoActionKind::Stash,
         context,
-        move |repo| repo.stash_create(&message, include_untracked),
+        move |repo, _cancellation| repo.stash_create(&message, include_untracked),
         |msg_tx, repo_id, result| {
             if result.is_ok() {
                 send_or_log(msg_tx, Msg::LoadStashes { repo_id });

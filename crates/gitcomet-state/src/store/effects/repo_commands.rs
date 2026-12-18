@@ -1,4 +1,4 @@
-use crate::model::{AppState, Loadable};
+use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
 use crate::msg::{InternalMsg, Msg, RepoCommandKind};
 use crate::msg::{RepoCommandEffect, WorktreeRemoval, WorktreeSaveOutcome};
 use crate::store::repository_runtime::RepositoryRuntimes;
@@ -8,8 +8,9 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
-    SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
+    SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
 };
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -104,6 +105,13 @@ fn large_file_command_context(command: &gitcomet_core::large_files::LargeFileCom
     }
 }
 
+fn conflict_side_name(side: ConflictSide) -> &'static str {
+    match side {
+        ConflictSide::Ours => "ours",
+        ConflictSide::Theirs => "theirs",
+    }
+}
+
 fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
     let context = match command {
         RepoCommandKind::FetchAll => "All remotes".to_string(),
@@ -124,10 +132,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::MergeRef {
             reference,
             fast_forward,
-        } => match fast_forward {
-            MergeFastForward::Allow => format!("{reference} → current branch"),
-            MergeFastForward::Never => format!("{reference} → current branch · no fast-forward"),
-        },
+        } => merge_ref_context(reference, *fast_forward),
         RepoCommandKind::SquashRef { reference } => reference.clone(),
         RepoCommandKind::PushWithTags { push } => format!(
             "{} → {}/{} · {}",
@@ -223,11 +228,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         | RepoCommandKind::RemoveRemote { name }
         | RepoCommandKind::SetRemoteUrl { name, .. } => name.clone(),
         RepoCommandKind::CheckoutConflict { path, side } => {
-            let side = match side {
-                ConflictSide::Ours => "ours",
-                ConflictSide::Theirs => "theirs",
-            };
-            format!("{} · {side}", path.display())
+            format!("{} · {}", path.display(), conflict_side_name(*side))
         }
         RepoCommandKind::AcceptConflictDeletion { path }
         | RepoCommandKind::CheckoutConflictBase { path } => path.display().to_string(),
@@ -238,6 +239,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             if *stage { " · stage after saving" } else { "" }
         ),
         RepoCommandKind::LargeFile { command } => large_file_command_context(command),
+        RepoCommandKind::GitFlow(command) => command.context(),
         RepoCommandKind::AppendGitattributesRule { rule } => rule.clone(),
         RepoCommandKind::AppendGitignorePatterns { patterns } => match patterns.as_slice() {
             [] => GITIGNORE_FILE_NAME.to_string(),
@@ -298,6 +300,47 @@ fn schedule_repo_command_with_context<F>(
 ) where
     F: FnOnce(Arc<dyn GitRepository>) -> Result<CommandOutput, Error> + Send + 'static,
 {
+    schedule_gated_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        command,
+        context_override,
+        move |repo, _command| run(repo),
+    );
+}
+
+/// Like [`schedule_repo_command`], and `run` may record what the command did
+/// in its [`RepoCommandKind`] before the completion reports it.
+pub(super) fn schedule_recording_repo_command<F>(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: RepoCommandKind,
+    run: F,
+) where
+    F: FnOnce(Arc<dyn GitRepository>, &mut RepoCommandKind) -> Result<CommandOutput, Error>
+        + Send
+        + 'static,
+{
+    schedule_gated_repo_command(executor, repos, msg_tx, repo_id, command, None, run);
+}
+
+fn schedule_gated_repo_command<F>(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: RepoCommandKind,
+    context_override: Option<String>,
+    run: F,
+) where
+    F: FnOnce(Arc<dyn GitRepository>, &mut RepoCommandKind) -> Result<CommandOutput, Error>
+        + Send
+        + 'static,
+{
     let gated = command.holds_mutation_gate();
     let requirement = command.repository_requirement();
     schedule_repo_command_task(
@@ -312,18 +355,16 @@ fn schedule_repo_command_with_context<F>(
             let (_shared, _exclusive);
             if let Some(gate) = &gate {
                 // A checkout or file save in a linked tab must not run between
-                // validating the worktree and removing it.
-                match command {
-                    RepoCommandKind::RemoveWorktree { .. }
-                    | RepoCommandKind::ForceRemoveWorktree { .. } => {
-                        _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
-                    }
-                    _ => _shared = gate.read().unwrap_or_else(|error| error.into_inner()),
+                // validating the worktree and removing or detaching it.
+                if command.may_clean_up_worktree() {
+                    _exclusive = gate.write().unwrap_or_else(|error| error.into_inner());
+                } else {
+                    _shared = gate.read().unwrap_or_else(|error| error.into_inner());
                 }
             }
             let _operation = repo.acquire_operation_lease()?;
             super::super::repository_requirement::check(repo.as_ref(), requirement)?;
-            run(repo)
+            run(repo, command)
         },
     );
 }
@@ -419,7 +460,7 @@ fn schedule_repo_command_task<F>(
     );
 }
 
-fn schedule_repo_command<F>(
+pub(super) fn schedule_repo_command<F>(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
@@ -977,13 +1018,15 @@ fn schedule_check_submodule_add_trust(
         let result = repo.check_submodule_add_trust(&url, &path, remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleAddTrustChecked {
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
+                operation: SubmoduleTrustPromptOperation::Add {
+                    url,
+                    path,
+                    branch,
+                    name,
+                    force,
+                },
                 result,
             }),
         );
@@ -1001,7 +1044,11 @@ fn schedule_check_submodule_update_trust(
         let result = repo.check_submodule_update_trust(remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleUpdateTrustChecked { repo_id, result }),
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
+                repo_id,
+                operation: SubmoduleTrustPromptOperation::Update,
+                result,
+            }),
         );
     });
 }
@@ -1018,9 +1065,9 @@ fn schedule_check_submodule_load_trust(
         let result = repo.check_submodule_load_trust(&path, remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleLoadTrustChecked {
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                path,
+                operation: SubmoduleTrustPromptOperation::Load { path },
                 result,
             }),
         );
@@ -1369,6 +1416,14 @@ fn schedule_pull_branch(
     );
 }
 
+fn merge_ref_context(reference: &str, fast_forward: MergeFastForward) -> String {
+    match fast_forward {
+        MergeFastForward::Allow => format!("{reference} → current branch"),
+        MergeFastForward::Never => format!("{reference} → current branch · no fast-forward"),
+        MergeFastForward::Only => format!("{reference} → current branch · fast-forward only"),
+    }
+}
+
 fn schedule_merge_ref(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -1387,7 +1442,15 @@ fn schedule_merge_ref(
             reference: command_reference,
             fast_forward,
         },
-        move |repo| repo.merge_ref_with_output(&reference, fast_forward),
+        move |repo| {
+            repo.merge_ref_with_output(
+                &reference,
+                &MergeOptions {
+                    fast_forward,
+                    ..MergeOptions::default()
+                },
+            )
+        },
     );
 }
 
@@ -2104,7 +2167,17 @@ fn schedule_create_tag(
             message: command_message,
             annotated,
         },
-        move |repo| repo.create_tag_with_output(&name, &target, message.as_deref(), annotated),
+        move |repo| {
+            let kind = if annotated {
+                TagKind::Annotated {
+                    message: message.unwrap_or_default(),
+                    signing: TagSigning::FromConfig,
+                }
+            } else {
+                TagKind::Lightweight
+            };
+            repo.create_tag_with_output(&name, &target, &kind)
+        },
     );
 }
 
@@ -2428,11 +2501,9 @@ pub(super) fn schedule(
             mainline,
             summary,
             auth,
-        } => {
-            schedule_cherry_pick_commit(
-                executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
-            );
-        }
+        } => schedule_cherry_pick_commit(
+            executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
+        ),
         RepoCommandEffect::RevertCommit {
             repo_id,
             commit_id,
@@ -2440,11 +2511,9 @@ pub(super) fn schedule(
             mainline,
             summary,
             auth,
-        } => {
-            schedule_revert_commit(
-                executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
-            );
-        }
+        } => schedule_revert_commit(
+            executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
+        ),
         RepoCommandEffect::ApplyFileChange {
             repo_id,
             target,
@@ -2906,6 +2975,9 @@ pub(super) fn schedule(
         } => schedule_create_tag(
             executor, repos, msg_tx, repo_id, name, target, message, annotated,
         ),
+        RepoCommandEffect::GitFlow(run) => {
+            super::git_flow::schedule_command(executor, repos, msg_tx, run)
+        }
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);
         }
@@ -2926,17 +2998,15 @@ pub(super) fn schedule(
             name,
             url,
             remote_url_policy,
-        } => {
-            schedule_add_remote(
-                executor,
-                repos,
-                msg_tx,
-                repo_id,
-                name,
-                url,
-                remote_url_policy,
-            );
-        }
+        } => schedule_add_remote(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            name,
+            url,
+            remote_url_policy,
+        ),
         RepoCommandEffect::RemoveRemote { repo_id, name } => {
             schedule_remove_remote(executor, repos, msg_tx, repo_id, name);
         }

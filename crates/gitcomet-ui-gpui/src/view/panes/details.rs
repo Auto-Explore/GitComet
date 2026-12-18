@@ -459,7 +459,7 @@ impl DetailsPaneView {
                     multiline: true,
                     soft_wrap: true,
                     // The commit box draws the card around the input.
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     min_lines: 4,
                     ..Default::default()
                 },
@@ -538,7 +538,7 @@ impl DetailsPaneView {
             components::TextInput::new(
                 components::TextInputOptions {
                     placeholder: "Filter files".into(),
-                    chromeless: true,
+                    chrome: components::TextInputChrome::None,
                     ..Default::default()
                 },
                 window,
@@ -1622,16 +1622,21 @@ impl DetailsPaneView {
     pub(in super::super) fn status_section_container(
         &self,
         section: StatusSection,
+        header: AnyElement,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
-        self.review_file_container(crate::view::rows::FileListId::Status(section), cx)
-            .key_context("ChangedFiles StatusSection")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _event, window, cx| {
-                    this.focus_status_section(section, window, cx);
-                }),
-            )
+        self.review_file_container(
+            crate::view::rows::FileListId::Status(section),
+            Some(header),
+            cx,
+        )
+        .key_context("ChangedFiles StatusSection")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _event, window, cx| {
+                this.focus_status_section(section, window, cx);
+            }),
+        )
     }
 
     pub(in super::super) fn focus_diff_panel(

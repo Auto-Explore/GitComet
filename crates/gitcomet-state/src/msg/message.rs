@@ -105,6 +105,14 @@ pub enum BranchExistsChoice {
 }
 
 impl RepoActionKind {
+    pub(crate) fn delete_branch(force: bool) -> Self {
+        if force {
+            Self::ForceDeleteBranch
+        } else {
+            Self::DeleteBranch
+        }
+    }
+
     pub(crate) fn changes_tracking(self) -> bool {
         matches!(
             self,
@@ -1021,8 +1029,10 @@ pub enum Msg {
         path: PathBuf,
         approved_sources: Vec<SubmoduleTrustTarget>,
     },
-    ConfirmSubmoduleTrustPrompt,
-    CancelSubmoduleTrustPrompt,
+    /// The user answered the submodule trust prompt.
+    AnswerSubmoduleTrustPrompt {
+        confirmed: bool,
+    },
     ChangeSubmodulePointer {
         repo_id: RepoId,
         path: PathBuf,
@@ -1103,6 +1113,7 @@ pub enum Msg {
         context: SafePushAfterCommitContext,
     },
     Fetch(super::FetchMsg),
+    GitFlow(super::GitFlowMsg),
     PruneMergedBranches {
         repo_id: RepoId,
     },
@@ -1720,6 +1731,7 @@ pub enum InternalMsg {
         repo_id: RepoId,
         result: Result<gitcomet_core::large_files::LargeFileSupport, Error>,
     },
+    GitFlow(super::GitFlowInternalMsg),
     LfsLocksLoaded {
         repo_id: RepoId,
         result: Result<Vec<gitcomet_core::large_files::LfsLock>, Error>,
@@ -1739,22 +1751,9 @@ pub enum InternalMsg {
         source: FileSource,
         result: Result<Vec<FileEntry>, Error>,
     },
-    SubmoduleAddTrustChecked {
+    SubmoduleTrustChecked {
         repo_id: RepoId,
-        url: String,
-        path: PathBuf,
-        branch: Option<String>,
-        name: Option<String>,
-        force: bool,
-        result: Result<SubmoduleTrustDecision, Error>,
-    },
-    SubmoduleUpdateTrustChecked {
-        repo_id: RepoId,
-        result: Result<SubmoduleTrustDecision, Error>,
-    },
-    SubmoduleLoadTrustChecked {
-        repo_id: RepoId,
-        path: PathBuf,
+        operation: crate::model::SubmoduleTrustPromptOperation,
         result: Result<SubmoduleTrustDecision, Error>,
     },
     CommitDetailsLoaded {

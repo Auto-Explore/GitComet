@@ -1,13 +1,10 @@
 //! Supervise Git and the workers holding its pipes. Adapters keep ownership of
 //! the pipes and decide how to interpret the exit status after joining them.
 
-use super::{
-    LivenessClock, command_cancellation_requested, git_command_wait_poll,
-    terminate_process_tree_and_wait,
-};
+use super::{GitChild, LivenessClock, command_cancellation_requested, git_command_wait_poll};
 use crate::command_trace::CommandTimer;
 use gitcomet_core::services::{CancellationToken, Result};
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 pub(super) struct ChildWaitOutcome {
@@ -20,7 +17,7 @@ pub(super) struct ChildWaitOutcome {
 /// group under the same cancellation and silence deadline until all workers are
 /// safe to join. Kill and reap once even if termination itself takes time.
 pub(super) fn wait_for_completion(
-    child: &mut Child,
+    child: &mut GitChild,
     timing: &mut CommandTimer,
     timeout: Duration,
     liveness: &LivenessClock,
@@ -34,14 +31,14 @@ pub(super) fn wait_for_completion(
     let mut cancelled = false;
     let mut timed_out = false;
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.leader().try_wait()? {
             break status;
         }
         let idle = liveness.idle();
         cancelled = stop();
         timed_out = !cancelled && idle >= timeout;
         if cancelled || timed_out {
-            break terminate_process_tree_and_wait(child)?;
+            break child.terminate_and_wait()?;
         }
         if let Some(poll) = git_command_wait_poll(start.elapsed(), timeout.saturating_sub(idle)) {
             std::thread::sleep(poll);
@@ -53,7 +50,7 @@ pub(super) fn wait_for_completion(
         cancelled = stop();
         timed_out = !cancelled && liveness.idle() >= timeout;
         if cancelled || timed_out {
-            terminate_process_tree_and_wait(child)?;
+            child.terminate_and_wait()?;
             break;
         }
         std::thread::sleep(super::GIT_COMMAND_WAIT_POLL_MAX);
@@ -89,9 +86,9 @@ fn stop_during_timeout_termination_takes_precedence_after_the_pipes_close() {
     .stdout(Stdio::piped())
     .stderr(Stdio::null());
     super::configure_git_process_tree(&mut cmd);
-    let mut child = cmd.spawn().unwrap();
-    let mut handshake = child.stdout.take().unwrap();
-    let mut ack = child.stdin.take().unwrap();
+    let mut child = GitChild::spawn(cmd, "git synthetic", super::CommandMode::Standard).unwrap();
+    let mut handshake = child.leader().stdout().take().unwrap();
+    let mut ack = child.leader().stdin().take().unwrap();
     let mut signal = [0];
     handshake.read_exact(&mut signal).unwrap();
     assert_eq!(&signal, b"r");
@@ -116,5 +113,5 @@ fn stop_during_timeout_termination_takes_precedence_after_the_pipes_close() {
     thread.join().unwrap();
     assert!(outcome.cancelled);
     assert!(!outcome.timed_out);
-    assert!(child.try_wait().unwrap().is_some());
+    assert!(child.leader().try_wait().unwrap().is_some());
 }

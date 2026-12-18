@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_state::model::{CommandLogEntry, CommandLogKind};
 
 #[derive(Clone)]
 pub(crate) struct ToastState {
@@ -17,6 +18,8 @@ pub(crate) struct ToastState {
 pub(crate) enum ToastBody {
     /// Selectable text; indented lines show as code.
     Text {
+        /// A success summary's first line, shown as its title above the rest.
+        title: Option<SharedString>,
         input: Entity<components::TextInput>,
         is_code_message: bool,
     },
@@ -48,6 +51,47 @@ pub(crate) enum ToastAction {
         operation_id: GitOperationId,
         label: String,
     },
+    /// Opens the confirmation to undo the Git Flow finish just done.
+    UndoGitFlowFinish {
+        repo_id: RepoId,
+    },
+}
+
+impl ToastAction {
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Hosted(action) => action.label().to_string(),
+            Self::OpenUrl { label, .. }
+            | Self::OpenSurvey { label, .. }
+            | Self::PostponeSurvey { label, .. }
+            | Self::OpenHookActivity { label, .. } => label.clone(),
+            Self::UndoGitFlowFinish { .. } => "Undo".to_owned(),
+        }
+    }
+
+    /// Postponing is the quiet choice beside a survey's open button.
+    pub(crate) fn button_style(&self) -> components::ButtonStyle {
+        match self {
+            Self::PostponeSurvey { .. } => components::ButtonStyle::Transparent,
+            Self::Hosted(_)
+            | Self::OpenUrl { .. }
+            | Self::OpenSurvey { .. }
+            | Self::OpenHookActivity { .. }
+            | Self::UndoGitFlowFinish { .. } => components::ButtonStyle::Outlined,
+        }
+    }
+
+    /// The buttons on a command's success toast: Undo after a Git Flow
+    /// finish that Undo can reverse.
+    pub(crate) fn for_success(repo_id: RepoId, entry: &CommandLogEntry) -> Vec<Self> {
+        match entry.kind {
+            CommandLogKind::GitFlowUndoableFinish => vec![Self::UndoGitFlowFinish { repo_id }],
+            CommandLogKind::Pull
+            | CommandLogKind::GitFlow
+            | CommandLogKind::GitFlowPushFailed
+            | CommandLogKind::Other => Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

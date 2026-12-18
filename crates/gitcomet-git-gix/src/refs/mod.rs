@@ -10,7 +10,7 @@ pub(crate) use config::reload_conditional_includes;
 pub(crate) use revision::{local_branch_rev_arg, resolve, resolve_required};
 pub(crate) use state::{
     RootRef, diff_tree_to_tree, head_tree_id_or_empty, index_or_load_from_head_or_empty,
-    operation_state, root_ref, submodule_state, submodules,
+    operation_state, root_ref, single_merge_head, submodule_state, submodules,
 };
 pub(crate) use write::{create, delete, delete_batch, delete_named};
 
@@ -631,6 +631,16 @@ pub(crate) fn head_oid(repo: &gix::Repository) -> Result<Option<gix::ObjectId>> 
 pub(crate) fn head_name(repo: &gix::Repository) -> Result<Option<gix::refs::FullName>> {
     view(repo)?.head_name()
 }
+pub(crate) fn find_exact<'r>(
+    repo: &'r gix::Repository,
+    name: impl AsRef<[u8]>,
+) -> Result<Option<Reference<'r>>> {
+    let name = name.as_ref();
+    Ok(view(repo)?
+        .attached_exact(name)?
+        .filter(|r| r.name().as_bstr() == name))
+}
+
 pub(crate) fn find<'r>(
     repo: &'r gix::Repository,
     name: impl AsRef<[u8]>,

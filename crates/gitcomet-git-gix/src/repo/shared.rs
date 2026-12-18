@@ -225,16 +225,16 @@ impl CommonRepository {
         }
         let mut stores = self.stores.lock().expect("shared object stores");
         stores.retain(|store| store.strong_count() != 0);
-        let previous = stores
-            .iter()
-            .rev()
-            .filter_map(Weak::upgrade)
-            .find(|store| store.key == key);
-        if let Some(shared) = &previous
-            && shared.reusable.load(Ordering::Acquire)
-        {
-            repo.objects = shared.objects.clone();
-            return shared.clone();
+        let mut previous = None;
+        for shared in stores.iter().rev().filter_map(Weak::upgrade) {
+            if shared.key != key {
+                continue;
+            }
+            if shared.can_reuse_objects_at(repo.objects.path()) {
+                repo.objects = shared.objects.clone();
+                return shared;
+            }
+            previous.get_or_insert(shared);
         }
         let shared = Arc::new(SharedStore {
             // Replacing mappings after an I/O failure preserves interpretation
@@ -409,6 +409,16 @@ fn queue(job: Job) -> Result<()> {
 }
 
 impl SharedStore {
+    fn can_reuse_objects_at(&self, path: &Path) -> bool {
+        let origin = self.objects.path();
+        // Git's worktrees/<id>/../../objects stops resolving once <id> is removed.
+        self.reusable.load(Ordering::Acquire)
+            && (origin == path
+                || !origin
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir))
+    }
+
     /// Whether a fresh open of `repo` would attach this store again.
     pub fn is_current(&self, repo: &gix::Repository, private_scope: u64) -> bool {
         self.reusable.load(Ordering::Acquire) && StoreKey::read(repo, private_scope) == self.key

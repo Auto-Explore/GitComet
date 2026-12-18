@@ -3,6 +3,7 @@ mod conflict_plan_origin;
 mod conflict_region_origin;
 mod control;
 mod effect;
+mod git_flow;
 mod message;
 mod message_debug;
 mod navigation;
@@ -82,10 +83,11 @@ pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;
 pub use effect::{Effect, FileHistoryPageRequest};
+pub use git_flow::{GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg};
 pub use navigation::NavigationMsg;
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;
-pub use repo_command::{RepoCommandEffect, WorktreeRemoval};
+pub use repo_command::{GitFlowRun, RepoCommandEffect, WorktreeRemoval};
 pub use status::StatusEffect;
 
 pub use message::{

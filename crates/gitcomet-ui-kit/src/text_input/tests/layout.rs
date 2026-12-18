@@ -812,7 +812,7 @@ fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContex
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -842,7 +842,7 @@ fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppCon
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -897,7 +897,7 @@ fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -931,7 +931,7 @@ fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestA
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -973,7 +973,7 @@ fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -1006,7 +1006,7 @@ fn hotspot_bounds_report_only_the_first_line_of_a_range_that_wraps(cx: &mut gpui
             TextInputOptions {
                 multiline: true,
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,

@@ -22,6 +22,7 @@ use crate::store::repo_load_trace;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::RepoSpec;
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::plan::WorktreeCleanup;
 use gitcomet_core::services::{CommandOutput, GitRepository};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
@@ -146,6 +147,8 @@ fn clear_loading<T>(loadable: &mut Loadable<T>) -> bool {
 }
 
 fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
+    repo_state.pending.git_flow_reload |=
+        repo_state.loads_in_flight.is_in_flight(LoadKind::GitFlow);
     if repo_state
         .loads_in_flight
         .is_in_flight(LoadKind::UpstreamDivergence)
@@ -308,20 +311,22 @@ fn append_cancel_repo_loads_at(
     }
 }
 
-/// Cancels the loads of the tab being switched away from, except a dropped
-/// folder still being validated: its open is all it has in flight, and
-/// cancelling it would strand the tab unvalidated until it is clicked again.
+/// Keep an open running when it validates a dropped folder or a confirmed
+/// Finish depends on it. Cancelling would defer that work until activation.
 fn append_cancel_loads_for_deactivated_repo(
     state: &mut AppState,
     repo_id: Option<RepoId>,
     effects: &mut impl Extend<Effect>,
 ) {
-    let validating_drop = repo_id.is_some_and(|repo_id| {
+    let open_required = repo_id.is_some_and(|repo_id| {
         state.repos.iter().any(|repo| {
-            repo.id == repo_id && repo.is_provisional_external_drop_open() && repo.open.is_loading()
+            repo.id == repo_id
+                && repo.open.is_loading()
+                && (repo.is_provisional_external_drop_open()
+                    || repo.pending.git_flow_finish.is_some())
         })
     });
-    if !validating_drop {
+    if !open_required {
         append_cancel_repo_loads_effect_for_repo(state, repo_id, effects);
         if let Some(repo) = repo_id.and_then(|id| state.repos.iter_mut().find(|r| r.id == id)) {
             // Search, rail popovers and shared folds can change while away.
@@ -862,6 +867,45 @@ pub(super) fn restore_session(
         "restoring repository session",
     ));
     effects
+}
+
+pub(super) fn apply_worktree_cleanup(
+    inputs: &ReducerInputs,
+    repos: &mut RepositoryRuntimes,
+    state: &mut AppState,
+    cleanup: WorktreeCleanup,
+    effects: &mut Vec<Effect>,
+) {
+    match cleanup {
+        WorktreeCleanup::Removed(path) => {
+            let tabs: Vec<_> = state
+                .repos
+                .iter()
+                .filter(|repo| repo.spec.workdir == path)
+                .map(|repo| repo.id)
+                .collect();
+            for repo_id in tabs {
+                effects.extend(move_repo_out(inputs, repos, state, repo_id));
+            }
+        }
+        WorktreeCleanup::Detached(path) => {
+            for tab in state
+                .repos
+                .iter_mut()
+                .filter(|repo| repo.spec.workdir == path)
+            {
+                tab.set_head_branch(Loadable::NotLoaded);
+                if !tab.backend_parked
+                    && matches!(tab.open, Loadable::Ready(()))
+                    && tab.loads_in_flight.request(LoadKind::HeadBranch)
+                {
+                    effects.push(Effect::References(ReferenceEffect::LoadHeadBranch {
+                        repo_id: tab.id,
+                    }));
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn close_repo(
@@ -1663,6 +1707,7 @@ pub(super) fn repo_opened_ok(
     let maintenance_settings = state.maintenance_settings;
 
     let mut committed_external_drop = None;
+    let mut pending_finish = None;
     let should_refresh_worktrees = state.active_repo == Some(repo_id) || resuming;
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
@@ -1698,6 +1743,7 @@ pub(super) fn repo_opened_ok(
             ));
         }
         repo_state.set_open(Loadable::Ready(()));
+        pending_finish = repo_state.pending.git_flow_finish.take();
         repo_state.backend_parked = false;
         repo_state.feedback_mut().missing_on_disk = false;
         if !should_refresh_worktrees || resuming {
@@ -1723,6 +1769,9 @@ pub(super) fn repo_opened_ok(
     }
 
     let mut effects = Vec::new();
+    if let Some(command) = pending_finish {
+        effects.extend(super::git_flow::command_effects(state, repo_id, *command));
+    }
     if let Some((workdir, history_mode)) = committed_external_drop {
         effects.push(persist_session_effect(
             vec![RecentRepoChange::Promote(workdir.clone())],
@@ -1747,30 +1796,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         effects.extend(refresh_full_effects(repo_state, git_log_settings));
         if resuming {
-            let reloads = selected_history_reloads_for_activation(repo_state, true);
-            append_selected_history_reload_effects(repo_id, repo_state, reloads, &mut effects);
-            if let Some(target) = repo_state.diff_state.diff_target.clone() {
-                let conflict = (!repo_state.diff_state.content_preview)
-                    .then(|| selected_conflict_target(repo_state, &target))
-                    .flatten();
-                match conflict {
-                    Some(SelectedConflictTarget::Current) => {
-                        append_start_current_conflict_target_reload(&mut effects, repo_state);
-                    }
-                    Some(SelectedConflictTarget::Path(path)) => {
-                        let path = path.to_path_buf();
-                        append_start_conflict_target_reload(&mut effects, repo_state, &path);
-                    }
-                    None => {
-                        effects.extend(super::util::diff_reload_effects(
-                            inputs, repo_state, repo_id, target,
-                        ));
-                    }
-                }
-                // A file selected while the backend was reopening may still
-                // be waiting for attributes before its editor can decode it.
-                effects.extend(super::util::reload_selected_text_attributes(repo_state));
-            }
+            append_resumed_selection_reloads(inputs, repo_id, repo_state, &mut effects);
         }
         super::diff_session::resume_queued_loads(repo_state, &mut effects);
         if let Some(effect) = super::effects::request_worktrees_effect(repo_state) {
@@ -1785,6 +1811,7 @@ pub(super) fn repo_opened_ok(
         if let Some(effect) = super::effects::request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::git_flow::request_load(repo_state));
         if should_refresh_worktrees {
             append_ensure_sidebar_data_effects(repo_state, &mut effects);
             super::effects::sync_file_browser_to_selection(
@@ -1807,6 +1834,39 @@ pub(super) fn repo_opened_ok(
     }
 
     effects
+}
+
+/// A parked backend reopened: reload what the selection showed before.
+fn append_resumed_selection_reloads(
+    inputs: &ReducerInputs,
+    repo_id: RepoId,
+    repo_state: &mut RepoState,
+    effects: &mut Vec<Effect>,
+) {
+    let reloads = selected_history_reloads_for_activation(repo_state, true);
+    append_selected_history_reload_effects(repo_id, repo_state, reloads, effects);
+    if let Some(target) = repo_state.diff_state.diff_target.clone() {
+        let conflict = (!repo_state.diff_state.content_preview)
+            .then(|| selected_conflict_target(repo_state, &target))
+            .flatten();
+        match conflict {
+            Some(SelectedConflictTarget::Current) => {
+                append_start_current_conflict_target_reload(effects, repo_state);
+            }
+            Some(SelectedConflictTarget::Path(path)) => {
+                let path = path.to_path_buf();
+                append_start_conflict_target_reload(effects, repo_state, &path);
+            }
+            None => {
+                effects.extend(super::util::diff_reload_effects(
+                    inputs, repo_state, repo_id, target,
+                ));
+            }
+        }
+        // A file selected while the backend was reopening may still
+        // be waiting for attributes before its editor can decode it.
+        effects.extend(super::util::reload_selected_text_attributes(repo_state));
+    }
 }
 
 fn discard_failed_repo_open(
@@ -1963,6 +2023,7 @@ pub(super) fn repo_opened_err(
             repos.published_repo_tabs_rev = None;
         }
         repo_state.set_spec(spec);
+        repo_state.pending.git_flow_finish = None;
         repo_state.set_open(Loadable::Error(error.to_string()));
         if error.is_file_descriptor_exhaustion() {
             // Explicit activation can retry even if the first open never

@@ -226,7 +226,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.rebase_continue_with_output());
     assert_unsupported(repo.rebase_abort_with_output());
     assert_unsupported(repo.merge_abort_with_output());
-    assert_unsupported(repo.create_tag_with_output("v1.0.0", "HEAD", None, false));
+    assert_unsupported(repo.create_tag_with_output("v1.0.0", "HEAD", &super::TagKind::Lightweight));
     assert_unsupported(repo.delete_tag_with_output("v1.0.0"));
     assert_unsupported(repo.prune_merged_branches_with_output());
     assert_unsupported(repo.maintenance_needed());
@@ -266,7 +266,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.unset_upstream_branch_with_output("main"));
     assert_unsupported(repo.delete_remote_branch_with_output("origin", "main"));
     assert_unsupported(repo.pull_branch_with_output("origin", "main"));
-    assert_unsupported(repo.merge_ref_with_output("origin/main", super::MergeFastForward::Allow));
+    assert_unsupported(repo.merge_ref_with_output("origin/main", &super::MergeOptions::default()));
     assert_unsupported(repo.squash_ref_with_output("origin/main"));
     assert_unsupported(repo.reset_with_output("HEAD~1", ResetMode::Mixed));
     assert_unsupported(repo.blame_file(path, None));

@@ -340,7 +340,7 @@ impl HistoryView {
                 components::TextInput::new(
                     components::TextInputOptions {
                         placeholder: "Find commits".into(),
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         ..Default::default()
                     },
                     window,

@@ -6,7 +6,7 @@
 
 use crate::git_cli::{git_cmd, git_output, run_checked, stdout_text};
 use gitcomet_core::domain::CommitId;
-use gitcomet_core::services::{CancellationToken, GitBackend, MergeFastForward};
+use gitcomet_core::services::{CancellationToken, GitBackend, MergeOptions};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
 use std::path::Path;
@@ -94,7 +94,7 @@ fn merge_of_a_local_branch_merges_the_branch_not_a_same_named_tag() {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .merge_ref_with_output("topic", MergeFastForward::Allow)
+        .merge_ref_with_output("topic", &MergeOptions::default())
         .expect("merge local branch topic");
 
     let head = capture(&repo, &["rev-parse", "HEAD"]);
@@ -125,7 +125,7 @@ fn check_merge_message(reference: &str) {
 
     let opened = GixBackend.open(&repo).expect("open repository");
     opened
-        .merge_ref_with_output(reference, MergeFastForward::Allow)
+        .merge_ref_with_output(reference, &MergeOptions::default())
         .expect("merge local branch topic");
 
     assert_eq!(
@@ -150,7 +150,7 @@ fn a_removed_local_branch_cannot_fall_back_to_a_tag_named_like_its_full_ref() {
     let opened = GixBackend.open(&repo).expect("open repository");
     assert!(
         opened
-            .merge_ref_with_output("refs/heads/topic", MergeFastForward::Allow)
+            .merge_ref_with_output("refs/heads/topic", &MergeOptions::default())
             .is_err()
     );
     assert_eq!(capture(&repo, &["rev-parse", "HEAD"]), before);

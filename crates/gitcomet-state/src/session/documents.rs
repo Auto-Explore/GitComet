@@ -65,6 +65,16 @@ pub fn remove_recent_document(path: &Path) -> io::Result<()> {
     update_recent_document_at(&session, path, true)
 }
 
+/// The stored recent documents that can be reopened: absolute paths, newest
+/// first, at most `MAX_RECENT_DOCUMENTS`.
+pub(super) fn parse_recent_documents(raw: Vec<String>) -> Vec<PathBuf> {
+    parse_path_list(raw)
+        .into_iter()
+        .filter(|path| path.is_absolute())
+        .take(MAX_RECENT_DOCUMENTS)
+        .collect()
+}
+
 pub fn update_recent_document_at(session: &Path, path: &Path, remove: bool) -> io::Result<()> {
     let identity = gitcomet_core::filesystem::absolute_identity(path)
         .or_else(|_| std::path::absolute(path))?;

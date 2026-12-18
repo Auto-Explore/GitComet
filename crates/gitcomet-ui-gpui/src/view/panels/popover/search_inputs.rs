@@ -421,7 +421,7 @@ impl PopoverHost {
             cx,
         );
         input.update(cx, |input, cx| {
-            input.set_chromeless(false, cx);
+            input.set_chrome(components::TextInputChrome::Field, cx);
             input.set_leading_icon(None, cx);
         });
         if self._branch_picker_search_input_subscription.is_none() {

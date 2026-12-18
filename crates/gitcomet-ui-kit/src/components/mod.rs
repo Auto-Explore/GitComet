@@ -4,6 +4,7 @@ mod action_button;
 mod avatar;
 mod bottom_bar;
 mod button;
+mod checkbox;
 mod containers;
 mod context_menu;
 mod diff_stat;
@@ -18,10 +19,13 @@ mod panel_header;
 mod panel_tab;
 mod picker_prompt;
 mod quick_search_bar;
+mod remove_row_button;
 mod repository_badge;
 mod resize_grip;
 mod segmented_control;
+mod settings_choice;
 mod settings_rows;
+mod settings_table;
 mod shortcut_keys;
 mod skeleton;
 mod split_button;
@@ -44,6 +48,7 @@ pub use avatar::{
 };
 pub use bottom_bar::{BarButton, bottom_bar, nav_arrow_button};
 pub use button::{Button, ButtonSlot, ButtonStyle, inline_icon_button};
+pub use checkbox::{CheckState, checkbox, checkbox_mark};
 pub use containers::{
     ScrollContainer, content_header_bar, empty_state, empty_state_message, progress_bar,
     progress_bar_border_color, progress_bar_track_color, split_columns_header,
@@ -75,11 +80,10 @@ pub use panel_tab::{on_nested_control_click, panel_tab, panel_tab_close, panel_t
 pub use picker_prompt::PickerPromptHeader;
 pub use picker_prompt::picker_prompt_layout;
 pub use picker_prompt::{
-    OnRemoveFn, PICKER_LIST_MAX_HEIGHT_PX, PickerPrompt, PickerPromptContextMenuEvent,
-    PickerPromptGeometry, PickerPromptItem, PickerPromptItemPart, PickerPromptLayout,
-    PickerPromptOrder, PickerRowKey, PickerRowSpec, PickerSwatch, PickerSwatchColors,
-    picker_prompt_layout_ordered, picker_row, remove_row_button, row_height as picker_row_height,
-    selected_hint_pill,
+    PICKER_LIST_MAX_HEIGHT_PX, PickerPrompt, PickerPromptContextMenuEvent, PickerPromptGeometry,
+    PickerPromptItem, PickerPromptItemPart, PickerPromptLayout, PickerPromptOrder, PickerRowKey,
+    PickerRowSpec, PickerSwatch, PickerSwatchColors, picker_prompt_layout_ordered, picker_row,
+    row_height as picker_row_height, selected_hint_pill,
 };
 pub use quick_search_bar::{
     QUICK_SEARCH_CLOSE_TOOLTIP, QUICK_SEARCH_ICON, QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
@@ -88,19 +92,25 @@ pub use quick_search_bar::{
     quick_search_selected_bg, quick_search_tier_for_width, quick_search_toggle,
     quick_search_toggle_tooltip,
 };
+pub use remove_row_button::{OnRemoveFn, remove_row_button};
 pub use repository_badge::{
     REPOSITORY_BADGE_SIZE_PX, repository_behind_box, repository_behind_box_width,
     repository_initials, repository_initials_box, repository_initials_box_with_color,
 };
 pub use resize_grip::{ResizeGripAxis, resize_grip, resize_grip_hover_tint};
 pub use segmented_control::{Segment, SegmentedControl};
+pub use settings_choice::SettingsChoice;
 pub use settings_rows::{
-    SETTINGS_NAV_COLUMN_WIDTH_PX, SettingsOptionDetail, SettingsOptionLayout, settings_card,
-    settings_card_with_action, settings_checkbox_row, settings_detail_container,
+    SETTINGS_NAV_COLUMN_WIDTH_PX, SettingsNoteTone, SettingsOptionDetail, SettingsOptionLayout,
+    settings_card, settings_card_with_action, settings_checkbox_row, settings_detail_container,
     settings_disabled_toggle_row, settings_dropdown_background, settings_dropdown_border_color,
-    settings_info_row, settings_link_row, settings_nav_item, settings_option_row,
+    settings_info_row, settings_link_row, settings_nav_item, settings_note, settings_option_row,
     settings_row_separator_color, settings_subsection_heading, settings_summary_row,
     settings_summary_row_with_value_prefix, settings_toggle_row,
+};
+pub use settings_table::{
+    SettingsTable, SettingsTableColumn, SettingsTableLayout, settings_table_add_button,
+    settings_table_mark,
 };
 pub use shortcut_keys::{
     Shortcut, alt_shortcut, keystrokes_display, keystrokes_label_for, ordered_shortcut_label,
@@ -120,5 +130,5 @@ pub use truncated_text::{
 pub use crate::text_truncation::TextTruncationProfile;
 pub use crate::{
     MINIMAP_COLUMN_WIDTH_PX, MinimapColumn, Scrollbar, ScrollbarAxis, ScrollbarMarker,
-    ScrollbarMarkerKind, TextInput, TextInputOptions, TextInputTab,
+    ScrollbarMarkerKind, TextInput, TextInputChrome, TextInputOptions, TextInputTab,
 };

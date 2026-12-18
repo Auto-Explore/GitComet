@@ -1,6 +1,4 @@
-use super::panes::diff::services::{
-    DiffCommand, DiffCommands, DiffNavigation, DiffPopoverAnchor, DiffPreference,
-};
+use super::panes::diff::services::{DiffCommand, DiffCommands, DiffNavigation, DiffPopoverAnchor};
 use super::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -117,23 +115,7 @@ fn dispatch_to_root(
         DiffCommand::SaveMergeSetting(setting) => {
             preferences::patch::enqueue(setting.settings_patch(), cx)
         }
-        DiffCommand::Preference(preference) => match preference {
-            DiffPreference::Content(value) => root.sync_diff_content_mode_from_pane(value, cx),
-            DiffPreference::Stream(on) => root.set_diff_stream(on, cx),
-            DiffPreference::Whitespace(value) => {
-                root.sync_diff_whitespace_mode_from_pane(value, cx)
-            }
-            DiffPreference::Case(value) => root.sync_diff_case_mode_from_pane(value, cx),
-            DiffPreference::RevealWhitespace(value) => {
-                root.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
-            }
-            DiffPreference::Wrap(value) => root.sync_diff_word_wrap_from_pane(value, cx),
-            DiffPreference::LineNumbers(value) => {
-                root.sync_diff_show_line_numbers_from_pane(value, cx)
-            }
-            DiffPreference::Layout(value) => root.set_diff_view_mode(value, cx),
-            DiffPreference::Annotate(value) => root.set_annotate_enabled(value, cx),
-        },
+        DiffCommand::Preference(preference) => root.sync_diff_preference_from_pane(preference, cx),
         DiffCommand::Error(report) => root.report_error(report, cx),
         DiffCommand::Toast(kind, message) => root.push_toast(kind, message.to_string(), cx),
         DiffCommand::OpenExternal(path) => root.open_path_in_external_code_editor(path, cx),
@@ -229,10 +211,10 @@ impl DiffNavigation for WindowNavigation {
             })
             .unwrap_or(false)
     }
-    fn layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)> {
+    fn side_panes_width(&self, cx: &App) -> Option<Pixels> {
         self.0
             .read_with(cx, |root, _| {
-                (
+                super::panes::diff::pane_non_main_width_for_layout(
                     root.sidebar_render_width,
                     root.details_render_width,
                     root.sidebar_collapsed,

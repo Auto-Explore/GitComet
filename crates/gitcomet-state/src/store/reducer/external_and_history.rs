@@ -131,6 +131,7 @@ pub(super) fn reload_repo(
     effects.extend(super::effects::request_large_file_support_effect(
         repo_state,
     ));
+    effects.extend(super::git_flow::request_load(repo_state));
     effects.extend(super::util::reload_selected_text_attributes(repo_state));
     append_auto_background_metadata_effects(repo_state, git_log_settings, &mut effects);
     // Linked-worktree rows survive a reload, so their dirty counts have to be
@@ -200,6 +201,16 @@ pub(super) fn external_change_reloads_diff(
                 .is_some_and(|path| change.paths.may_have_changed(path)))
 }
 
+fn reverify_signatures_after_config_change(state: &mut AppState, change: &RepoExternalChange) {
+    if change.verification_context && state.git_log_settings.verify_commit_signatures {
+        // Config includes and control-file replacements can change the verifier
+        // or trust settings without changing any commit. Wait for fresh tool
+        // discovery; the GUI republishes its viewport for the new epoch.
+        state.signing_tools = Default::default();
+        super::util::reverify_all_commit_signatures_effects(state);
+    }
+}
+
 pub(super) fn repo_externally_changed(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -209,13 +220,7 @@ pub(super) fn repo_externally_changed(
     if super::maintenance::defer_external_change(state, repo_id, &change) {
         return Vec::new();
     }
-    if change.verification_context && state.git_log_settings.verify_commit_signatures {
-        // Config includes and control-file replacements can change the verifier
-        // or trust settings without changing any commit. Wait for fresh tool
-        // discovery; the GUI republishes its viewport for the new epoch.
-        state.signing_tools = Default::default();
-        super::util::reverify_all_commit_signatures_effects(state);
-    }
+    reverify_signatures_after_config_change(state, &change);
     let sidebar_shows_this_files_tree =
         state.sidebar_mode == SidebarMode::Files && state.active_repo == Some(repo_id);
     if change.git_state {
@@ -297,6 +302,9 @@ pub(super) fn repo_externally_changed(
     if change.text_attributes || change.verification_context {
         effects.extend(super::util::reload_selected_text_attributes(repo_state));
     }
+    effects.extend(super::git_flow::reload_after_external_change(
+        repo_state, &change,
+    ));
 
     // Tag reloads are driven by the `tags` flag alone, independent of
     // `git_state`, so any change that sets `tags` refreshes them regardless of
