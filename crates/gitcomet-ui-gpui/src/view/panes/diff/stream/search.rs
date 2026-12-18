@@ -1,10 +1,14 @@
 use super::super::diff_search::{DiffSearchMatcher, DiffSearchOptions};
+use super::targets::{STREAM_DEFERRED_CHANGED_LINES, changed_lines};
 use super::{DiffStreamView, FileLanding, StreamBody, StreamSection};
 use crate::view::{DiffCaseMode, DiffContentMode, DiffViewMode, DiffWhitespaceMode, components};
 use gitcomet_core::diff_engine::DiffEngine;
 use gpui::{App, Context, SharedString};
 use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
+
+const SEARCH_WINDOW: usize = 8;
 
 impl StreamSection {
     fn preview_without_text(&self) -> bool {
@@ -146,7 +150,7 @@ impl DiffStreamView {
         cx.notify();
     }
 
-    pub(super) fn pending_search_files(&self) -> impl Iterator<Item = usize> + '_ {
+    fn pending_search_files(&self) -> impl Iterator<Item = usize> + '_ {
         self.search
             .iter()
             .filter(|search| !search.invalid)
@@ -164,6 +168,19 @@ impl DiffStreamView {
         self.pending_search_files().next()
     }
 
+    pub(super) fn search_window(&self) -> SmallVec<[usize; SEARCH_WINDOW]> {
+        let mut batch = SmallVec::new();
+        let mut lines = 0u32;
+        for ix in self.pending_search_files().take(SEARCH_WINDOW) {
+            lines = lines.saturating_add(changed_lines(self.sections[ix].entry.stats.as_ref()));
+            if !batch.is_empty() && lines > STREAM_DEFERRED_CHANGED_LINES {
+                break;
+            }
+            batch.push(ix);
+        }
+        batch
+    }
+
     /// Searches every loaded file for the query and records its matches.
     /// True when a file was read for the first time, so the next one can be.
     pub(super) fn search_live_sections(&mut self, cx: &mut Context<Self>) -> bool {
@@ -177,9 +194,6 @@ impl DiffStreamView {
             let Some(renderer) = section.renderer() else {
                 continue;
             };
-            if renderer.read(cx).stream.marker_scan {
-                continue;
-            }
             let matches = if section.preview_without_text() {
                 Some(0)
             } else {
@@ -324,7 +338,6 @@ impl DiffStreamView {
         // A match behind a long diff's card: the step asks for the diff.
         if next.entry.body == StreamBody::Deferred {
             self.shown.insert(key.clone());
-            self.marker_next = self.marker_next.min(ix);
             self.dimensions = None;
         }
         self.go_to_file(ix, None, cx);

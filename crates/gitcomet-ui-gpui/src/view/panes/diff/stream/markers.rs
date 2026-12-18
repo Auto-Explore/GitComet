@@ -1,10 +1,7 @@
-use super::{
-    DiffContentMode, DiffEngine, DiffPreferences, DiffStreamView, ScanWindow, StreamSection,
-};
+use super::{DiffContentMode, DiffPreferences, DiffStreamView, StreamSection};
 use crate::view::components::{ScrollbarMarker, ScrollbarMarkerKind};
 use crate::view::diff_utils::{SCROLLBAR_MARKER_BUCKETS, scrollbar_markers_from_visible_ranges};
-use gpui::{App, Pixels, px};
-use std::ops::Range;
+use gpui::{Pixels, px};
 use std::rc::Rc;
 
 impl StreamSection {
@@ -49,42 +46,6 @@ impl DiffStreamView {
             && !section.one_sided()
             && !section.display.uses_media_viewport()
             && self.placeholder(section).is_none()
-    }
-
-    fn pending_markers(&self, ix: usize, preferences: &DiffPreferences) -> bool {
-        self.sections[ix].markers.is_none() && self.wants_markers(ix, preferences)
-    }
-
-    pub(super) fn marker_window(
-        &mut self,
-        wanted: &Range<usize>,
-        preferences: &DiffPreferences,
-        cx: &App,
-    ) -> ScanWindow {
-        while self.marker_next < self.sections.len()
-            && !self.pending_markers(self.marker_next, preferences)
-        {
-            self.marker_next += 1;
-        }
-        if self.marker_next >= self.sections.len()
-            || wanted.clone().any(|ix| {
-                let section = &self.sections[ix];
-                self.placeholder(section).is_none()
-                    && section
-                        .renderer()
-                        .is_none_or(|renderer| !renderer.read(cx).stream_file_loaded())
-            })
-        {
-            return ScanWindow::new();
-        }
-        let limit = if preferences.word_wrap || preferences.engine == DiffEngine::Difftastic {
-            1
-        } else {
-            2
-        };
-        let pending = (self.marker_next..self.sections.len())
-            .filter(|&ix| !wanted.contains(&ix) && self.pending_markers(ix, preferences));
-        self.scan_batch(pending.take(limit))
     }
 
     pub(super) fn stream_markers(

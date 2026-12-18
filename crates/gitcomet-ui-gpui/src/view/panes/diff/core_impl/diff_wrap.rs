@@ -125,7 +125,7 @@ pub(super) fn diff_wrap_empty_byte_ranges() -> Vec<rows::DiffWrapByteRange> {
     vec![rows::DiffWrapByteRange::default()]
 }
 
-pub(in crate::view::panes::diff) fn diff_wrap_byte_ranges_for_file_diff_text(
+pub(super) fn diff_wrap_byte_ranges_for_file_diff_text(
     tab_width: usize,
     text: &gitcomet_core::file_diff::FileDiffLineText,
     columns: usize,

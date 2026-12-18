@@ -1438,9 +1438,6 @@ impl DiffRenderer {
         split_left_edit_hint: Option<rows::DiffSyntaxEdit>,
         split_right_edit_hint: Option<rows::DiffSyntaxEdit>,
     ) {
-        if self.stream.marker_scan {
-            return;
-        }
         let Some(language) = self.file_diff_cache_language else {
             return;
         };
@@ -1621,12 +1618,11 @@ impl DiffRenderer {
         self.prepared_syntax_documents
             .retain(|key, _| key.view_mode == PreparedSyntaxViewMode::WorktreePreview);
         self.file_diff_cancellation.cancel();
-        self.stream.wrapped_markers = None;
         self.diff_engine_status = DiffEngineStatus::LineByLine;
         self.reset_collapsed_diff_projection(false);
         self.file_diff_cache_content_signature = None;
         self.file_diff_cache_inflight = None;
-        self.file_diff_cache_retry = None;
+        self.file_diff_cache_retry_pending = false;
         self.file_diff_cache_error = None;
         self.advance_file_diff_syntax_generation();
         self.file_diff_style_cache_epochs.bump_both();

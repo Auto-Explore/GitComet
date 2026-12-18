@@ -274,7 +274,6 @@ impl DiffStreamView {
             return true;
         }
         section.forget_measurement();
-        self.marker_next = self.marker_next.min(ix);
         self.scrollbar_markers = None;
         if let Some(search) = &mut self.search {
             search.forget(&section.entry.key);

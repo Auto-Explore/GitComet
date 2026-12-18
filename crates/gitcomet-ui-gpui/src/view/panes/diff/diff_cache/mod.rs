@@ -11,9 +11,7 @@ mod image_cache;
 mod patch_diff;
 mod shared_file;
 mod word_highlight;
-mod wrapped_markers;
 pub(in crate::view) use shared_file::{PrefetchedFileDiff, SharedFileDiffCache};
-pub(super) use wrapped_markers::WrappedMarkerScan;
 
 pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -327,7 +325,7 @@ impl DiffRenderer {
         self.file_diff_cache_rev = rev;
         // A row build started for the previous revision rejects its own result.
         self.file_diff_cache_inflight = None;
-        self.file_diff_cache_retry = None;
+        self.file_diff_cache_retry_pending = false;
         // Reloading the same content is a re-selection. Like a click, it may
         // retry a side whose automatic attempts are exhausted.
         self.file_diff_side_syntax_attempts
@@ -336,29 +334,6 @@ impl DiffRenderer {
 
     pub(in crate::view) fn ensure_file_diff_cache(&mut self, cx: &mut gpui::Context<Self>) {
         self.ensure_file_diff_cache_attempt(0, cx);
-    }
-
-    pub(super) fn set_stream_marker_scan(&mut self, scanning: bool, cx: &mut gpui::Context<Self>) {
-        self.stream.marker_scan = scanning;
-        if scanning {
-            return;
-        }
-        if self.stream.wrapped_markers.take().is_some() {
-            cx.notify();
-        }
-        if self.file_diff_cache_inflight.is_some() {
-            if let Some(retry) = self.file_diff_cache_retry {
-                self.resume_file_diff_retry(retry, cx);
-            }
-        } else if self.rendered_file_diff_cache_is_current() {
-            self.refresh_file_diff_syntax_documents(cx, None, None, None, None);
-        }
-    }
-
-    fn resume_file_diff_retry(&mut self, retry: usize, cx: &mut gpui::Context<Self>) {
-        self.file_diff_cache_retry = None;
-        self.file_diff_cache_inflight = None;
-        self.ensure_file_diff_cache_attempt(retry, cx);
     }
 
     fn retry_file_diff_cache(&mut self, seq: u64, retry: usize, cx: &mut gpui::Context<Self>) {
@@ -371,22 +346,13 @@ impl DiffRenderer {
         let Some(&delay) = FILE_DIFF_SOURCE_RETRY_DELAYS.get(retry) else {
             return;
         };
-        self.schedule_file_diff_retry(seq, retry + 1, delay, cx);
-    }
-
-    fn schedule_file_diff_retry(
-        &mut self,
-        seq: u64,
-        retry: usize,
-        delay: std::time::Duration,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.file_diff_cache_retry = Some(retry);
+        self.file_diff_cache_retry_pending = true;
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(delay).await;
             let _ = view.update(cx, |this, cx| {
-                if this.file_diff_cache_seq == seq && this.file_diff_cache_retry == Some(retry) {
-                    this.resume_file_diff_retry(retry, cx);
+                if this.file_diff_cache_seq == seq && this.file_diff_cache_retry_pending {
+                    this.file_diff_cache_retry_pending = false;
+                    this.ensure_file_diff_cache_attempt(retry + 1, cx);
                 }
             });
         })
@@ -583,30 +549,18 @@ impl DiffRenderer {
         let cancellation = self.file_diff_cancellation.clone();
         let seq = self.file_diff_cache_seq;
         self.file_diff_cache_inflight = Some(content_signature);
-        self.file_diff_cache_retry = None;
+        self.file_diff_cache_retry_pending = false;
         let comparison = self.diff_comparison();
-        let prefetch = self.stream.marker_scan && engine == DiffEngine::Difftastic;
-        let shared_file = self
-            .hosted_decor
-            .as_mut()
-            .filter(|_| !prefetch)
-            .map(|decor| {
-                SharedFileDiffCache::get_or_replace(
-                    &mut decor.file_cache,
-                    &file,
-                    patch_diff.as_ref(),
-                    &workdir,
-                    engine,
-                    comparison,
-                )
-            });
-        let priority = if self.stream.marker_scan {
-            gpui::Priority::Low
-        } else if keep_rows_while_rebuilding {
-            gpui::Priority::default()
-        } else {
-            gpui::Priority::High
-        };
+        let shared_file = self.hosted_decor.as_mut().map(|decor| {
+            SharedFileDiffCache::get_or_replace(
+                &mut decor.file_cache,
+                &file,
+                patch_diff.as_ref(),
+                &workdir,
+                engine,
+                comparison,
+            )
+        });
 
         cx.spawn(
             async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| {
@@ -620,12 +574,13 @@ impl DiffRenderer {
                         patch_diff.as_deref(),
                         comparison,
                         engine,
-                        if prefetch {
-                            gitcomet_difftastic::Request::Prefetch(&cancellation)
-                        } else {
-                            gitcomet_difftastic::Request::Visible(&cancellation)
-                        },
+                        gitcomet_difftastic::Request::Visible(&cancellation),
                     )
+                };
+                let priority = if keep_rows_while_rebuilding {
+                    gpui::Priority::default()
+                } else {
+                    gpui::Priority::High
                 };
                 let rebuild_result = crate::ui_runtime::background_compute_with_priority(
                     cx.background_executor(),
@@ -646,23 +601,10 @@ impl DiffRenderer {
                         return;
                     }
 
-                    if prefetch && matches!(rebuild_result, Err(FileDiffCacheError::Cancelled)) {
-                        if this.stream.marker_scan {
-                            this.schedule_file_diff_retry(
-                                seq,
-                                retry,
-                                std::time::Duration::from_millis(250),
-                                cx,
-                            );
-                        } else {
-                            this.resume_file_diff_retry(retry, cx);
-                        }
-                        return;
-                    }
                     this.file_diff_cache_inflight = None;
                     let rebuild = match rebuild_result {
                         Ok(rebuild) => rebuild,
-                        Err(FileDiffCacheError::Cancelled) => return,
+                        Err(file_diff::FileDiffCacheError::Cancelled) => return,
                         Err(error) => {
                             this.reset_file_diff_cache_data();
                             this.file_diff_cache_repo_id = Some(repo_id);

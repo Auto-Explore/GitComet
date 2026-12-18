@@ -1,5 +1,4 @@
 use super::*;
-use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_core::domain::{Diff, FileDiffText};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -138,7 +137,7 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
     wait_until(cx, "unwrapped markers", |cx| {
         !painted_markers(cx).is_empty()
     });
-    wait_for_marker_scan(cx, &view, 12, |_| {});
+    draw_and_drain_test_window(cx);
     let file_markers = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {
             renderers_of(&view, app)[0]
@@ -151,20 +150,22 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
     let (_, unwrapped_tops) = stream_scroll(cx, &view);
     let before = painted_markers(cx);
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
-    wait_for_marker_scan(cx, &view, 12, |_| {});
+    draw_and_drain_test_window(cx);
     let after = painted_markers(cx);
     assert!(
         after[0] > before[0] * 1.5,
         "before {before:?}, after {after:?}"
     );
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(false, cx)));
-    wait_for_marker_scan(cx, &view, 12, |_| {});
+    draw_and_drain_test_window(cx);
     assert_eq!(file_markers(cx), file_before);
     let (_, now) = stream_scroll(cx, &view);
-    assert_eq!(now, unwrapped_tops);
-    assert_eq!(painted_markers(cx), before);
+    assert_eq!(now[1], unwrapped_tops[1]);
+    let restored = painted_markers(cx);
+    assert_eq!(restored.len(), before.len());
+    assert!((now[12] * restored[0] - unwrapped_tops[12] * before[0]).abs() < px(1.));
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
-    wait_for_marker_scan(cx, &view, 12, |_| {});
+    draw_and_drain_test_window(cx);
     let (_, tops) = stream_scroll(cx, &view);
     scroll_stream_to(cx, &view, tops[9]);
     assert!(cx.update(|_, app| {
@@ -177,7 +178,10 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
             .iter()
             .all(|(ix, _)| *ix != 0)
     }));
-    assert_eq!(painted_markers(cx), after);
+    let (_, shifted) = stream_scroll(cx, &view);
+    let retained = painted_markers(cx);
+    assert_eq!(retained.len(), after.len());
+    assert!((shifted[12] * retained[0] - tops[12] * after[0]).abs() < px(1.));
     let paths = (0..12)
         .map(|ix| format!("dir/{ix:04}.txt"))
         .collect::<Vec<_>>();
@@ -326,28 +330,6 @@ fn rendered_markdown_markers_follow_the_drawn_block_in_a_later_section(cx: &mut 
     });
 }
 
-fn wait_for_marker_scan(
-    cx: &mut VisualTestContext,
-    view: &Entity<GitCometView>,
-    expected: usize,
-    check_batch: impl Fn(&mut VisualTestContext),
-) {
-    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
-    let count =
-        |cx: &mut VisualTestContext| cx.update(|_, app| stream.read(app).marker_sections().len());
-    let mut previous = 0;
-    while previous < expected {
-        let progress = format!("the marker scan to advance past {previous} of {expected} files");
-        wait_until(cx, &progress, |cx| {
-            sync_store_snapshot(cx, view);
-            check_batch(cx);
-            count(cx) > previous
-        });
-        previous = count(cx);
-    }
-    assert_eq!(previous, expected);
-}
-
 fn changed_files<'a>(
     cx: &'a mut TestAppContext,
     root: &Path,
@@ -392,124 +374,57 @@ fn changed_files<'a>(
 }
 
 #[gpui::test]
-fn full_stream_marks_distant_source_and_markdown_edits_before_scrolling(cx: &mut TestAppContext) {
+fn full_stream_loads_only_nearby_files_until_search_or_navigation(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let mut paths = (0..12)
+    let paths = (0..40)
         .map(|ix| format!("file_{ix:02}.txt"))
         .collect::<Vec<_>>();
-    paths[11] = "file_11".into();
-    paths.push("notes.md".into());
     let old = (0..90).map(|i| format!("line {i}\n")).collect::<String>();
-    let new = old.replace("line 79\n", "a change at the end\n");
-    let (view, cx) = changed_files(cx, root, &paths, &old, |path| {
-        if path == "notes.md" {
-            format!("{old}\n# Added heading\n")
-        } else {
-            new.clone()
-        }
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
+        old.replace("line 6\n", "needle\n")
     });
-    let store = cx.update(|_, app| view.read(app).store.clone());
-    let live = |cx: &mut VisualTestContext| {
-        cx.update(|_, app| {
-            view.read(app)
-                .main_pane
-                .read(app)
-                .diff_stream
-                .read(app)
-                .loaded_sections()
-        })
-    };
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let live = |cx: &mut VisualTestContext| cx.update(|_, app| stream.read(app).loaded_sections());
     let initial = live(cx);
-    assert!(initial.len() <= 3, "{initial:?}");
-    wait_for_marker_scan(cx, &view, paths.len(), |cx| {
-        let loaded = live(cx);
-        assert!(loaded.len() <= initial.len() + 2, "{loaded:?}");
+    assert_eq!(initial.len(), 3);
+    wait_until(cx, "nearby comparisons ready", |cx| {
+        sync_store_snapshot(cx, &view);
+        assert_eq!(live(cx), initial);
+        painted_markers(cx).len() == 3
     });
+    draw_and_drain_test_window(cx);
     assert_eq!(live(cx), initial);
-    let (top, tops) = stream_scroll(cx, &view);
-    assert_eq!(top, px(0.));
     assert_eq!(
         selected_path(cx, &view).as_deref(),
         Some(Path::new(&paths[0]))
     );
-    let starts = painted_markers(cx);
-    assert_eq!(starts.len(), paths.len(), "{starts:?}");
-    let total = tops[paths.len()];
-    for (ix, &start) in starts.iter().enumerate() {
-        assert!(
-            start > tops[ix] / total && start < tops[ix + 1] / total,
-            "{ix}: {start}, {tops:?}"
-        );
-    }
-    assert!(starts[11] > (tops[11] + (tops[12] - tops[11]) * 0.8) / total);
-
-    let replace = |cx: &mut VisualTestContext, contents: &[u8]| {
-        std::fs::write(root.join(&paths[11]), contents).unwrap();
-        let mut edited = (*store.snapshot()).clone();
-        edited.repos[0].worktree_change_rev += 1;
-        edited.repos[0].worktree_changed_paths =
-            gitcomet_state::msg::ChangedPaths::known(vec![paths[11].clone().into()]);
-        apply_state(cx, &view, Arc::new(edited));
-    };
-    replace(
-        cx,
-        old.replace("line 6\n", "a change at the start\n")
-            .as_bytes(),
-    );
-    wait_until(cx, "the offscreen edit to move", |cx| {
-        sync_store_snapshot(cx, &view);
-        let moved = painted_markers(cx);
-        moved.len() == paths.len()
-            && moved[11] < (tops[11] + (tops[12] - tops[11]) * 0.2) / total
-            && live(cx) == initial
-    });
-    assert_eq!(stream_scroll(cx, &view).0, top);
-    assert_eq!(painted_markers(cx)[..11], starts[..11]);
-    assert_eq!(painted_markers(cx)[12], starts[12]);
-
-    replace(cx, &previews::png());
-    wait_until(cx, "an offscreen file detected as a picture", |cx| {
-        sync_store_snapshot(cx, &view);
-        let (_, tops) = stream_scroll(cx, &view);
-        tops[12] - tops[11] == cx.debug_bounds("diff_stream").unwrap().size.height
-            && painted_markers(cx).len() == paths.len() - 1
-            && live(cx) == initial
-    });
-    replace(cx, new.as_bytes());
-    wait_until(cx, "the former picture to regain its source marker", |cx| {
-        sync_store_snapshot(cx, &view);
-        painted_markers(cx) == starts && live(cx) == initial
-    });
+    search::search_stream(cx, &view, "needle", Default::default());
+    let peak = search::wait_for_search(cx, &view, paths.len());
+    assert!(peak > initial.len() && peak <= initial.len() + 8);
+    draw_and_drain_test_window(cx);
+    assert_eq!(live(cx), initial);
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[30]);
+    let loaded = live(cx);
+    assert!(loaded.iter().any(|(ix, _)| *ix == 30));
+    assert!(loaded.iter().all(|(ix, _)| (28..=32).contains(ix)));
 }
 
 #[gpui::test]
-fn wrapped_marker_scans_match_the_drawn_rows_without_materializing_them(cx: &mut TestAppContext) {
+fn adjacent_wrapped_files_keep_their_tab_width_when_scrolled_into_view(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join(".gitattributes"),
-        "7.txt whitespace=tabwidth=8\n",
+        "2.txt whitespace=tabwidth=8\n",
     )
     .unwrap();
-    let paths = (0..10).map(|i| format!("{i}.txt")).collect::<Vec<_>>();
+    let paths = (0..3).map(|i| format!("{i}.txt")).collect::<Vec<_>>();
     let wide = format!("{}\n", "a\tb\t".repeat(120)).repeat(9);
-    let old = format!("{wide}old\n{}case only\n", "short\n".repeat(75));
+    let old = format!("old\n{wide}{}case only\n", "short\n".repeat(75));
     let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| {
         old.replace("old\n", &format!("{}\n", "new ".repeat(180)))
             .replace("case only", "Case Only")
     });
-    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
-    let target = 7;
-    let renderer = |cx: &mut VisualTestContext| {
-        cx.update(|_, app| {
-            let stream = stream.read(app);
-            stream
-                .loaded_sections()
-                .iter()
-                .position(|(ix, _)| *ix == target)
-                .map(|i| stream.loaded_renderers()[i].clone())
-        })
-    };
     for layout in [DiffViewMode::Split, DiffViewMode::Inline] {
         cx.update(|_, app| {
             view.update(app, |root, cx| {
@@ -519,233 +434,79 @@ fn wrapped_marker_scans_match_the_drawn_rows_without_materializing_them(cx: &mut
                 root.set_diff_word_wrap(true, cx);
             })
         });
-        let background = std::cell::OnceCell::new();
-        wait_for_marker_scan(cx, &view, paths.len(), |cx| {
-            if let Some(pane) = renderer(cx) {
-                background.get_or_init(|| pane);
-            }
-        });
-        assert!(renderer(cx).is_none());
-        cx.update(|_, app| {
-            let pane = background.get().expect("offscreen renderer").read(app);
-            assert!(pane.stream.marker_scan);
-            assert_eq!(pane.effective_tab_size().0, 8);
-            assert_eq!(pane.render_count, 0);
-            assert!(pane.diff_wrap_visible_rows.is_empty());
-        });
-        let (offset, tops) = stream_scroll(cx, &view);
-        assert_eq!(offset, px(0.));
-        assert_eq!(
-            tops[1],
-            tops[2] - tops[1],
-            "the adjacent section uses the same tab width"
-        );
-        assert!(
-            tops[target + 1] - tops[target] > tops[target] - tops[target - 1],
-            "{tops:?}"
-        );
-        let before = painted_markers(cx);
-        assert!(before.len() >= paths.len(), "{before:?}");
-        scroll_stream_to(cx, &view, tops[target]);
-        wait_until(cx, "wrapped rows on screen", |cx| {
+        wait_until(cx, "nearby wrapped comparisons", |cx| {
             sync_store_snapshot(cx, &view);
-            renderer(cx).is_some_and(|pane| {
-                cx.update(|_, app| {
+            cx.update(|_, app| {
+                renderers_of(&view, app).iter().all(|pane| {
                     let pane = pane.read(app);
-                    pane.render_count > 0 && pane.diff_wrap_visible_rows.len() > 100
+                    pane.diff_view == layout && pane.diff_wrap_visible_rows.len() > 100
                 })
             })
         });
+        let (_, tops) = stream_scroll(cx, &view);
+        assert_eq!(tops[1], tops[2] - tops[1], "{tops:?}");
+        assert!(tops[3] - tops[2] > tops[1], "{tops:?}");
+        scroll_stream_to(cx, &view, tops[2]);
         assert_eq!(stream_scroll(cx, &view).1, tops);
-        assert_eq!(painted_markers(cx), before);
-        assert!(cx.update(|_, app| {
-            background
-                .get()
-                .unwrap()
-                .read(app)
-                .diff_scrollbar_markers_cache
-                .is_empty()
-        }));
         scroll_stream_to(cx, &view, px(0.));
     }
 }
 
 #[gpui::test]
-fn failed_reads_finish_and_the_marker_scan_skips_ineligible_sections(cx: &mut TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
-    let mut paths = (0..12)
-        .map(|ix| format!("file_{ix:02}.txt"))
+fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = (0..12)
+        .map(|ix| format!("file_{ix:02}"))
         .collect::<Vec<_>>();
-    paths.extend(
-        [
-            "image.png",
-            "large.txt",
-            "missing.md",
-            "new.txt",
-            "removed.txt",
-            "z.txt",
-        ]
-        .map(String::from),
-    );
-    let mut state = (*previews::counted_stream(&paths, FileStatusKind::Modified, 1)).clone();
-    let repo = &mut state.repos[0];
-    let Loadable::Ready(status) = &mut repo.status else {
-        unreachable!()
-    };
-    let files = Arc::make_mut(&mut Arc::make_mut(status).unstaged);
-    files[15].kind = FileStatusKind::Added;
-    files[16].kind = FileStatusKind::Deleted;
-    let Loadable::Ready(stats) = &mut repo.uncommitted_line_stats else {
-        unreachable!()
-    };
-    Arc::make_mut(stats)
-        .unstaged
-        .get_mut(Path::new("large.txt"))
-        .unwrap()
-        .additions = Some(6_000);
-    apply_state(cx, &view, Arc::new(state));
-    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
-    cx.update(|_, app| {
-        view.update(app, |root, cx| {
-            root.set_diff_content_mode(DiffContentMode::Full, cx);
-            root.set_diff_word_wrap(true, cx);
-        })
-    });
-    wait_for_marker_scan(cx, &view, 14, |cx| {
-        cx.update(|_, app| {
-            let stream = stream.read(app);
-            let extra = stream
-                .loaded_sections()
-                .into_iter()
-                .filter(|(ix, _)| *ix >= 10)
-                .collect::<Vec<_>>();
-            assert!(extra.len() <= 1, "{extra:?}");
-            assert!(
-                extra.iter().all(|(ix, _)| matches!(ix, 10 | 11 | 14 | 17)),
-                "{extra:?}"
-            );
-            if stream.marker_sections().len() == 14 {
-                assert!(extra.is_empty());
-            }
-        })
-    });
-    let completed = cx.update(|_, app| stream.read(app).marker_sections());
-    assert_eq!(completed, (0..12).chain([14, 17]).collect::<Vec<_>>());
-    assert!(painted_markers(cx).is_empty());
-    cx.update(|_, app| {
-        view.update(app, |root, cx| {
-            root.set_diff_content_mode(DiffContentMode::Collapsed, cx)
-        })
-    });
-    sync_store_snapshot(cx, &view);
-    assert!(cx.update(|_, app| stream.read(app).marker_sections().is_empty()));
-}
-
-#[gpui::test]
-fn a_preempted_marker_comparison_retries_after_yielding(cx: &mut TestAppContext) {
-    crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::deterministic(), || {
-        for promote in [false, true] {
-            let (view, cx) = viewport::files(cx, 1);
-            load_edit(cx, &view, "dir/0000.txt", 90, 50);
-            let renderer = cx.update(|_, app| renderers_of(&view, app)[0].clone());
-            let cancelled = cx.update(|_, app| {
-                renderer.update(app, |pane, cx| {
-                    pane.stream.marker_scan = true;
-                    pane.diff_engine_default = DiffEngine::Difftastic;
-                    pane.ensure_file_diff_cache(cx);
-                    assert!(pane.file_diff_cache_inflight.is_some());
-                    pane.file_diff_cancellation.cancel();
-                    pane.file_diff_cache_seq
-                })
-            });
-            cx.run_until_parked();
-            cx.update(|_, app| {
-                let pane = renderer.read(app);
-                assert_eq!(pane.file_diff_cache_seq, cancelled);
-                assert_eq!(pane.file_diff_cache_retry, Some(0));
-                assert!(pane.stream.marker_scan);
-                assert!(pane.file_diff_row_provider.is_none());
-            });
-            if promote {
-                draw_and_drain_test_window(cx);
-                assert!(!cx.update(|_, app| renderer.read(app).stream.marker_scan));
-            } else {
-                cx.executor()
-                    .advance_clock(std::time::Duration::from_millis(500));
-            }
-            cx.run_until_parked();
-            let completed = cx.update(|_, app| {
-                let pane = renderer.read(app);
-                assert!(pane.file_diff_cache_seq > cancelled);
-                assert!(pane.file_diff_cache_inflight.is_none());
-                assert!(pane.file_diff_row_provider.is_some());
-                assert!(!pane.file_diff_cancellation.is_cancelled());
-                pane.file_diff_cache_seq
-            });
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(500));
-            cx.run_until_parked();
-            assert_eq!(
-                cx.update(|_, app| renderer.read(app).file_diff_cache_seq),
-                completed
-            );
-        }
-    });
-}
-
-#[gpui::test]
-fn scrolling_into_a_background_file_reuses_its_session_and_search_takes_priority(
-    cx: &mut TestAppContext,
-) {
-    let count = 34;
-    let (view, cx) = viewport::files(cx, count);
-    let renderer = diff_renderer(cx, &view);
-    cx.update(|_, app| {
-        renderer.update(app, |pane, cx| {
-            pane.set_diff_engine_override(Some(DiffEngine::Difftastic), cx)
-        });
-    });
-    draw_and_drain_test_window(cx);
-    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
-    let background = |cx: &mut VisualTestContext| {
-        cx.update(|_, app| {
-            let stream = stream.read(app);
-            let mut background = stream
-                .loaded_sections()
-                .into_iter()
-                .zip(stream.loaded_renderers())
-                .filter(|(_, renderer)| renderer.read(app).stream.marker_scan);
-            let first = background.next();
-            assert!(background.next().is_none());
-            first
-        })
-    };
-    assert!(background(cx).is_none());
-    wait_until(cx, "background reads after the visible files", |cx| {
+    let old = (0..90).map(|i| format!("line {i}\n")).collect::<String>();
+    let new = old.replace("line 6\n", "changed\n");
+    let (view, cx) = changed_files(cx, dir.path(), &paths, &old, |_| new.clone());
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    wait_until(cx, "source edits", |cx| {
         sync_store_snapshot(cx, &view);
-        background(cx).is_some()
+        painted_markers(cx).len() == 3
     });
-    let ((ix, session), renderer) = background(cx).unwrap();
-    assert_eq!(cx.update(|_, app| renderer.read(app).render_count), 0);
-    let (_, tops) = stream_scroll(cx, &view);
-    scroll_stream_to(cx, &view, tops[ix]);
-    cx.update(|_, app| {
-        assert!(stream.read(app).loaded_sections().contains(&(ix, session)));
-        assert!(!renderer.read(app).stream.marker_scan);
-        assert!(renderer.read(app).render_count > 0);
+    let reload = |cx: &mut VisualTestContext, contents: &[u8]| {
+        let (_, tops) = stream_scroll(cx, &view);
+        scroll_stream_to(cx, &view, tops[8]);
+        std::fs::write(dir.path().join(&paths[0]), contents).unwrap();
+        let mut edited = (*store.snapshot()).clone();
+        edited.repos[0].worktree_change_rev += 1;
+        edited.repos[0].worktree_changed_paths =
+            gitcomet_state::msg::ChangedPaths::known(vec![paths[0].clone().into()]);
+        apply_state(cx, &view, Arc::new(edited));
+        assert!(cx.update(|_, app| {
+            view.read(app)
+                .main_pane
+                .read(app)
+                .diff_stream
+                .read(app)
+                .loaded_sections()
+                .iter()
+                .all(|(ix, _)| *ix != 0)
+        }));
+        assert_ne!(
+            stream_scroll(cx, &view).1[1],
+            cx.debug_bounds("diff_stream").unwrap().size.height,
+            "a stale picture must lose its viewport while it is still unloaded"
+        );
+        scroll_stream_to(cx, &view, px(0.));
+    };
+    reload(cx, &previews::png());
+    wait_until(cx, "extensionless picture", |cx| {
+        sync_store_snapshot(cx, &view);
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[1] == cx.debug_bounds("diff_stream").unwrap().size.height
     });
-    search::search_stream(cx, &view, "needle", Default::default());
-    draw_and_drain_test_window(cx);
-    assert!(background(cx).is_none());
-    search::wait_for_search(cx, &view, count);
-    draw_and_drain_test_window(cx);
-    assert_eq!(
-        cx.update(|_, app| stream.read(app).marker_sections().len()),
-        count
-    );
-    assert!(background(cx).is_none());
+    reload(cx, new.as_bytes());
+    wait_until(cx, "source height returns", |cx| {
+        sync_store_snapshot(cx, &view);
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[1] > cx.debug_bounds("diff_stream").unwrap().size.height
+            && painted_markers(cx)
+                .first()
+                .is_some_and(|start| *start < tops[1] / tops[12])
+    });
 }
 
 #[gpui::test]

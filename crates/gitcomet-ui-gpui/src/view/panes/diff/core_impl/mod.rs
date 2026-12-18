@@ -1149,7 +1149,7 @@ impl DiffRenderer {
         _cx: &mut gpui::Context<Self>,
     ) {
         // The stream's files load their own blame; the pane shows none.
-        if self.stream_body().is_some() || self.stream.marker_scan {
+        if self.stream_body().is_some() {
             return;
         }
         let Some(repo_id) = self.active_repo_id() else {
@@ -2793,7 +2793,6 @@ mod rendered_target;
 mod scroll_sync;
 mod zero_row_notice;
 
-pub(super) use diff_wrap::diff_wrap_byte_ranges_for_file_diff_text;
 use diff_wrap::*;
 use outline::*;
 

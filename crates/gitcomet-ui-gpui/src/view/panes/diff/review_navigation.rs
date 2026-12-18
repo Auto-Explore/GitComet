@@ -91,7 +91,7 @@ impl DiffRenderer {
         matches!(self.rendered_patch_diff_loadable(), Some(Loadable::Loading))
             || matches!(self.rendered_file_diff_loadable(), Some(Loadable::Loading))
             || self.file_diff_cache_inflight.is_some()
-            || self.file_diff_cache_retry.is_some()
+            || self.file_diff_cache_retry_pending
     }
 
     pub(in crate::view) fn consume_pending_review_jump(&mut self) -> bool {
