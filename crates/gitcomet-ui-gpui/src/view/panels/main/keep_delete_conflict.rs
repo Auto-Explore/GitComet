@@ -144,7 +144,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Filled)
-                .disabled(!keep_available)
+                .disabled_when(!keep_available, "The file content to keep is unavailable.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(

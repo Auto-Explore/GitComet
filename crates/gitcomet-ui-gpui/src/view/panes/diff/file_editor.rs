@@ -554,6 +554,25 @@ impl DiffRenderer {
         )
     }
 
+    pub(in crate::view) fn file_editor_save_disabled_reason(&self) -> Option<&'static str> {
+        if self.active_repo().is_some_and(RepoState::is_bare) {
+            return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
+        }
+        let Some(active) = self.editor_documents.active() else {
+            return Some("Open a file in the editor first.");
+        };
+        if self.editor_documents.paused() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.file_editor_loading() {
+            return Some("Wait for the file to load.");
+        }
+        if active.read().saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        (!self.file_editor_dirty()).then_some("There are no edits to save.")
+    }
+
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {
         self.file_editor_dirty()
     }

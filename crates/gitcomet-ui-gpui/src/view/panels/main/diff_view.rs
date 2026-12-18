@@ -1197,12 +1197,15 @@ impl DiffRenderer {
 
     /// The "Blame" toggle button, shared by the diff toolbar and the file
     /// content view so annotations can be toggled in either.
+    pub(in crate::view) const CONVERTED_BLAME_REASON: &str =
+        "Blame needs the original lines stored by Git. This view shows converted content.";
+
     pub(in crate::view) fn blame_button(
         &self,
         id: impl Into<SharedString>,
         theme: AppTheme,
         selected_bg: gpui::Rgba,
-    ) -> (components::Button, SharedString, Vec<SharedString>) {
+    ) -> components::Button {
         use gitcomet_state::model::Loadable;
         // Reflect blame load status on the toggle so a failed or slow blame is not
         // a silently blank annotation column: the column is only drawn from `blame`
@@ -1220,10 +1223,7 @@ impl DiffRenderer {
         let unavailable = self.displays_converted_payload();
         let mut shortcuts: Vec<SharedString> = Vec::new();
         let (tooltip, errored): (SharedString, bool) = match blame_status {
-            _ if unavailable => (
-                "No blame: the lines shown are not the lines Git stores".into(),
-                false,
-            ),
+            _ if unavailable => (Self::CONVERTED_BLAME_REASON.into(), false),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
             Some(Loadable::Error(message)) => (
                 format!("Blame failed: {message}\nToggle off and on to retry").into(),
@@ -1242,13 +1242,13 @@ impl DiffRenderer {
         } else {
             selected_bg
         };
-        let button = components::Button::new(id, "Blame")
+        components::Button::new(id, "Blame")
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .disabled(unavailable)
+            .disabled_when(unavailable, tooltip.clone())
+            .tooltip_keyed(tooltip, shortcuts)
             .selected(self.annotate_enabled && !unavailable)
-            .selected_bg(selected_bg);
-        (button, tooltip, shortcuts)
+            .selected_bg(selected_bg)
     }
 
     fn diff_annotate_toggle_button(
@@ -1257,8 +1257,7 @@ impl DiffRenderer {
         selected_bg: gpui::Rgba,
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        let (button, tooltip, shortcuts) = self.blame_button("diff_annotate", theme, selected_bg);
-        button
+        self.blame_button("diff_annotate", theme, selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
                 let next = !this.annotate_enabled;
                 if !this.store.policy.allow_annotate {
@@ -1274,7 +1273,6 @@ impl DiffRenderer {
                 cx.notify();
             })
             .debug_selector(|| "diff_annotate".to_string())
-            .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
     }
 
     /// The "Edit" toggle, shared by the diff toolbar and the file content view.
@@ -1299,7 +1297,7 @@ impl DiffRenderer {
                 .and_then(DiffTarget::file_path)
                 .is_some_and(|path| self.preview_is_picture(path))
         {
-            "This file is not text; editing is not supported".into()
+            "This editor only supports text files.".into()
         } else if disabled {
             "This view has no working-tree file to edit".into()
         } else if dirty {
@@ -1320,14 +1318,14 @@ impl DiffRenderer {
         components::Button::new("diff_edit", if dirty { "Edit •" } else { "Edit" })
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .disabled(disabled)
+            .disabled_when(disabled, tooltip.clone())
+            .tooltip_keyed(tooltip, shortcuts)
             .selected(editing)
             .selected_bg(selected_bg)
             .on_click(theme, cx, move |this, _e, window, cx| {
                 this.toggle_file_editor(window, cx);
             })
             .debug_selector(|| "diff_edit".to_string())
-            .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
     }
 
     /// The header's Diff mode menu: Full or Collapsed, and the stream's toggle.
@@ -1500,10 +1498,7 @@ impl DiffRenderer {
         // The action-bar button is disabled in these states, but the keyboard
         // shortcut can still arrive. A no-op save must not unexpectedly act as
         // an editor-close shortcut.
-        if self.file_editor_loading()
-            || !self.file_editor_is_dirty()
-            || self.file_editor_key().is_none()
-        {
+        if self.file_editor_save_disabled_reason().is_some() {
             return;
         }
         // Nothing was written (the text cannot be encoded): stay with the edits.
@@ -2181,34 +2176,32 @@ impl DiffRenderer {
                     "icons/arrow_up.svg",
                     theme,
                     scale,
-                    can_nav_prev,
+                    (!can_nav_prev).then_some("There is no previous change in this file."),
+                )
+                .tooltip_keyed(
+                    "Previous change",
+                    crate::view::shortcut_labels::previous_change_shortcuts(),
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
                     this.navigate_prev_diff_change(cx);
                     cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Previous change".into(),
-                    crate::view::shortcut_labels::previous_change_shortcuts(),
-                );
+                });
 
                 let next_hunk_btn = components::nav_arrow_button(
                     "diff_next_hunk",
                     "icons/arrow_down.svg",
                     theme,
                     scale,
-                    can_nav_next,
+                    (!can_nav_next).then_some("There is no next change in this file."),
+                )
+                .tooltip_keyed(
+                    "Next change",
+                    crate::view::shortcut_labels::next_change_shortcuts(),
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
                     this.navigate_next_diff_change(cx);
                     cx.notify();
-                })
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    "Next change".into(),
-                    crate::view::shortcut_labels::next_change_shortcuts(),
-                );
+                });
 
                 change_navigation = Some(
                     div()

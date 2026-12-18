@@ -468,27 +468,22 @@ impl DiffStreamView {
         }
         if let Some(action) = tools.button {
             let name = format!("{id}_{}_{ix}", action.key());
-            let (button, tooltip, shortcuts) = if action == Action::Blame {
+            let button = if action == Action::Blame {
                 let bg = with_alpha(
                     theme.colors.accent.foreground,
                     if theme.is_dark { 0.26 } else { 0.20 },
                 );
                 section.renderer()?.read(cx).blame_button(name, theme, bg)
             } else {
-                (
-                    components::Button::new(name, action.label())
-                        .borderless()
-                        .style(components::ButtonStyle::Subtle),
-                    "Load all remote images in this file".into(),
-                    vec![],
-                )
+                components::Button::new(name, action.label())
+                    .borderless()
+                    .style(components::ButtonStyle::Subtle)
+                    .tooltip("Load all remote images in this file")
             };
             let button = button.on_click(theme, cx, move |this, _, _, cx| {
                 this.choose(view, action, cx);
             });
-            controls = controls.child(
-                heading_button(button, scale).gitcomet_tooltip_keyed(theme, tooltip, shortcuts),
-            );
+            controls = controls.child(heading_button(button, scale));
         }
         Some(controls.into_any_element())
     }
@@ -536,10 +531,13 @@ impl DiffStreamView {
                 && section
                     .renderer()
                     .is_some_and(|r| r.read(cx).displays_converted_payload());
-            items.push(
-                make_item(action, section.display.annotate && action == Action::Blame)
-                    .disabled(disabled),
-            );
+            let item = make_item(action, section.display.annotate && action == Action::Blame);
+            items.push(if disabled {
+                item.disabled(true)
+                    .with_tooltip(crate::view::DiffRenderer::CONVERTED_BLAME_REASON)
+            } else {
+                item
+            });
         }
         self.environment.services.commands.defer(
             DiffCommand::OpenHostedMenu {

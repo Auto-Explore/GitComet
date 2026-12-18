@@ -523,6 +523,12 @@ pub(crate) fn append_conflict_row_without_whitespace(
 }
 
 impl ConflictResolverUiState {
+    pub(in crate::view) fn reset_marker_snapshot(&self) -> Option<&str> {
+        self.current
+            .as_deref()
+            .filter(|_| !self.conflict_region_marker_has_base.is_empty())
+    }
+
     pub(crate) fn matches_target(&self, repo_id: RepoId, path: &std::path::Path) -> bool {
         self.repo_id == Some(repo_id) && self.path.as_deref() == Some(path)
     }

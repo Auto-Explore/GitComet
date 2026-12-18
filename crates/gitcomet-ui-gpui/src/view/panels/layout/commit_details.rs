@@ -72,29 +72,28 @@ impl DetailsPaneView {
             |id: &'static str,
              icon: &'static str,
              direction: i8,
-             enabled: bool,
+             disabled_reason: Option<&'static str>,
              tooltip: &'static str,
              command: crate::view::commands::Command| {
-                components::nav_arrow_button(id, icon, theme, ui_scale, enabled)
-                    .on_click(theme, cx, move |this, _e, _window, cx| {
-                        this.select_adjacent_commit(direction, cx);
-                    })
-                    .debug_selector(move || id.to_string())
-                    .gitcomet_tooltip_keyed(
-                        theme,
-                        tooltip.into(),
+                components::nav_arrow_button(id, icon, theme, ui_scale, disabled_reason)
+                    .tooltip_keyed(
+                        tooltip,
                         crate::view::command_palette::shortcut_label(command)
                             .into_iter()
                             .map(Into::into)
                             .collect(),
                     )
+                    .on_click(theme, cx, move |this, _e, _window, cx| {
+                        this.select_adjacent_commit(direction, cx);
+                    })
+                    .debug_selector(move || id.to_string())
             };
         [
             step_button(
                 "commit_details_previous_commit",
                 "icons/chevron_up.svg",
                 -1,
-                can_step_previous,
+                (!can_step_previous).then_some("There is no previous commit in this view."),
                 "Previous commit",
                 crate::view::commands::Command::PreviousCommit,
             ),
@@ -102,7 +101,7 @@ impl DetailsPaneView {
                 "commit_details_next_commit",
                 "icons/chevron_down.svg",
                 1,
-                can_step_next,
+                (!can_step_next).then_some("There is no next commit in this view."),
                 "Next commit",
                 crate::view::commands::Command::NextCommit,
             ),
