@@ -1056,19 +1056,23 @@ fn markdown_preview_blocked_image(
         let debug_selector = control_id.clone();
         let icon_selector = format!("{control_id}_retry_icon");
         let tooltip = SharedString::from(format!("Load image — {label}"));
+        let disabled_reason = access
+            .approval_view
+            .is_none()
+            .then(|| format!("This preview cannot approve remote images. {label}").into());
         return base()
             .debug_selector(move || debug_selector.clone())
             .id(SharedString::from(control_id))
             .control_interaction(
                 controls::InteractionStyle::new(theme).resting_background(blocked_background),
-                controls::InteractionState::default().disabled(access.approval_view.is_none()),
+                controls::InteractionState::default().disabled(disabled_reason.is_some()),
             )
             .child(
                 div()
                     .debug_selector(move || icon_selector.clone())
                     .child(svg_icon("icons/refresh.svg", danger, icon_size)),
             )
-            .gitcomet_tooltip(theme, tooltip)
+            .gitcomet_control_tooltip(theme, disabled_reason, Some((tooltip, Vec::new())))
             .when_some(
                 access.approval_view.clone().filter(|_| !linked),
                 move |control, view| {

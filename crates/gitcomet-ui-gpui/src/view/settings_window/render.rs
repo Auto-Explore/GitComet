@@ -459,7 +459,10 @@ impl SettingsWindowView {
                 .child(div().flex_1().child(role.label()))
                 .child(
                     components::Button::new(format!("font_size_{}_decrease", role.index()), "−")
-                        .disabled(value <= *role.range().start())
+                        .disabled_when(
+                            value <= *role.range().start(),
+                            "This font is already at its minimum size.",
+                        )
                         .on_click(theme, cx, move |this, _, _, cx| {
                             this.set_font_size(role, value.saturating_sub(1), cx)
                         }),
@@ -472,7 +475,10 @@ impl SettingsWindowView {
                 .child("px")
                 .child(
                     components::Button::new(format!("font_size_{}_increase", role.index()), "+")
-                        .disabled(value >= *role.range().end())
+                        .disabled_when(
+                            value >= *role.range().end(),
+                            "This font is already at its maximum size.",
+                        )
                         .on_click(theme, cx, move |this, _, _, cx| {
                             this.set_font_size(role, value + 1, cx)
                         }),

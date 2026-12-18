@@ -195,6 +195,11 @@ fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::
         })
     };
     assert_eq!(order(&mut cx), ["Fira Code", "Lilex"]);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut cx, "settings_fallback_font_Lilex_down")
+            .as_deref(),
+        Some("This font is already last in the list.")
+    );
     click(&mut cx, "settings_fallback_font_Lilex_up");
     assert_eq!(order(&mut cx), ["Lilex", "Fira Code"]);
     click(&mut cx, "settings_fallback_font_Lilex_remove");

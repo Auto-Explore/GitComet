@@ -1180,30 +1180,31 @@ impl GitCometView {
         )
     }
 
+    fn clearable_terminal_session(&self, repo_id: RepoId, cx: &gpui::App) -> Option<u64> {
+        let session = self.terminal_sessions.get(&repo_id)?.active_instance()?;
+        session
+            .viewport
+            .read(cx)
+            .term_lock
+            .as_ref()
+            .map(|_| session.session_seq)
+    }
+
     fn render_terminal_header(
         &mut self,
         theme: AppTheme,
-        active_repo: RepoId,
+        repo_id: RepoId,
         tabs: &[SharedString],
         active_index: usize,
         focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let external_repo = active_repo;
-        let clear_repo = active_repo;
-        let clear_session = self
-            .terminal_sessions
-            .get(&active_repo)
-            .and_then(|s| s.active_instance())
-            .filter(|instance| instance.viewport.read(cx).term_lock.is_some())
-            .map(|instance| instance.session_seq);
-        let close_repo = active_repo;
-        let repo_id = active_repo;
+        let clear_session = self.clearable_terminal_session(repo_id, cx);
         let ui_scale = crate::ui_scale::UiScale::current(cx);
         let control_height = components::control_height(ui_scale);
 
         let icon_btn =
-            move |id: &'static str, icon: &'static str, tip: &'static str, disabled: bool| {
+            move |id: &'static str, icon, tip: &'static str, reason: Option<&'static str>| {
                 div()
                     .id(id)
                     .flex()
@@ -1213,14 +1214,18 @@ impl GitCometView {
                     .rounded(px(theme.radii.row))
                     .control_interaction(
                         InteractionStyle::new(theme),
-                        InteractionState::default().disabled(disabled),
+                        InteractionState::default().disabled(reason.is_some()),
                     )
                     .child(svg_icon(
                         icon,
                         theme.colors.foreground.primary,
                         ui_scale.px(14.0),
                     ))
-                    .gitcomet_tooltip(theme, tip.into())
+                    .gitcomet_control_tooltip(
+                        theme,
+                        reason.map(Into::into),
+                        Some((tip.into(), Vec::new())),
+                    )
             };
 
         let mut tabs_row = div()
@@ -1350,13 +1355,13 @@ impl GitCometView {
                             "terminal_open_external",
                             "icons/open_external.svg",
                             "Open in external terminal",
-                            false,
+                            None,
                         )
                         .on_activate(
                             false,
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, _window, cx| {
-                                this.open_external_terminal_for_repo(external_repo, cx);
+                                this.open_external_terminal_for_repo(repo_id, cx);
                             }),
                         ),
                     )
@@ -1365,7 +1370,9 @@ impl GitCometView {
                             "terminal_clear",
                             "icons/broom.svg",
                             "Clear Screen and Scrollback",
-                            clear_session.is_none(),
+                            clear_session
+                                .is_none()
+                                .then_some("There is no active terminal buffer."),
                         )
                         .debug_selector(|| "terminal_clear".to_string())
                         .on_activate(
@@ -1373,7 +1380,7 @@ impl GitCometView {
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, window, cx| {
                                 let Some(viewport) = clear_session.and_then(|seq| {
-                                    this.terminal_viewport_for_session(clear_repo, seq)
+                                    this.terminal_viewport_for_session(repo_id, seq)
                                 }) else {
                                     return;
                                 };
@@ -1394,15 +1401,15 @@ impl GitCometView {
                             "terminal_close",
                             "icons/generic_close.svg",
                             "Close terminal",
-                            false,
+                            None,
                         )
                         .on_activate(
                             false,
                             controls::ControlActivation::Action,
                             cx.listener(move |this, _e: &gpui::ClickEvent, _window, cx| {
                                 cx.stop_propagation();
-                                if !this.request_close_terminal_for_repo(close_repo, cx) {
-                                    this.close_terminal_for_repo(close_repo, cx);
+                                if !this.request_close_terminal_for_repo(repo_id, cx) {
+                                    this.close_terminal_for_repo(repo_id, cx);
                                 }
                             }),
                         ),

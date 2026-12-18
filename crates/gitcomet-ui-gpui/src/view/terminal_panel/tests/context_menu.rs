@@ -869,6 +869,10 @@ fn terminal_clearing_is_disabled_without_a_buffer(cx: &mut gpui::TestAppContext)
         })
     });
     refresh_and_draw(cx);
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(cx, "terminal_clear").as_deref(),
+        Some("There is no active terminal buffer.")
+    );
     let clear = cx.debug_bounds("terminal_clear").unwrap().center();
     cx.simulate_click(clear, gpui::Modifiers::default());
     assert!(fixture.take_input().is_empty());

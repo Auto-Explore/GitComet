@@ -352,14 +352,15 @@ impl RepositoryWindow {
                 .text_size(theme.ui_text(13.0))
                 .text_color(theme.colors.foreground.secondary)
         };
-        let (button, enabled) = match self.save_state {
-            SaveState::Idle => ("Save", self.dirty(cx)),
-            SaveState::Saving => ("Saving…", false),
-            SaveState::Failed { .. } => ("Retry", self.dirty(cx)),
+        let unchanged = (!self.dirty(cx)).then_some("The repository name has not changed.");
+        let (button, reason) = match self.save_state {
+            SaveState::Idle => ("Save", unchanged),
+            SaveState::Saving => ("Saving…", Some("Wait for the current save to finish.")),
+            SaveState::Failed { .. } => ("Retry", unchanged),
         };
         let save = components::Button::new("repository_name_save", button)
             .style(components::ButtonStyle::Filled)
-            .disabled(!enabled)
+            .disabled_reason(reason)
             .on_click(theme, cx, |view, _, _, cx| view.save(cx));
         let header = div()
             .px_2()

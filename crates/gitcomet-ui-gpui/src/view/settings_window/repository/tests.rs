@@ -117,6 +117,35 @@ fn workspace_cogs_edit_a_closed_repository_while_settings_stays_open(
         missing_row.size.height > available_row.size.height,
         "the warning gets its own line"
     );
+    for id in [
+        "workspace_repository_row_0",
+        "workspace_repository_settings_0",
+    ] {
+        let reason = crate::kit::test_support::hover_tooltip(&mut settings, id).unwrap();
+        assert!(reason.contains("could not be opened") && reason.contains("missing"));
+    }
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut settings, "workspace_repository_settings_1")
+            .as_deref(),
+        Some("Repository Settings")
+    );
+    let git = dir.path().join(".git");
+    let parked = dir.path().join("parked");
+    for (from, to, expected) in [
+        (&git, &parked, "could not be opened"),
+        (&parked, &git, "Repository Settings"),
+    ] {
+        std::fs::rename(from, to).unwrap();
+        settings.update(|_, app| repository_names::request(std::iter::once(&target.workdir), app));
+        settings.run_until_parked();
+        crate::kit::tooltip::clear_visible_tooltip_text_for_test();
+        redraw(&mut settings);
+        let text = crate::kit::tooltip::tooltip_text_for_test();
+        assert!(
+            text.as_ref().is_some_and(|text| text.contains(expected)),
+            "{expected}: {text:?}"
+        );
+    }
     for (selector, expected) in [
         ("workspace_repository_settings_0", 0),
         ("workspace_repository_row_0", 0),
@@ -458,6 +487,10 @@ fn save_from_repository_window_updates_preferences_and_clears_draft(cx: &mut gpu
     let mut editor = gpui::VisualTestContext::from_window(*handle.deref(), cx);
     editor.simulate_resize(size(px(MIN_WIDTH), px(MIN_HEIGHT)));
     editor.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut editor, "repository_name_save").as_deref(),
+        Some("The repository name has not changed.")
+    );
     for (name, expected) in [("  Test name  ", Some("Test name")), ("   ", None)] {
         handle
             .update(&mut editor, |view, window, cx| {

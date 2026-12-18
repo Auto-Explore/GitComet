@@ -249,7 +249,6 @@ pub struct Button {
     id: SharedString,
     label: SharedString,
     style: ButtonStyle,
-    disabled: bool,
     disabled_reason: Option<SharedString>,
     tooltip: Option<(SharedString, Vec<SharedString>)>,
     selected: bool,
@@ -281,7 +280,6 @@ impl Button {
             id: id.into(),
             label: label.into(),
             style: ButtonStyle::Subtle,
-            disabled: false,
             disabled_reason: None,
             tooltip: None,
             selected: false,
@@ -419,17 +417,11 @@ impl Button {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
     pub fn disabled_when(self, disabled: bool, reason: impl Into<SharedString>) -> Self {
         self.disabled_reason(disabled.then_some(reason))
     }
 
     pub fn disabled_reason(mut self, reason: Option<impl Into<SharedString>>) -> Self {
-        self.disabled = reason.is_some();
         self.disabled_reason = reason.map(Into::into);
         self
     }
@@ -468,7 +460,7 @@ impl Button {
         ui_scale: impl Into<UiScale>,
         f: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> Stateful<Div> {
-        let disabled = self.disabled;
+        let disabled = self.disabled_reason.is_some();
         self.render(theme, ui_scale)
             // Render already resolves explicit/default/no-focus behavior.
             .on_activate(disabled, ControlActivation::ManagedFocus, f)
@@ -514,7 +506,6 @@ impl Button {
             id,
             label,
             style,
-            disabled,
             disabled_reason,
             tooltip,
             selected,
@@ -537,6 +528,7 @@ impl Button {
             truncate_label,
             scale,
         } = self;
+        let disabled = disabled_reason.is_some();
         let ui_scale = scale.unwrap_or_else(|| ui_scale.into().with_appearance(theme.metrics));
 
         let transparent = gpui::rgba(0x00000000);

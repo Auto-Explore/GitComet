@@ -40,7 +40,7 @@ pub(super) fn model(
             icon: None,
             shortcut: Some(terminal_select_all_shortcut().into()),
             disabled_reason: (!context.has_buffer)
-                .then_some("The terminal buffer is empty.".into()),
+                .then_some("There is no active terminal buffer.".into()),
             action: command(gitcomet_ui_terminal::TerminalCommand::SelectAll),
         },
         ContextMenuItem::Separator,
@@ -49,7 +49,7 @@ pub(super) fn model(
             icon: None,
             shortcut: None,
             disabled_reason: (!context.has_buffer)
-                .then_some("The terminal buffer is empty.".into()),
+                .then_some("There is no active terminal buffer.".into()),
             action: command(gitcomet_ui_terminal::TerminalCommand::ClearScreenAndScrollback),
         },
         ContextMenuItem::Entry {

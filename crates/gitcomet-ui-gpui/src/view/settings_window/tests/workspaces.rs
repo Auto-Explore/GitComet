@@ -334,6 +334,14 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
     );
 
     // Typing alone does not save; the Save button beside the field does.
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(
+            &mut settings_cx,
+            "settings_window_workspace_name_save"
+        )
+        .as_deref(),
+        Some("The workspace name has not changed.")
+    );
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings
             .workspace_name_input
