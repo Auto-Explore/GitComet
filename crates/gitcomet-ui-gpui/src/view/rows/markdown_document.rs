@@ -106,6 +106,46 @@ impl MarkdownChangeExtents {
     }
 }
 
+enum ChangeRecorder<'a> {
+    Preview(&'a MarkdownChangeExtents),
+    Stream {
+        origin: Pixels,
+        record: &'a mut dyn FnMut(Pixels, Pixels, usize, u8),
+    },
+}
+
+impl ChangeRecorder<'_> {
+    fn origin(&self, window: &MarkdownWindow) -> Pixels {
+        match self {
+            Self::Preview(_) => window.top,
+            Self::Stream { origin, .. } => *origin,
+        }
+    }
+
+    fn block<'a>(
+        &mut self,
+        top: Pixels,
+        bottom: Pixels,
+        rows: impl Iterator<Item = (usize, &'a MarkdownPreviewRow)>,
+    ) {
+        let mut flag = 0;
+        let mut first: Option<usize> = None;
+        for (ix, row) in rows {
+            let change =
+                crate::view::markdown_preview::scrollbar_flag_for_change_hint(row.change_hint);
+            if change != 0 {
+                flag |= change;
+                first = Some(first.map_or(ix, |start| start.min(ix)));
+            }
+        }
+        let Some(first) = first else { return };
+        match self {
+            Self::Preview(extents) => extents.record(f32::from(top), f32::from(bottom), flag),
+            Self::Stream { record, .. } => record(top, bottom, first, flag),
+        }
+    }
+}
+
 const BLOCK_GAP_PX: f32 = 8.0;
 const HEADING_GAP_PX: f32 = 16.0;
 const CODE_BLOCK_PAD_Y_PX: f32 = 6.0;
@@ -572,11 +612,13 @@ impl MarkdownDocumentContext {
         width: Pixels,
         split: bool,
         origin: Pixels,
+        record: Option<&mut dyn FnMut(Pixels, Pixels, usize, u8)>,
     ) -> Pixels {
+        let changes = record.map(|record| ChangeRecorder::Stream { origin, record });
         let window = if split {
-            self.plan_bands(diff, Some(width), Some(origin))
+            self.plan_bands(diff, Some(width), changes)
         } else {
-            self.plan_blocks(&diff.inline, &diff.inline_blocks, Some(width), Some(origin))
+            self.plan_blocks(&diff.inline, &diff.inline_blocks, Some(width), changes)
         };
         window.heights.into_iter().sum()
     }
@@ -585,7 +627,7 @@ impl MarkdownDocumentContext {
         &self,
         diff: &MarkdownPreviewDiff,
         estimate_width: Option<Pixels>,
-        origin: Option<Pixels>,
+        changes: Option<ChangeRecorder<'_>>,
     ) -> MarkdownWindow {
         // Bands are what a split frame builds or skips: a band never cuts a block
         // on either side, and its taller side sets its height.
@@ -602,27 +644,22 @@ impl MarkdownDocumentContext {
             target,
             |ix, width| self.estimated_band_height(diff, ix, width.or(estimate_width)),
         );
-        if let Some(extents) = self.change_extents.as_ref() {
-            let mut top = origin.unwrap_or(window.top);
+        if let Some(mut changes) = changes {
+            let mut top = changes.origin(&window);
             for (band, height) in diff.bands.iter().zip(&window.heights) {
-                let flag = [
+                let rows = [
                     (&diff.old, &diff.old_blocks[band.old_blocks.clone()]),
                     (&diff.new, &diff.new_blocks[band.new_blocks.clone()]),
                 ]
                 .into_iter()
                 .flat_map(|(document, blocks)| {
                     blocks.iter().flat_map(move |block| {
-                        document.rows.get(block.row_range()).into_iter().flatten()
+                        block
+                            .row_range()
+                            .filter_map(move |ix| document.rows.get(ix).map(|row| (ix, row)))
                     })
-                })
-                .fold(0u8, |flag, row| {
-                    flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                        row.change_hint,
-                    )
                 });
-                if flag != 0 {
-                    extents.record(f32::from(top), f32::from(top + *height), flag);
-                }
+                changes.block(top, top + *height, rows);
                 top += *height;
             }
         }
@@ -634,7 +671,7 @@ impl MarkdownDocumentContext {
         document: &MarkdownPreviewDocument,
         blocks: &[MarkdownBlock],
         estimate_width: Option<Pixels>,
-        origin: Option<Pixels>,
+        changes: Option<ChangeRecorder<'_>>,
     ) -> MarkdownWindow {
         let key = (std::ptr::from_ref(document) as usize, blocks.len());
         let gap = |ix: usize| {
@@ -665,20 +702,14 @@ impl MarkdownDocumentContext {
 
         // Scrollbar markers need every changed block, drawn or not, so they are
         // placed from the heights rather than from layout.
-        if let Some(extents) = self.change_extents.as_ref() {
-            let mut top = origin.unwrap_or(window.top);
+        if let Some(mut changes) = changes {
+            let mut top = changes.origin(&window);
             for (ix, (block, height)) in blocks.iter().zip(&window.heights).enumerate() {
-                let flag =
-                    RowRun::new(document, block.row_range())
-                        .iter()
-                        .fold(0u8, |flag, (_, row)| {
-                            flag | crate::view::markdown_preview::scrollbar_flag_for_change_hint(
-                                row.change_hint,
-                            )
-                        });
-                if flag != 0 {
-                    extents.record(f32::from(top + gap(ix)), f32::from(top + *height), flag);
-                }
+                changes.block(
+                    top + gap(ix),
+                    top + *height,
+                    RowRun::new(document, block.row_range()).iter(),
+                );
                 top += *height;
             }
         }
@@ -1108,7 +1139,11 @@ pub(in crate::view) fn render_markdown_diff_split(
 ) -> AnyElement {
     let divider = left.theme.colors.stroke.default;
 
-    let window = left.plan_bands(diff, None, None);
+    let window = left.plan_bands(
+        diff,
+        None,
+        left.change_extents.as_ref().map(ChangeRecorder::Preview),
+    );
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         diff.old.rows.len().max(diff.new.rows.len()),
@@ -1291,7 +1326,12 @@ fn render_windowed_block_column(
     blocks: &[MarkdownBlock],
     context: &MarkdownDocumentContext,
 ) -> gpui::Div {
-    let window = context.plan_blocks(document, blocks, None, None);
+    let window = context.plan_blocks(
+        document,
+        blocks,
+        None,
+        context.change_extents.as_ref().map(ChangeRecorder::Preview),
+    );
     perf::record_row_batch(
         ViewPerfRenderLane::MarkdownPreview,
         document.rows.len(),

@@ -197,31 +197,33 @@ impl DiffRenderer {
         self.diff_selection_range = None;
     }
 
-    /// Full mode change blocks, as source-visible rows.
-    fn file_change_blocks(&self) -> Vec<std::ops::Range<usize>> {
-        let provider_blocks = match self.diff_view {
-            DiffViewMode::Inline => self
-                .file_diff_inline_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
-            DiffViewMode::Split => self
-                .file_diff_row_provider
-                .as_ref()
-                .map(|provider| provider.change_blocks()),
+    pub(super) fn visit_file_changes(&self, mut emit: impl FnMut(std::ops::Range<usize>)) {
+        let project = |rows: std::ops::Range<usize>| {
+            if let Some(start) = self.diff_source_visible_ix_for_mapped_ix(rows.start)
+                && let Some(last) = self.diff_source_visible_ix_for_mapped_ix(rows.end - 1)
+            {
+                emit(start..last + 1);
+            }
         };
-        let blocks = provider_blocks.unwrap_or_else(|| {
-            diff_navigation::change_block_ranges(self.file_diff_row_len(), |row_ix| {
-                self.file_diff_row_is_change(row_ix)
+        match (
+            self.diff_view,
+            &self.file_diff_inline_row_provider,
+            &self.file_diff_row_provider,
+        ) {
+            (DiffViewMode::Inline, Some(provider), _) => provider.visit_change_blocks(project),
+            (DiffViewMode::Split, _, Some(provider)) => provider.visit_change_blocks(project),
+            _ => diff_navigation::change_block_ranges(self.file_diff_row_len(), |ix| {
+                self.file_diff_row_is_change(ix)
             })
-        });
-        blocks
             .into_iter()
-            .filter_map(|rows| {
-                let start = self.diff_source_visible_ix_for_mapped_ix(rows.start)?;
-                let last = self.diff_source_visible_ix_for_mapped_ix(rows.end - 1)?;
-                Some(start..last + 1)
-            })
-            .collect()
+            .for_each(project),
+        }
+    }
+
+    fn file_change_blocks(&self) -> Vec<std::ops::Range<usize>> {
+        let mut blocks = Vec::new();
+        self.visit_file_changes(|block| blocks.push(block));
+        blocks
     }
 
     /// Change blocks of the text diff, as source-visible rows.

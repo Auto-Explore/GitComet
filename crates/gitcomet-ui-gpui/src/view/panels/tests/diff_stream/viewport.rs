@@ -142,8 +142,8 @@ fn scrolling_a_large_list_reuses_unchanged_section_positions(cx: &mut TestAppCon
 fn dragging_across_many_files_loads_only_on_pause_or_release(cx: &mut TestAppContext) {
     let (view, cx) = files(cx, 817);
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
-    let start = point(bar.center().x, bar.top() + px(8.0));
-    let middle = bar.center();
+    let start = point(bar.right() - px(8.0), bar.top() + px(8.0));
+    let middle = point(start.x, bar.center().y);
     let end = point(middle.x, bar.bottom() - px(8.0));
     let loaded = |cx: &mut VisualTestContext| {
         cx.update(|_, app| {

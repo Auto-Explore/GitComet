@@ -668,9 +668,10 @@ impl DiffRenderer {
         }]
     }
 
-    pub(in crate::view) fn stream_markdown_layout(&self) -> (u64, DiffViewMode, u64) {
+    pub(in crate::view) fn stream_markdown_layout(&self) -> (u64, u64, DiffViewMode, u64) {
         (
             self.rendered_file_diff_rev(),
+            self.diff_markdown.seq,
             self.diff_view,
             self.markdown_diff_layout().revision(),
         )
@@ -678,8 +679,9 @@ impl DiffRenderer {
 
     pub(in crate::view) fn stream_markdown_measurement(
         &mut self,
+        record: Option<&mut dyn FnMut(Pixels, Pixels, usize, u8)>,
         cx: &mut gpui::Context<Self>,
-    ) -> Option<(Pixels, Vec<components::ScrollbarMarker>)> {
+    ) -> Option<Pixels> {
         let width = self.measured_content_width?;
         let single = self.is_file_preview_active();
         if single {
@@ -701,7 +703,7 @@ impl DiffRenderer {
             };
             let projected = self.worktree_markdown.disclosures.project(doc);
             let height = context.estimated_document_height(&projected, width) + edge * 2.;
-            return Some((height, Vec::new()));
+            return Some(height);
         }
         let Loadable::Ready(diff) = &self.diff_markdown.preview else {
             return None;
@@ -713,16 +715,8 @@ impl DiffRenderer {
             px(0.0)
         };
         context.layout = self.markdown_diff_layout().clone();
-        context.change_extents = self.shows_diff_scrollbar_markers().then(Default::default);
-        let body = context.measure_diff(diff, width, split, labels + edge);
-        let height = labels + body + edge * 2.;
-        let markers = context.change_extents.map_or_else(Vec::new, |changes| {
-            crate::view::markdown_scrollbar::scrollbar_markers_for_extents(
-                &changes.take(),
-                f32::from(height),
-            )
-        });
-        Some((height, markers))
+        let body = context.measure_diff(diff, width, split, labels + edge, record);
+        Some(labels + body + edge * 2.)
     }
 
     pub(super) fn markdown_scroll(

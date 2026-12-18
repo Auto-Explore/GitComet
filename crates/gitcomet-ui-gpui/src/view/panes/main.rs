@@ -107,8 +107,9 @@ impl MainPaneView {
             }
         });
         let theme = diff_renderer.read(cx).theme;
-        let diff_stream = cx.new(|_| {
+        let diff_stream = cx.new(|cx| {
             super::diff::stream::DiffStreamView::new(
+                cx.weak_entity(),
                 store.clone(),
                 diff_environment,
                 state.clone(),

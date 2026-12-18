@@ -13,12 +13,13 @@ fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
             .filter(|quad| {
                 let x = quad.bounds.left().0 / scale;
                 x >= f32::from(bar.left())
-                    && x < f32::from(bar.right())
-                    && quad.bounds.size.width.0 == 2. * scale
+                    && x < f32::from(bar.right()) - 16.
+                    && quad.bounds.size.width.0 == 6. * scale
+                    && quad.bounds.size.height.0 == 2. * scale
             })
             .map(|quad| {
-                (quad.bounds.top().0 / scale - f32::from(bar.top()) - 4.)
-                    / (f32::from(bar.size.height) - 8.)
+                (quad.bounds.top().0 / scale - f32::from(bar.top()) - 11.)
+                    / (f32::from(bar.size.height) - 24.)
             })
             .collect::<Vec<_>>();
         positions.sort_by(f32::total_cmp);
@@ -34,14 +35,36 @@ fn load_edit(
     count: usize,
     edit: usize,
 ) {
-    let old = (0..count)
-        .map(|ix| format!("row {ix}\n"))
-        .collect::<String>();
-    let new = old.replace(&format!("row {edit}\n"), &format!("row {edit} edited\n"));
-    let line = edit + 1;
-    let patch = format!(
-        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -{line} +{line} @@\n-row {edit}\n+row {edit} edited\n"
-    );
+    load_edits(cx, view, path, count, &[edit]);
+}
+
+fn load_edits(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    path: &str,
+    count: usize,
+    edits: &[usize],
+) {
+    use std::fmt::Write;
+    let mut old = String::new();
+    let mut new = String::new();
+    let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n");
+    let mut changed = edits.iter().copied().peekable();
+    for row in 0..count {
+        writeln!(old, "row {row}").unwrap();
+        if changed.next_if_eq(&row).is_some() {
+            let line = row + 1;
+            writeln!(new, "row {row} edited").unwrap();
+            writeln!(
+                patch,
+                "@@ -{line} +{line} @@\n-row {row}\n+row {row} edited"
+            )
+            .unwrap();
+        } else {
+            writeln!(new, "row {row}").unwrap();
+        }
+    }
+    assert!(changed.next().is_none());
     previews::load_section(cx, view, path, |diff| {
         diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(
             diff.diff_target.clone().unwrap(),
@@ -55,8 +78,179 @@ fn load_edit(
     });
 }
 
+fn sparse(cx: &mut TestAppContext) -> (Entity<GitCometView>, &mut VisualTestContext) {
+    let (view, cx) = viewport::files(cx, 817);
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_view_mode(DiffViewMode::Split, cx)
+        })
+    });
+    load_edits(cx, &view, "dir/0000.txt", 14160, &[150, 3378, 3410, 13200]);
+    wait_until(cx, "long file measured", |cx| {
+        stream_scroll(cx, &view).1[1] > px(200_000.)
+    });
+    let pitch = cx.update(|window, app| {
+        let renderer = renderers_of(&view, app)[0].clone();
+        renderer.update(app, |pane, cx| pane.stream_section_row_pitch(window, cx))
+    });
+    let height = cx.debug_bounds("diff_stream").unwrap().size.height;
+    scroll_stream_to(cx, &view, pitch * 3378. - height * 0.5);
+    (view, cx)
+}
+
+fn tick_location(cx: &mut VisualTestContext, fraction: f32) -> gpui::Point<gpui::Pixels> {
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    point(
+        bar.left() + px(10.),
+        bar.top() + px(12.) + (bar.size.height - px(24.)) * fraction,
+    )
+}
+
 #[gpui::test]
-fn shared_scrollbar_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext) {
+fn the_map_separates_sparse_edits_and_reaches_distant_edits_on_each_edge(cx: &mut TestAppContext) {
+    let (view, cx) = sparse(cx);
+    let ticks = painted_markers(cx);
+    assert_eq!(ticks.len(), 2, "{ticks:?}");
+    let first = tick_location(cx, ticks[0]);
+    let second = tick_location(cx, ticks[1]);
+    assert!(second.y - first.y > px(10.));
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let jump = |cx: &mut VisualTestContext, at, expected| {
+        cx.simulate_click(at, Modifiers::default());
+        draw_and_drain_test_window(cx);
+        let row = cx.update(|_, app| renderers_of(&view, app)[0].read(app).diff_selection_anchor);
+        assert_eq!(row, Some(expected));
+    };
+    jump(cx, second, 3410);
+    let top = stream_scroll(cx, &view).0;
+    cx.simulate_click(
+        point(bar.left() + px(6.), bar.bottom() - px(6.)),
+        Modifiers::default(),
+    );
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, top);
+    jump(
+        cx,
+        point(bar.left() + px(15.), bar.bottom() - px(6.)),
+        13200,
+    );
+    assert!(stream_scroll(cx, &view).0 > top + px(100_000.));
+    jump(cx, point(bar.left() + px(15.), bar.top() + px(6.)), 3410);
+    assert_eq!(stream_scroll(cx, &view).0, top);
+}
+
+#[gpui::test]
+fn a_frame_drag_uses_the_initial_mapping_and_a_blank_click_centers_the_location(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = sparse(cx);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    let top = stream_scroll(cx, &view).0;
+    let frame = tick_location(cx, 0.5);
+    let viewport = bar.size.height;
+    cx.simulate_mouse_down(frame, gpui::MouseButton::Left, Modifiers::default());
+    for dy in [8., 24., 48.] {
+        cx.simulate_mouse_move(
+            frame + point(px(0.), px(dy)),
+            Some(gpui::MouseButton::Left),
+            Modifiers::default(),
+        );
+        draw_and_drain_test_window(cx);
+        assert!((stream_scroll(cx, &view).0 - top - viewport * (dy / 24.)).abs() <= px(1.));
+    }
+    cx.simulate_mouse_up(
+        frame + point(px(0.), px(48.)),
+        gpui::MouseButton::Left,
+        Modifiers::default(),
+    );
+    draw_and_drain_test_window(cx);
+    assert!((stream_scroll(cx, &view).0 - top - viewport * 2.).abs() <= px(1.));
+    let blank = tick_location(cx, 0.25);
+    cx.simulate_click(blank, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    let expected = top - viewport * ((viewport - px(24.)) / px(96.));
+    assert!((stream_scroll(cx, &view).0 - expected).abs() < px(1.));
+    assert!(cx.update(|_, app| {
+        renderers_of(&view, app)[0]
+            .read(app)
+            .diff_selection_anchor
+            .is_none()
+    }));
+}
+
+#[gpui::test]
+fn a_list_change_cancels_a_minimap_press(cx: &mut TestAppContext) {
+    let (view, cx) = viewport::files(cx, 3);
+    load_edit(cx, &view, "dir/0001.txt", 250, 12);
+    wait_until(cx, "middle file loaded", |cx| {
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[2] - tops[1] > px(4000.)
+    });
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[1] + px(1000.));
+    let at = tick_location(cx, 0.75);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::default());
+    let mut state = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    let Loadable::Ready(status) = &mut state.repos[0].status else {
+        unreachable!()
+    };
+    Arc::make_mut(&mut Arc::make_mut(status).unstaged).remove(0);
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, px(1000.));
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, px(1000.));
+}
+
+#[gpui::test]
+fn warmed_stream_minimap_is_allocation_free(cx: &mut TestAppContext) {
+    crate::perf_alloc::in_allocation_test_process(
+        concat!(module_path!(), "::warmed_stream_minimap_is_allocation_free"),
+        || {
+            let (view, cx) = sparse(cx);
+            cx.update(|_, app| {
+                view.read(app)
+                    .main_pane
+                    .read(app)
+                    .diff_stream
+                    .read(app)
+                    .assert_minimap_allocations(app);
+            });
+        },
+    );
+}
+
+#[gpui::test]
+fn dense_edits_share_ticks_without_losing_navigation_stops(cx: &mut TestAppContext) {
+    let (view, cx) = viewport::files(cx, 1);
+    let edits = (0..1000).step_by(2).collect::<Vec<_>>();
+    load_edits(cx, &view, "dir/0000.txt", 1000, &edits);
+    wait_until(cx, "dense edits", |cx| painted_markers(cx).len() > 50);
+    let ticks = painted_markers(cx);
+    let height = cx
+        .debug_bounds("diff_stream_scrollbar")
+        .unwrap()
+        .size
+        .height
+        - px(24.);
+    assert!(ticks.len() as f32 <= height / px(4.));
+    assert!(
+        ticks
+            .windows(2)
+            .all(|pair| height * (pair[1] - pair[0]) >= px(3.))
+    );
+    assert_eq!(
+        cx.update(|_, app| renderers_of(&view, app)[0]
+            .read(app)
+            .diff_nav_entries()
+            .len()),
+        500
+    );
+}
+
+#[gpui::test]
+fn local_map_tracks_full_sections_and_same_height_edits(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 2);
     cx.update(|_, app| {
         view.update(app, |root, cx| {
@@ -66,26 +260,13 @@ fn shared_scrollbar_tracks_full_sections_and_same_height_edits(cx: &mut TestAppC
     let second = "dir/0001.txt";
     load_edit(cx, &view, "dir/0000.txt", 6, 2);
     load_edit(cx, &view, second, 90, 75);
-    wait_until(cx, "both edits ready", |cx| {
-        cx.update(|_, app| {
-            renderers_of(&view, app)
-                .iter()
-                .filter(|pane| !pane.read(app).diff_scrollbar_markers_cache.is_empty())
-                .count()
-                == 2
-        })
-    });
+    wait_until(cx, "both edits ready", |cx| painted_markers(cx).len() == 2);
     let (_, tops) = stream_scroll(cx, &view);
+    let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
+    assert_eq!(bar.size.width, px(36.));
     cx.update(|_, app| {
         for pane in renderers_of(&view, app) {
-            let pane = pane.read(app);
-            assert_eq!(pane.diff_view, DiffViewMode::Split);
-            assert_eq!(
-                pane.diff_scrollbar_markers_cache.len(),
-                1,
-                "{:?}",
-                pane.diff_scrollbar_markers_cache
-            );
+            assert!(pane.read(app).diff_scrollbar_markers_cache.is_empty());
         }
     });
     let heading = cx
@@ -99,12 +280,12 @@ fn shared_scrollbar_tracks_full_sections_and_same_height_edits(cx: &mut TestAppC
     };
     let first = painted_markers(cx);
     assert_eq!(first.len(), 2, "{first:?}");
-    assert!((first[0] - start(0, 2., 6.)).abs() < 0.003);
-    assert!((first[1] - start(1, 75., 90.)).abs() < 0.003);
+    assert!((first[0] - start(0, 2., 6.)).abs() < 0.005);
+    assert!((first[1] - start(1, 75., 90.)).abs() < 0.005);
     load_edit(cx, &view, second, 90, 14);
     wait_until(cx, "the second marker moves with the edit", |cx| {
         let markers = painted_markers(cx);
-        markers.len() == 2 && (markers[1] - start(1, 14., 90.)).abs() < 0.003
+        markers.len() == 2 && (markers[1] - start(1, 14., 90.)).abs() < 0.005
     });
     assert_eq!(stream_scroll(cx, &view).1, tops);
     sections::choose_heading_action(cx, "diff_stream_section_collapsed_0");
@@ -116,13 +297,13 @@ fn shared_scrollbar_tracks_full_sections_and_same_height_edits(cx: &mut TestAppC
             root.set_diff_view_mode(DiffViewMode::Inline, cx)
         })
     });
-    wait_until(cx, "both removed and added inline rows are marked", |cx| {
-        painted_markers(cx).len() == 4
+    wait_until(cx, "one marker per inline replacement", |cx| {
+        painted_markers(cx).len() == 2
     });
 }
 
 #[gpui::test]
-fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppContext) {
+fn wrapping_repositions_edits_and_unloading_drops_their_markers(cx: &mut TestAppContext) {
     let (view, cx) = viewport::files(cx, 12);
     let path = "dir/0000.txt";
     let start = format!("{}\n", "wide line ".repeat(70)).repeat(30);
@@ -138,15 +319,6 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
         !painted_markers(cx).is_empty()
     });
     draw_and_drain_test_window(cx);
-    let file_markers = |cx: &mut VisualTestContext| {
-        cx.update(|_, app| {
-            renderers_of(&view, app)[0]
-                .read(app)
-                .diff_scrollbar_markers_cache
-                .clone()
-        })
-    };
-    let file_before = file_markers(cx);
     let (_, unwrapped_tops) = stream_scroll(cx, &view);
     let before = painted_markers(cx);
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
@@ -158,12 +330,9 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
     );
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(false, cx)));
     draw_and_drain_test_window(cx);
-    assert_eq!(file_markers(cx), file_before);
     let (_, now) = stream_scroll(cx, &view);
     assert_eq!(now[1], unwrapped_tops[1]);
-    let restored = painted_markers(cx);
-    assert_eq!(restored.len(), before.len());
-    assert!((now[12] * restored[0] - unwrapped_tops[12] * before[0]).abs() < px(1.));
+    assert_eq!(painted_markers(cx), before);
     cx.update(|_, app| view.update(app, |root, cx| root.set_diff_word_wrap(true, cx)));
     draw_and_drain_test_window(cx);
     let (_, tops) = stream_scroll(cx, &view);
@@ -178,10 +347,7 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
             .iter()
             .all(|(ix, _)| *ix != 0)
     }));
-    let (_, shifted) = stream_scroll(cx, &view);
-    let retained = painted_markers(cx);
-    assert_eq!(retained.len(), after.len());
-    assert!((shifted[12] * retained[0] - tops[12] * after[0]).abs() < px(1.));
+    assert!(painted_markers(cx).is_empty());
     let paths = (0..12)
         .map(|ix| format!("dir/{ix:04}.txt"))
         .collect::<Vec<_>>();
@@ -194,7 +360,7 @@ fn wrapping_repositions_markers_and_scrolling_preserves_them(cx: &mut TestAppCon
         tops[1],
         "measured height survives late line counts"
     );
-    assert!(!painted_markers(cx).is_empty());
+    assert!(painted_markers(cx).is_empty());
     cx.update(|_, app| {
         view.update(app, |root, cx| {
             root.set_diff_show_line_numbers(!root.diff_show_line_numbers, cx)
@@ -503,9 +669,7 @@ fn an_unloaded_extensionless_file_detects_replaced_content_on_return(cx: &mut Te
         sync_store_snapshot(cx, &view);
         let (_, tops) = stream_scroll(cx, &view);
         tops[1] > cx.debug_bounds("diff_stream").unwrap().size.height
-            && painted_markers(cx)
-                .first()
-                .is_some_and(|start| *start < tops[1] / tops[12])
+            && painted_markers(cx).len() == 3
     });
 }
 

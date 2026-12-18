@@ -35,6 +35,9 @@ impl DiffStreamView {
             return;
         }
         let previous = &old.diff;
+        if previous.content_mode != diff.content_mode {
+            self.dimensions = None;
+        }
         let text_changed = previous.engine != diff.engine
             || previous.whitespace_mode != diff.whitespace_mode
             || previous.case_mode != diff.case_mode;
@@ -87,7 +90,13 @@ impl Anchor {
         }
     }
 
-    pub(super) fn at(section: &StreamSection, offset: Pixels, pitch: Pixels, cx: &App) -> Self {
+    pub(super) fn at(
+        previous: Option<Self>,
+        section: &StreamSection,
+        offset: Pixels,
+        pitch: Pixels,
+        cx: &App,
+    ) -> Self {
         let line = (|| {
             if offset <= px(0.0)
                 || pitch <= px(0.0)
@@ -108,11 +117,11 @@ impl Anchor {
                 within: offset - pitch * visual as f32,
             })
         })();
-        Self {
-            key: section.entry.key.clone(),
-            offset,
-            line,
+        let mut key = previous.map(|anchor| anchor.key).unwrap_or_default();
+        if key != section.entry.key {
+            key.clone_from(&section.entry.key);
         }
+        Self { key, offset, line }
     }
 
     pub(super) fn offset(&self, section: &StreamSection, pitch: Pixels, cx: &App) -> Pixels {

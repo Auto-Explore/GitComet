@@ -509,7 +509,7 @@ pub(in crate::view) struct InlineFileDiffRowRenderData {
     pub(in crate::view) text: gitcomet_core::file_diff::FileDiffLineText,
 }
 
-pub(super) fn file_diff_row_flag(kind: gitcomet_core::file_diff::FileDiffRowKind) -> u8 {
+fn file_diff_row_flag(kind: gitcomet_core::file_diff::FileDiffRowKind) -> u8 {
     match kind {
         gitcomet_core::file_diff::FileDiffRowKind::Context => 0,
         gitcomet_core::file_diff::FileDiffRowKind::Add => 1,
@@ -1204,33 +1204,51 @@ impl StreamedFileDiffSource {
         ))
     }
 
-    // Grouped by visual kind, not by plan run: ignore-whitespace turns whole
-    // runs back into context.
-    fn split_change_blocks(&self) -> Vec<Range<usize>> {
+    fn visit_change_blocks(&self, layout: DiffViewMode, mut emit: impl FnMut(Range<usize>)) {
+        use gitcomet_core::domain::DiffLineKind;
+        use gitcomet_core::file_diff::FileDiffRowKind;
         if let Some(structural) = &self.structural {
-            return structural.split_blocks.clone();
+            let blocks = match layout {
+                DiffViewMode::Split => &structural.split_blocks,
+                DiffViewMode::Inline => &structural.inline_blocks,
+            };
+            blocks.iter().cloned().for_each(emit);
+            return;
         }
-        let kinds = &self.split_visual_kinds;
-        crate::view::diff_navigation::change_block_ranges(kinds.len(), |row_ix| {
-            !matches!(
-                kinds[row_ix],
-                gitcomet_core::file_diff::FileDiffRowKind::Context
-            )
-        })
-    }
 
-    fn inline_change_blocks(&self) -> Vec<Range<usize>> {
-        if let Some(structural) = &self.structural {
-            return structural.inline_blocks.clone();
+        let mut start = None;
+        let mut offset = 0;
+        for run in &self.plan.runs {
+            let len = match layout {
+                DiffViewMode::Split => run.row_len(),
+                DiffViewMode::Inline => run.inline_row_len(),
+            };
+            if run.kind() == FileDiffRowKind::Context {
+                if let Some(first) = start.take() {
+                    emit(first..offset);
+                }
+                offset += len;
+                continue;
+            }
+            for ix in offset..offset + len {
+                let changed = match layout {
+                    DiffViewMode::Split => self.split_visual_kinds[ix] != FileDiffRowKind::Context,
+                    DiffViewMode::Inline => matches!(
+                        self.inline_visual_kinds[ix],
+                        DiffLineKind::Add | DiffLineKind::Remove
+                    ),
+                };
+                if changed {
+                    start.get_or_insert(ix);
+                } else if let Some(first) = start.take() {
+                    emit(first..ix);
+                }
+            }
+            offset += len;
         }
-        let kinds = &self.inline_visual_kinds;
-        crate::view::diff_navigation::change_block_ranges(kinds.len(), |inline_ix| {
-            matches!(
-                kinds[inline_ix],
-                gitcomet_core::domain::DiffLineKind::Add
-                    | gitcomet_core::domain::DiffLineKind::Remove
-            )
-        })
+        if let Some(first) = start {
+            emit(first..offset);
+        }
     }
 
     fn split_scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
@@ -1448,7 +1466,13 @@ impl PagedFileDiffRows {
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
-        self.source.split_change_blocks()
+        let mut blocks = Vec::new();
+        self.visit_change_blocks(|block| blocks.push(block));
+        blocks
+    }
+
+    pub(in crate::view::panes::diff) fn visit_change_blocks(&self, emit: impl FnMut(Range<usize>)) {
+        self.source.visit_change_blocks(DiffViewMode::Split, emit);
     }
 
     pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
@@ -1594,10 +1618,16 @@ impl PagedFileDiffInlineRows {
     }
 
     pub(in crate::view) fn change_blocks(&self) -> Vec<Range<usize>> {
-        self.source.inline_change_blocks()
+        let mut blocks = Vec::new();
+        self.visit_change_blocks(|block| blocks.push(block));
+        blocks
     }
 
-    pub(super) fn marker_flag(&self, ix: usize) -> u8 {
+    pub(in crate::view::panes::diff) fn visit_change_blocks(&self, emit: impl FnMut(Range<usize>)) {
+        self.source.visit_change_blocks(DiffViewMode::Inline, emit);
+    }
+
+    fn marker_flag(&self, ix: usize) -> u8 {
         use gitcomet_core::domain::DiffLineKind;
         match self.visual_kind(ix) {
             Some(DiffLineKind::Add) => 1,

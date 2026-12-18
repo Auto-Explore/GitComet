@@ -78,7 +78,7 @@ impl DiffRenderer {
     pub(in crate::view) fn compute_diff_scrollbar_markers(
         &self,
     ) -> Vec<components::ScrollbarMarker> {
-        if !self.shows_diff_scrollbar_markers() {
+        if self.is_stream_section() || !self.shows_diff_scrollbar_markers() {
             return Vec::new();
         }
 
@@ -272,13 +272,14 @@ impl DiffRenderer {
             }
         }
 
-        self.diff_scrollbar_markers_cache = if !self.shows_diff_scrollbar_markers() {
-            Vec::new()
-        } else {
-            split_visible_flags
-                .map(|flags| scrollbar_markers_from_visible_flags(flags.as_slice()))
-                .unwrap_or_else(|| self.compute_diff_scrollbar_markers())
-        };
+        self.diff_scrollbar_markers_cache =
+            if self.is_stream_section() || !self.shows_diff_scrollbar_markers() {
+                Vec::new()
+            } else {
+                split_visible_flags
+                    .map(|flags| scrollbar_markers_from_visible_flags(flags.as_slice()))
+                    .unwrap_or_else(|| self.compute_diff_scrollbar_markers())
+            };
 
         if recompute_search && self.diff_search_has_query() {
             self.diff_search_recompute_matches_for_current_view_preserving_current();

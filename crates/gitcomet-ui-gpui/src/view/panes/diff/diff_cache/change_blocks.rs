@@ -138,7 +138,9 @@ impl DiffRenderer {
 
     /// What each source-visible row changes, with the layout resolved once so
     /// walking a large block does not redo the mode checks per row.
-    fn diff_row_change_sides_lookup(&self) -> impl Fn(usize) -> DiffChangeSides + '_ {
+    pub(in crate::view::panes::diff) fn diff_row_change_sides_lookup(
+        &self,
+    ) -> impl Fn(usize) -> DiffChangeSides + '_ {
         let collapsed = self.is_collapsed_diff_projection_active();
         let file_rows = self.lists_file_diff_rows();
         move |source_visible_ix| {
