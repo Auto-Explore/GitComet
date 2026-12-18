@@ -1,6 +1,6 @@
 use super::prepared::ReducerInputs;
 use super::util::{EffectAccumulator, error_loadable};
-use crate::model::{AppState, ConflictFileLoadMode, Loadable, RepoId, RepoState};
+use crate::model::{AppState, ConflictFileLoadMode, Loadable, RepoId, RepoState, ResolutionReload};
 use crate::msg::{ConflictAutosolveMode, Effect};
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictRegionResolution, ConflictResolverStrategy, ConflictSession,
@@ -23,7 +23,10 @@ pub(super) fn conflict_file_loaded(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
     {
-        let discarding = repo_state.conflict_state.confirmed_reload.is_some();
+        let discarding = matches!(
+            repo_state.conflict_state.resolution_reload,
+            Some(ResolutionReload::Pending(_))
+        );
         let result = if discarding
             && let Ok(Some(file)) = &result
             && let Err(error) = &file.disk_version
@@ -34,6 +37,9 @@ pub(super) fn conflict_file_loaded(
         } else {
             result
         };
+        repo_state
+            .conflict_state
+            .finish_resolution_reload(result.as_ref().ok().and_then(Option::as_ref));
         // Ordinary loads can still use the independently provided stages
         // after a read error. A failed discard must keep the original picks.
         let conflict_session =
@@ -356,7 +362,7 @@ pub(super) fn load_conflict_file(
     };
     repo_state.set_conflict_file_path(Some(path.clone()));
     let request = repo_state.begin_conflict_load(mode, same_path);
-    repo_state.conflict_state.confirmed_reload = confirmed_reload;
+    repo_state.conflict_state.resolution_reload = confirmed_reload.map(ResolutionReload::Pending);
     vec![Effect::LoadConflictFile {
         request,
         repo_id,

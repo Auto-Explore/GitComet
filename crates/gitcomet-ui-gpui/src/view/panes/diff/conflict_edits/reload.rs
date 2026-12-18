@@ -99,7 +99,7 @@ impl DiffRenderer {
             return false;
         };
         let conflict = &repo.conflict_state;
-        if conflict.confirmed_reload != Some(reload.id) || conflict.conflict_file.is_loading() {
+        if conflict.confirmed_reload() != Some(reload.id) || conflict.conflict_file.is_loading() {
             return false;
         }
         let loaded = matches!(

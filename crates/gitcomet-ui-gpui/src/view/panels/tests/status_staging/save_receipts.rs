@@ -250,7 +250,7 @@ fn the_resolver_preserves_the_pending_encoding_on_write_failure(cx: &mut gpui::T
     cx.simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "confirmed disk reload", |repo| {
-        repo.conflict_state.confirmed_reload.is_some()
+        repo.conflict_state.confirmed_reload().is_some()
             && repo.conflict_state.conflict_file.ready().is_some()
     });
     assert_eq!(fs::read(&path).unwrap(), b"other program\n");
@@ -761,7 +761,7 @@ fn the_resolver_keeps_edits_made_while_reloading_from_disk(cx: &mut gpui::TestAp
     });
     drop(paused);
     wait_for(cx, &view, &store, "disk read finished", |repo| {
-        repo.conflict_state.confirmed_reload.is_some()
+        repo.conflict_state.confirmed_reload().is_some()
             && repo.conflict_state.conflict_file.ready().is_some()
     });
     cx.update(|_, app| {
@@ -789,7 +789,7 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     cx.simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "read error", |repo| {
-        repo.conflict_state.confirmed_reload.is_some()
+        repo.conflict_state.confirmed_reload().is_some()
             && matches!(repo.conflict_state.conflict_file, Loadable::Error(_))
     });
     cx.update(|_, app| {
@@ -806,7 +806,7 @@ fn the_resolver_can_retry_a_failed_reload_without_losing_edits(cx: &mut gpui::Te
     cx.simulate_prompt_answer("Reload");
     cx.run_until_parked();
     wait_for(cx, &view, &store, "disk read recovered", |repo| {
-        repo.conflict_state.confirmed_reload.is_some()
+        repo.conflict_state.confirmed_reload().is_some()
             && repo.conflict_state.conflict_file.ready().is_some()
     });
     cx.update(|_, app| {

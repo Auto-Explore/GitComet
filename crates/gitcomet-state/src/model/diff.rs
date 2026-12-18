@@ -6,6 +6,7 @@ use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictSession, ConflictStageParts, canonicalize_stage_parts,
 };
 use gitcomet_core::domain::*;
+use gitcomet_core::filesystem::{DiskVersion, OperationId};
 use gitcomet_core::services::BlameLine;
 use gitcomet_core::text_format::{TextAttributes, TextEncoding, TextOverride};
 use std::path::PathBuf;
@@ -432,11 +433,20 @@ pub struct InlineSubmoduleDiffState {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConflictLoadRequestId(pub(crate) u64);
 
+/// An automatic refresh can supersede an explicit read, or arrive before
+/// the editor observes that read. Only a matching disk version can carry its
+/// successful receipt across a later refresh.
+#[derive(Clone, Debug)]
+pub(crate) enum ResolutionReload {
+    Pending(OperationId),
+    Loaded(OperationId, Option<DiskVersion>),
+    Failed(OperationId),
+}
+
 #[derive(Clone, Debug)]
 pub struct ConflictState {
     load_request: ConflictLoadRequestId,
-    /// Identifies a confirmed discard, only for this re-read of this file.
-    pub confirmed_reload: Option<gitcomet_core::filesystem::OperationId>,
+    pub(crate) resolution_reload: Option<ResolutionReload>,
     pub conflict_file_path: Option<PathBuf>,
     pub conflict_file_load_mode: ConflictFileLoadMode,
     pub conflict_file: Loadable<Option<ConflictFile>>,
@@ -450,6 +460,38 @@ pub struct ConflictState {
 }
 
 impl ConflictState {
+    /// Completed reload of the displayed content. A failed read can release
+    /// the editor's pending request, but cannot authorize a later discard.
+    pub fn confirmed_reload(&self) -> Option<OperationId> {
+        match (&self.resolution_reload, &self.conflict_file) {
+            (Some(ResolutionReload::Loaded(id, version)), Loadable::Ready(Some(file)))
+                if file.disk_version.as_ref().ok() == Some(version) =>
+            {
+                Some(*id)
+            }
+            (Some(ResolutionReload::Failed(id)), Loadable::Error(_) | Loadable::Ready(None)) => {
+                Some(*id)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn finish_resolution_reload(&mut self, file: Option<&ConflictFile>) {
+        let version = file.and_then(|file| file.disk_version.as_ref().ok());
+        match &self.resolution_reload {
+            Some(ResolutionReload::Pending(id)) => {
+                self.resolution_reload = Some(match version {
+                    Some(version) => ResolutionReload::Loaded(*id, version.clone()),
+                    None => ResolutionReload::Failed(*id),
+                });
+            }
+            Some(ResolutionReload::Loaded(_, previous)) if Some(previous) != version => {
+                self.resolution_reload = None;
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn load_request(&self) -> ConflictLoadRequestId {
         self.load_request
     }
@@ -467,7 +509,7 @@ impl Default for ConflictState {
     fn default() -> Self {
         Self {
             load_request: ConflictLoadRequestId::default(),
-            confirmed_reload: None,
+            resolution_reload: None,
             conflict_file_path: None,
             conflict_file_load_mode: ConflictFileLoadMode::CurrentOnly,
             conflict_file: Loadable::NotLoaded,
@@ -638,7 +680,15 @@ impl RepoState {
     ) -> ConflictLoadRequestId {
         self.conflict_state.load_request =
             ConflictLoadRequestId(self.conflict_state.load_request.0.wrapping_add(1));
-        self.conflict_state.confirmed_reload = None;
+        if !same_path
+            || mode != ConflictFileLoadMode::Full
+            || matches!(
+                self.conflict_state.resolution_reload,
+                Some(ResolutionReload::Failed(_))
+            )
+        {
+            self.conflict_state.resolution_reload = None;
+        }
         self.set_conflict_file_load_mode(mode);
         self.set_conflict_file(Loadable::Loading);
         if !same_path {
