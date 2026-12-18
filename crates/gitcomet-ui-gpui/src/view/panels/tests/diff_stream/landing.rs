@@ -21,6 +21,40 @@ fn select(cx: &mut VisualTestContext, view: &Entity<GitCometView>, path: &str) {
 }
 
 #[gpui::test]
+fn the_first_draw_loads_the_requested_file_without_reading_the_start_of_the_list(
+    cx: &mut TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths = (0..100)
+        .map(|i| format!("file_{i:03}.txt"))
+        .collect::<Vec<_>>();
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _watch = cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_content_mode(DiffContentMode::Full, cx);
+        });
+        let opened = opened.clone();
+        app.observe_new::<crate::view::panes::diff::DiffRenderer>(move |_, _, _| {
+            opened.set(opened.get() + 1);
+        })
+    });
+    apply_state(cx, &view, stream_state(&paths, &paths[75]));
+    let loaded = cx.update(|_, app| {
+        view.read(app)
+            .main_pane
+            .read(app)
+            .diff_stream
+            .read(app)
+            .loaded_sections()
+    });
+    assert!(loaded.iter().any(|&(ix, _)| ix == 75), "{loaded:?}");
+    assert!(loaded.iter().all(|&(ix, _)| ix >= 73), "{loaded:?}");
+    assert_eq!(opened.get(), loaded.len(), "{loaded:?}");
+}
+
+#[gpui::test]
 fn full_selection_reveals_the_first_edit_once_without_selecting_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paths = (0..10).map(|i| format!("{i}.txt")).collect::<Vec<_>>();

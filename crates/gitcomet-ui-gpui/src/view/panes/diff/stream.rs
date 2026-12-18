@@ -824,6 +824,12 @@ impl DiffStreamView {
             .saturating_sub(1)
     }
 
+    fn visible_at(&self, top: Pixels, bottom: Pixels) -> Range<usize> {
+        let start = self.top_section(top);
+        let end = self.tops[..self.sections.len()].partition_point(|y| *y < bottom);
+        start..end
+    }
+
     fn cancel_navigation(&mut self) {
         self.reveal = None;
         self.landing = None;
@@ -2081,27 +2087,27 @@ impl Render for DiffStreamView {
         let tops = self.section_positions(pitch, header, &preferences.diff);
         let view_top = self.place(&tops, pitch, preferences.diff.content_mode, cx);
         self.tops = tops.clone();
-        let handle = self.scroll.handle();
-        let view_bottom = view_top
-            + handle
-                .bounds()
-                .size
-                .height
-                .max(window.viewport_size().height);
-        let first = tops
-            .partition_point(|top| *top <= view_top)
-            .saturating_sub(1);
-        let end = tops[..tops.len() - 1].partition_point(|top| *top < view_bottom);
-        if self.reveal.is_some() && self.listed.is_some() {
-            // No size yet: place the requested file once the list has one.
+        let load_top = if let Some(key) = &self.reveal
+            && self.listed.is_some()
+        {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
+            self.section_ix(key).map_or(view_top, |ix| tops[ix])
         } else {
             self.report_viewed(self.viewed_section(), cx);
-        }
+            view_top
+        };
+        let height = self
+            .scroll
+            .handle()
+            .bounds()
+            .size
+            .height
+            .max(window.viewport_size().height);
+        let visible = self.visible_at(load_top, load_top + height);
         if let Some(search) = &mut self.search {
             search.follow_display(&preferences.diff);
         }
-        self.plan_loaded_sections(first..end.max(first), &preferences, window, cx);
+        self.plan_loaded_sections(visible, &preferences, window, cx);
         self.land_step(cx);
         if self.search_live_sections(cx) {
             // Draw again to load the next file the search has not read.

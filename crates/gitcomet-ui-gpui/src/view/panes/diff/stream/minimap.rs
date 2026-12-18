@@ -48,12 +48,6 @@ struct Guide<'a> {
 }
 
 impl DiffStreamView {
-    fn visible_at(&self, top: Pixels, bottom: Pixels) -> Range<usize> {
-        let start = self.top_section(top);
-        let end = self.tops[..self.sections.len()].partition_point(|y| *y < bottom);
-        start..end
-    }
-
     pub(super) fn nearby_sections(&self) -> Range<usize> {
         if self.tops.len() != self.sections.len() + 1 || self.search.is_none() {
             return 0..self.sections.len();
