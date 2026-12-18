@@ -117,17 +117,13 @@ fn option_mark(id: &SharedString, mark: OptionMark, theme: AppTheme, scale: UiSc
                 scale.px(14.0),
             ))
         }),
-        OptionMark::Checkbox(checked) => slot
-            .debug_selector(selector(id, "box"))
-            .rounded(scale.px(theme.radii.control * 0.5))
-            .border_1()
-            .border_color(theme.colors.foreground.secondary)
-            .when(checked, |d| {
-                d.border_color(accent.solid).bg(accent.solid).child(
-                    svg_icon("icons/check.svg", accent.on_solid, scale.px(12.0))
-                        .debug_selector(selector(id, "check")),
-                )
-            }),
+        OptionMark::Checkbox(checked) => super::checkbox_mark(
+            id,
+            checked.into(),
+            InteractionState::default(),
+            theme,
+            scale,
+        ),
     }
 }
 

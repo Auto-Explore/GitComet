@@ -202,16 +202,15 @@ pub(super) fn branches(
             .child(field(theme, "Name", base.name.clone()))
             .child(field(theme, "Parent", base.parent.clone()));
         let update = (!base.parent.read(cx).text().trim().is_empty()).then(|| {
-            components::settings_toggle_row(
+            components::checkbox(
                 format!("git_flow_base_auto_update_{key}"),
-                "Update from parent",
-                base.auto_update,
+                Some("Update from parent".into()),
+                base.auto_update.into(),
+                false,
                 theme,
                 scale,
             )
             .track_focus(&base.auto_update_focus)
-            .border_b_0()
-            .py_1()
             .on_activate(
                 false,
                 ControlActivation::Action,
@@ -288,18 +287,18 @@ pub(super) fn topics(
         let finish = field(theme, "Finish by", method)
             .flex_none()
             .w(scale.px(116.));
-        let tag = components::settings_toggle_row(
+        let never = topic.upstream == MergeStrategy::None;
+        let tag = components::checkbox(
             format!("git_flow_type_tag_{key}"),
-            "Create tag",
-            topic.tag,
+            Some("Create tag".into()),
+            topic.tag.into(),
+            never,
             theme,
             scale,
         )
         .track_focus(&topic.tag_focus)
-        .border_b_0()
-        .py_1()
         .on_activate(
-            false,
+            never,
             ControlActivation::Action,
             cx.listener(move |view, _: &ClickEvent, _, cx| {
                 if let Some(form) = view.git_flow.form_mut() {
@@ -308,16 +307,15 @@ pub(super) fn topics(
                 }
             }),
         );
-        let worktree = components::settings_toggle_row(
+        let worktree = components::checkbox(
             format!("git_flow_type_worktree_{key}"),
-            "Worktree",
-            topic.worktree,
+            Some("Worktree".into()),
+            topic.worktree.into(),
+            false,
             theme,
             scale,
         )
         .track_focus(&topic.worktree_focus)
-        .border_b_0()
-        .py_1()
         .on_activate(
             false,
             ControlActivation::Action,
@@ -333,9 +331,10 @@ pub(super) fn topics(
             .when(!compact, |row| row.flex_1())
             .child(div().flex_1().min_w(px(0.)).child(tag))
             .child(div().flex_1().min_w(px(0.)).child(worktree));
-        let prefix = topic
-            .tag
-            .then(|| field(theme, "Tag prefix", topic.tag_prefix.clone()));
+        let prefix = (topic.tag && !never).then(|| {
+            field(theme, "Tag prefix", topic.tag_prefix.clone())
+                .debug_selector(move || format!("git_flow_type_tag_prefix_{key}"))
+        });
         let remove = remove_button(
             format!("git_flow_type_remove_{key}"),
             theme,

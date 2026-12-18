@@ -4,6 +4,7 @@ mod action_button;
 mod avatar;
 mod bottom_bar;
 mod button;
+mod checkbox;
 mod containers;
 mod context_menu;
 mod diff_stat;
@@ -44,6 +45,7 @@ pub use avatar::{
 };
 pub use bottom_bar::{BarButton, bottom_bar, nav_arrow_button};
 pub use button::{Button, ButtonSlot, ButtonStyle, inline_icon_button};
+pub use checkbox::{CheckState, checkbox, checkbox_mark};
 pub use containers::{
     ScrollContainer, content_header_bar, empty_state, empty_state_message, progress_bar,
     progress_bar_border_color, progress_bar_track_color, split_columns_header,

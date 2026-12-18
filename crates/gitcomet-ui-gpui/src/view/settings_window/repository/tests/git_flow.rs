@@ -240,6 +240,38 @@ fn editing_the_strategy_preserves_both_never_values_on_the_base(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn the_tag_checkbox_shows_the_prefix_field_until_the_type_never_finishes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, settings, target) = repository("main");
+    configure(&settings, &target, FlowPreset::Classic.config("main"));
+    let (handle, mut editor) = open_editor(settings, target, cx);
+    let key = handle
+        .read_with(cx, |view, _| view.git_flow.form().unwrap().topics[0].key)
+        .unwrap();
+    let tag: &'static str = format!("git_flow_type_tag_{key}").leak();
+    let prefix: &'static str = format!("git_flow_type_tag_prefix_{key}").leak();
+    assert!(!config(handle, cx).topics[0].tag);
+    assert!(editor.debug_bounds(prefix).is_none());
+
+    click(&mut editor, tag);
+    assert!(config(handle, cx).topics[0].tag);
+    assert!(editor.debug_bounds(prefix).is_some());
+
+    click(&mut editor, format!("git_flow_type_merge_{key}").leak());
+    click(
+        &mut editor,
+        format!("git_flow_type_merge_{key}_none").leak(),
+    );
+    assert!(editor.debug_bounds(prefix).is_none());
+    click(&mut editor, tag);
+    assert!(
+        config(handle, cx).topics[0].tag,
+        "a disabled checkbox keeps the stored value"
+    );
+}
+
+#[gpui::test]
 fn settings_offer_to_repair_disagreeing_avh_keys(cx: &mut gpui::TestAppContext) {
     let (dir, settings, target) = repository("main");
     configure(&settings, &target, FlowPreset::Classic.config("main"));
