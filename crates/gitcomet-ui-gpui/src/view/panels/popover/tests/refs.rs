@@ -1086,7 +1086,7 @@ fn remote_menu_opens_that_remotes_web_page(cx: &mut gpui::TestAppContext) {
         Some("https://gitlab.com/upstream/repo")
     );
     assert_eq!(
-        entry_ix(&model, "Edit fetch URL…"),
+        entry_ix(&model, "Edit fetch URL"),
         ix + 1,
         "it leads the remote's URL group"
     );
@@ -1881,7 +1881,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 if remote == "team/alice" && branch == "main"
         ));
         assert!(matches!(
-            action("Delete remote branch…"),
+            action("Delete remote branch"),
             Some(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::Repo {
                     kind: RepoPopoverKind::Remote(RemotePopoverKind::DeleteBranchConfirm {

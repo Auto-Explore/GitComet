@@ -115,7 +115,7 @@ impl<'a> ExplorerOps<'a> {
             .find(|r| r.id == self.repo_id)
             .is_some_and(|r| r.file_browser.selection.paths.len() > 1);
         items.push(ContextMenuItem::Entry {
-            label: "Rename…".into(),
+            label: "Rename".into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: Some("F2".into()),
             disabled: multi_selection,
@@ -148,7 +148,7 @@ impl<'a> ExplorerOps<'a> {
             action: self.action(ExplorerAction::Trash),
         });
         items.push(ContextMenuItem::Entry {
-            label: "Delete permanently…".into(),
+            label: "Delete permanently".into(),
             icon: Some("icons/trash.svg".into()),
             shortcut: Some("Shift+Delete".into()),
             disabled: false,

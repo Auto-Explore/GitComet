@@ -323,7 +323,7 @@ fn model_with_header(
         items.push(ContextMenuItem::Separator);
     }
     if !is_head_commit && let Some((entries, source_colors)) = multi_cherry_pick_plan {
-        let label = format!("Cherry-pick {} commits…", entries.len()).into();
+        let label = format!("Cherry-pick {} commits", entries.len()).into();
         items.push(ContextMenuItem::Entry {
             label,
             icon: Some("icons/arrow_up.svg".into()),
@@ -405,7 +405,7 @@ fn model_with_header(
     let add_tag_disabled = !this.state.git_log_settings.show_history_tags;
     let add_tag_ix = items.len();
     items.push(ContextMenuItem::Entry {
-        label: "Add tag…".into(),
+        label: "Add tag".into(),
         icon: Some("icons/tag.svg".into()),
         shortcut: Some("T".into()),
         disabled: add_tag_disabled,
@@ -459,7 +459,7 @@ fn model_with_header(
         });
     }
     items.push(ContextMenuItem::Entry {
-        label: format!("Revert {short}…").into(),
+        label: format!("Revert {short}").into(),
         icon: Some("icons/undo.svg".into()),
         shortcut: Some("R".into()),
         disabled: history_rewrite_disabled,

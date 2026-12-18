@@ -309,10 +309,9 @@ impl DetailAction {
             Self::CopyPath(_) => "Copy path",
             Self::CopyCommit { label, .. } => label,
             Self::OpenInNewTab(_) => "Open in new tab",
-            Self::RemoveWorktree { .. } => "Remove worktree…",
-            Self::Checkout(_) => "Checkout",
+            Self::RemoveWorktree { .. } => "Remove worktree",
+            Self::Checkout(_) | Self::CheckoutRemote { .. } => "Checkout",
             Self::OpenWorktree(_) => "Open worktree",
-            Self::CheckoutRemote { .. } => "Checkout…",
             Self::ApplyStash(_) => "Apply",
             Self::PopStash(_) => "Pop",
             Self::OpenSubmodule(_) => "Open",
@@ -325,8 +324,6 @@ impl DetailAction {
     /// the button's tooltip shows.
     pub(in crate::view) fn menu_label(&self) -> &'static str {
         match self {
-            Self::RemoveWorktree { .. } => "Remove worktree",
-            Self::CheckoutRemote { .. } => "Checkout",
             Self::ApplyStash(_) => "Apply stash",
             Self::PopStash(_) => "Pop stash",
             Self::OpenSubmodule(_) => "Open submodule",

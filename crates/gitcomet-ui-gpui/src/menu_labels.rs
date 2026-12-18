@@ -1,12 +1,14 @@
 pub(crate) const OPEN_REPOSITORY: &str = "Open repository";
 pub(crate) const CLONE_REPOSITORY: &str = "Clone repository";
 pub(crate) const INITIALIZE_REPOSITORY: &str = "Initialize repository";
+pub(crate) const SWITCH_REPOSITORY: &str = "Switch Repository";
+pub(crate) const OPEN_WORKSPACE: &str = "Open Workspace";
 pub(crate) const COMMAND_PALETTE: &str = "Command Palette";
 pub(crate) const GLOBAL_SETTINGS: &str = "Global Settings";
 pub(crate) const OPEN_GLOBAL_SETTINGS: &str = "Open Global Settings";
 pub(crate) const REPOSITORY_SETTINGS: &str = "Repository Settings";
 pub(crate) const OPEN_IN_CODE_EDITOR: &str = "Open in code editor";
-pub(crate) const APPLY_PATCH: &str = "Apply patch…";
+pub(crate) const APPLY_PATCH: &str = "Apply patch";
 pub(crate) const CHECK_FOR_UPDATES: &str = "Check for updates";
 pub(crate) const OPEN_IN_FILE_EXPLORER: &str = "Open in file explorer";
 pub(crate) const OPEN_REMOTE_IN_BROWSER: &str = "Open remote in web browser";

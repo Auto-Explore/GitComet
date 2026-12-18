@@ -155,8 +155,8 @@ pub(super) fn macos_app_menus_with_options(
             crate::menu_labels::INITIALIZE_REPOSITORY,
             InitializeRepository,
         ),
-        MenuItem::action("Switch Repository…", SwitchRepository),
-        MenuItem::action("Open Workspace…", OpenWorkspace),
+        MenuItem::action(crate::menu_labels::SWITCH_REPOSITORY, SwitchRepository),
+        MenuItem::action(crate::menu_labels::OPEN_WORKSPACE, OpenWorkspace),
     ];
 
     if !recent_repo_items.is_empty() {

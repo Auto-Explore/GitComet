@@ -127,7 +127,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         ));
 
         let drop_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Drop stash…" => {
+            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Drop stash" => {
                 Some((**action).clone())
             }
             _ => None,
@@ -143,7 +143,7 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
         let labels = model.entry_labels_with_extension_entry("Extension entry");
         assert_eq!(
             labels[labels.len() - 2..],
-            ["Extension entry", "Drop stash…"],
+            ["Extension entry", "Drop stash"],
             "an extension's entries sit above Drop"
         );
     });

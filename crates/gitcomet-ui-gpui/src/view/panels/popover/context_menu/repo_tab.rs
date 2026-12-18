@@ -4,7 +4,7 @@ use crate::kit::components::secondary_shortcut;
 
 pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextMenuItem {
     ContextMenuItem::Entry {
-        label: "Repository Settings…".into(),
+        label: crate::menu_labels::REPOSITORY_SETTINGS.into(),
         icon: Some("icons/cog.svg".into()),
         shortcut: None,
         disabled,
@@ -348,7 +348,7 @@ mod tests {
             action,
             ContextMenuAction::OpenRepositoryLocation { path } if path == &workdir
         ));
-        let (disabled, action) = entry_action(&model, "Repository Settings…");
+        let (disabled, action) = entry_action(&model, "Repository Settings");
         assert!(!disabled);
         assert!(
             matches!(action, ContextMenuAction::OpenSettings(SettingsDestination::Repository(path)) if path == &workdir)
@@ -538,7 +538,7 @@ mod tests {
                 std::slice::from_ref(&target),
                 None,
             );
-            assert_eq!(entry_action(&model, "Repository Settings…").0, disabled);
+            assert_eq!(entry_action(&model, "Repository Settings").0, disabled);
             let moves = model.submenu("Move");
             assert_eq!(entry_action(moves, "Move to new window").0, disabled);
             assert_eq!(entry_action(moves, "Move to Target").0, disabled);

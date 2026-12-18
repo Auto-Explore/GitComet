@@ -1268,7 +1268,7 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Activate", true),
-                ("Repository Settings…", false),
+                ("Repository Settings", false),
                 ("Open repository location", false),
                 ("Copy absolute path", false),
                 ("Close repository", false),
@@ -1283,7 +1283,7 @@ fn repo_picker_row_menu_takes_over_navigation_and_escape(cx: &mut gpui::TestAppC
             vec![
                 ("Pin repository", false),
                 ("Open repository", false),
-                ("Repository Settings…", false),
+                ("Repository Settings", false),
                 ("Open repository location", false),
                 ("Copy absolute path", false),
                 ("Remove from recently closed", false),

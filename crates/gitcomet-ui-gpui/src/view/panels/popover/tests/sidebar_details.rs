@@ -230,7 +230,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                 is_active: false,
             },
             worktree_menu("/tmp/wt-gone", None),
-            vec![("Remove worktree…", "Remove worktree")],
+            vec![("Remove worktree", "Remove worktree")],
         ),
         (
             branch_row(BranchMenuTarget::local("lone"), false),
@@ -254,7 +254,7 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                 repo_id,
                 target: BranchMenuTarget::remote("origin", "feat"),
             },
-            vec![("Checkout…", "Checkout")],
+            vec![("Checkout", "Checkout")],
         ),
         (
             BranchSidebarRow::StashItem {

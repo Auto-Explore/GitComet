@@ -5,7 +5,7 @@ previews. File operations do not stage changes.
 
 ## Deleting files from the changes list
 
-Right-click a file in Staged, Unstaged, or Untracked and choose **Delete file…**.
+Right-click a file in Staged, Unstaged, or Untracked and choose **Delete file**.
 If the file belongs to a selection, the menu shows the selected count. Review the
 paths and choose **Move to Trash**. Cancel keeps the files and the selection.
 

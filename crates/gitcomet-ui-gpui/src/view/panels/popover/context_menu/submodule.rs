@@ -144,7 +144,7 @@ pub(super) fn model(
     }
 
     items.push(ContextMenuItem::Entry {
-        label: "Change pointer…".into(),
+        label: "Change pointer".into(),
         icon: Some("icons/swap.svg".into()),
         shortcut: None,
         disabled: !state.can_change_pointer,
@@ -225,7 +225,7 @@ pub(super) fn model(
     let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,

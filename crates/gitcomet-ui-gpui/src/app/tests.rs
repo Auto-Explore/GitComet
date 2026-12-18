@@ -274,11 +274,11 @@ fn macos_app_menus_use_gitcomet_terminology_and_actions() {
                 InitializeRepository.name().to_string(),
             ),
             (
-                "Switch Repository…".to_string(),
+                "Switch Repository".to_string(),
                 SwitchRepository.name().to_string(),
             ),
             (
-                "Open Workspace…".to_string(),
+                "Open Workspace".to_string(),
                 OpenWorkspace.name().to_string(),
             ),
             (

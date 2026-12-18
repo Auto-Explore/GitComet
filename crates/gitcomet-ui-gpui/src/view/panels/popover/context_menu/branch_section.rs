@@ -30,7 +30,7 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
 
     if section == BranchSection::Remote {
         items.push(ContextMenuItem::Entry {
-            label: "Add remote…".into(),
+            label: "Add remote".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
             disabled: false,
@@ -87,9 +87,9 @@ mod tests {
 
         let labels: Vec<&str> = model.entry_labels().into_iter().collect();
 
-        assert!(!labels.contains(&"Edit fetch URL…"));
-        assert!(!labels.contains(&"Edit push URL…"));
-        assert!(!labels.contains(&"Remove remote…"));
-        assert!(!labels.contains(&"Delete remote branch…"));
+        assert!(!labels.contains(&"Edit fetch URL"));
+        assert!(!labels.contains(&"Edit push URL"));
+        assert!(!labels.contains(&"Remove remote"));
+        assert!(!labels.contains(&"Delete remote branch"));
     }
 }

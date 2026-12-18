@@ -1638,7 +1638,7 @@ fn commit_context_menu_disables_history_rewrites_during_active_operations(
         })
     };
     assert!(
-        !context_menu_entry_disabled_by_label(&idle_model, "Revert cafebabe…"),
+        !context_menu_entry_disabled_by_label(&idle_model, "Revert cafebabe"),
         "Revert names the clicked commit and is enabled when idle"
     );
     for (state_name, make_busy) in busy_states {

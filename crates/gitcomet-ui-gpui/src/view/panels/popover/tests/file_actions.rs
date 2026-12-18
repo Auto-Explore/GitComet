@@ -91,7 +91,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             .expect("expected commit context menu model");
 
         let add_tag_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Add tag…" => {
+            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Add tag" => {
                 Some((**action).clone())
             }
             _ => None,
@@ -103,15 +103,15 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             .position(|item| {
                 matches!(
                     item,
-                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag…"
+                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag"
                 )
             })
-            .expect("expected Add tag… context menu entry");
-        assert!(!context_menu_entry_disabled(&model, "Add tag…"));
+            .expect("expected Add tag context menu entry");
+        assert!(!context_menu_entry_disabled(&model, "Add tag"));
         assert!(!model.entry_tooltips.contains_key(&add_tag_ix));
 
         let Some(ContextMenuAction::OpenPopover { kind }) = add_tag_action else {
-            panic!("expected Add tag… to open a popover");
+            panic!("expected Add tag to open a popover");
         };
 
         let PopoverKind::CreateTagPrompt {
@@ -119,7 +119,7 @@ fn commit_menu_has_add_tag_entry(cx: &mut gpui::TestAppContext) {
             target,
         } = kind
         else {
-            panic!("expected Add tag… to open CreateTagPrompt");
+            panic!("expected Add tag to open CreateTagPrompt");
         };
 
         assert_eq!(rid, repo_id);
@@ -167,12 +167,12 @@ fn commit_menu_disables_add_tag_when_history_tags_are_hidden(cx: &mut gpui::Test
             .position(|item| {
                 matches!(
                     item,
-                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag…"
+                    ContextMenuItem::Entry { label, .. } if label.as_ref() == "Add tag"
                 )
             })
-            .expect("expected Add tag… context menu entry");
+            .expect("expected Add tag context menu entry");
 
-        assert!(context_menu_entry_disabled(&model, "Add tag…"));
+        assert!(context_menu_entry_disabled(&model, "Add tag"));
         assert_eq!(context_menu_shortcut_entry_ix(&model, "T"), None);
         assert_eq!(
             model.entry_tooltips.get(&add_tag_ix).map(|t| t.as_ref()),
@@ -1554,7 +1554,7 @@ fn file_browser_file_menu_groups_working_tree_actions_in_order(cx: &mut gpui::Te
             "Paste",
             "Duplicate",
             "—",
-            "Rename…",
+            "Rename",
             "Add to .gitignore",
             "—",
             "Open file",
@@ -1564,7 +1564,7 @@ fn file_browser_file_menu_groups_working_tree_actions_in_order(cx: &mut gpui::Te
             "Copy relative path",
             "—",
             "Trash",
-            "Delete permanently…",
+            "Delete permanently",
             "—",
             "Undo",
             "Redo",
@@ -1593,7 +1593,7 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
             "Paste",
             "Duplicate",
             "—",
-            "Rename…",
+            "Rename",
             "Add to .gitignore",
             "—",
             "Open folder location",
@@ -1601,7 +1601,7 @@ fn file_browser_folder_menu_groups_working_tree_actions_in_order(cx: &mut gpui::
             "Copy relative path",
             "—",
             "Trash",
-            "Delete permanently…",
+            "Delete permanently",
             "—",
             "Undo",
             "Redo",
@@ -1698,11 +1698,11 @@ fn explorer_entries_carry_icons_and_platform_shortcuts(cx: &mut gpui::TestAppCon
             "icons/copy_plus.svg",
             Some(secondary_shortcut("D")),
         ),
-        ("Rename…", "icons/pencil.svg", Some("F2".to_string())),
+        ("Rename", "icons/pencil.svg", Some("F2".to_string())),
         ("Add to .gitignore", "icons/eye_off.svg", None),
         ("Trash", "icons/trash.svg", Some("Delete".to_string())),
         (
-            "Delete permanently…",
+            "Delete permanently",
             "icons/trash.svg",
             Some("Shift+Delete".to_string()),
         ),
@@ -1757,7 +1757,7 @@ fn explorer_rename_is_disabled_for_a_multi_selection(cx: &mut gpui::TestAppConte
         selection.insert(std::path::PathBuf::from("src"));
     });
 
-    assert!(context_menu_entry_disabled(&model, "Rename…"));
+    assert!(context_menu_entry_disabled(&model, "Rename"));
     assert!(!context_menu_entry_disabled(&model, "Cut"));
 }
 
@@ -2568,7 +2568,7 @@ fn status_file_menu_offers_git_annex_entries_by_presence(cx: &mut gpui::TestAppC
         repo.uncommitted_large_files = Arc::new(annex_row(Some(true)));
     });
     assert!(has(&present, "Drop local content") && !has(&present, "Get content"));
-    assert!(has(&present, "Drop even without other copies…"));
+    assert!(has(&present, "Drop even without other copies"));
 
     let missing_tool = lfs_status_menu_labels(cx, &view, RepoId(93), psd, |repo, state| {
         repo.large_file_support = Loadable::Ready(Arc::new(annex_support(true)));
@@ -2661,15 +2661,15 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
     for wanted in [
         "Sync with remotes",
         "Adjusted branch: unlock all files",
-        "Add special remote…",
-        "Set number of copies…",
+        "Add special remote",
+        "Set number of copies",
     ] {
         assert!(
             section.iter().any(|l| l == wanted),
             "{wanted} in {section:?}"
         );
     }
-    for wanted in ["Find unused content…", "Open git-annex webapp…"] {
+    for wanted in ["Find unused content", "Open git-annex webapp"] {
         assert!(
             section.iter().any(|l| l == wanted),
             "{wanted} in {section:?}"
@@ -2732,7 +2732,7 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
         },
     );
     assert!(
-        nas.iter().any(|l| l == "Enable nas in this clone…"),
+        nas.iter().any(|l| l == "Enable nas in this clone"),
         "{nas:?}"
     );
 }

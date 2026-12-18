@@ -101,8 +101,8 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
     });
 
     for (label, kind) in [
-        ("Edit fetch URL…", RemoteUrlKind::Fetch),
-        ("Edit push URL…", RemoteUrlKind::Push),
+        ("Edit fetch URL", RemoteUrlKind::Fetch),
+        ("Edit push URL", RemoteUrlKind::Push),
     ] {
         items.push(ContextMenuItem::Entry {
             label: label.into(),
@@ -123,7 +123,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
 
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Remove remote…".into(),
+        label: "Remove remote".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,

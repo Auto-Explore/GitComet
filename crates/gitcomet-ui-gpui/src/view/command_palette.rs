@@ -412,7 +412,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::SwitchRepository.id(),
-        label: "Switch Repository",
+        label: crate::menu_labels::SWITCH_REPOSITORY,
         shortcut: Shortcut::Platform {
             macos: "Option+Cmd+O",
             other: "Ctrl+Shift+O",
@@ -460,7 +460,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::FetchRef.id(),
-        label: "Fetch ref…",
+        label: "Fetch ref",
         shortcut: Shortcut::None,
         category: "Repository",
         keywords: "fetch refspec branch tag change",
@@ -768,7 +768,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::OpenWorkspace.id(),
-        label: "Open Workspace",
+        label: crate::menu_labels::OPEN_WORKSPACE,
         shortcut: Shortcut::Secondary("Shift+R"),
         category: "Window",
         keywords: "workspace switch window restore saved",

@@ -86,7 +86,7 @@ fn trust_entry(
 ) -> ContextMenuItem {
     if trust == AnnexTrust::Trusted {
         prompt_entry(
-            "Mark as trusted…",
+            "Mark as trusted",
             "icons/check.svg",
             missing,
             repo_id,
@@ -218,7 +218,7 @@ pub(super) fn status_file_items(
             ));
             if row.in_local_store != Some(false) {
                 items.push(prompt_entry(
-                    "Drop even without other copies…",
+                    "Drop even without other copies",
                     "icons/warning.svg",
                     missing,
                     repo_id,
@@ -382,14 +382,14 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
     items.extend([
         ContextMenuItem::Separator,
         prompt_entry(
-            "Add special remote…",
+            "Add special remote",
             "icons/plus.svg",
             missing,
             repo_id,
             AnnexPrompt::AddSpecialRemote,
         ),
         prompt_entry(
-            "Enable special remote…",
+            "Enable special remote",
             "icons/link.svg",
             missing,
             repo_id,
@@ -398,7 +398,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             },
         ),
         prompt_entry(
-            "Set number of copies…",
+            "Set number of copies",
             "icons/copy.svg",
             missing,
             repo_id,
@@ -407,7 +407,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             },
         ),
         prompt_entry(
-            "Describe this repository…",
+            "Describe this repository",
             "icons/pencil.svg",
             missing,
             repo_id,
@@ -426,7 +426,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
             LargeFileCommand::AnnexFsck,
         ),
         prompt_entry(
-            "Find unused content…",
+            "Find unused content",
             "icons/broom.svg",
             missing,
             repo_id,
@@ -436,7 +436,7 @@ pub(super) fn section_model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuM
     ]);
     // A running assistant's webapp reopens in the browser.
     items.push(prompt_entry(
-        "Open git-annex webapp…",
+        "Open git-annex webapp",
         "icons/open_external.svg",
         missing,
         repo_id,
@@ -548,7 +548,7 @@ pub(super) fn repository_model(
         items.extend([
             // A prompt, since some types need local settings again.
             prompt_entry(
-                &format!("Enable {name} in this clone…"),
+                &format!("Enable {name} in this clone"),
                 "icons/link.svg",
                 missing,
                 repo_id,
@@ -574,7 +574,7 @@ pub(super) fn repository_model(
         }
     }
     items.push(prompt_entry(
-        "Describe…",
+        "Describe",
         "icons/pencil.svg",
         missing,
         repo_id,

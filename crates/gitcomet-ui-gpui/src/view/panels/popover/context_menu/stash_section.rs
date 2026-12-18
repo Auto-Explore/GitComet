@@ -27,7 +27,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         ContextMenuItem::Header("Stashes".into()),
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
-            label: "Stash changes…".into(),
+            label: "Stash changes".into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: Some("S".into()),
             disabled: !has_changes,
@@ -41,13 +41,13 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     }
     for (label, icon, shortcut, purpose) in [
         (
-            "Apply stash…",
+            "Apply stash",
             "icons/refresh.svg",
             Some("A"),
             StashPickerPurpose::Apply,
         ),
         (
-            "Pop stash…",
+            "Pop stash",
             "icons/arrow_up.svg",
             Some("P"),
             StashPickerPurpose::Pop,
@@ -68,7 +68,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     });
     items.push(ContextMenuItem::Separator);
     items.push(picker(
-        "Drop stash…",
+        "Drop stash",
         "icons/trash.svg",
         None,
         StashPickerPurpose::Drop,

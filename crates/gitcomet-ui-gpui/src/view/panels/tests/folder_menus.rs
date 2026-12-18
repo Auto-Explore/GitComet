@@ -163,7 +163,7 @@ fn status_folder_right_click_opens_a_menu_that_stages_the_folder(cx: &mut gpui::
         "Expand all under here",
         "Collapse all under here",
         "Stage folder (2)",
-        "Discard changes…",
+        "Discard changes",
         "Open folder location",
         "Copy relative path",
     ] {

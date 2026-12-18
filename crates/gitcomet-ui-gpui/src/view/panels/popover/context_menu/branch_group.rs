@@ -152,7 +152,7 @@ pub(super) fn model(
     if section == BranchSection::Local {
         items.push(ContextMenuItem::Separator);
         items.push(ContextMenuItem::Entry {
-            label: format!("Create branch in {group_label}…").into(),
+            label: format!("Create branch in {group_label}").into(),
             icon: Some("icons/plus.svg".into()),
             shortcut: None,
             disabled: false,
@@ -177,7 +177,7 @@ pub(super) fn model(
 
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: format!("Delete {count_label} in {group_label}…").into(),
+        label: format!("Delete {count_label} in {group_label}").into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: deletable_count == 0,

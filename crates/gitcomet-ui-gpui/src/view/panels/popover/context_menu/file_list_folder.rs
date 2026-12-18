@@ -110,7 +110,7 @@ pub(super) fn model(
                 }),
             });
             items.push(ContextMenuItem::Entry {
-                label: "Discard changes…".into(),
+                label: "Discard changes".into(),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
                 disabled: count == 0,

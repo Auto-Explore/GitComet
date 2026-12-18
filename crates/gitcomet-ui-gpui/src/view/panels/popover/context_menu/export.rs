@@ -42,8 +42,8 @@ pub(super) fn submenu(
         }),
     };
     let mut menu = ContextMenuModel::new(vec![
-        patch("Patch…", false),
-        patch("Patch multiple commits…", true),
+        patch("Patch", false),
+        patch("Patch multiple commits", true),
         ContextMenuItem::Entry {
             label: "Copy changes to clipboard".into(),
             icon: Some("icons/copy.svg".into()),

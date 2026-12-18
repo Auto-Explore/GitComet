@@ -3519,13 +3519,13 @@ fn branch_group_menu_offers_tree_create_and_delete(cx: &mut gpui::TestAppContext
     );
     assert_eq!(
         branch_group_entry(&model, "Create branch").0,
-        "Create branch in feat/…"
+        "Create branch in feat/"
     );
     // `features/x` shares a name prefix but is a different folder, so the group
     // holds exactly `feat/a` and `feat/b/c`.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 
@@ -3538,7 +3538,7 @@ fn branch_group_menu_does_not_count_a_sibling_with_the_same_name_prefix(
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "features", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in features/…"
+        "Delete 1 branch in features/"
     );
 }
 
@@ -3553,7 +3553,7 @@ fn branch_group_menu_excludes_the_current_branch_from_the_delete_count(
     });
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in feat/…"
+        "Delete 1 branch in feat/"
     );
 }
 
@@ -3591,7 +3591,7 @@ fn branch_group_menu_for_a_remote_drops_create_and_targets_the_remote(
     // and the label names the group so it cannot read as remote-wide.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in origin/feat/…"
+        "Delete 1 branch in origin/feat/"
     );
 }
 
@@ -3625,7 +3625,7 @@ fn branch_group_menu_counts_a_branch_named_exactly_the_group(cx: &mut gpui::Test
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", add_bare);
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 3 branches in feat/…"
+        "Delete 3 branches in feat/"
     );
 
     let names = branch_group_delete_confirm_names_with_head(
@@ -3655,7 +3655,7 @@ fn branch_group_menu_still_excludes_prefix_siblings(cx: &mut gpui::TestAppContex
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…",
+        "Delete 2 branches in feat/",
         "`features/x` is a sibling group, not a member"
     );
 }
@@ -4064,7 +4064,7 @@ fn branch_group_menu_scopes_to_the_branch_filter(cx: &mut gpui::TestAppContext) 
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch matching in feat/…",
+        "Delete 1 branch matching in feat/",
         "the label has to say the set is narrowed, not imply the whole group"
     );
 
@@ -4085,7 +4085,7 @@ fn branch_group_menu_treats_a_blank_filter_as_no_filter(cx: &mut gpui::TestAppCo
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 

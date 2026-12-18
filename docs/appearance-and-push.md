@@ -258,9 +258,9 @@ The history action **Squash N commits** stays on the main menu because it
 rewrites the selected commits.
 
 In history or file history, open **Export** to save changes as a patch.
-**Patch…** asks for a folder and writes the clicked commit to
+**Patch** asks for a folder and writes the clicked commit to
 `commit-<short SHA>.patch`. To save a series, select two or more commits
-in history, right-click one of them and choose **Patch multiple commits…**.
+in history, right-click one of them and choose **Patch multiple commits**.
 Choose a name for the single `.patch` file. The series includes only those
 commits, with ancestors first and each author and message preserved.
 Skipped commits can contain changes the selected commits depend on, so
@@ -366,7 +366,7 @@ compare, copy or drop it. If a refresh changes which stash occupies that
 slot, GitComet closes the menu or drop confirmation. A picker with actionable
 rows also closes if the list changes. Select the stash again to continue.
 
-**Create branch from stash…** follows the selected stash even if a newer
+**Create branch from stash** follows the selected stash even if a newer
 stash changes its number while you name the branch. If GitComet can no
 longer identify the stash, it closes the prompt. GitComet runs
 `git stash branch` to check out a new branch at the stash’s base commit.
@@ -465,9 +465,9 @@ counts visible. Hover the arrows to read the full upstream and counts.
 
 | Row | Details |
 | --- | --- |
-| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree…** |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree** |
 | Local branch | Its upstream with ↓ and ↑ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
-| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
+| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout** |
 | Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
 | Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |
 | Tag | Its commit with a copy button, and the full date |
@@ -498,9 +498,9 @@ The Push dropdown has two additional actions:
   lightweight tags and tags outside that branch (`--tags`).
 
 Both show a background preview of new tags for the selected destination.
-Up-to-date tags are excluded from the count; conflicting tags are listed
-separately. Hover for tag names or choose **View tags to push…** to search the
-full list. Multiple push URLs are checked and tag names are counted once.
+The count excludes up-to-date tags. Hover to see up to 20 new tag names and
+up to 20 conflicting tag names. GitComet checks all push URLs and counts each
+tag name once.
 
 Previews use a cancellable Git dry run without hooks, signing or authentication
 dialogs. If a preview needs credentials or cannot reach the remote, it shows

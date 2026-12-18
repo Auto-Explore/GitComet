@@ -270,9 +270,9 @@ pub(super) fn model(
     if can_add_to_gitignore {
         items.push(ContextMenuItem::Entry {
             label: if use_selection {
-                format!("Add {selected_count} files to .gitignore…").into()
+                format!("Add {selected_count} files to .gitignore").into()
             } else {
-                "Add to .gitignore…".into()
+                "Add to .gitignore".into()
             },
             icon: Some("icons/unlink.svg".into()),
             shortcut: None,
@@ -334,9 +334,9 @@ pub(super) fn model(
         items.push(ContextMenuItem::Separator);
         items.push(ContextMenuItem::Entry {
             label: if use_selection {
-                format!("Delete {selected_count} files…").into()
+                format!("Delete {selected_count} files").into()
             } else {
-                "Delete file…".into()
+                "Delete file".into()
             },
             icon: Some("icons/trash.svg".into()),
             shortcut: None,
@@ -576,7 +576,7 @@ fn submodule_status_model(
         });
     }
     items.push(ContextMenuItem::Entry {
-        label: "Change pointer…".into(),
+        label: "Change pointer".into(),
         icon: Some("icons/swap.svg".into()),
         shortcut: None,
         disabled: !submodule_menu_state.can_change_pointer,
@@ -590,7 +590,7 @@ fn submodule_status_model(
         }),
     });
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,

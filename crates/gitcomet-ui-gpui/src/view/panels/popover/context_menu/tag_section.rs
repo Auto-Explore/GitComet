@@ -17,7 +17,7 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         ContextMenuItem::Header("Tags".into()),
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
-            label: "Create tag on HEAD…".into(),
+            label: "Create tag on HEAD".into(),
             icon: Some("icons/tag.svg".into()),
             shortcut: Some("T".into()),
             disabled: false,

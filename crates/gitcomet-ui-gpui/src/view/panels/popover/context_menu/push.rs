@@ -17,9 +17,9 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
         .and_then(|repo| repo.pending.force_push_lease.as_ref())
         .is_some()
     {
-        "Force push published amend with lease…"
+        "Force push published amend with lease"
     } else {
-        "Force push (with lease)…"
+        "Force push (with lease)"
     };
 
     let mut model = ContextMenuModel::new(vec![

@@ -48,7 +48,7 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
             }),
         },
         ContextMenuItem::Entry {
-            label: "Create branch from stash…".into(),
+            label: "Create branch from stash".into(),
             icon: Some("icons/git_branch.svg".into()),
             shortcut: Some("B".into()),
             disabled: false,
@@ -93,7 +93,7 @@ pub(super) fn model(repo_id: RepoId, stash: &StashTarget) -> ContextMenuModel {
     let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Drop stash…".into(),
+        label: "Drop stash".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,

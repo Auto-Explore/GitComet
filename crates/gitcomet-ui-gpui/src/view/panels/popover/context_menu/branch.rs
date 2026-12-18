@@ -287,7 +287,7 @@ fn push_remote_entries(
 ) {
     items.push(ContextMenuItem::Separator);
     items.push(branch_entry(
-        "Delete remote branch…",
+        "Delete remote branch",
         "icons/trash.svg",
         false,
         ContextMenuAction::OpenPopover {

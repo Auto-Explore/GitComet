@@ -87,7 +87,7 @@ pub(super) fn model_with_update_checks_disabled(
         &mut items,
         &mut debug_selectors,
         "app_menu_open_workspace",
-        "Open Workspace…",
+        crate::menu_labels::OPEN_WORKSPACE,
         Shortcut::Secondary("Shift+R"),
         false,
         AppMenuAction::OpenWorkspace,

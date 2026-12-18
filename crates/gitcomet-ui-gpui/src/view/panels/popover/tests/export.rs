@@ -106,8 +106,8 @@ fn patch_series_needs_the_clicked_commit_and_another_even_outside_loaded_history
         assert_eq!(
             export.entry_labels(),
             [
-                "Patch…",
-                "Patch multiple commits…",
+                "Patch",
+                "Patch multiple commits",
                 "Copy changes to clipboard"
             ]
         );
@@ -119,7 +119,7 @@ fn patch_series_needs_the_clicked_commit_and_another_even_outside_loaded_history
         assert!(!export.is_selectable(1));
         assert!(export.entry_tooltips[&1].contains("two commits"));
     }
-    fixture.activate(cx, 1, "Patch multiple commits…");
+    fixture.activate(cx, 1, "Patch multiple commits");
     assert!(!cx.did_prompt_for_new_path());
 }
 
@@ -130,7 +130,7 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
     let (fixture, cx) = Fixture::new(cx);
     let output = tempfile::tempdir().unwrap();
     let folder = output.path();
-    fixture.activate(cx, 2, "Patch…");
+    fixture.activate(cx, 2, "Patch");
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files && !options.multiple);
@@ -145,12 +145,12 @@ fn export_patch_prompts_preserve_single_commit_naming_and_the_original_selection
             .starts_with(&format!("From {} ", fixture.ids[2]))
     );
 
-    fixture.activate(cx, 2, "Patch multiple commits…");
+    fixture.activate(cx, 2, "Patch multiple commits");
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
-    fixture.activate(cx, 2, "Patch multiple commits…");
+    fixture.activate(cx, 2, "Patch multiple commits");
     cx.update(|_, app| {
         fixture.view.update(app, |view, cx| {
             let mut repo = view.state.repos[0].clone();

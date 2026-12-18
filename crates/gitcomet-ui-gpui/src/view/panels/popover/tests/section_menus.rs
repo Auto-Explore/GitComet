@@ -97,10 +97,10 @@ fn the_stashes_menu_says_why_its_entries_are_off(cx: &mut gpui::TestAppContext) 
         },
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
-    let (disabled, reason, _) = entry(&model, "Stash changes…");
+    let (disabled, reason, _) = entry(&model, "Stash changes");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("No changes to stash"));
-    for label in ["Apply stash…", "Pop stash…", "Drop stash…"] {
+    for label in ["Apply stash", "Pop stash", "Drop stash"] {
         let (disabled, reason, _) = entry(&model, label);
         assert!(disabled, "{label}");
         assert_eq!(reason.map(AsRef::as_ref), Some("No stashes"), "{label}");
@@ -129,7 +129,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Stash changes…"),
+        entry(&model, "Stash changes"),
         (
             false,
             None,
@@ -139,7 +139,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         )
     ));
     assert!(matches!(
-        entry(&model, "Pop stash…"),
+        entry(&model, "Pop stash"),
         (
             false,
             None,
@@ -362,7 +362,7 @@ fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
         PopoverKind::TagSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Create tag on HEAD…").2,
+        entry(&model, "Create tag on HEAD").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::CreateTagPrompt { repo_id: REPO, target }
         } if target == "HEAD"
@@ -411,15 +411,15 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
         [
             "Apply stash",
             "Pop stash",
-            "Create branch from stash…",
+            "Create branch from stash",
             "Compare with working tree",
             "Copy stash SHA",
             "Copy message",
-            "Drop stash…",
+            "Drop stash",
         ]
     );
     assert!(matches!(
-        entry(&model, "Create branch from stash…").2,
+        entry(&model, "Create branch from stash").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::StashBranchPrompt { repo_id: REPO, stash, .. }
         } if stash.key.id.as_ref() == "bbbb"
@@ -462,7 +462,7 @@ fn open_stash_branch(
                     .unwrap(),
                 };
                 let model = host.context_menu_model(&menu, cx).unwrap();
-                let action = entry(&model, "Create branch from stash…").2.clone();
+                let action = entry(&model, "Create branch from stash").2.clone();
                 host.context_menu_activate_action(action, window, cx);
                 assert!(matches!(
                     host.popover,
@@ -737,7 +737,7 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
         .entry_labels_with_extension_entry("Extension entry");
     assert_eq!(
         labels[labels.len() - 2..],
-        ["Extension entry", "Remove…"],
+        ["Extension entry", "Remove"],
         "an extension's entries sit above Remove"
     );
 
@@ -811,6 +811,19 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
             "Tags",
         ),
     ]
+}
+
+#[gpui::test]
+fn section_menu_actions_omit_trailing_ellipses(cx: &mut gpui::TestAppContext) {
+    for (kind, _, title) in section_menus() {
+        let model = menu_model(cx, |_| {}, kind);
+        for label in model.entry_labels() {
+            assert!(
+                !label.ends_with('…') && !label.ends_with("..."),
+                "{title} action {label:?} ends with an ellipsis"
+            );
+        }
+    }
 }
 
 #[gpui::test]

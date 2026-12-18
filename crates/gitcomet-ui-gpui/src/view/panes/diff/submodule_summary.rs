@@ -576,7 +576,7 @@ impl DiffRenderer {
                             .child(
                                 components::Button::new(
                                     "submodule_summary_change_pointer",
-                                    "Change pointer…",
+                                    "Change pointer",
                                 )
                                 .style(components::ButtonStyle::Outlined)
                                 .disabled(!can_change_pointer)

@@ -870,7 +870,7 @@ fn staged_submodule_keeps_its_menu_before_the_sidebar_loads(cx: &mut gpui::TestA
             initialized
         );
         assert_eq!(
-            entries.contains(&("Change pointer…".into(), true)),
+            entries.contains(&("Change pointer".into(), true)),
             initialized
         );
         assert_eq!(
@@ -1032,10 +1032,10 @@ fn status_file_delete_confirms_the_clicked_worktree_file_in_each_section(
         );
         assert_eq!(
             menu_entries(&model).last(),
-            Some(&("Delete file…".into(), true))
+            Some(&("Delete file".into(), true))
         );
         assert!(matches!(
-            super::file_actions::context_menu_action_for(&model, "Delete file…"),
+            super::file_actions::context_menu_action_for(&model, "Delete file"),
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::TrashFilesConfirm { repo_id: RepoId(7), area: actual, paths, .. }
             } if actual == area && paths.as_slice() == [std::path::Path::new("note")]
@@ -1108,8 +1108,7 @@ fn status_file_delete_cancel_keeps_the_selection_and_files(cx: &mut gpui::TestAp
                     path: paths[0].clone(),
                 };
                 let model = host.context_menu_model(&menu, cx).unwrap();
-                let action =
-                    super::file_actions::context_menu_action_for(&model, "Delete 2 files…");
+                let action = super::file_actions::context_menu_action_for(&model, "Delete 2 files");
                 host.context_menu_activate_action(action, window, cx);
             });
             let _ = window.draw(app);
@@ -1209,10 +1208,10 @@ fn status_file_delete_takes_the_whole_selection_or_none(cx: &mut gpui::TestAppCo
         );
         assert_eq!(
             menu_entries(&model).last(),
-            Some(&("Delete 2 files…".into(), enabled))
+            Some(&("Delete 2 files".into(), enabled))
         );
         assert!(matches!(
-            super::file_actions::context_menu_action_for(&model, "Delete 2 files…"),
+            super::file_actions::context_menu_action_for(&model, "Delete 2 files"),
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::TrashFilesConfirm { paths, .. }
             } if paths.as_slice() == [std::path::Path::new("one"), std::path::Path::new("two")]
@@ -1244,7 +1243,7 @@ fn status_file_delete_skips_missing_conflicted_deleted_and_folder_rows(
         assert!(
             !menu_entries(&model)
                 .iter()
-                .any(|(label, enabled)| label == "Delete file…" && *enabled)
+                .any(|(label, enabled)| label == "Delete file" && *enabled)
         );
     }
 }
@@ -1261,7 +1260,7 @@ fn status_file_menu_offers_gitignore_only_for_untracked(cx: &mut gpui::TestAppCo
     let untracked = status_menu_for(cx, entries, &[], "build/out.log");
     assert_eq!(
         gitignore_entry_label(&untracked).as_deref(),
-        Some("Add to .gitignore…")
+        Some("Add to .gitignore")
     );
 
     let tracked = status_menu_for(cx, entries, &[], "src/lib.rs");
@@ -1290,7 +1289,7 @@ fn status_file_menu_gitignore_entry_counts_the_selection(cx: &mut gpui::TestAppC
 
     assert_eq!(
         gitignore_entry_label(&model).as_deref(),
-        Some("Add 3 files to .gitignore…")
+        Some("Add 3 files to .gitignore")
     );
 
     let action = model.items.iter().find_map(|item| match item {
