@@ -347,3 +347,58 @@ fn submodule_add_popover_escape_closes_from_advanced_toggle(cx: &mut gpui::TestA
         "expected Escape to close submodule popover from Advanced"
     );
 }
+
+#[gpui::test]
+fn a_push_stopped_for_unpushed_submodules_opens_its_prompt(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec, SubmodulePointer};
+    use gitcomet_state::model::UnpushedSubmodulesPrompt;
+
+    let repo_id = RepoId(1);
+    let mut repo = RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/parent".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    let prompt = UnpushedSubmodulesPrompt {
+        generation: 1,
+        repo_id,
+        pointers: vec![SubmodulePointer {
+            path: "fixtures/syntax_test".into(),
+            commit: CommitId("c41f9e2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        }],
+        push: gitcomet_state::msg::RepoCommandKind::Push,
+    };
+    let state = Arc::new(AppState {
+        repos: vec![repo],
+        active_repo: Some(repo_id),
+        unpushed_submodules_prompt: Some(prompt.clone()),
+        ..AppState::test_default()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = GitCometView::open_test_window(cx, store, events);
+    cx.update(|window, app| {
+        window.activate();
+        view.update(app, |this, cx| {
+            crate::view::test_support::push_test_state(this, state, cx);
+        });
+    });
+    crate::view::test_support::redraw(cx);
+    let open = cx.update(|_window, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    });
+    assert_eq!(open, Some(PopoverKind::UnpushedSubmodulesConfirm(prompt)));
+    assert!(cx.debug_bounds("unpushed_submodules_push_first").is_some());
+    assert!(cx.debug_bounds("unpushed_submodules_cancel").is_some());
+
+    let anyway = cx
+        .debug_bounds("unpushed_submodules_push_anyway")
+        .expect("Push anyway button");
+    crate::view::panels::tests::simulate_counted_click(cx, anyway.center(), 1);
+    crate::view::test_support::redraw(cx);
+    assert!(cx.debug_bounds("unpushed_submodules_push_anyway").is_none());
+}
