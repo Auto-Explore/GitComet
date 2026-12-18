@@ -1930,7 +1930,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             pane.conflict_resolver_reset_output_from_markers(cx);
         });
     });
-    draw_and_drain_test_window(cx);
+    crate::view::test_support::drain_store_worker(&view, cx);
     assert!(!protected(cx), "the reset must clear protection");
 
     // Now resolve something. That dispatches, which bumps `conflict_rev`, which
@@ -1946,13 +1946,7 @@ fn resetting_the_markers_survives_the_resync_it_triggers(cx: &mut gpui::TestAppC
             );
         });
     });
-    draw_and_drain_test_window(cx);
-    cx.update(|_window, app| {
-        view.update(app, |this, cx| {
-            crate::view::test_support::sync_store_snapshot(this, cx);
-        });
-    });
-    draw_and_drain_test_window(cx);
+    publish_conflict_actions(cx, &view);
     assert!(
         !protected(cx),
         "protection came back after the first pick, so the reset did nothing"

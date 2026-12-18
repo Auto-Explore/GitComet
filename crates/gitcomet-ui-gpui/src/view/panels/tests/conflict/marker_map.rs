@@ -397,29 +397,11 @@ fn clicking_a_reopened_automatic_change_selects_its_plan_block_for_the_next_pick
         assert_eq!(pane.conflict_resolver.selected_nav_target_index(), Some(0));
         pane.conflict_resolver_unresolve_active_conflict(cx);
     });
-    crate::view::test_support::drain_store_worker(&view, cx);
-    view.update(cx, |view, cx| {
-        crate::view::test_support::sync_store_snapshot(view, cx);
-    });
-    wait_for_main_pane_condition(
-        cx,
-        &view,
-        "automatic change reopened",
-        |pane| {
-            let target = &pane.conflict_resolver.nav_targets[0];
-            target.unresolved && target.display_conflict_index == Some(0)
-        },
-        |pane| {
-            (
-                pane.conflict_resolver.conflict_rev,
-                pane.active_repo()
-                    .map(|repo| repo.conflict_state.conflict_rev),
-                pane.conflict_resolver.nav_targets[0].clone(),
-                pane.conflict_resolver.display_plan_block_indices.clone(),
-            )
-        },
-    );
+    publish_conflict_actions(cx, &view);
     pane.update(cx, |pane, cx| {
+        let target = &pane.conflict_resolver.nav_targets[0];
+        assert!(target.unresolved);
+        assert_eq!(target.display_conflict_index, Some(0));
         pane.conflict_jump_to_nav_target(2, cx);
         assert_eq!(pane.conflict_resolver.active_conflict, Some(1));
         reset_conflict_scroll_matrix_offsets(pane);
@@ -438,5 +420,13 @@ fn clicking_a_reopened_automatic_change_selects_its_plan_block_for_the_next_pick
         );
         assert!(!pane.conflict_resolver.nav_targets[0].unresolved);
         assert!(pane.conflict_resolver.nav_targets[2].unresolved);
+    });
+    publish_conflict_actions(cx, &view);
+    cx.update(|_, app| {
+        let targets = &pane.read(app).conflict_resolver.nav_targets;
+        assert!(!targets[0].unresolved);
+        assert_eq!(targets[0].display_conflict_index, None);
+        assert!(targets[2].unresolved);
+        assert_eq!(targets[2].display_conflict_index, Some(0));
     });
 }

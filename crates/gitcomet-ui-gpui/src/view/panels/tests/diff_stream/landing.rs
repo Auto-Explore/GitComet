@@ -115,9 +115,11 @@ fn full_selection_reveals_the_first_edit_once_without_selecting_it(cx: &mut Test
 fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     cx: &mut TestAppContext,
 ) {
+    let mut second_app = cx.clone();
     let (view, cx) = viewport::files(cx, 12);
+    let (other, second) = viewport::files(&mut second_app, 12);
     let path = "dir/0001.txt";
-    let toggle = |cx: &mut VisualTestContext, menu, enabled| {
+    let toggle = |cx: &mut VisualTestContext, view: &Entity<GitCometView>, menu, enabled| {
         cx.update(|window, app| {
             view.read(app).popover_host.clone().update(app, |host, cx| {
                 let model = host.context_menu_model(&menu, cx).unwrap();
@@ -138,8 +140,10 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     let width =
         |cx: &mut VisualTestContext| cx.debug_bounds("diff_stream_scrollbar").unwrap().size.width;
     assert_eq!(width(cx), px(36.));
-    toggle(cx, PopoverKind::DiffMenu(DiffMenu::Actions), true);
+    assert_eq!(width(second), px(36.));
+    toggle(cx, &view, PopoverKind::DiffMenu(DiffMenu::Actions), true);
     assert_eq!(width(cx), px(16.));
+    assert_eq!(width(second), px(16.));
     previews::load_section(cx, &view, path, |diff| diff.diff_file = Loadable::Loading);
     select(cx, &view, path);
     load_edits(cx, &view, path, 1800, &[1200]);
@@ -149,7 +153,8 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     });
     let before = stream_scroll(cx, &view).0;
     assert_eq!(width(cx), px(16.));
-    toggle(cx, PopoverKind::MergetoolSettingsMenu, false);
+    toggle(second, &other, PopoverKind::MergetoolSettingsMenu, false);
+    assert_eq!(width(second), px(36.));
     assert_eq!(width(cx), px(36.));
     assert_eq!(painted_markers(cx).len(), 1);
     assert_eq!(stream_scroll(cx, &view).0, before);

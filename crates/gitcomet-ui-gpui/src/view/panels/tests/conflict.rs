@@ -60,6 +60,25 @@ fn seed_conflict_scroll_matrix_state(
     });
 }
 
+fn publish_conflict_actions(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+) {
+    let pane = crate::view::test_support::diff_renderer(cx, view);
+    let before = cx.update(|_, app| pane.read(app).conflict_resolver.conflict_rev);
+    crate::view::test_support::drain_store_worker(view, cx);
+    view.update(cx, |view, cx| {
+        crate::view::test_support::sync_store_snapshot(view, cx);
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = pane.read(app);
+        let revision = pane.active_repo().unwrap().conflict_state.conflict_rev;
+        assert!(revision > before);
+        assert_eq!(pane.conflict_resolver.conflict_rev, revision);
+    });
+}
+
 fn reset_conflict_scroll_matrix_offsets(pane: &mut DiffRenderer) {
     reset_uniform_list_offsets(&[
         &pane.conflict_resolver_diff_scroll,
