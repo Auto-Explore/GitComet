@@ -297,7 +297,6 @@ impl GitCometView {
         );
 
         self.last_window_size = window.viewport_size();
-        self.ui_window_size_last_seen = self.last_window_size;
         self.sync_cached_pane_widths_from_design();
 
         let change_tracking_view = self.change_tracking_view;

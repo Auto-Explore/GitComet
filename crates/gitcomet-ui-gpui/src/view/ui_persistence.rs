@@ -7,13 +7,13 @@ use super::*;
 pub(super) struct WindowPersistence {
     resize_seq: u64,
     layout_seq: u64,
-    last_layout: Option<LayoutSettings>,
+    last_layout: LayoutSettings,
     /// Applying a settings broadcast updates controls in this window. The
     /// originating window already enqueued the write.
     pub(super) receiving: bool,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 struct LayoutSettings {
     size: Option<(u32, u32)>,
     sidebar_width: Option<u32>,
@@ -31,25 +31,21 @@ fn window_dimensions(size: Size<Pixels>) -> Option<(u32, u32)> {
 }
 
 impl LayoutSettings {
-    fn patch(self, previous: Option<Self>) -> session::UiSettings {
-        let size = self
-            .size
-            .filter(|_| previous.is_none_or(|old| old.size != self.size));
-        let changed = |value: Option<u32>, field: fn(Self) -> Option<u32>| {
-            value.filter(|_| previous.is_none_or(|old| field(old) != value))
-        };
+    fn patch(self, previous: Self) -> session::UiSettings {
+        let size = self.size.filter(|_| previous.size != self.size);
+        let changed = |value: Option<u32>, old| value.filter(|_| old != value);
         session::UiSettings {
             window_width: size.map(|s| s.0),
             window_height: size.map(|s| s.1),
-            sidebar_width: changed(self.sidebar_width, |old| old.sidebar_width),
-            details_width: changed(self.details_width, |old| old.details_width),
-            sidebar_collapsed: previous
-                .is_none_or(|old| old.sidebar_collapsed != self.sidebar_collapsed)
+            sidebar_width: changed(self.sidebar_width, previous.sidebar_width),
+            details_width: changed(self.details_width, previous.details_width),
+            sidebar_collapsed: (previous.sidebar_collapsed != self.sidebar_collapsed)
                 .then_some(self.sidebar_collapsed),
-            change_tracking_height: changed(self.change_tracking_height, |old| {
-                old.change_tracking_height
-            }),
-            untracked_height: changed(self.untracked_height, |old| old.untracked_height),
+            change_tracking_height: changed(
+                self.change_tracking_height,
+                previous.change_tracking_height,
+            ),
+            untracked_height: changed(self.untracked_height, previous.untracked_height),
             ..Default::default()
         }
     }
@@ -66,18 +62,30 @@ impl GitCometView {
         }
     }
 
+    /// Compare even the first save to this window's restored settings.
+    /// Other windows may already have changed the defaults on disk.
+    pub(super) fn remember_restored_layout(&mut self, size: Size<Pixels>, cx: &gpui::App) {
+        self.ui_persistence.last_layout = self.layout_settings(size, cx);
+    }
+
+    fn layout_settings(&self, size: Size<Pixels>, cx: &gpui::App) -> LayoutSettings {
+        let (change_tracking_height, untracked_height) =
+            self.details_pane.read(cx).saved_status_section_heights();
+        LayoutSettings {
+            size: window_dimensions(size),
+            sidebar_width: ui_scale::stored_design_units(Some(self.sidebar_width_design)),
+            details_width: ui_scale::stored_design_units(Some(self.details_width_design)),
+            sidebar_collapsed: self.sidebar_collapsed,
+            change_tracking_height,
+            untracked_height,
+        }
+    }
+
     pub(super) fn persist_layout(&mut self, cx: &mut gpui::Context<Self>) {
-        let layout = self.current_workspace_layout(cx);
-        let current = LayoutSettings {
-            size: window_dimensions(self.last_window_size),
-            sidebar_width: layout.sidebar_width,
-            details_width: layout.details_width,
-            sidebar_collapsed: layout.sidebar_collapsed,
-            change_tracking_height: layout.change_tracking_height,
-            untracked_height: layout.untracked_height,
-        };
-        let previous = self.ui_persistence.last_layout.replace(current);
+        let current = self.layout_settings(self.last_window_size, cx);
+        let previous = std::mem::replace(&mut self.ui_persistence.last_layout, current);
         preferences::patch::enqueue(current.patch(previous), cx);
+        let layout = self.workspace_layout(current, cx);
         crate::workspaces::update_window_environment(
             cx,
             self.window_handle.window_id(),
@@ -87,18 +95,18 @@ impl GitCometView {
     }
 
     pub(crate) fn current_workspace_layout(&self, cx: &gpui::App) -> session::WorkspaceLayout {
-        let (change_tracking_height, untracked_height) =
-            self.details_pane.read(cx).saved_status_section_heights();
-        let sidebar_width = ui_scale::stored_design_units(Some(self.sidebar_width_design));
-        let details_width = ui_scale::stored_design_units(Some(self.details_width_design));
+        self.workspace_layout(self.layout_settings(self.last_window_size, cx), cx)
+    }
+
+    fn workspace_layout(&self, layout: LayoutSettings, cx: &gpui::App) -> session::WorkspaceLayout {
         let main = self.main_pane.read(cx);
         let history_split_height = ui_scale::stored_design_units(main.history_split_height());
         session::WorkspaceLayout {
-            sidebar_width,
-            details_width,
-            sidebar_collapsed: self.sidebar_collapsed,
-            change_tracking_height,
-            untracked_height,
+            sidebar_width: layout.sidebar_width,
+            details_width: layout.details_width,
+            sidebar_collapsed: layout.sidebar_collapsed,
+            change_tracking_height: layout.change_tracking_height,
+            untracked_height: layout.untracked_height,
             diff_placement: Some(main.diff_placement(cx).key().to_string()),
             history_split_height,
             side_panels: self.repositories.side_panels.read(cx).layouts.clone(),

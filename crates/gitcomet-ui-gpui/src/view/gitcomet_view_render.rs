@@ -55,9 +55,6 @@ impl Render for GitCometView {
             self.action_bar.update(cx, |_bar, cx| cx.notify());
         }
         self.clamp_pane_widths_to_window();
-        if self.last_window_size != self.ui_window_size_last_seen {
-            self.ui_window_size_last_seen = self.last_window_size;
-        }
         let ui_scale_percent = self.ui_scale_percent;
 
         if self

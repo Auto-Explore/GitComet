@@ -1,6 +1,43 @@
 use super::*;
 
 #[gpui::test]
+fn the_first_layout_change_in_a_second_window_keeps_an_independent_sidebar_choice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (a, _) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (b, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let (collapsed, patches) = cx.update(|_, app| {
+        take_queued(app);
+        let collapsed = a.update(app, |view, cx| {
+            view.set_sidebar_collapsed(!view.sidebar_collapsed, cx);
+            view.persist_layout(cx);
+            view.sidebar_collapsed
+        });
+        b.update(app, |view, cx| {
+            assert_ne!(view.sidebar_collapsed, collapsed);
+            view.details_width_design += 24.0;
+            view.persist_layout(cx);
+        });
+        (collapsed, take_queued(app))
+    });
+
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[0].sidebar_collapsed, Some(collapsed));
+    assert!(patches[1].details_width.is_some());
+    assert_eq!(
+        patches[1],
+        session::UiSettings {
+            details_width: patches[1].details_width,
+            ..Default::default()
+        }
+    );
+}
+
+#[gpui::test]
 fn interleaved_layout_and_settings_writes_preserve_an_independent_diff_engine(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -33,6 +70,7 @@ fn interleaved_layout_and_settings_writes_preserve_an_independent_diff_engine(
                     settings.set_diff_engine(next, cx);
                 })
                 .unwrap();
+            root.sidebar_width_design += 24.0;
             root.persist_layout(cx);
             root.persist_layout(cx);
             next

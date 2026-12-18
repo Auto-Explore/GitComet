@@ -72,7 +72,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 171 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 786 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 764 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 761 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 177 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 178 -
 fn-lines crates/gitcomet-ui-gpui/src/view/home.rs::home_screen 188 -
@@ -245,7 +245,7 @@ root-view-updates gitcomet-ui-gpui 23 -
 set-theme-fns gitcomet-ui-gpui 4 -
 store-snapshot-syncs gitcomet-ui-gpui 144 -
 struct-fields gitcomet-ui-gpui::DiffRenderer 338 The renderer tracks its panel placement. Tests and benchmarks also count renders to verify independent repainting.
-struct-fields gitcomet-ui-gpui::GitCometView 171 -
+struct-fields gitcomet-ui-gpui::GitCometView 170 -
 upward-refs gitcomet-ui-gpui::panes->panels 4 -
 upward-refs gitcomet-ui-gpui::rows->panels 1 -
 upward-refs gitcomet-ui-gpui::rows->panes 27 -

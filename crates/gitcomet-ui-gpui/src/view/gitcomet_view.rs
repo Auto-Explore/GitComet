@@ -1293,7 +1293,6 @@ impl GitCometView {
             startup_repo_bootstrap_pending,
             splash_backdrop_image: splash::load_splash_backdrop_image(initial_theme.is_dark),
             last_window_size: size(px(0.0), px(0.0)),
-            ui_window_size_last_seen: size(px(0.0), px(0.0)),
             ui_persistence: Default::default(),
             workspace_persist_seq: 0,
             #[cfg(test)]
@@ -1428,6 +1427,7 @@ impl GitCometView {
         view.refresh_signing_tools(false, cx);
         view.schedule_after_initial_frame(window, cx);
 
+        view.remember_restored_layout(window.viewport_size(), cx);
         view.sync_workspace_and_registry(cx);
         if view.repository_views.is_some() && view.active_repo().is_some() {
             view.sync_extension_navigation(cx);

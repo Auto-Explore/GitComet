@@ -1071,7 +1071,6 @@ pub struct GitCometView {
     pub(super) splash_backdrop_image: Arc<gpui::Image>,
 
     pub(super) last_window_size: Size<Pixels>,
-    pub(super) ui_window_size_last_seen: Size<Pixels>,
     pub(super) ui_persistence: super::ui_persistence::WindowPersistence,
     pub(super) workspace_persist_seq: u64,
     #[cfg(test)]
