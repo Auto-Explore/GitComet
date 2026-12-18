@@ -1331,6 +1331,7 @@ mod tests {
                     options: Some((SearchToggles::default(), Rc::new(|_, _, _, _| {}))),
                     on_newline: None,
                     navigation: None,
+                    on_close: None,
                 },
                 Bounds::new(point(px(300.), px(20.)), gpui::size(px(28.), px(28.))),
                 AppTheme::gitcomet_dark(),
