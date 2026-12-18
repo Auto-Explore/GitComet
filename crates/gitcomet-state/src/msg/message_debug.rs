@@ -641,6 +641,16 @@ impl std::fmt::Debug for InternalMsg {
                 .field("paths", paths)
                 .field("result", result)
                 .finish(),
+            InternalMsg::SubmoduleCheckoutReported { repo_id, report } => f
+                .debug_struct("SubmoduleCheckoutReported")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
+            InternalMsg::SubmodulePointersFollowed { repo_id, report } => f
+                .debug_struct("SubmodulePointersFollowed")
+                .field("repo_id", repo_id)
+                .field("report", report)
+                .finish(),
             InternalMsg::BranchAlreadyExists { action, prompt } => f
                 .debug_struct("BranchAlreadyExists")
                 .field("action", action)

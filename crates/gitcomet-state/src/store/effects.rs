@@ -83,6 +83,20 @@ impl<'a> EffectExecutors<'a> {
     }
 }
 
+/// Whether checkouts, pulls, hard resets and stash applies move the in-sync
+/// first-level submodules to their new pointers.
+fn follow_submodule_pointers(thread_state: &Arc<RwLock<Arc<AppState>>>) -> bool {
+    let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+    state.submodule_settings.follow_pointers
+}
+
+fn remote_url_policy(
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+) -> gitcomet_core::remote_url::RemoteUrlPolicy {
+    let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+    state.remote_url_policy
+}
+
 fn selected_diff_target(
     thread_state: &Arc<RwLock<Arc<AppState>>>,
     repo_id: RepoId,
@@ -912,6 +926,7 @@ pub(super) fn schedule_effect(
                 msg_tx,
                 repo_id,
                 name,
+                follow_submodule_pointers(thread_state),
             );
         }
         Effect::CheckoutRemoteBranch {
@@ -930,9 +945,17 @@ pub(super) fn schedule_effect(
             branch,
             local_branch,
             mode,
+            follow_submodule_pointers(thread_state),
         ),
         Effect::CheckoutCommit { repo_id, commit_id } => {
-            repo_actions::schedule_checkout_commit(executor, repos, msg_tx, repo_id, commit_id);
+            repo_actions::schedule_checkout_commit(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                commit_id,
+                follow_submodule_pointers(thread_state),
+            );
         }
         Effect::CreateBranch {
             repo_id,
@@ -1003,15 +1026,38 @@ pub(super) fn schedule_effect(
             repo_actions::schedule_unstage_paths(executor, repos, msg_tx, repo_id, paths);
         }
         Effect::DiscardWorktreeChangesPath { repo_id, path } => {
-            repo_actions::schedule_discard_worktree_changes_path(
-                executor, repos, msg_tx, repo_id, path,
+            repo_actions::schedule_discard_worktree_changes(
+                executor,
+                repos,
+                msg_tx,
+                repo_id,
+                crate::msg::RepoActionKind::DiscardWorktreeChangesPath,
+                vec![path],
+                gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy::Guarded,
+                remote_url_policy(thread_state),
             );
         }
-        Effect::DiscardWorktreeChangesPaths { repo_id, paths } => {
-            repo_actions::schedule_discard_worktree_changes_paths(
-                executor, repos, msg_tx, repo_id, paths,
-            )
-        }
+        Effect::DiscardWorktreeChangesPaths {
+            repo_id,
+            paths,
+            submodules,
+        } => repo_actions::schedule_discard_worktree_changes(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            crate::msg::RepoActionKind::DiscardWorktreeChangesPaths,
+            paths,
+            submodules,
+            remote_url_policy(thread_state),
+        ),
+        Effect::UpdateSubmoduleToRecorded {
+            repo_id,
+            path,
+            policy,
+        } => repo_actions::schedule_update_submodule_to_recorded(
+            executor, repos, msg_tx, repo_id, path, policy,
+        ),
         Effect::Commit {
             repo_id,
             request,
@@ -1067,21 +1113,31 @@ pub(super) fn schedule_effect(
             submission,
             Arc::clone(thread_state),
         ),
-        Effect::ApplyStash { repo_id, stash } => {
-            StashAction::Apply.schedule(executor, repos, msg_tx, repo_id, stash);
-        }
-        Effect::PopStash { repo_id, stash } => {
-            StashAction::Pop.schedule(executor, repos, msg_tx, repo_id, stash);
-        }
+        Effect::ApplyStash { repo_id, stash } => StashAction::Apply.schedule(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            stash,
+            follow_submodule_pointers(thread_state),
+        ),
+        Effect::PopStash { repo_id, stash } => StashAction::Pop.schedule(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            stash,
+            follow_submodule_pointers(thread_state),
+        ),
         Effect::DropStash { repo_id, stash } => {
-            StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash);
+            StashAction::Drop.schedule(executor, repos, msg_tx, repo_id, stash, false);
         }
         Effect::StashBranch {
             repo_id,
             name,
             stash,
         } => {
-            StashAction::Branch(name).schedule(executor, repos, msg_tx, repo_id, stash);
+            StashAction::Branch(name).schedule(executor, repos, msg_tx, repo_id, stash, false);
         }
     }
 }

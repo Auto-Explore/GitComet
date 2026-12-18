@@ -547,6 +547,12 @@ pub(super) fn send_unavailable_git_effect_result(
             runtime,
             &send,
         ),
+        Effect::UpdateSubmoduleToRecorded { repo_id, .. } => send_repo_action_unavailable(
+            repo_id,
+            RepoActionKind::UpdateSubmoduleToRecorded,
+            runtime,
+            &send,
+        ),
         Effect::Stash {
             repo_id,
             submission,

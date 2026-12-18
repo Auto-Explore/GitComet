@@ -218,6 +218,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             },
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         });
     }
     repo.submodules = Loadable::Ready(Arc::new(submodules_vec));
