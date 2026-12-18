@@ -535,6 +535,10 @@ def scenario(name, repository, save_file=SAVE_FILE, secondary=None, cycles=100):
             {"do": "click", "target": {"list": "unstaged_row", "index": 0},
              "witness": {"kind": "diff_loaded"}},
             {"do": "settle", "ms": 1500},
+            # The file list keeps focus on selection and has its own search.
+            # Move to the diff before invoking the focused pane's shortcut.
+            {"do": "keys", "key": "shift-f6", "repeat": 1, "interval_ms": 0},
+            {"do": "settle", "ms": 200},
             {"do": "keys", "key": "secondary-f", "repeat": 1, "interval_ms": 0},
             {"do": "settle", "ms": 500},
             {"do": "phase", "name": "first_search"},

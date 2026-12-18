@@ -362,6 +362,14 @@ class LiveUiMeasurementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live_ui.scenario("status-touch", repository, save_file="missing.txt")
 
+    def test_diff_search_leaves_the_file_list_before_typing(self):
+        steps = live_ui.scenario("diff-search", Path("."))["steps"]
+        row = next(i for i, step in enumerate(steps) if step.get("witness") == {"kind": "diff_loaded"})
+        first_input = next(i for i, step in enumerate(steps) if step["do"] == "type")
+        self.assertEqual([step["key"] for step in steps[row + 1:first_input] if step["do"] == "keys"],
+                         ["shift-f6", "secondary-f"])
+        self.assertEqual(steps[first_input]["witness"], {"kind": "search_settled"})
+
     def test_diff_navigation_requires_the_row_and_enough_hunks_for_every_repeat(self):
         with tempfile.TemporaryDirectory() as directory:
             repository = live_ui.create_fixture(Path(directory) / "repo", 2, 1)
