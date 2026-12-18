@@ -140,19 +140,18 @@ fn model_for_state_with_editor(
     }
 
     if let Some(ref workdir) = workdir {
-        items.push(ContextMenuItem::Separator);
-        items.push(ContextMenuItem::Entry {
-            label: "Move to new window".into(),
+        let move_entry = |label, target_workspace| ContextMenuItem::Entry {
+            label,
             icon: Some("icons/swap.svg".into()),
             shortcut: None,
             disabled: move_disabled,
             action: Box::new(ContextMenuAction::MoveRepoToWorkspace {
                 repo_id,
                 path: workdir.clone(),
-                target_workspace: None,
+                target_workspace,
             }),
-        });
-
+        };
+        let mut destinations = vec![move_entry("Move to new window".into(), None)];
         let mut other_workspaces = workspaces
             .iter()
             .filter(|workspace| Some(workspace.id) != current_workspace)
@@ -160,18 +159,18 @@ fn model_for_state_with_editor(
         other_workspaces
             .sort_by_key(|workspace| std::cmp::Reverse(workspace.last_activation_order));
         for workspace in other_workspaces {
-            items.push(ContextMenuItem::Entry {
-                label: format!("Move to {}", workspace.display_name()).into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: move_disabled,
-                action: Box::new(ContextMenuAction::MoveRepoToWorkspace {
-                    repo_id,
-                    path: workdir.clone(),
-                    target_workspace: Some(workspace.id),
-                }),
-            });
+            let name = workspace.display_name().replace(['\r', '\n'], " ");
+            destinations.push(move_entry(
+                format!("Move to {name}").into(),
+                Some(workspace.id),
+            ));
         }
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::submenu(
+            "Move",
+            "icons/swap.svg",
+            ContextMenuModel::new(destinations),
+        ));
     }
 
     items.push(ContextMenuItem::Separator);
@@ -357,6 +356,50 @@ mod tests {
     }
 
     #[test]
+    fn move_submenu_lists_other_workspaces_by_recency_and_targets_the_clicked_tab() {
+        let state = state_with_repo_tabs(RepoId(1), 2);
+        let workdir = state.repos[1].spec.workdir.clone();
+        let workspace = |name: &str, order| {
+            let mut workspace = session::Workspace::new(Vec::new());
+            workspace.custom_name = Some(name.to_string());
+            workspace.last_activation_order = order;
+            workspace
+        };
+        let workspaces = [
+            workspace("Client\nWork", 1),
+            workspace("Current", 3),
+            workspace("Recent", 2),
+        ];
+        let model = model_for_state(
+            &state,
+            RepoId(2),
+            Some(workdir.clone()),
+            &workspaces,
+            Some(workspaces[1].id),
+        );
+        let moves = model.submenu("Move");
+        let expected = [
+            ("Move to new window", None),
+            ("Move to Recent", Some(workspaces[2].id)),
+            ("Move to Client Work", Some(workspaces[0].id)),
+        ];
+        assert_eq!(moves.entry_labels(), expected.map(|(label, _)| label));
+        for (label, destination) in expected {
+            assert!(!model.entry_labels().contains(&label));
+            let (disabled, action) = entry_action(moves, label);
+            assert!(!disabled);
+            assert!(matches!(
+                action,
+                ContextMenuAction::MoveRepoToWorkspace {
+                    repo_id: RepoId(2),
+                    path,
+                    target_workspace,
+                } if path == &workdir && *target_workspace == destination
+            ));
+        }
+    }
+
+    #[test]
     fn repo_tab_menu_uses_shared_shortcut_keycaps() {
         let state = state_with_repo_tabs(RepoId(1), 3);
         let model = test_model(
@@ -496,8 +539,13 @@ mod tests {
                 None,
             );
             assert_eq!(entry_action(&model, "Repository Settings…").0, disabled);
-            assert_eq!(entry_action(&model, "Move to new window").0, disabled);
-            assert_eq!(entry_action(&model, "Move to Target").0, disabled);
+            let moves = model.submenu("Move");
+            assert_eq!(entry_action(moves, "Move to new window").0, disabled);
+            assert_eq!(entry_action(moves, "Move to Target").0, disabled);
+            assert!(model.items.iter().any(|item| {
+                matches!(item, ContextMenuItem::Submenu { label: "Move", .. })
+                    && item.is_selectable() != disabled
+            }));
             assert!(!entry_action(&model, "Close").0);
         };
         check(&provisional, true);

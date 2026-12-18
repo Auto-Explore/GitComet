@@ -508,6 +508,8 @@ fn review_regression_repo_tab_move_to_new_window_does_not_reenter_popover_host(
 
     install_repo_tab_test_state_with_count(&store, &view, cx, RepoId(1), 1);
     open_repo_tab_context_menu(cx, "repo_tab_1");
+    click_debug_selector(cx, "context_menu_move");
+    test_support::redraw(cx);
 
     // The click is delivered while `PopoverHost` is being updated. The move
     // workflow must not synchronously read that same entity while GPUI still

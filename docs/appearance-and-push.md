@@ -228,6 +228,12 @@ The card shows up to four refs at first. Select **+N** to see the rest.
 Long lists scroll inside the card. Select **Show less** to return to the
 first four refs. The arrow on a branch or stash badge opens its actions.
 
+## Repository tab context menu
+
+Right-click a repository tab and open **Move**. Choose **Move to new window**
+or select another workspace. GitComet lists the other workspaces in order of
+most recent use.
+
 ## History context menu
 
 Right-click anywhere on a history row, including its branch and tag badges, to
