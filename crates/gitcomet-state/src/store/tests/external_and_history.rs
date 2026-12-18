@@ -1,6 +1,7 @@
 use super::*;
 
 mod history;
+mod paged_growth;
 use crate::history_filter::HistoryFilterMsg;
 use crate::msg::{
     ControlEffect, PersistenceEffect, ReferenceEffect, StatusEffect, WorktreeSaveBaseline,

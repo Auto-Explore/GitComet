@@ -1,5 +1,7 @@
 use super::*;
 
+mod paged_growth;
+
 #[test]
 fn a_focused_walk_does_not_infer_detached_head_from_its_first_commit() {
     use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet};
