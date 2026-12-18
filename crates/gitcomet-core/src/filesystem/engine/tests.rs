@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 
 #[cfg(unix)]
 mod checked_paths;
+mod merge;
 
 fn run(fs: &mut Filesystem, operation: Operation) -> OperationResult {
     fs.execute(Request::new(operation), |_| {})
@@ -916,6 +917,19 @@ fn links_are_copied_as_links_and_executable_bits_survive() {
             & 0o777,
         0o751
     );
+}
+
+#[test]
+fn a_merge_can_create_missing_parents_without_authorizing_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("missing/merged");
+    let mut service = Filesystem::default();
+    let save = |service: &mut Filesystem| service.save_merge(&path, b"merged", None);
+    save(&mut service).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"merged");
+    fs::write(&path, b"external").unwrap();
+    assert!(save(&mut service).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"external");
 }
 
 #[test]

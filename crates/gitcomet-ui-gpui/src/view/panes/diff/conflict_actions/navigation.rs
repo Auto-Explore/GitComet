@@ -267,7 +267,9 @@ impl DiffRenderer {
         // Prefer the conflict block's start line so keyboard navigation keeps
         // the three-way input panes and resolved output aligned to the same anchor.
         if self.conflict_resolved_output_is_streamed() {
-            self.conflict_resolved_output_projection
+            self.conflict_edits
+                .preview
+                .projection
                 .as_ref()
                 .and_then(|projection| projection.conflict_line_range(conflict_ix))
                 .map(|range| range.start)

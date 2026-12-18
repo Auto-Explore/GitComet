@@ -28,7 +28,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::kit::TextInput;
-use crate::kit::TextInputOptions;
+use crate::kit::{TextInputChrome, TextInputOptions};
 use crate::view::components::InteractiveRowExt as _;
 use gitcomet_core::text_search::{TextSearchMatcher, TextSearchOptions};
 pub(in crate::view) mod explorer_operations;
@@ -741,7 +741,7 @@ impl SidebarPaneView {
             let mut input = TextInput::new_inert(
                 TextInputOptions {
                     placeholder: "Search files".into(),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     multiline: true,
                     ..Default::default()
                 },
@@ -784,7 +784,7 @@ impl SidebarPaneView {
             TextInput::new_inert(
                 TextInputOptions {
                     placeholder: "Search branches".into(),
-                    chromeless: true,
+                    chrome: TextInputChrome::None,
                     ..Default::default()
                 },
                 cx,
@@ -819,7 +819,7 @@ impl SidebarPaneView {
                 TextInput::new_inert(
                     TextInputOptions {
                         placeholder: "Name".into(),
-                        chromeless: true,
+                        chrome: TextInputChrome::None,
                         ..Default::default()
                     },
                     cx,

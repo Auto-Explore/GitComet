@@ -1,6 +1,21 @@
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 
+impl PopoverAnchor {
+    fn point_for(&self, corner: Anchor) -> Point<Pixels> {
+        match self {
+            Self::Point(point) => *point,
+            Self::Bounds(bounds) => match corner {
+                Anchor::TopRight => bounds.bottom_right(),
+                Anchor::BottomLeft => bounds.origin,
+                Anchor::BottomRight => bounds.top_right(),
+                _ => bounds.bottom_left(),
+            },
+            Self::Centered => point(px(0.0), px(0.0)),
+        }
+    }
+}
+
 impl PopoverHost {
     fn on_prompt_scrim_click(
         &mut self,
@@ -35,6 +50,8 @@ impl PopoverHost {
         let anchor_is_bounds = matches!(&anchor_source, PopoverAnchor::Bounds(_));
         let surface = crate::kit::window_chrome::window_surface_bounds(window);
         let margin_x = scaled_px(16.0);
+        let is_centered = matches!(anchor_source, PopoverAnchor::Centered);
+        let top_offset = scaled_px(80.0);
 
         let is_context_menu = popover_is_context_menu(&kind);
         if is_context_menu {
@@ -50,27 +67,16 @@ impl PopoverHost {
         );
         let mut anchor_corner = popover_anchor_corner(&kind);
 
-        let anchor_for_corner = |corner: Anchor| match &anchor_source {
-            PopoverAnchor::Point(point) => *point,
-            PopoverAnchor::Bounds(bounds) => match corner {
-                Anchor::TopRight => bounds.bottom_right(),
-                Anchor::BottomLeft => bounds.origin,
-                Anchor::BottomRight => bounds.top_right(),
-                _ => bounds.bottom_left(),
-            },
-            PopoverAnchor::Centered => point(px(0.0), px(0.0)),
-        };
-
         // Some popovers have large minimum widths. If the anchor is close to the edge, the popover
         // can end up constrained to a very narrow width (making inputs unusably small). Prefer the
         // side with more horizontal space in those cases.
-        let mut anchor = anchor_for_corner(anchor_corner);
+        let mut anchor = anchor_source.point_for(anchor_corner);
         let preferred_width = popover_preferred_anchor_width(&kind, ui_scale);
         let space_left = (anchor.x - surface.left() - margin_x).max(px(0.0));
         let space_right = (surface.right() - margin_x - anchor.x).max(px(0.0));
         anchor_corner =
             choose_popover_anchor_corner(anchor_corner, space_left, space_right, preferred_width);
-        anchor = anchor_for_corner(anchor_corner);
+        anchor = anchor_source.point_for(anchor_corner);
 
         let panel = match kind {
             // An extension's menu is a context menu; its dialogs are panels.
@@ -212,40 +218,23 @@ impl PopoverHost {
                         annex_prompt::panel(self, repo_id, &prompt, cx)
                     }
                 },
-                RepoPopoverKind::Submodule(submodule_kind) => match submodule_kind {
-                    SubmodulePopoverKind::SectionMenu => self.context_menu_view(
-                        PopoverKind::submodule(repo_id, SubmodulePopoverKind::SectionMenu),
-                        cx,
-                    ),
-                    SubmodulePopoverKind::Menu { path } => self.context_menu_view(
-                        PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path }),
-                        cx,
-                    ),
-                    SubmodulePopoverKind::AddPrompt => {
-                        submodule_add_prompt::panel(self, repo_id, cx)
-                    }
-                    SubmodulePopoverKind::ChangePointerPrompt { path } => {
-                        submodule_change_pointer_prompt::panel(self, repo_id, &path, cx)
-                    }
-                    SubmodulePopoverKind::TrustConfirm => {
-                        submodule_trust_confirm::panel(self, repo_id, cx)
-                    }
-                    SubmodulePopoverKind::OpenPicker => {
-                        submodule_picker::panel(self, repo_id, false, cx)
-                    }
-                    SubmodulePopoverKind::RemovePicker => {
-                        submodule_picker::panel(self, repo_id, true, cx)
-                    }
-                    SubmodulePopoverKind::RemoveConfirm { path } => {
-                        submodule_remove_confirm::panel(self, repo_id, path, cx)
-                    }
-                },
+                RepoPopoverKind::Submodule(submodule_kind) => {
+                    self.submodule_popover_view(repo_id, submodule_kind, cx)
+                }
+                RepoPopoverKind::GitFlow(kind) => {
+                    let limit_height = matches!(kind, GitFlowPopoverKind::Finish { .. })
+                        || self.git_flow.reviewing();
+                    git_flow::panel(self, repo_id, kind, cx).when(limit_height, |panel| {
+                        let top = if is_centered { top_offset } else { px(0.0) };
+                        panel.max_h((surface.size.height - top - scaled_px(28.0)).max(px(0.0)))
+                    })
+                }
             },
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
-                remote,
                 configure_only_for,
-            } => push_set_upstream_prompt::panel(self, repo_id, remote, configure_only_for, cx),
+                ..
+            } => push_set_upstream_prompt::panel(self, repo_id, configure_only_for, cx),
             PopoverKind::ForcePushConfirm { repo_id } => {
                 force_push_confirm::panel(self, repo_id, cx)
             }
@@ -825,7 +814,6 @@ impl PopoverHost {
 
         // Centered prompts are modal dialogs; anchored popovers (menus,
         // pickers) float just above the content and take the lighter lift.
-        let is_centered = matches!(self.popover_anchor, Some(PopoverAnchor::Centered));
         let popover_surface = if is_centered {
             components::modal_surface(theme)
         } else {
@@ -859,7 +847,6 @@ impl PopoverHost {
         }
 
         if is_centered {
-            let top_offset = scaled_px(80.0);
             let scrim_close = cx.listener(Self::on_prompt_scrim_click);
             let placement = div()
                 .absolute()
@@ -899,6 +886,33 @@ impl PopoverHost {
                 .offset(point(px(0.0), offset_y))
                 .child(popover_container)
                 .into_any_element()
+        }
+    }
+    fn submodule_popover_view(
+        &mut self,
+        repo_id: RepoId,
+        submodule_kind: SubmodulePopoverKind,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        match submodule_kind {
+            SubmodulePopoverKind::SectionMenu => self.context_menu_view(
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::SectionMenu),
+                cx,
+            ),
+            SubmodulePopoverKind::Menu { path } => self.context_menu_view(
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path }),
+                cx,
+            ),
+            SubmodulePopoverKind::AddPrompt => submodule_add_prompt::panel(self, repo_id, cx),
+            SubmodulePopoverKind::ChangePointerPrompt { path } => {
+                submodule_change_pointer_prompt::panel(self, repo_id, &path, cx)
+            }
+            SubmodulePopoverKind::TrustConfirm => submodule_trust_confirm::panel(self, repo_id, cx),
+            SubmodulePopoverKind::OpenPicker => submodule_picker::panel(self, repo_id, false, cx),
+            SubmodulePopoverKind::RemovePicker => submodule_picker::panel(self, repo_id, true, cx),
+            SubmodulePopoverKind::RemoveConfirm { path } => {
+                submodule_remove_confirm::panel(self, repo_id, path, cx)
+            }
         }
     }
 }

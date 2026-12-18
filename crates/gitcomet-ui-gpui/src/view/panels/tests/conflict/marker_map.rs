@@ -188,6 +188,52 @@ fn independent_merge_scrolls_and_conflict_navigation_reach_the_correct_panes(
     cx.update(|_, app| assert_eq!(pane.read(app).conflict_resolver.active_conflict, Some(0)));
 }
 
+fn assert_source_headers_aligned(
+    cx: &mut VisualTestContext,
+    view: &Entity<GitCometView>,
+    three_way: bool,
+) {
+    let source = if three_way {
+        "conflict_header_base"
+    } else {
+        "conflict_header_ours"
+    };
+    let renderer = diff_renderer(cx, view);
+    let columns = cx.update(|_, app| {
+        let pane = renderer.read(app);
+        let bounds =
+            |scroll: &gpui::UniformListScrollHandle| scroll.0.borrow().base_handle.bounds();
+        [
+            (source, bounds(&pane.conflict_resolver_diff_scroll)),
+            (
+                "conflict_header_ours",
+                bounds(&pane.conflict_preview_ours_scroll),
+            ),
+            (
+                "conflict_header_theirs",
+                bounds(&pane.conflict_preview_theirs_scroll),
+            ),
+        ]
+    });
+    let shared = cx.debug_bounds(SHARED);
+    for (ix, (name, body)) in columns.into_iter().enumerate() {
+        if ix == 1 && !three_way {
+            continue;
+        }
+        let label = cx.debug_bounds(name).expect("source header");
+        assert!(
+            (label.left() - body.left()).abs() <= px(1.),
+            "{label:?} {body:?}"
+        );
+        if shared.is_some() {
+            assert!(
+                (label.right() - body.right()).abs() <= px(1.),
+                "{label:?} {body:?}"
+            );
+        }
+    }
+}
+
 #[gpui::test]
 fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
     cx: &mut TestAppContext,
@@ -195,7 +241,9 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
     let (_dir, view, cx) = sparse_merge(cx);
     let pane = diff_renderer(cx, &view);
     let right = cx.debug_bounds(REMOTE).unwrap().right();
+    assert_source_headers_aligned(cx, &view, true);
     set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::Vertical);
+    assert_source_headers_aligned(cx, &view, true);
     for id in [BASE, LOCAL, REMOTE] {
         assert!(cx.debug_bounds(id).is_none());
     }
@@ -224,7 +272,9 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
     });
     draw_and_drain_test_window(cx);
     assert_eq!(cx.debug_bounds(SHARED).unwrap().size.width, px(36.));
+    assert_source_headers_aligned(cx, &view, false);
     set_diff_scroll_sync_for_test(cx, &view, DiffScrollSync::Horizontal);
+    assert_source_headers_aligned(cx, &view, false);
     assert!(cx.debug_bounds(SHARED).is_none());
     for id in [LEFT, RIGHT] {
         assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(36.));
@@ -241,6 +291,7 @@ fn merge_maps_follow_two_and_three_way_scrollbars_and_release_their_gutters(
     });
     cx.update(|_, app| app.set_global(crate::session_ui::ShowMarkerMap(false)));
     draw_and_drain_test_window(cx);
+    assert_source_headers_aligned(cx, &view, false);
     for id in [LEFT, RIGHT] {
         assert_eq!(cx.debug_bounds(id).unwrap().size.width, px(16.));
     }

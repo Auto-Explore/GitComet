@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_support::{git_output, git_success, init_test_repo};
 use gitcomet_core::error::ErrorKind;
-use gitcomet_core::services::GitRepository as _;
 
 fn open_config_repo(path: &Path) -> GixRepo {
     let mut permissions = gix::open::Permissions::isolated();

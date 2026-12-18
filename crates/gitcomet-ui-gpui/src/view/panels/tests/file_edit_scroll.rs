@@ -620,7 +620,7 @@ async fn the_place_is_a_line_when_word_wrap_is_on(cx: &mut gpui::TestAppContext)
         })
     };
     let editor_row = |cx: &mut gpui::VisualTestContext, line: usize| {
-        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[line])
+        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap.line_starts()[line])
     };
     let preview_150 = preview_row(cx, 150);
     assert!(preview_150 > 150, "the fixture must wrap in the preview");
@@ -778,8 +778,9 @@ async fn a_place_past_the_end_of_the_file_opens_the_wrapped_preview_at_its_end(
     harness.show(cx, true);
     harness.append_lines(cx, 100);
     // A line the file on disk lacks, whose number is a row of its preview.
-    let editor_row = cx
-        .update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[LINES + 80]);
+    let editor_row = cx.update(|_window, app| {
+        harness.renderer.read(app).file_editor_wrap.line_starts()[LINES + 80]
+    });
     harness.scroll_editor_to(cx, editor_row, px(0.0));
 
     harness.show(cx, false);
@@ -819,7 +820,7 @@ async fn a_place_inside_a_wrapped_line_stays_in_that_line(cx: &mut gpui::TestApp
     });
     harness.show(cx, true);
     let editor_starts: Vec<usize> = cx.update(|_window, app| {
-        harness.renderer.read(app).file_editor_wrap_row_starts[..LINES].to_vec()
+        harness.renderer.read(app).file_editor_wrap.line_starts()[..LINES].to_vec()
     });
     let rows = |starts: &[usize], line: usize| starts[line + 1] - starts[line];
     let line = (0..LINES - 1)
@@ -847,7 +848,7 @@ async fn a_place_inside_a_wrapped_line_stays_in_that_line(cx: &mut gpui::TestApp
         cx.update(|_window, app| {
             let pane = harness.renderer.read(app);
             let visual = (-pane.file_editor_scroll.offset().y / row).floor() as usize;
-            let starts = pane.file_editor_wrap_row_starts.as_slice();
+            let starts = pane.file_editor_wrap.line_starts();
             Some(starts.partition_point(|start| *start <= visual) - 1)
         })
     };
@@ -1049,7 +1050,7 @@ async fn a_save_that_rewraps_the_preview_keeps_the_line(cx: &mut gpui::TestAppCo
     });
     harness.settle(cx);
     let editor_row =
-        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[180]);
+        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap.line_starts()[180]);
     harness.scroll_editor_to(cx, editor_row, px(0.0));
     harness.show(cx, false);
 
@@ -1296,7 +1297,7 @@ async fn a_place_past_a_long_last_line_opens_the_preview_at_its_end(cx: &mut gpu
     harness.append_lines(cx, 100);
     let line = short + 30;
     let editor_row =
-        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[line]);
+        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap.line_starts()[line]);
     harness.scroll_editor_to(cx, editor_row, px(0.0));
 
     harness.show(cx, false);
@@ -1381,4 +1382,40 @@ async fn perf_probe_collapsed_row_walk(cx: &mut gpui::TestAppContext) {
         "PERF leave edit into the collapsed diff, whole settle={:?}",
         start.elapsed()
     );
+}
+
+#[gpui::test]
+async fn scrolling_measured_editor_rows_reuses_the_wrap_projection(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "wrapped_scroll_visits", 9793);
+    harness.set_word_wrap(cx);
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 50, px(0.0));
+    harness.scroll_editor_to(cx, 0, px(0.0));
+    let before = cx.update(|_, app| {
+        let pane = harness.renderer.read(app);
+        pane.file_editor_wrap.clone()
+    });
+    assert!(before.line_starts().len() >= LINES && before.line_starts()[100] > 100);
+    let height = harness.row_height(cx);
+    for ix in 0..60 {
+        cx.update(|window, app| {
+            harness.renderer.update(app, |pane, cx| {
+                pane.file_editor_scroll
+                    .set_offset(point(px(0.), -(height * (ix % 20) as f32)));
+                cx.notify();
+            });
+            let _ = window.draw(app);
+        });
+    }
+    cx.update(|_, app| {
+        let pane = harness.renderer.read(app);
+        let current = &pane.file_editor_wrap;
+        let input = pane
+            .file_editor_input
+            .read(app)
+            .wrap_projection(current.line_starts().len());
+        assert_eq!(current.generation(), before.generation());
+        assert!(std::ptr::eq(current.line_starts(), before.line_starts()));
+        assert!(std::ptr::eq(current.line_starts(), input.line_starts()));
+    });
 }

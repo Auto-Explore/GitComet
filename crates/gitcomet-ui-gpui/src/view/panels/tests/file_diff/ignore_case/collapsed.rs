@@ -42,7 +42,7 @@ fn collapsed_mixed_hunk_omits_ignored_lines_and_keeps_real_line_numbers(
                         );
                     }
                 }
-                assert_eq!(pane.diff_nav_entries(), [0]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [0]);
                 pane.diff_search_active = true;
                 pane.diff_search_query = "where".into();
                 pane.diff_search_recompute_matches();
@@ -112,7 +112,7 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
                     pane.effective_diff_content_mode(),
                     DiffContentMode::Collapsed
                 );
-                assert_eq!(pane.diff_nav_entries(), [1]);
+                assert_eq!(pane.diff_nav_entries().as_ref(), [1]);
                 match mode {
                     DiffViewMode::Inline => {
                         assert_eq!(

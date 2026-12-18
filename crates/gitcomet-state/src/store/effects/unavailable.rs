@@ -79,6 +79,7 @@ pub(super) fn send_unavailable_git_effect_result(
         Effect::References(work) => {
             send(Msg::Internal(work.failed(git_unavailable_error(runtime))))
         }
+        Effect::GitFlow(work) => send(Msg::Internal(work.failed(git_unavailable_error(runtime)))),
         Effect::RepoCommand(work) => {
             if let Some(message) = work.failed(git_unavailable_error(runtime)) {
                 send(Msg::Internal(message));
@@ -176,13 +177,13 @@ pub(super) fn send_unavailable_git_effect_result(
                 result: Err(git_unavailable_error(runtime)),
             }))
         }
-        Effect::LoadFileHistory {
+        Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
             request,
             repo_id,
             path,
             cursor,
             ..
-        } => send(Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
+        }) => send(Msg::Internal(crate::msg::InternalMsg::FileHistoryLoaded {
             request,
             repo_id,
             path,
@@ -518,11 +519,9 @@ pub(super) fn send_unavailable_git_effect_result(
         Effect::RenameBranch { repo_id, .. } => {
             send_repo_action_unavailable(repo_id, RepoActionKind::RenameBranch, runtime, &send)
         }
-        Effect::DeleteBranch { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::DeleteBranch, runtime, &send)
-        }
-        Effect::ForceDeleteBranch { repo_id, .. } => {
-            send_repo_action_unavailable(repo_id, RepoActionKind::ForceDeleteBranch, runtime, &send)
+        Effect::DeleteBranch { repo_id, force, .. } => {
+            let action = RepoActionKind::delete_branch(force);
+            send_repo_action_unavailable(repo_id, action, runtime, &send)
         }
         Effect::DeleteBranches { repo_id, .. } => {
             send_repo_action_unavailable(repo_id, RepoActionKind::DeleteBranches, runtime, &send)

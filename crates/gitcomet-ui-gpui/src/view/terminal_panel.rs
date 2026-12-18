@@ -1527,7 +1527,7 @@ impl GitCometView {
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {
                     if this.terminal_panel_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 }),
@@ -1536,7 +1536,7 @@ impl GitCometView {
                 MouseButton::Left,
                 cx.listener(|this, _e, _w, cx| {
                     if this.terminal_panel_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
+                        this.schedule_layout_persist(cx);
                         cx.notify();
                     }
                 }),

@@ -92,12 +92,15 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     let active_repo_id = this.active_repo_id();
     let repo_disabled = active_repo_id.is_none();
     // Pull's own reason also covers bare repositories; the bare-action guard skips it.
-    let pull_unavailable = this
+    let actions = this
         .active_repo()
-        .and_then(|repo| pull_unavailable_reason(repo, &this.state.large_file_settings));
+        .map(|repo| crate::view::BranchActions::new(repo, &this.state.large_file_settings));
+    let pull_unavailable = actions
+        .as_ref()
+        .and_then(|actions| actions.pull_unavailable());
     let pull_disabled = this.active_repo().is_none() || pull_unavailable.is_some();
     let repo_id = active_repo_id.unwrap_or(RepoId(0));
-    let upstream = super::active_branch_tracking_upstream(this);
+    let upstream = actions.as_ref().and_then(|actions| actions.upstream());
 
     let mut model = ContextMenuModel::new(vec![
         ContextMenuItem::Header(super::action_menu_title("Pull", upstream).into()),

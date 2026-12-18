@@ -4,6 +4,7 @@
 use super::dialog_size::DialogSize;
 use super::*;
 use crate::kit::interaction as controls;
+use crate::view::panels::GitFlowResume;
 use gitcomet_ui_terminal::{terminal_default_background, terminal_default_foreground};
 
 /// Selectable text fields, kept across renders so a selection survives.
@@ -36,7 +37,7 @@ fn text(
                 let mut input = components::TextInput::new_inert(
                     components::TextInputOptions {
                         read_only: true,
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         multiline,
                         soft_wrap: multiline,
                         ..Default::default()
@@ -436,6 +437,14 @@ fn run_action(
         ErrorAction::Hosted(action) => {
             this.close_popover_and_restore_focus(window, cx);
             action.invoke(cx);
+        }
+        ErrorAction::RetryGitFlowPush { repo_id } => {
+            this.store
+                .dispatch(Msg::GitFlow(GitFlowResume::RetryPush.message(repo_id)));
+            dismiss(this, Some(toast_id), window, cx);
+            if this.popover.is_some() {
+                this.close_popover_and_restore_focus(window, cx);
+            }
         }
         ErrorAction::SaveEditorAs { format, .. } => {
             let saved = this

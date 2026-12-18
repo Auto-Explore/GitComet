@@ -35,7 +35,7 @@ pub(super) fn write_pathspec_file<'a>(
 /// The destination's name is predictable (`commit-<sha8>.patch`), and a
 /// repository can track a symlink by that name. A rename replaces such a
 /// link; writing to the path would follow it and overwrite its target.
-fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_replacing_destination(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = dest
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())

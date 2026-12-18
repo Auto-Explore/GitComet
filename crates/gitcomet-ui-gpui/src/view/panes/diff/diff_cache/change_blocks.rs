@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::view::diff_navigation::{
-    change_block_ranges_with_transparent_rows, visit_change_blocks,
+    change_block_ranges, change_block_ranges_with_transparent_rows,
 };
 
 impl DiffRenderer {
@@ -23,26 +23,12 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn collapsed_change_blocks(&self) -> Vec<Range<usize>> {
-        let mut blocks = Vec::new();
-        self.visit_collapsed_changes(|rows| blocks.push(rows));
-        blocks
-    }
-
-    pub(in crate::view::panes::diff) fn visit_collapsed_changes(
-        &self,
-        emit: impl FnMut(Range<usize>),
-    ) {
         let rows = &self.collapsed_diff_visible_rows;
-        visit_change_blocks(
-            rows.len(),
-            |visible_ix| {
-                rows[visible_ix]
-                    .row_ix()
-                    .is_some_and(|row_ix| self.file_diff_row_is_change(row_ix))
-            },
-            |_| false,
-            emit,
-        )
+        change_block_ranges(rows.len(), |visible_ix| {
+            rows[visible_ix]
+                .row_ix()
+                .is_some_and(|row_ix| self.file_diff_row_is_change(row_ix))
+        })
     }
 
     /// Source-visible rows; hunk and file headers end a block.
@@ -127,18 +113,20 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view::panes::diff) fn visit_patch_markers(
+    pub(in crate::view::panes::diff) fn visit_change_markers(
         &self,
         mut emit: impl FnMut(Range<usize>, DiffChangeSides),
     ) {
-        let changes = self
-            .patch_line_kinds
-            .changes
-            .get_or_init(|| self.patch_change_blocks());
+        let file = self.lists_file_diff_rows();
+        if !file && self.is_stream_section() {
+            return;
+        }
         let sides_of = self.diff_block_sides_lookup();
-        let flags = &self.patch_line_kinds.split_visible_flags;
-        for rows in changes {
-            let sides = if let Some(flags) = flags.get(rows.clone()) {
+        let flags = &self.patch_line_kinds.changes.split_visible_flags;
+        for rows in self.change_ranges().iter() {
+            let sides = if file {
+                sides_of(rows.clone())
+            } else if let Some(flags) = flags.get(rows.clone()) {
                 let flag = flags.iter().fold(0, |acc, &flag| acc | flag);
                 DiffChangeSides {
                     removed: flag & 2 != 0,

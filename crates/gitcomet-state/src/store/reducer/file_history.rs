@@ -1,15 +1,14 @@
 use super::prepared::ReducerInputs;
 use super::util::{error_loadable, push_diagnostic};
 use crate::model::{AppState, DiagnosticKind, Loadable, RepoId};
-use crate::msg::Effect;
+use crate::msg::{Effect, FileHistoryAction};
 use gitcomet_core::domain::{LogCursor, LogPage};
 use gitcomet_core::error::Error;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 /// "Everything after the cursor" for the rest of a file's history: cursor
-/// pages come from one cached follow walk, so one request costs the same as
-/// many and the picker gets a complete, searchable list.
+/// pages require a complete follow walk, so ask for the whole searchable list.
 const FILE_HISTORY_REMAINDER_LIMIT: usize = usize::MAX;
 
 pub(super) fn file_history_loaded(
@@ -67,12 +66,15 @@ pub(super) fn file_history_loaded(
     let effects = page
         .next_cursor
         .clone()
-        .map(|cursor| Effect::LoadFileHistory {
-            request,
-            repo_id,
-            path,
-            limit: FILE_HISTORY_REMAINDER_LIMIT,
-            cursor: Some(cursor),
+        .map(|cursor| {
+            Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
+                request,
+                cancellation: repo_state.history_state.file_history_cancellation.clone(),
+                repo_id,
+                path,
+                limit: FILE_HISTORY_REMAINDER_LIMIT,
+                cursor: Some(cursor),
+            })
         })
         .into_iter()
         .collect();
@@ -80,21 +82,54 @@ pub(super) fn file_history_loaded(
     effects
 }
 
-pub(super) fn load_file_history(
+pub(super) fn reduce(
     state: &mut AppState,
     repo_id: RepoId,
-    path: PathBuf,
-    limit: usize,
+    action: FileHistoryAction,
 ) -> Vec<Effect> {
-    let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+    let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
     };
-    let request = repo_state.history_state.begin_file_history(path.clone());
-    vec![Effect::LoadFileHistory {
+    match action {
+        FileHistoryAction::Open {
+            path,
+            limit,
+            opening,
+        } => {
+            if opening.is_cancelled() {
+                return Vec::new();
+            }
+            vec![begin_read(repo, path, limit, opening)]
+        }
+        FileHistoryAction::Close { opening } => {
+            // A late close must not cancel a newer opening of the same path.
+            if repo
+                .history_state
+                .file_history_cancellation
+                .same_request(&opening)
+            {
+                repo.history_state.clear_file_history();
+            }
+            Vec::new()
+        }
+    }
+}
+
+pub(super) fn begin_read(
+    repo: &mut crate::model::RepoState,
+    path: PathBuf,
+    limit: usize,
+    cancellation: gitcomet_core::services::CancellationToken,
+) -> Effect {
+    let request = repo
+        .history_state
+        .begin_file_history(path.clone(), cancellation.clone());
+    Effect::LoadFileHistory(crate::msg::FileHistoryPageRequest {
         request,
-        repo_id,
+        cancellation,
+        repo_id: repo.id,
         path,
         limit,
         cursor: None,
-    }]
+    })
 }

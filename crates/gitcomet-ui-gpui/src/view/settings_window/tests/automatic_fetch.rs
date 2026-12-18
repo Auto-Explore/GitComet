@@ -123,15 +123,14 @@ fn automatic_fetch_interval_commits_on_enter_or_blur_and_rejects_invalid_values(
         settings_cx.simulate_keystrokes("enter");
         settings_cx.run_until_parked();
         settings
-            .read_with(&settings_cx, |settings, _| {
+            .read_with(&settings_cx, |settings, cx| {
                 assert_eq!(settings.auto_fetch.interval.minutes(), 7);
                 assert_eq!(
                     settings.auto_fetch_interval_error,
                     Some("Enter a whole number from 5 to 1,440 minutes.")
                 );
                 assert_eq!(
-                    settings
-                        .preference_settings()
+                    last_queued(cx)
                         .auto_fetch_interval_minutes
                         .map(AutoFetchInterval::minutes),
                     Some(7)

@@ -503,32 +503,19 @@ impl DiffRenderer {
             return width;
         }
 
-        super::pane_content_width_for_layout(
+        super::pane_content_width_for_layout_from_non_main_width(
             self.last_window_size.width,
-            self.layout_sidebar_render_width,
-            self.layout_details_render_width,
-            self.layout_sidebar_collapsed,
-            self.layout_details_collapsed,
+            self.layout_side_panes_width,
         )
     }
 
     /// The main pane's width in a main window `total` wide, from the side
     /// panes as they are now.
     pub(in crate::view) fn layout_content_width(&self, total: Pixels, cx: &App) -> Pixels {
-        let (sidebar, details, sidebar_collapsed, details_collapsed) =
-            self.side_pane_layout(cx).unwrap_or((
-                self.layout_sidebar_render_width,
-                self.layout_details_render_width,
-                self.layout_sidebar_collapsed,
-                self.layout_details_collapsed,
-            ));
-        super::pane_content_width_for_layout(
-            total,
-            sidebar,
-            details,
-            sidebar_collapsed,
-            details_collapsed,
-        )
+        let width = self
+            .live_side_panes_width(cx)
+            .unwrap_or(self.layout_side_panes_width);
+        super::pane_content_width_for_layout_from_non_main_width(total, width)
     }
 
     /// The diff's columns as it lays them out.

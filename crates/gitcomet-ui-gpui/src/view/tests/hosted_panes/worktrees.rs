@@ -117,10 +117,7 @@ fn a_linked_worktree_pane_offers_and_runs_no_staging_or_editing(cx: &mut gpui::T
     }
     assert_eq!(staged(), "b.rs", "the linked pane staged nothing");
     assert!(
-        matches!(
-            saved_rx.try_recv(),
-            Err(smol::channel::TryRecvError::Closed)
-        ),
+        saved_rx.try_recv() == Ok(gitcomet_state::msg::WorktreeSaveOutcome::WriteFailed),
         "the save was dropped, never run"
     );
     assert_eq!(
@@ -233,7 +230,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
     };
     let staging = save("staged\n", true, cx);
     assert!(
-        smol::block_on(staging.recv()).is_err(),
+        smol::block_on(staging.recv()) == Ok(gitcomet_state::msg::WorktreeSaveOutcome::WriteFailed),
         "the staging save was dropped, never run"
     );
     assert_eq!(
@@ -243,7 +240,7 @@ fn a_pane_without_staging_drops_a_save_that_stages(cx: &mut gpui::TestAppContext
     let plain = save("saved\n", false, cx);
     assert_eq!(
         smol::block_on(plain.recv()),
-        Ok(true),
+        Ok(gitcomet_state::msg::WorktreeSaveOutcome::Written),
         "the plain save runs"
     );
     assert_eq!(

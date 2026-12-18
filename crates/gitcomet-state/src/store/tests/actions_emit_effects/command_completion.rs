@@ -2,6 +2,45 @@ use super::*;
 use crate::msg::WorktreeSaveBaseline;
 
 #[test]
+fn a_queued_resolution_cannot_write_into_a_reopened_repository() {
+    let repo_id = RepoId(1);
+    let new_tab = || {
+        RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/reopened"),
+            },
+        )
+    };
+    let lifetime = new_tab().lifetime();
+    let mut state = AppState::test_default();
+    state.repos.push(new_tab());
+    let (reply, completed) = smol::channel::bounded(1);
+    let effects = reduce(
+        &mut RepositoryRuntimes::default(),
+        &AtomicU64::new(1),
+        &mut state,
+        Msg::SaveWorktreeFile {
+            repo_id,
+            path: "a.txt".into(),
+            contents: "old session".into(),
+            expected_contents: WorktreeSaveBaseline::Resolver {
+                lifetime,
+                contents: None,
+            },
+            stage: true,
+            completion: Some(reply),
+        },
+    );
+    assert!(effects.is_empty());
+    assert_eq!(state.repos[0].local_actions_in_flight, 0);
+    assert_eq!(
+        completed.try_recv(),
+        Ok(crate::msg::WorktreeSaveOutcome::WriteFailed)
+    );
+}
+
+#[test]
 fn markdown_save_uses_the_callers_disk_baseline_without_a_loaded_conflict() {
     let mut repos = RepositoryRuntimes::default();
     let id_alloc = AtomicU64::new(1);
@@ -1861,4 +1900,69 @@ fn stage_hunk_command_finished_reloads_commit_png_image_preview_only() {
             .all(|effect| !matches!(effect, Effect::LoadDiffFile { .. })),
         "png reload should not request text diff"
     );
+}
+
+#[test]
+fn stash_actions_reject_an_identical_reflog_in_a_replaced_or_inactive_repository() {
+    let repo_id = RepoId(93);
+    let same_tab = || {
+        let mut repo = RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("checkout"),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        repo.stashes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::StashEntry {
+            index: 0,
+            id: CommitId("a".into()),
+            message: "same".into(),
+            created_at: None,
+        }]));
+        repo
+    };
+    let original = same_tab();
+    let stash = original.stash_targets().next().unwrap();
+    let other_id = RepoId(94);
+    let mut other = RepoState::new_opening(
+        other_id,
+        RepoSpec {
+            workdir: "other".into(),
+        },
+    );
+    other.open = Loadable::Ready(());
+    let mut state = AppState {
+        active_repo: Some(repo_id),
+        repos: vec![same_tab(), other],
+        ..AppState::test_default()
+    };
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut check = |state: &mut AppState| {
+        use crate::msg::StashAction;
+        let head = Some(CommitId("head".into()));
+        state.repos[0].set_detached_head_commit(head.clone());
+        for action in [
+            StashAction::Apply,
+            StashAction::Pop,
+            StashAction::Drop,
+            StashAction::Branch("from-stash".into()),
+        ] {
+            let msg = action.message(repo_id, stash.clone());
+            let effects = reduce(&mut repos, &ids, state, msg);
+            assert!(
+                effects.is_empty(),
+                "old action escaped into another opening or inactive tab: {effects:?}"
+            );
+            assert_eq!(state.repos[0].local_actions_in_flight, 0);
+            assert_eq!(state.repos[0].detached_head_commit, head);
+        }
+    };
+    check(&mut state);
+    assert!(state.repos[0].resolve_stash(&stash).is_none());
+    state.repos[0] = original;
+    state.active_repo = Some(other_id);
+    check(&mut state);
+    state.active_repo = None;
+    check(&mut state);
 }

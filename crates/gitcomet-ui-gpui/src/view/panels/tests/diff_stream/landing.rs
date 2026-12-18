@@ -119,7 +119,7 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
     let (view, cx) = viewport::files(cx, 12);
     let (other, second) = viewport::files(&mut second_app, 12);
     let path = "dir/0001.txt";
-    let toggle = |cx: &mut VisualTestContext, view: &Entity<GitCometView>, menu, enabled| {
+    let toggle = |cx: &mut VisualTestContext, view: &Entity<GitCometView>, menu, enabled: bool| {
         cx.update(|window, app| {
             view.read(app).popover_host.clone().update(app, |host, cx| {
                 let model = host.context_menu_model(&menu, cx).unwrap();
@@ -133,6 +133,13 @@ fn both_cogs_share_the_marker_map_and_hiding_it_preserves_first_edit_reveal(
                     _ => None,
                 }).expect("marker map setting");
                 host.context_menu_activate_action(action, window, cx);
+                assert_eq!(
+                    crate::view::preferences::patch::last_queued(cx),
+                    &gitcomet_state::session::UiSettings {
+                        show_marker_map: Some(!enabled),
+                        ..Default::default()
+                    }
+                );
             });
         });
         draw_and_drain_test_window(cx);

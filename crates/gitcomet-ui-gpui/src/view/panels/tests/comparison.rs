@@ -399,7 +399,7 @@ mod worktree_uncommitted {
             unstaged,
             line_stats: Default::default(),
         };
-        draw_worktree_summary(cx, repo_id, summary, selected)
+        draw_worktree_summary(cx, repo_id, summary, selected, false)
     }
 
     /// The same, for summaries the counts-and-files relationship does not hold
@@ -409,6 +409,7 @@ mod worktree_uncommitted {
         repo_id: RepoId,
         summary: WorktreeDirtySummary,
         selected: bool,
+        stale: bool,
     ) -> &mut gpui::VisualTestContext {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -430,6 +431,10 @@ mod worktree_uncommitted {
                     }));
                 repo.history_state.log_rev = 1;
                 repo.worktree_dirty = Loadable::Ready(Arc::new(vec![summary.clone()]));
+                if stale {
+                    repo.worktree_status_unknown =
+                        Arc::new([worktree_path.clone()].into_iter().collect());
+                }
                 if selected {
                     repo.history_state.worktree_selection = Some(worktree_path.clone());
                 }
@@ -919,6 +924,31 @@ mod worktree_uncommitted {
     }
 
     #[gpui::test]
+    fn stale_worktree_details_identify_cached_files(cx: &mut gpui::TestAppContext) {
+        let cx = draw_worktree_summary(
+            cx,
+            RepoId(93),
+            WorktreeDirtySummary {
+                path: "/tmp/linked-worktree".into(),
+                head: Some(CommitId(sha(0).into())),
+                branch: Some("side".into()),
+                detached: false,
+                added: 0,
+                modified: 1,
+                deleted: 0,
+                staged: Vec::new(),
+                unstaged: vec![file("edited.rs", FileStatusKind::Modified)],
+                line_stats: Default::default(),
+            },
+            true,
+            true,
+        );
+        assert!(cx.debug_bounds("worktree_status_stale").is_some());
+        assert!(cx.debug_bounds("worktree_file_93_0").is_some());
+        assert!(cx.debug_bounds("worktree_files_loading").is_none());
+    }
+
+    #[gpui::test]
     fn a_selected_worktree_row_takes_over_the_details_pane(cx: &mut gpui::TestAppContext) {
         let cx = draw_worktree(
             cx,
@@ -1010,6 +1040,7 @@ mod worktree_uncommitted {
                 line_stats: Default::default(),
             },
             true,
+            false,
         );
 
         assert!(

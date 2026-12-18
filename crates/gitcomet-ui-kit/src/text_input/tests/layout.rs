@@ -33,17 +33,12 @@ fn visible_plain_line_range_applies_guard_rows() {
 }
 
 #[test]
-fn wrapped_line_index_and_visible_range_use_row_counts() {
-    let row_counts = vec![1, 3, 1, 2, 1];
+fn wrapped_line_index_and_visible_range_use_the_same_offsets() {
     let y_offsets = vec![px(0.0), px(10.0), px(40.0), px(50.0), px(70.0)];
     let line_height = px(10.0);
 
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(35.0)),
-        1
-    );
-    let range =
-        visible_wrapped_line_range(&y_offsets, &row_counts, line_height, px(42.0), px(58.0), 0);
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(35.0)), 1);
+    let range = visible_wrapped_line_range(&y_offsets, line_height, px(42.0), px(58.0), 0);
     assert_eq!(range, 2..4);
 }
 
@@ -529,30 +524,13 @@ fn plain_multiline_layout_shapes_only_the_viewport_of_a_large_document(
 
 #[test]
 fn wrapped_line_index_for_y_handles_row_boundaries() {
-    let row_counts = vec![2, 1, 3];
     let y_offsets = vec![px(0.0), px(20.0), px(30.0)];
-    let line_height = px(10.0);
 
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(0.0)),
-        0
-    );
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(19.0)),
-        0
-    );
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(20.0)),
-        1
-    );
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(30.0)),
-        2
-    );
-    assert_eq!(
-        wrapped_line_index_for_y(&y_offsets, &row_counts, line_height, px(250.0)),
-        2
-    );
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(0.0)), 0);
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(19.0)), 0);
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(20.0)), 1);
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(30.0)), 2);
+    assert_eq!(wrapped_line_index_for_y(&y_offsets, px(250.0)), 2);
 }
 
 #[test]
@@ -834,7 +812,7 @@ fn hotspot_hit_test_finds_range_at_pointer_position(cx: &mut gpui::TestAppContex
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -864,7 +842,7 @@ fn hotspot_hit_test_includes_right_side_of_final_glyph(cx: &mut gpui::TestAppCon
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -919,7 +897,7 @@ fn hotspot_hit_test_returns_none_outside_bounds(cx: &mut gpui::TestAppContext) {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -953,7 +931,7 @@ fn hotspot_hit_test_ignores_trailing_blank_space_after_link(cx: &mut gpui::TestA
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -995,7 +973,7 @@ fn hotspot_bounds_match_range_extent(cx: &mut gpui::TestAppContext) {
         TextInput::new(
             TextInputOptions {
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,
@@ -1028,7 +1006,7 @@ fn hotspot_bounds_report_only_the_first_line_of_a_range_that_wraps(cx: &mut gpui
             TextInputOptions {
                 multiline: true,
                 read_only: true,
-                chromeless: true,
+                chrome: TextInputChrome::None,
                 ..Default::default()
             },
             window,

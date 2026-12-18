@@ -567,6 +567,7 @@ pub(super) fn names_changed(this: &mut PopoverHost, cx: &mut gpui::Context<Popov
 
 /// The picker rows in display order for the current query, paired with the
 /// scroll-child index each row occupies (section headers take child slots too).
+#[cfg(test)]
 pub(super) fn filtered_layout(
     this: &PopoverHost,
     query: &str,
@@ -603,28 +604,49 @@ pub(super) enum RepoPickerNavTarget {
     RowAction(usize),
 }
 
+pub(super) enum NavRows {
+    Entries(std::rc::Rc<super::rows_cache::CachedRows<RepoPickerEntry>>),
+    Sort,
+    RowMenu(usize),
+}
+
+impl super::picker_nav::PickerNavRows for NavRows {
+    type Item = RepoPickerNavTarget;
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Entries(rows) => rows.len(),
+            Self::Sort => RepoPickerSort::ALL.len(),
+            Self::RowMenu(count) => *count,
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<Self::Item> {
+        match self {
+            Self::Entries(rows) => rows.get(index).map(RepoPickerNavTarget::Entry),
+            Self::Sort => RepoPickerSort::ALL
+                .get(index)
+                .copied()
+                .map(RepoPickerNavTarget::Sort),
+            Self::RowMenu(count) => {
+                (index < *count).then_some(RepoPickerNavTarget::RowAction(index))
+            }
+        }
+    }
+}
+
 pub(super) fn nav_targets(
     this: &PopoverHost,
     query: &str,
     cx: &gpui::Context<PopoverHost>,
-) -> Vec<RepoPickerNavTarget> {
+) -> NavRows {
     if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-        return (0..actions.len())
-            .map(RepoPickerNavTarget::RowAction)
-            .collect();
+        NavRows::RowMenu(actions.len())
+    } else if this.repo_picker_sort_menu_open {
+        NavRows::Sort
+    } else {
+        NavRows::Entries(cached(this, query))
     }
-    if this.repo_picker_sort_menu_open {
-        return RepoPickerSort::ALL
-            .into_iter()
-            .map(RepoPickerNavTarget::Sort)
-            .collect();
-    }
-
-    cached(this, query)
-        .filtered_payloads()
-        .into_iter()
-        .map(RepoPickerNavTarget::Entry)
-        .collect()
 }
 
 pub(super) fn activate_nav_target(
@@ -800,7 +822,7 @@ pub(super) fn forget(
     if this.cached_pinned_repos.iter().any(|pin| pin == path) {
         return;
     }
-    let _ = crate::session_writes::remove_recent_repo(path);
+    this.store.forget_recent_repo(path);
     this.cached_recent_repos.retain(|recent| recent != path);
     // The rows below the removed one shift up, so a stale selection would
     // point at a different repository than the one it highlighted.
@@ -819,7 +841,7 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
         // Match the Create Branch search field: a chromeless input, here with a
         // leading magnifier to read as a search box, sitting in the popover card.
         search.update(cx, |input, cx| {
-            input.set_chromeless(true, cx);
+            input.set_chrome(components::TextInputChrome::None, cx);
             input.set_leading_icon(Some("icons/zoom.svg"), cx);
         });
 

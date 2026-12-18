@@ -3,10 +3,12 @@ use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
 use gitcomet_core::services::GitBackend;
 use std::path::PathBuf;
 
+mod conflict_panels;
 mod fixture;
 mod line_keys;
 mod marker_handoff;
 mod next_file_advance;
+mod save_receipts;
 use fixture::{clean_repository_template, restore_repository};
 
 const REPO: RepoId = RepoId(791);
@@ -118,6 +120,9 @@ fn open_status_window<'a>(
     repo.staged_status = Loadable::Ready(status.staged.clone());
     repo.status = Loadable::Ready(Arc::new(status));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    // These scenarios drive conflict reloads explicitly, including reads
+    // that finish between a save and the next UI snapshot.
+    store.disable_repo_monitors_for_test();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     crate::view::test_support::drain_store_worker(&view, cx);
@@ -1205,6 +1210,10 @@ fn conflicted_merge(dir: &Path) {
 }
 
 fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
+    conflicted_merge_files(dir, autocrlf, &["a.txt"]);
+}
+
+fn conflicted_merge_files(dir: &Path, autocrlf: bool, files: &[&str]) {
     git(dir, &["init", "-q", "-b", "main"]);
     let autocrlf = if autocrlf { "true" } else { "false" };
     git(dir, &["config", "core.autocrlf", autocrlf]);
@@ -1214,10 +1223,14 @@ fn conflicted_merge_with_autocrlf(dir: &Path, autocrlf: bool) {
     git(dir, &["add", "."]);
     commit(dir, "base");
     git(dir, &["checkout", "-qb", "theirs"]);
-    std::fs::write(dir.join("a.txt"), "theirs\n").unwrap();
+    for file in files {
+        std::fs::write(dir.join(file), "theirs\n").unwrap();
+    }
     commit(dir, "theirs");
     git(dir, &["checkout", "-q", "main"]);
-    std::fs::write(dir.join("a.txt"), "ours\n").unwrap();
+    for file in files {
+        std::fs::write(dir.join(file), "ours\n").unwrap();
+    }
     commit(dir, "ours");
     let merge = gitcomet_core::test_support::git_fixture::git_command()
         .arg("-C")
@@ -1325,13 +1338,13 @@ fn open_text_resolver(
     Entity<DiffRenderer>,
     &mut gpui::VisualTestContext,
 ) {
-    open_text_resolver_on(cx, conflicted_merge)
+    open_resolver_on(cx, conflicted_merge)
 }
 
 /// [`open_text_resolver`] on the conflict `fixture` leaves in `a.txt`.
-fn open_text_resolver_on(
+fn open_resolver_on(
     cx: &mut gpui::TestAppContext,
-    fixture: fn(&Path),
+    fixture: impl FnOnce(&Path),
 ) -> (
     tempfile::TempDir,
     AppStore,
@@ -1339,7 +1352,7 @@ fn open_text_resolver_on(
     Entity<DiffRenderer>,
     &mut gpui::VisualTestContext,
 ) {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::test_support::canonical_tempdir();
     fixture(dir.path());
     let (store, view, cx) = open_status_window(cx, dir.path());
     store.dispatch(Msg::SelectDiff {
@@ -1350,7 +1363,7 @@ fn open_text_resolver_on(
         matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
     });
     let diff_renderer = cx.update(|_, app| view.read(app).diff_renderer.clone());
-    super::shortcuts::wait_until(cx, "the text resolver", |cx| {
+    super::shortcuts::wait_until(cx, "the conflict resolver", |cx| {
         draw_and_drain_test_window(cx);
         cx.update(|_, app| {
             diff_renderer.read(app).conflict_resolver.path.as_deref() == Some(Path::new("a.txt"))
@@ -1358,6 +1371,21 @@ fn open_text_resolver_on(
     });
 
     (dir, store, view, diff_renderer, cx)
+}
+
+// The first paint can start a second read for the full sides. Tests that
+// edit a snapshot need the completed read, including its conflict session.
+fn wait_for_full_conflict(
+    cx: &mut gpui::VisualTestContext,
+    view: &View,
+    store: &AppStore,
+) -> Arc<AppState> {
+    wait_for(cx, view, store, "the full conflict payload", |repo| {
+        let conflict = &repo.conflict_state;
+        conflict.conflict_file_load_mode == gitcomet_state::model::ConflictFileLoadMode::Full
+            && matches!(conflict.conflict_file, Loadable::Ready(Some(_)))
+            && conflict.conflict_session.is_some()
+    })
 }
 
 fn wait_for_full_ours_choice(
@@ -1498,20 +1526,106 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
     crate::view::test_support::drain_store_worker(&view, cx);
 }
 
+#[gpui::test]
+fn focused_mergetool_refuses_to_delete_an_external_edit(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let exit = Arc::new(AtomicI32::new(-1));
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, b"external edit\n").unwrap();
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
+    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        cx.update(|_, app| renderer.read(app).focused_retry_available()),
+        Some(false)
+    );
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let errors = view.read(app).toast_host.read(app).error_notices();
+        let notice = errors
+            .iter()
+            .map(|(_, notice)| &notice.text)
+            .find(|text| text.summary.contains("changed on disk"))
+            .expect("the visible notice explains the stale target");
+        assert!(notice.summary.contains("preserved"));
+        assert!(!notice.summary.contains("a.txt"));
+        assert!(
+            notice
+                .details
+                .as_deref()
+                .is_some_and(|s| s.contains("a.txt"))
+        );
+    });
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| pane.clear_diff_selection_or_exit(REPO, cx));
+    });
+    assert_eq!(exit.load(Ordering::SeqCst), 1, "explicit abort");
+    assert_eq!(std::fs::read(&file).unwrap(), b"external edit\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
+#[gpui::test]
+fn focused_mergetool_keeps_new_edits_during_a_save(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    let (dir, store, view, renderer, cx) = open_text_resolver(cx);
+    let exit = Arc::new(AtomicI32::new(-1));
+    let file = dir.path().join("a.txt");
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit.clone());
+            pane.conflict_resolver_pick_at(
+                0,
+                crate::view::conflict_resolver::ConflictChoice::Ours,
+                cx,
+            );
+            pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
+            assert!(pane.conflict_save_pending());
+            pane.conflict_resolver_input.update(cx, |input, cx| {
+                let end = input.text().len();
+                input.replace_utf8_range(end..end, "later\n", cx);
+            });
+            pane.focused_mergetool_delete_and_exit(REPO, Path::new("a.txt"), cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(std::fs::read(&file).unwrap(), b"ours\n");
+    assert_eq!(exit.load(Ordering::SeqCst), 2);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            assert_eq!(
+                pane.conflict_resolver_input.read(cx).text(),
+                "ours\nlater\n"
+            );
+            pane.retry_focused_save(cx);
+        });
+    });
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(exit.load(Ordering::SeqCst), 0);
+    assert_eq!(std::fs::read(&file).unwrap(), b"ours\nlater\n");
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
 /// With `core.autocrlf=true` the stages hold LF and Git writes the working
 /// file with CRLF. A resolution built from the stages is saved with CRLF
 /// too, by Save and by the focused window's Save & close; saved as LF,
 /// `git add` refuses it under `core.safecrlf=true`.
 fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
     let (dir, store, view, diff_renderer, cx) =
-        open_text_resolver_on(cx, |dir| conflicted_merge_with_autocrlf(dir, true));
+        open_resolver_on(cx, |dir| conflicted_merge_with_autocrlf(dir, true));
     let file = dir.path().join("a.txt");
     assert!(std::fs::read(&file).unwrap().ends_with(b"theirs\r\n"));
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(
@@ -1528,6 +1642,7 @@ fn save_under_autocrlf(cx: &mut gpui::TestAppContext, close: bool) {
                 pane.focused_mergetool_save_and_exit(REPO, "a.txt".into(), cx);
             });
         });
+        wait_for_conflict_save(cx, &view);
     } else {
         let ops_before = store.snapshot().repos[0].ops_rev;
         click(cx, "conflict_save");
@@ -1597,11 +1712,7 @@ fn save_cached_resolver_during_reload(
     external_contents: Option<&str>,
 ) {
     let (dir, store, view, diff_renderer, cx) = open_text_resolver(cx);
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         diff_renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(
@@ -1682,11 +1793,7 @@ enum MixedChoiceRefresh {
 
 fn save_mixed_choices_after_refresh(cx: &mut gpui::TestAppContext, refresh: MixedChoiceRefresh) {
     let (dir, store, view, renderer, cx) = open_text_resolver(cx);
-    wait_for(cx, &view, &store, "the full conflict payload", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(repo.conflict_state.conflict_file, Loadable::Ready(Some(_)))
-    });
+    wait_for_full_conflict(cx, &view, &store);
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             pane.conflict_resolver_pick_at(0, conflict_resolver::ConflictChoice::Ours, cx);

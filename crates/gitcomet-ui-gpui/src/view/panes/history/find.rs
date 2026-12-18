@@ -8,7 +8,7 @@ use components::QuickSearchStatus;
 use gitcomet_core::history_find::HistoryFindQuery;
 use gitcomet_core::history_index::HistoryIndex;
 use gitcomet_core::text_search::TextSearchOptions;
-use gitcomet_state::history_find::HistoryFindMsg;
+use gitcomet_state::history_find::{HistoryFindMsg, HistoryMatchRows};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Weak;
@@ -46,6 +46,8 @@ pub(in crate::view) struct HistoryFind {
     carried: Option<CarriedMatches>,
     /// Running while the user is still typing; see [`HISTORY_FIND_SETTLE_MS`].
     settling: Option<gpui::Task<()>>,
+    #[cfg(test)]
+    pub(super) paged_scans: usize,
     _input_subscription: gpui::Subscription,
 }
 
@@ -76,7 +78,7 @@ struct FindRequest {
 #[derive(Eq, PartialEq)]
 enum FindMatchesKey {
     Indexed {
-        generation: u64,
+        revision: u64,
         stashes_rev: u64,
         graph: FindIdentity<IndexedGraph>,
     },
@@ -101,12 +103,75 @@ struct CarriedMatches {
 /// thread; past this the bar says "Searching…" until the store answers.
 const HISTORY_FIND_CARRY_LIMIT: usize = 50_000;
 
+/// Paged history and refresh carry-over are matched locally. Indexed
+/// results keep the worker's immutable u32 chunks and their rank index.
+#[derive(Clone, Debug)]
+pub(super) enum VisibleRows {
+    Local(Vec<usize>),
+    Indexed(Arc<HistoryMatchRows>),
+}
+
+impl Default for VisibleRows {
+    fn default() -> Self {
+        Self::Local(Vec::new())
+    }
+}
+
+impl VisibleRows {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Local(rows) => rows.len(),
+            Self::Indexed(rows) => rows.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn get(&self, rank: usize) -> Option<usize> {
+        match self {
+            Self::Local(rows) => rows.get(rank).copied(),
+            Self::Indexed(rows) => rows.get(rank),
+        }
+    }
+
+    fn first(&self) -> Option<usize> {
+        self.get(0)
+    }
+
+    pub(super) fn last(&self) -> Option<usize> {
+        self.get(self.len().checked_sub(1)?)
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        let (local, indexed) = match self {
+            Self::Local(rows) => (rows.as_slice(), None),
+            Self::Indexed(rows) => (&[][..], Some(rows.as_ref())),
+        };
+        local
+            .iter()
+            .copied()
+            .chain(indexed.into_iter().flat_map(HistoryMatchRows::iter))
+    }
+
+    fn partition_point(&self, before: impl Fn(usize) -> bool) -> usize {
+        match self {
+            Self::Local(rows) => rows.partition_point(|&row| before(row)),
+            Self::Indexed(rows) => rows.partition_point(before),
+        }
+    }
+
+    fn rank(&self, selected: usize) -> Option<usize> {
+        let rank = self.partition_point(|row| row < selected);
+        (self.get(rank) == Some(selected)).then_some(rank)
+    }
+}
+
 /// Matching rows, as ascending visible indices of the displayed list.
 #[derive(Clone, Debug, Default)]
 pub(in crate::view) struct FindMatches {
-    pub(in crate::view) visible: Vec<usize>,
-    /// Store match chunks already mapped into `visible`.
-    chunks_seen: usize,
+    pub(super) visible: VisibleRows,
     /// `false` while an indexed scan is still running.
     pub(in crate::view) complete: bool,
     /// The store has not answered this query yet.
@@ -275,7 +340,7 @@ impl HistoryView {
                 components::TextInput::new(
                     components::TextInputOptions {
                         placeholder: "Find commits".into(),
-                        chromeless: true,
+                        chrome: components::TextInputChrome::None,
                         ..Default::default()
                     },
                     window,
@@ -297,6 +362,8 @@ impl HistoryView {
                 carried: None,
                 steps: VecDeque::new(),
                 settling: None,
+                #[cfg(test)]
+                paged_scans: 0,
                 _input_subscription: subscription,
             }
         });
@@ -463,25 +530,24 @@ impl HistoryView {
         let repo_id = repo.id;
         let results = &repo.history_state.find;
         let generation = results.generation();
-        let index = self
+        let shown = self
             .indexed
             .presentation
             .as_ref()
-            .filter(|shown| shown.key.repo_id == repo_id)
-            .map(|shown| shown.graph.projection.index.clone());
+            .filter(|shown| shown.key.repo_id == repo_id);
         let query = find
             .query
             .as_ref()
             .filter(|query| query.regex_error().is_none());
-        let wanted = query.zip(index.as_ref()).map(|(query, index)| FindRequest {
+        let wanted = query.zip(shown).map(|(query, shown)| FindRequest {
             repo_id,
             query: query.clone(),
-            index: index.into(),
-            stashes_rev: repo.stashes_rev,
+            index: (&shown.graph.projection.index).into(),
+            stashes_rev: shown.key.stashes_rev,
         });
-        let answered = query
-            .zip(index.as_ref())
-            .is_some_and(|(query, index)| results.is_for(query, index, repo.stashes_rev));
+        let answered = query.zip(shown).is_some_and(|(query, shown)| {
+            results.is_for(query, &shown.graph.projection.index, shown.key.stashes_rev)
+        });
         let changed = find.requested.as_ref().map(|(request, _)| request) != wanted.as_ref();
         // A generation change distinguishes a cancelled search from the same
         // snapshot waiting for its request to reach the store.
@@ -491,11 +557,10 @@ impl HistoryView {
                 .as_ref()
                 .is_some_and(|(_, sent_generation)| *sent_generation != generation);
         if changed || interrupted {
-            if let Some(wanted) = wanted {
+            if let (Some(wanted), Some(shown)) = (wanted, shown) {
                 self.store.dispatch(Msg::HistoryFind(HistoryFindMsg::Find {
                     repo_id,
-                    query: Some(wanted.query.clone()),
-                    index,
+                    request: Some(shown.find_request(wanted.query.clone())),
                 }));
                 self.find.as_mut().unwrap().requested = Some((wanted, generation));
             } else {
@@ -513,7 +578,7 @@ impl HistoryView {
             && let Some(matches) = self.history_find_matches()
             && (!matches.visible.is_empty() || (matches.complete && !matches.failed))
         {
-            if let Some(&first) = matches.visible.first() {
+            if let Some(first) = matches.visible.first() {
                 moved = self.select_history_find_match(first, cx);
                 if moved {
                     self.find.as_mut().unwrap().jump_to_first = false;
@@ -529,8 +594,7 @@ impl HistoryView {
         if let Some((request, _)) = self.find.as_mut().and_then(|find| find.requested.take()) {
             self.store.dispatch(Msg::HistoryFind(HistoryFindMsg::Find {
                 repo_id: request.repo_id,
-                query: None,
-                index: None,
+                request: None,
             }));
         }
     }
@@ -570,59 +634,48 @@ impl HistoryView {
             let projection = &shown.graph.projection;
             let results = &repo.history_state.find;
             let find = self.find.as_mut()?;
-            let answered = results.is_for(&query, &projection.index, repo.stashes_rev)
+            let answered = results.is_for(&query, &projection.index, shown.key.stashes_rev)
                 && (results.done || results.error.is_some());
             if answered {
                 find.carried = None;
             } else if let Some(carried) = find.carried.as_ref().filter(|carried| {
                 carried.query == query
-                    && carried.stashes_rev == repo.stashes_rev
+                    && carried.stashes_rev == shown.key.stashes_rev
                     && carried.graph == FindIdentity::from(&shown.graph)
             }) {
                 return Some(Rc::clone(&carried.matches));
             }
-            if !results.is_for(&query, &projection.index, repo.stashes_rev) {
+            if !results.is_for(&query, &projection.index, shown.key.stashes_rev) {
                 return Some(Rc::new(FindMatches {
                     pending: true,
                     ..FindMatches::default()
                 }));
             }
             let key = FindMatchesKey::Indexed {
-                generation: results.generation(),
-                stashes_rev: repo.stashes_rev,
+                revision: results.rev,
+                stashes_rev: shown.key.stashes_rev,
                 graph: (&shown.graph).into(),
             };
-            if find
-                .matches
-                .as_ref()
-                .is_none_or(|(cached, _)| *cached != key)
+            if let Some((cached, matches)) = &find.matches
+                && *cached == key
             {
-                find.matches = Some((key, Rc::default()));
+                return Some(matches.clone());
             }
-            let (_, cached) = find.matches.as_mut()?;
-            let complete = results.done || results.error.is_some();
-            let failed = results.error.is_some();
-            // A long scan reports many chunks; map only the ones not seen yet.
-            if cached.chunks_seen < results.matches.len()
-                || cached.complete != complete
-                || cached.failed != failed
-            {
-                let matches = Rc::make_mut(cached);
-                for chunk in &results.matches[matches.chunks_seen..] {
-                    // Stash helper rows are hidden from the list; so are their matches.
-                    matches.visible.extend(
-                        chunk
-                            .iter()
-                            .filter_map(|&raw| projection.visible_position(raw as usize)),
-                    );
-                }
-                matches.chunks_seen = results.matches.len();
-                matches.complete = complete;
-                matches.failed = failed;
-            }
-            return Some(Rc::clone(cached));
+            let matches = Rc::new(FindMatches {
+                visible: VisibleRows::Indexed(results.visible.clone()),
+                complete: results.done || results.error.is_some(),
+                failed: results.error.is_some(),
+                pending: false,
+            });
+            find.matches = Some((key, matches.clone()));
+            return Some(matches);
         }
 
+        // Rendering the bar asks for both status and navigation before
+        // synchronization runs. Until settled, only visible rows need marks.
+        if self.find.as_ref()?.settling.is_some() {
+            return None;
+        }
         // Without an index the list is the loaded log page; match it directly.
         let cache = self
             .history_cache
@@ -646,25 +699,31 @@ impl HistoryView {
         {
             return Some(Rc::clone(matches));
         }
+        #[cfg(test)]
+        {
+            self.find.as_mut().unwrap().paged_scans += 1;
+        }
         // Matched on what each row shows, as the indexed scan does.
         let matches = Rc::new(FindMatches {
-            visible: cache
-                .base
-                .visible_indices
-                .iter()
-                .zip(cache.base.row_vms.iter())
-                .enumerate()
-                .filter(|(_, (commit_ix, row))| {
-                    cache.page.commits.get(*commit_ix).is_some_and(|commit| {
-                        query.matches_fields(
-                            commit.id.as_ref(),
-                            row.summary.as_ref(),
-                            row.author.as_ref(),
-                        )
+            visible: VisibleRows::Local(
+                cache
+                    .base
+                    .visible_indices
+                    .iter()
+                    .zip(cache.base.row_vms.iter())
+                    .enumerate()
+                    .filter(|(_, (commit_ix, row))| {
+                        cache.page.commits.get(*commit_ix).is_some_and(|commit| {
+                            query.matches_fields(
+                                commit.id.as_ref(),
+                                row.summary.as_ref(),
+                                row.author.as_ref(),
+                            )
+                        })
                     })
-                })
-                .map(|(visible_ix, _)| visible_ix)
-                .collect(),
+                    .map(|(visible_ix, _)| visible_ix)
+                    .collect(),
+            ),
             complete,
             ..FindMatches::default()
         });
@@ -681,11 +740,11 @@ impl HistoryView {
         &mut self,
         old: &Arc<IndexedGraph>,
         next: &Arc<IndexedGraph>,
+        stashes_rev: u64,
     ) {
         let Some(query) = self.history_find_query().cloned() else {
             return;
         };
-        let stashes_rev = self.active_repo().map_or(0, |repo| repo.stashes_rev);
         let Some(find) = self.find.as_mut() else {
             return;
         };
@@ -716,7 +775,7 @@ impl HistoryView {
             let mut visible: Vec<usize> = answer
                 .visible
                 .iter()
-                .filter_map(|&row| {
+                .filter_map(|row| {
                     let id = from.index.id_bytes(from.raw_position(row)?)?;
                     to.visible_position(to.index.position_bytes(id)?)
                 })
@@ -728,7 +787,7 @@ impl HistoryView {
                 graph: next.into(),
                 // New commits have not been searched yet.
                 matches: Rc::new(FindMatches {
-                    visible,
+                    visible: VisibleRows::Local(visible),
                     ..FindMatches::default()
                 }),
             }
@@ -808,19 +867,18 @@ impl HistoryView {
             };
             let target = match (selected, forward) {
                 (Some(selected), true) => {
-                    let next = matches.visible.partition_point(|&row| row <= selected);
+                    let next = matches.visible.partition_point(|row| row <= selected);
                     matches.visible.get(next).or(wrap)
                 }
                 (Some(selected), false) => {
-                    let prev = matches.visible.partition_point(|&row| row < selected);
+                    let prev = matches.visible.partition_point(|row| row < selected);
                     prev.checked_sub(1)
                         .and_then(|ix| matches.visible.get(ix))
                         .or(wrap)
                 }
                 (None, true) => matches.visible.first(),
                 (None, false) => wrap,
-            }
-            .copied();
+            };
             let Some(target) = target else {
                 if matches.complete {
                     self.find.as_mut().unwrap().steps.clear();
@@ -895,7 +953,7 @@ impl HistoryView {
             QuickSearchStatus::Position {
                 current: self
                     .history_find_selected_visible_ix()
-                    .and_then(|selected| matches.visible.binary_search(&selected).ok()),
+                    .and_then(|selected| matches.visible.rank(selected)),
                 total: matches.visible.len(),
                 complete: matches.complete,
             }

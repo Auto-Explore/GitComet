@@ -45,12 +45,17 @@ pub(super) fn apply_bulk_choice(
     if !matches_current_conflict_path(repo_state, path.as_path()) {
         return Vec::new();
     }
-    let Some(session) = repo_state.conflict_state.conflict_session.as_mut() else {
+    // A watcher can be refreshing the file just written by Save & Stage.
+    // Carry a choice through that reload just like a single block pick.
+    let conflict = &mut repo_state.conflict_state;
+    let Some(session) = conflict
+        .conflict_session
+        .as_mut()
+        .or(conflict.session_pending_restore.as_mut())
+        .filter(|session| session.path == path.as_path())
+    else {
         return Vec::new();
     };
-    if session.path != path.as_path() {
-        return Vec::new();
-    }
 
     let applied = apply_bulk_choice_to_session(session, choice, scope);
     if applied > 0 {

@@ -118,6 +118,23 @@ impl DocumentOwner {
         resolved
     }
 
+    pub fn conflict_save_pending(&self, cx: &App, closing: impl Fn(RepoId) -> bool) -> bool {
+        self.repositories().iter().any(|presenter| {
+            presenter.upgrade().is_some_and(|presenter| {
+                let pane = presenter.read(cx);
+                pane.has_pending_resolution(&closing)
+            })
+        })
+    }
+
+    pub fn unsaved_resolutions(&self, cx: &App) -> Vec<(RepoId, PathBuf)> {
+        let mut unsaved = Vec::new();
+        for presenter in self.repositories().iter().filter_map(|view| view.upgrade()) {
+            unsaved.extend(presenter.read(cx).unsaved_resolutions());
+        }
+        unsaved
+    }
+
     pub fn operations_drained(&self, cx: &App) -> bool {
         self.repositories().iter().all(|presenter| {
             presenter

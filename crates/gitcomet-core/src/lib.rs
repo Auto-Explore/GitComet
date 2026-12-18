@@ -18,6 +18,7 @@ pub mod error;
 pub mod external_tool;
 pub mod file_diff;
 pub mod filesystem;
+pub mod git_flow;
 pub mod git_operation;
 pub mod git_ops_trace;
 pub mod git_progress;

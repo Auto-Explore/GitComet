@@ -85,54 +85,34 @@ fn conflict_side_text(
 }
 
 impl DiffRenderer {
-    /// Render the keep/delete conflict resolver panel for modify/delete conflicts.
-    ///
-    /// Used for `DeletedByUs`, `DeletedByThem`, `AddedByUs`, `AddedByThem`.
-    /// Shows the surviving side's content as a preview and offers explicit
-    /// "Keep File" / "Accept Deletion" actions, plus mergetool fallback.
-    pub(super) fn render_keep_delete_conflict_resolver(
-        &mut self,
+    fn keep_delete_actions(
+        &self,
         theme: AppTheme,
         repo_id: RepoId,
         path: std::path::PathBuf,
-        file: &gitcomet_state::model::ConflictFile,
-        conflict_kind: FileConflictKind,
+        spec: KeepDeleteConflictSpec,
+        keep_available: bool,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let ui_scale_percent = crate::ui_scale::current(cx).percent;
-        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let spec = keep_delete_conflict_spec(conflict_kind);
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
-
-        let keep_available = conflict_side_has_payload(file, spec.keep_side);
-        let surviving_text: Option<&str> = conflict_side_text(file, spec.keep_side);
-
-        let surviving_lines: Vec<SharedString> = match surviving_text {
-            Some(text) if !text.is_empty() => text
-                .lines()
-                .map(|l| SharedString::from(l.to_string()))
-                .collect(),
-            _ if keep_available => vec!["(empty file)".into()],
-            _ => vec!["(not present in conflict stages)".into()],
-        };
-        let surviving_line_count = surviving_lines.len();
-        let surviving_text: SharedString = surviving_lines.join("\n").into();
-
+    ) -> gpui::Div {
+        let scale = crate::ui_scale::UiScale::current(cx);
         let keep_path = path.clone();
         let delete_path = path.clone();
-        let mergetool_path = path.clone();
+        let mergetool_path = path;
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
         let keep_column = match spec.keep_side {
             ConflictSide::Ours => ThreeWayColumn::Ours,
             ConflictSide::Theirs => ThreeWayColumn::Theirs,
         };
 
-        let title: SharedString =
-            format!("Resolve conflict: {}", self.cached_path_display(&path)).into();
-
-        let action_section = div()
+        div()
+            .border_t_1()
+            .border_color(theme.colors.stroke.default)
+            .px_3()
+            .py_2()
             .flex()
             .items_center()
+            .justify_end()
+            .flex_wrap()
             .gap_2()
             .child(
                 components::Button::new(
@@ -187,7 +167,7 @@ impl DiffRenderer {
                 d.child(
                     div()
                         .w(px(1.0))
-                        .h(scaled_px(16.0))
+                        .h(scale.px(16.0))
                         .bg(theme.colors.stroke.default),
                 )
                 .child(
@@ -197,141 +177,135 @@ impl DiffRenderer {
                             this.launch_external_merge(repo_id, mergetool_path.clone(), cx);
                         }),
                 )
-            });
+            })
+    }
 
-        div()
-            .id("keep_delete_conflict_resolver_panel")
-            .flex()
-            .flex_col()
-            .w_full()
-            .h_full()
-            .min_h(px(0.0))
-            .overflow_hidden()
-            .px_2()
-            .py_2()
-            .gap_2()
-            // Header
-            .child(
-                div().flex().items_center().gap_2().child(
+    /// Render the keep/delete conflict resolver panel for modify/delete conflicts.
+    ///
+    /// Used for `DeletedByUs`, `DeletedByThem`, `AddedByUs`, `AddedByThem`.
+    /// Shows the surviving side's content as a preview and offers explicit
+    /// "Keep File" / "Accept Deletion" actions, plus mergetool fallback.
+    pub(super) fn render_keep_delete_conflict_resolver(
+        &mut self,
+        frame: ConflictFrame,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        file: &gitcomet_state::model::ConflictFile,
+        conflict_kind: FileConflictKind,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = frame.theme;
+        let spec = keep_delete_conflict_spec(conflict_kind);
+        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
+
+        let keep_available = conflict_side_has_payload(file, spec.keep_side);
+        let surviving_text: Option<&str> = conflict_side_text(file, spec.keep_side);
+
+        let surviving_lines: Vec<SharedString> = match surviving_text {
+            Some(text) if !text.is_empty() => text
+                .lines()
+                .map(|l| SharedString::from(l.to_string()))
+                .collect(),
+            _ if keep_available => vec!["(empty file)".into()],
+            _ => vec!["(not present in conflict stages)".into()],
+        };
+        let surviving_line_count = surviving_lines.len();
+        let surviving_text: SharedString = surviving_lines.join("\n").into();
+
+        let action_section =
+            self.keep_delete_actions(theme, repo_id, path, spec, keep_available, cx);
+        frame.render("keep_delete_conflict_resolver_panel", action_section, |panel| {
+            panel
+                // Conflict description
+                .child(
                     div()
-                        .text_size(theme.ui_text(14.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(title),
-                ),
-            )
-            // Content panel
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .border_1()
-                    .border_color(theme.colors.stroke.default)
-                    .rounded(px(theme.radii.row))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .bg(theme.colors.surface.canvas)
-                    // Conflict description
-                    .child(
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px_3()
+                        .py_2()
+                        .bg(theme.colors.surface.raised)
+                        .border_b_1()
+                        .border_color(theme.colors.stroke.default)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(theme.ui_text(14.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.colors.status.warning.foreground)
+                                        .child(spec.header_label),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(theme.ui_text(14.0))
+                                        .text_color(theme.colors.foreground.secondary)
+                                        .child(spec.description),
+                                ),
+                        ),
+                )
+                .when(!keep_available, |d| {
+                    d.child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .px_3()
-                            .py_2()
+                            .py_1()
                             .bg(theme.colors.surface.raised)
                             .border_b_1()
                             .border_color(theme.colors.stroke.default)
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap_1()
+                                    .text_size(theme.ui_text(12.0))
+                                    .text_color(theme.colors.status.warning.foreground)
                                     .child(
-                                        div()
-                                            .text_size(theme.ui_text(14.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.colors.status.warning.foreground)
-                                            .child(spec.header_label),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(theme.ui_text(14.0))
-                                            .text_color(theme.colors.foreground.secondary)
-                                            .child(spec.description),
+                                        "The keep side is unavailable in conflict stages; only deletion can be applied.",
                                     ),
                             ),
                     )
-                    .when(!keep_available, |d| {
-                        d.child(
+                })
+                // File preview
+                .child(
+                    div()
+                        .id("keep_delete_preview_scroll")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .px_3()
+                        .py_2()
+                        .child(div().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
+                            format!("Deleted side ({}):", spec.deleted_side_label),
+                        ))
+                        .child(
                             div()
-                                .px_3()
-                                .py_1()
-                                .bg(theme.colors.surface.raised)
-                                .border_b_1()
-                                .border_color(theme.colors.stroke.default)
-                                .child(
-                                    div()
-                                        .text_size(theme.ui_text(12.0))
-                                        .text_color(theme.colors.status.warning.foreground)
-                                        .child(
-                                            "The keep side is unavailable in conflict stages; only deletion can be applied.",
-                                        ),
-                                ),
+                                .mt_1()
+                                .text_size(theme.ui_text(14.0))
+                                .font_family(editor_font_family.clone())
+                                .text_color(theme.colors.foreground.secondary)
+                                .whitespace_nowrap()
+                                .child("(file deleted)"),
                         )
-                    })
-                    // File preview
-                    .child(
-                        div()
-                            .id("keep_delete_preview_scroll")
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .overflow_y_scroll()
-                            .px_3()
-                            .py_2()
-                            .child(div().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
-                                format!("Deleted side ({}):", spec.deleted_side_label),
-                            ))
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .text_size(theme.ui_text(14.0))
-                                    .font_family(editor_font_family.clone())
-                                    .text_color(theme.colors.foreground.secondary)
-                                    .whitespace_nowrap()
-                                    .child("(file deleted)"),
-                            )
-                            .child(div().mt_2().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
-                                format!(
-                                    "Surviving side ({}) ({} line{}):",
-                                    spec.surviving_side_label,
-                                    surviving_line_count,
-                                    if surviving_line_count == 1 { "" } else { "s" }
-                                ),
-                            ))
-                            .child(
-                                div()
-                                    .mt_1()
-                                    .text_size(theme.ui_text(14.0))
-                                    .font_family(editor_font_family)
-                                    .text_color(theme.colors.foreground.primary)
-                                    .whitespace_nowrap()
-                                    .child(surviving_text),
+                        .child(div().mt_2().text_size(theme.ui_text(14.0)).text_color(theme.colors.foreground.secondary).child(
+                            format!(
+                                "Surviving side ({}) ({} line{}):",
+                                spec.surviving_side_label,
+                                surviving_line_count,
+                                if surviving_line_count == 1 { "" } else { "s" }
                             ),
-                    )
-                    // Action buttons
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(theme.colors.stroke.default)
-                            .px_3()
-                            .py_2()
-                            .child(action_section),
-                    ),
-            )
-            .into_any_element()
+                        ))
+                        .child(
+                            div()
+                                .mt_1()
+                                .text_size(theme.ui_text(14.0))
+                                .font_family(editor_font_family)
+                                .text_color(theme.colors.foreground.primary)
+                                .whitespace_nowrap()
+                                .child(surviving_text),
+                        ),
+                )
+        })
     }
 }
 

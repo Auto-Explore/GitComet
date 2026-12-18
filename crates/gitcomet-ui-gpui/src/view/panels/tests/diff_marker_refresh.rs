@@ -87,7 +87,7 @@ fn marker_starts(
             .iter()
             .map(|marker| pane.diff_visual_ix_for_source_visible_ix(marker.first))
             .collect();
-        (starts, pane.diff_nav_entries())
+        (starts, pane.diff_nav_entries().to_vec())
     })
 }
 

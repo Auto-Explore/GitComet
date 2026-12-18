@@ -27,6 +27,8 @@ pub enum LoadKind {
     FileBrowser,
     /// Repository facts that change less often than status.
     LargeFileSupport,
+    /// Git Flow settings and paused-operation records.
+    GitFlow,
     /// A server round trip, loaded only on demand.
     LfsLocks,
     /// Serialized because each scan rewrites the numbering used by dropunused.
@@ -67,6 +69,14 @@ impl std::fmt::Display for LineStatsGeneration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
+}
+
+/// One complete enumeration. An in-scope checkout with no dirty summary
+/// is clean or gone only if it is also absent from `unknown`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeDirtyScan {
+    pub dirty: Vec<gitcomet_core::domain::WorktreeDirtySummary>,
+    pub unknown: rustc_hash::FxHashSet<PathBuf>,
 }
 
 /// A full linked-checkout refresh or an update to specific checkouts.

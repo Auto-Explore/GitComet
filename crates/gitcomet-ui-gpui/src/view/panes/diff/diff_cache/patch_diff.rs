@@ -1,72 +1,18 @@
 use super::super::*;
+use super::paged_rows::{PageCursor, PageLoader};
 use crate::view::diff_utils::diff_content_line_text;
+use gitcomet_core::diff::UnifiedLineNumbers;
+#[cfg(test)]
 use gitcomet_core::domain::DiffRowProvider;
 use smallvec::SmallVec;
 
 pub(in crate::view) const PATCH_DIFF_PAGE_SIZE: usize = 256;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct DiffLineNumberState {
-    old_line: Option<u32>,
-    new_line: Option<u32>,
-}
-
-pub(crate) struct PagedPatchDiffRowsSliceIter<'a> {
-    provider: &'a PagedPatchDiffRows,
-    next_ix: usize,
-    end_ix: usize,
-    current_page_ix: Option<usize>,
-    current_page: Option<Arc<[AnnotatedDiffLine]>>,
-}
-
-impl<'a> PagedPatchDiffRowsSliceIter<'a> {
-    fn empty(provider: &'a PagedPatchDiffRows) -> Self {
-        Self {
-            provider,
-            next_ix: 0,
-            end_ix: 0,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-
-    fn new(provider: &'a PagedPatchDiffRows, start: usize, end: usize) -> Self {
-        Self {
-            provider,
-            next_ix: start,
-            end_ix: end,
-            current_page_ix: None,
-            current_page: None,
-        }
-    }
-}
-
-impl Iterator for PagedPatchDiffRowsSliceIter<'_> {
-    type Item = AnnotatedDiffLine;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.next_ix >= self.end_ix {
-            return None;
-        }
-
-        let page_ix = self.next_ix / self.provider.page_size;
-        if self.current_page_ix != Some(page_ix) {
-            self.current_page = self.provider.load_page(page_ix);
-            self.current_page_ix = Some(page_ix);
-        }
-
-        let page_row_ix = self.next_ix % self.provider.page_size;
-        let row = self.current_page.as_ref()?.get(page_row_ix)?.clone();
-        self.next_ix += 1;
-        Some(row)
-    }
-}
-
 #[derive(Debug)]
 pub(in crate::view) struct PagedPatchDiffRows {
     pub(super) diff: Arc<gitcomet_core::domain::Diff>,
     page_size: usize,
-    page_start_states: std::sync::Mutex<Vec<DiffLineNumberState>>,
+    page_start_states: std::sync::Mutex<Vec<UnifiedLineNumbers>>,
     pages: std::sync::Mutex<FxHashMap<usize, Arc<[AnnotatedDiffLine]>>>,
 }
 
@@ -76,12 +22,12 @@ impl PagedPatchDiffRows {
         Self {
             diff,
             page_size,
-            page_start_states: std::sync::Mutex::new(vec![DiffLineNumberState::default()]),
+            page_start_states: std::sync::Mutex::new(vec![UnifiedLineNumbers::default()]),
             pages: std::sync::Mutex::new(FxHashMap::default()),
         }
     }
 
-    fn ensure_page_start_state(&self, page_ix: usize) -> Option<DiffLineNumberState> {
+    fn ensure_page_start_state(&self, page_ix: usize) -> Option<UnifiedLineNumbers> {
         let page_count = self.diff.lines.len().div_ceil(self.page_size);
         if page_ix >= page_count {
             return None;
@@ -99,114 +45,22 @@ impl PagedPatchDiffRows {
             let start = prev_ix * self.page_size;
             let end = (start + self.page_size).min(self.diff.lines.len());
             for line in &self.diff.lines[start..end] {
-                state = Self::advance_state(state, line);
+                state.advance(line);
             }
             states.push(state);
         }
         Some(states[page_ix])
     }
 
-    fn page_bounds(&self, page_ix: usize) -> Option<(usize, usize)> {
-        let start = page_ix.saturating_mul(self.page_size);
-        (start < self.diff.lines.len()).then(|| {
-            let end = start
-                .saturating_add(self.page_size)
-                .min(self.diff.lines.len());
-            (start, end)
-        })
-    }
-
-    fn parse_hunk_start(text: &str) -> Option<(u32, u32)> {
-        let text = text.strip_prefix("@@")?.trim_start();
-        let text = text.split("@@").next()?.trim();
-        let mut it = text.split_whitespace();
-        let old = it.next()?.strip_prefix('-')?;
-        let new = it.next()?.strip_prefix('+')?;
-        let old_start = old.split(',').next()?.parse::<u32>().ok()?;
-        let new_start = new.split(',').next()?.parse::<u32>().ok()?;
-        Some((old_start, new_start))
-    }
-
-    fn advance_state(
-        mut state: DiffLineNumberState,
-        line: &gitcomet_core::domain::DiffLine,
-    ) -> DiffLineNumberState {
-        if line.text.raw_bytes().starts_with(b"\\") {
-            return state;
-        }
-        match line.kind {
-            gitcomet_core::domain::DiffLineKind::Hunk => {
-                if let Some((old_start, new_start)) = Self::parse_hunk_start(line.text.as_ref()) {
-                    state.old_line = Some(old_start);
-                    state.new_line = Some(new_start);
-                } else {
-                    state.old_line = None;
-                    state.new_line = None;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Context => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Remove => {
-                if let Some(v) = state.old_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Add => {
-                if let Some(v) = state.new_line.as_mut() {
-                    *v += 1;
-                }
-            }
-            gitcomet_core::domain::DiffLineKind::Header => {}
-        }
-        state
-    }
-
     fn build_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        let (start, end) = self.page_bounds(page_ix)?;
+        let range = self.page_bounds(page_ix)?;
         let mut state = self.ensure_page_start_state(page_ix)?;
-        let mut rows = Vec::with_capacity(end - start);
-
-        for line in &self.diff.lines[start..end] {
-            let (old_line, new_line) = match line.kind {
-                _ if line.text.raw_bytes().starts_with(b"\\") => (None, None),
-                gitcomet_core::domain::DiffLineKind::Context => (state.old_line, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Remove => (state.old_line, None),
-                gitcomet_core::domain::DiffLineKind::Add => (None, state.new_line),
-                gitcomet_core::domain::DiffLineKind::Header
-                | gitcomet_core::domain::DiffLineKind::Hunk => (None, None),
-            };
-            rows.push(AnnotatedDiffLine {
-                kind: line.kind,
-                text: line.text.clone(),
-                old_line,
-                new_line,
-            });
-            state = Self::advance_state(state, line);
-        }
-
-        Some(Arc::from(rows))
-    }
-
-    fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
-        if let Ok(pages) = self.pages.lock()
-            && let Some(page) = pages.get(&page_ix)
-        {
-            return Some(Arc::clone(page));
-        }
-
-        let page = self.build_page(page_ix)?;
-        if let Ok(mut pages) = self.pages.lock() {
-            return Some(Arc::clone(
-                pages.entry(page_ix).or_insert_with(|| Arc::clone(&page)),
-            ));
-        }
-        Some(page)
+        Some(
+            self.diff.lines[range]
+                .iter()
+                .map(|line| state.annotate(line))
+                .collect(),
+        )
     }
 
     /// A line's text without building (and caching) its page.
@@ -227,16 +81,6 @@ impl PagedPatchDiffRows {
         ))
     }
 
-    fn row_at(&self, ix: usize) -> Option<AnnotatedDiffLine> {
-        if ix >= self.diff.lines.len() {
-            return None;
-        }
-        let page_ix = ix / self.page_size;
-        let row_ix = ix % self.page_size;
-        let page = self.load_page(page_ix)?;
-        page.get(row_ix).cloned()
-    }
-
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn cached_page_count(&self) -> usize {
         self.pages.lock().map(|pages| pages.len()).unwrap_or(0)
@@ -251,10 +95,32 @@ impl PagedPatchDiffRows {
     }
 }
 
+impl PageLoader for PagedPatchDiffRows {
+    fn page_size(&self) -> usize {
+        self.page_size
+    }
+
+    fn load_page(&self, page_ix: usize) -> Option<Arc<[AnnotatedDiffLine]>> {
+        if let Ok(pages) = self.pages.lock()
+            && let Some(page) = pages.get(&page_ix)
+        {
+            return Some(Arc::clone(page));
+        }
+
+        let page = self.build_page(page_ix)?;
+        if let Ok(mut pages) = self.pages.lock() {
+            return Some(Arc::clone(
+                pages.entry(page_ix).or_insert_with(|| Arc::clone(&page)),
+            ));
+        }
+        Some(page)
+    }
+}
+
 impl gitcomet_core::domain::DiffRowProvider for PagedPatchDiffRows {
     type RowRef = AnnotatedDiffLine;
     type SliceIter<'a>
-        = PagedPatchDiffRowsSliceIter<'a>
+        = PageCursor<'a, Self>
     where
         Self: 'a;
 
@@ -267,11 +133,7 @@ impl gitcomet_core::domain::DiffRowProvider for PagedPatchDiffRows {
     }
 
     fn slice(&self, start: usize, end: usize) -> Self::SliceIter<'_> {
-        if start >= end || start >= self.diff.lines.len() {
-            return PagedPatchDiffRowsSliceIter::empty(self);
-        }
-        let end = end.min(self.diff.lines.len());
-        PagedPatchDiffRowsSliceIter::new(self, start, end)
+        PageCursor::new(self, start, end)
     }
 }
 
@@ -443,8 +305,20 @@ impl PagedPatchSplitRows {
 
         let old_src_ix = edit.removed.get(offset).copied();
         let new_src_ix = edit.added.get(offset).copied();
-        let left = old_src_ix.and_then(|ix| self.source.row(ix));
-        let right = new_src_ix.and_then(|ix| self.source.row(ix));
+        let (old_line, old) = old_src_ix
+            .and_then(|ix| {
+                self.source.map_row(ix, |line| {
+                    (line.old_line, Some(diff_content_line_text(line)))
+                })
+            })
+            .unwrap_or_default();
+        let (new_line, new) = new_src_ix
+            .and_then(|ix| {
+                self.source.map_row(ix, |line| {
+                    (line.new_line, Some(diff_content_line_text(line)))
+                })
+            })
+            .unwrap_or_default();
         let kind = match (old_src_ix, new_src_ix) {
             (Some(_), Some(_)) => K::Modify,
             (Some(_), None) => K::Remove,
@@ -454,10 +328,10 @@ impl PagedPatchSplitRows {
         PatchSplitRow::Aligned {
             row: FileDiffRow {
                 kind,
-                old_line: left.as_ref().and_then(|line| line.old_line),
-                new_line: right.as_ref().and_then(|line| line.new_line),
-                old: left.as_ref().map(diff_content_line_text),
-                new: right.as_ref().map(diff_content_line_text),
+                old_line,
+                new_line,
+                old,
+                new,
                 eof_newline: None,
             },
             old_src_ix,
@@ -477,13 +351,14 @@ impl PagedPatchSplitRows {
         let line = self.source.diff.lines.get(src_ix)?;
         state.next_src_ix += 1;
         if line.kind == DK::Context {
-            let line = self.source.row(src_ix)?;
-            let text = diff_content_line_text(&line);
+            let (old_line, new_line, text) = self.source.map_row(src_ix, |line| {
+                (line.old_line, line.new_line, diff_content_line_text(line))
+            })?;
             return Some(PatchSplitRow::Aligned {
                 row: FileDiffRow {
                     kind: gitcomet_core::file_diff::FileDiffRowKind::Context,
-                    old_line: line.old_line,
-                    new_line: line.new_line,
+                    old_line,
+                    new_line,
                     old: Some(text.clone()),
                     new: Some(text),
                     eof_newline: None,
@@ -802,6 +677,64 @@ mod tests {
             |ix| super::super::is_unified_no_newline_marker(&diff.lines[ix].text),
             |_| false,
         )
+    }
+
+    #[test]
+    fn unified_header_compatibility_across_display_paging_and_planning() {
+        for (text, expected) in [
+            ("@@ -8 +9 @@", Some((8_u32, 1, 9_u32, 1))),
+            ("@@ -12,4 +15,5 @@ heading", Some((12, 4, 15, 5))),
+            ("@@ -0,0 +1,2 @@", Some((0, 0, 1, 2))),
+            ("@@ -3,0 +4,2 @@", Some((3, 0, 4, 2))),
+            ("@@@ -1,2 -4,2 +7,3 @@@ title", None),
+            ("@@ -1,2 +3,4", None),
+            ("@@ -1,x +3,4 @@", None),
+            ("@@ -1,2,3 +4 @@", None),
+            ("@@ -1 +2 extra @@", None),
+            ("@@ -1 @@", None),
+            ("@@ -4294967295,0 +1,1 @@", Some((u32::MAX, 0, 1, 1))),
+            ("@@ -4294967296,0 +1,1 @@", None),
+        ] {
+            let display = parse_unified_hunk_header_for_display(text);
+            assert_eq!(
+                display.map(|h| (
+                    h.old_start_line,
+                    h.old_line_count,
+                    h.new_start_line,
+                    h.new_line_count
+                )),
+                expected,
+                "{text}"
+            );
+            let slice = |line: u32, count: u32| {
+                let start = if count == 0 { line } else { line - 1 } as usize;
+                start..start + count as usize
+            };
+            assert_eq!(
+                gitcomet_core::diff::two_way_hunk_ranges(text.as_bytes()),
+                expected.map(|(a, b, c, d)| [slice(a, b), slice(c, d)]),
+                "{text}"
+            );
+            let change = if expected.is_some_and(|(_, count, _, _)| count == 0) {
+                "+new"
+            } else {
+                "-old\n+new"
+            };
+            let diff = Arc::new(Diff::from_unified(
+                DiffTarget::working_tree("example".into(), DiffArea::Unstaged),
+                &format!("{text}\n{change}\n"),
+            ));
+            let paged = PagedPatchDiffRows::new(diff.clone(), 1);
+            let eager = gitcomet_core::diff::annotate_unified(&diff);
+            for (ix, row) in eager.iter().enumerate() {
+                assert_eq!(&paged.row_at(ix).unwrap(), row, "{text} row {ix}");
+            }
+            assert_eq!(
+                eager.last().unwrap().new_line,
+                expected.map(|(_, _, start, _)| start),
+                "{text}"
+            );
+        }
     }
 
     #[test]

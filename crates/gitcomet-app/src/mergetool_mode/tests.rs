@@ -1039,6 +1039,56 @@ fn histogram_algorithm_produces_clean_merge_on_structural_code() {
 // ── Auto-resolve mode ───────────────────────────────────────────
 
 #[test]
+fn auto_mode_encodes_only_the_final_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = make_config(tmp.path(), Some(""), "", "", "original");
+    config.auto = true;
+    config.label_local = Some("日本語".to_owned());
+    write_bytes(config.base.as_ref().unwrap(), b"caf\xe9\nbbb\nccc\n");
+    write_bytes(&config.local, b"caf\xe9\nbbb  \nccc\n");
+    write_bytes(&config.remote, b"caf\xe9\nbbb\t\nccc\n");
+    let result = run_mergetool(&config).unwrap();
+    assert_eq!(result.exit_code, exit_code::SUCCESS, "{}", result.stderr);
+    assert_eq!(fs::read(&config.merged).unwrap(), b"caf\xe9\nbbb  \nccc\n");
+}
+
+#[test]
+fn a_missing_directory_is_not_an_output_filename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = make_config(tmp.path(), None, "both", "both", "original");
+    for path in ["missing/", "missing/."] {
+        config.merged = tmp.path().join(path);
+        assert!(run_mergetool(&config).is_err());
+        assert!(!tmp.path().join("missing").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn merge_output_refuses_to_follow_a_symlink() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = make_config(tmp.path(), None, "both", "both", "original");
+    let original = config.merged;
+    config.merged = tmp.path().join("link");
+    std::os::unix::fs::symlink(&original, &config.merged).unwrap();
+    assert!(run_mergetool(&config).is_err());
+    assert!(config.merged.is_symlink());
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+}
+
+#[test]
+fn replacing_the_merge_output_preserves_other_links_to_the_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = make_config(tmp.path(), Some("base"), "both", "both", "original");
+    let other = tmp.path().join("untouched.txt");
+    fs::hard_link(&config.merged, &other).unwrap();
+    let result = run_mergetool(&config).unwrap();
+    assert_eq!(result.exit_code, exit_code::SUCCESS);
+    assert_eq!(fs::read(&config.merged).unwrap(), b"both");
+    assert_eq!(fs::read(other).unwrap(), b"original");
+}
+
+#[test]
 fn auto_mode_resolves_whitespace_only_conflict() {
     let tmp = tempfile::tempdir().unwrap();
     let base = "aaa\nbbb\nccc\n";
@@ -1048,7 +1098,9 @@ fn auto_mode_resolves_whitespace_only_conflict() {
     let mut config = make_config(tmp.path(), Some(base), ours, theirs, "");
     config.auto = true;
 
-    let result = run_mergetool(&config).expect("mergetool run");
+    let mut filesystem = Filesystem::default();
+    let result = run_mergetool_with_filesystem(&config, &mut filesystem).expect("mergetool run");
+    assert_eq!(filesystem.revision(), 1, "commit only the final output");
     assert_eq!(
         result.exit_code,
         exit_code::SUCCESS,

@@ -94,6 +94,21 @@ pub(super) fn navigation(
         )
 }
 
+/// The padding `page` puts around the active card, three quarters of a rem.
+const PAGE_PADDING_REMS: f32 = 0.75;
+/// The widest `page` draws the active card: a column that stays readable in
+/// a wide window, centred in the room left over.
+const PAGE_MAX_WIDTH_REMS: f32 = 65.0;
+
+/// The width `page` leaves the active card in a window of this size.
+pub(super) fn card_width(window: &Window, ui_scale_percent: u32) -> gpui::Pixels {
+    let pane = super::settings_window_content_width(window, ui_scale_percent)
+        - UiScale::from_percent(ui_scale_percent).px(components::SETTINGS_NAV_COLUMN_WIDTH_PX)
+        - window.rem_size() * PAGE_PADDING_REMS * 2.0
+        - components::Scrollbar::gutter(components::ScrollbarAxis::Vertical);
+    pane.min(window.rem_size() * PAGE_MAX_WIDTH_REMS)
+}
+
 pub(super) fn page(
     navigation: impl IntoElement,
     active_card: impl IntoElement,
@@ -113,9 +128,16 @@ pub(super) fn page(
     )
     .flex()
     .flex_col()
+    .items_center()
     .gap_3()
-    .p_3()
-    .child(active_card);
+    .p(gpui::rems(PAGE_PADDING_REMS))
+    .child(
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .max_w(gpui::rems(PAGE_MAX_WIDTH_REMS))
+            .child(active_card),
+    );
 
     let content_pane = div()
         .id("settings_window_content_pane")

@@ -169,9 +169,12 @@ fn the_sidebar_page_hides_and_restores_a_section_in_every_window(cx: &mut gpui::
             BTreeSet::from([stash_key.to_string()])
         );
         // Another preference's save does not write a stale hidden set.
-        let saved = settings
-            .read_with(app, |view, _| view.preference_settings())
+        settings
+            .update(app, |view, _, cx| {
+                view.set_diff_word_wrap(!view.diff_word_wrap, cx);
+            })
             .unwrap();
+        let saved = last_queued(app);
         assert_eq!(saved.sidebar_hidden_sections, None);
     });
 

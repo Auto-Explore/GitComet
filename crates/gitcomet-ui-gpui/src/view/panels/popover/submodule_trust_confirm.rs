@@ -163,7 +163,8 @@ pub(super) fn panel(
             theme,
         )
         .on_click(theme, cx, move |this, _e, window, cx| {
-            this.store.dispatch(Msg::CancelSubmoduleTrustPrompt);
+            this.store
+                .dispatch(Msg::AnswerSubmoduleTrustPrompt { confirmed: false });
             match operation.clone() {
                 SubmoduleTrustPromptOperation::Add {
                     url,
@@ -173,9 +174,7 @@ pub(super) fn panel(
                     force,
                 } => {
                     let restored_branch = branch.unwrap_or_default();
-                    let restored_branch_for_input = restored_branch.clone();
                     let restored_name = name.unwrap_or_default();
-                    let restored_name_for_input = restored_name.clone();
                     this.submodule_url_input.update(cx, |input, cx| {
                         input.set_text(&url, cx);
                         cx.notify();
@@ -184,12 +183,12 @@ pub(super) fn panel(
                         input.set_text(path.display().to_string(), cx);
                         cx.notify();
                     });
-                    this.submodule_branch_input.update(cx, move |input, cx| {
-                        input.set_text(&restored_branch_for_input, cx);
+                    this.submodule_branch_input.update(cx, |input, cx| {
+                        input.set_text(&restored_branch, cx);
                         cx.notify();
                     });
-                    this.submodule_name_input.update(cx, move |input, cx| {
-                        input.set_text(&restored_name_for_input, cx);
+                    this.submodule_name_input.update(cx, |input, cx| {
+                        input.set_text(&restored_name, cx);
                         cx.notify();
                     });
                     this.submodule_add_advanced_expanded = !restored_name.is_empty() || force;
@@ -213,7 +212,8 @@ pub(super) fn panel(
         components::Button::new("submodule_trust_confirm", confirm_label)
             .style(components::ButtonStyle::Filled)
             .on_click(theme, cx, |this, _e, _window, cx| {
-                this.store.dispatch(Msg::ConfirmSubmoduleTrustPrompt);
+                this.store
+                    .dispatch(Msg::AnswerSubmoduleTrustPrompt { confirmed: true });
                 this.close_popover(cx);
             }),
         cx,

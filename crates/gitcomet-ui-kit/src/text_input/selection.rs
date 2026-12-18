@@ -272,7 +272,7 @@ impl TextInput {
         };
         let Some(line) = lines
             .get(starts.lines_starting_through(offset).saturating_sub(1))
-            .or_else(|| lines.first())
+            .or_else(|| lines.get(0))
         else {
             return self.logical_row_boundaries(offset);
         };
@@ -1161,7 +1161,7 @@ impl TextInput {
 
     fn wrapped_line_for_offset(
         starts: &LineStarts,
-        lines: &[EditorLine],
+        lines: &WrappedLines,
         offset: usize,
     ) -> (usize, usize) {
         let mut ix = starts.lines_starting_through(offset);
@@ -1549,13 +1549,9 @@ impl TextInput {
                 let local_x = position.x - bounds.left();
                 truncated_line_source_offset_for_x(line, local_x).min(self.content.len())
             }
-            TextInputLayout::Wrapped {
-                lines,
-                y_offsets,
-                row_counts,
-            } => {
+            TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, row_counts, line_height, local_y);
+                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 if require_shaped && !self.layout.painted_line_range.contains(&line_ix) {
                     return None;
@@ -1640,13 +1636,9 @@ impl TextInput {
                 let local_x = position.x - bounds.left();
                 truncated_line_source_offset_for_x(line, local_x).min(self.content.len())
             }
-            TextInputLayout::Wrapped {
-                lines,
-                y_offsets,
-                row_counts,
-            } => {
+            TextInputLayout::Wrapped { lines, y_offsets } => {
                 let local_y = position.y - bounds.top();
-                let line_ix = wrapped_line_index_for_y(y_offsets, row_counts, line_height, local_y);
+                let line_ix = wrapped_line_index_for_y(y_offsets, local_y);
                 let line_ix = line_ix.min(lines.len().saturating_sub(1));
                 let local_x = position.x - bounds.left();
                 let local_y_in_line =

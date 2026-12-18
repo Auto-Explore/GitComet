@@ -9,6 +9,7 @@ use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::{ConflictSide, RemoteUrlKind, ResetMode};
 
 mod feedback;
+mod retirement;
 mod validation;
 
 fn assert_auth_attempt_is_recoverable(state: &AppState) {
@@ -1476,16 +1477,88 @@ fn revert_signing_passphrase_failure_sets_passphrase_prompt() {
     );
 }
 
+fn tag_remotes(names: &[&str]) -> crate::model::Loadable<Vec<gitcomet_core::domain::Remote>> {
+    crate::model::Loadable::Ready(
+        names
+            .iter()
+            .map(|name| gitcomet_core::domain::Remote {
+                name: name.to_string(),
+                url: None,
+                default_branch: None,
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_late_tag_preview_timer_cannot_replace_the_current_push_destination() {
+    use gitcomet_core::services::CancellationToken;
+    use gitcomet_core::tag_push::{PushDestinations, TagPushMode, TagPushRequest};
+    let repo_id = RepoId(1);
+    let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
+    let opening = state.repos[0].lifetime_id();
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
+    let current = PushDestinations::from_urls(["current"]);
+    let mut timer = |state: &mut AppState, expected_destinations, cancellation| {
+        reduce(
+            &mut repos,
+            &AtomicU64::new(1),
+            state,
+            Msg::PreviewTagPush {
+                repo_id,
+                opening,
+                request: TagPushRequest {
+                    expected_destinations,
+                    mode: TagPushMode::All,
+                    remote: "publish".into(),
+                    branch: "main".into(),
+                    local_branch: "main".into(),
+                    head: gitcomet_core::domain::CommitId("1234567".into()),
+                    set_upstream: false,
+                },
+                cancellation,
+            },
+        )
+    };
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
+    state.repos[0].set_push_destinations([("publish".into(), current)].into());
+    let live = CancellationToken::new();
+    assert!(!timer(&mut state, Some(current), live.clone()).is_empty());
+    for stale in [None, Some(PushDestinations::from_urls(["earlier"]))] {
+        assert!(timer(&mut state, stale, CancellationToken::new()).is_empty());
+        assert!(!live.is_cancelled());
+    }
+    state.repos[0].set_remotes(crate::model::Loadable::Loading);
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+    state.repos[0].set_remotes(tag_remotes(&["origin"]));
+    assert!(timer(&mut state, None, CancellationToken::new()).is_empty());
+}
+
 #[test]
 fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
+    tag_auth_retry(false);
+}
+
+#[test]
+fn tag_push_auth_retry_cannot_run_in_a_replaced_repository() {
+    tag_auth_retry(true);
+}
+
+fn tag_auth_retry(replaced: bool) {
     use gitcomet_core::tag_push::{TagPushMode, TagPushRequest};
     let _lock = super::staged_auth_test_lock();
     clear_staged_git_auth();
     for mode in TagPushMode::ALL {
         let repo_id = RepoId(1);
         let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-push-auth");
+        state.repos[0].set_open(crate::model::Loadable::Ready(()));
+        state.repos[0].set_remotes(tag_remotes(&["publish"]));
+        let destination =
+            gitcomet_core::tag_push::PushDestinations::from_urls(["origin", "mirror"]);
+        state.repos[0].set_push_destinations([("publish".into(), destination)].into());
         let request = TagPushRequest {
             mode,
+            expected_destinations: Some(destination),
             remote: "publish".into(),
             branch: "releases/stable".into(),
             local_branch: "main".into(),
@@ -1501,10 +1574,19 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
             operation: AuthRetryOperation::RepoCommand {
                 repo_id,
                 command: RepoCommandKind::PushWithTags {
-                    request: request.clone(),
+                    push: crate::msg::TagPushCommand {
+                        opening: state.repos[0].lifetime_id(),
+                        request: request.clone(),
+                    },
                 },
             },
         });
+        if replaced {
+            state.repos[0].retire_repository_lifetime();
+            state.repos[0].set_open(crate::model::Loadable::Ready(()));
+            state.repos[0].set_remotes(tag_remotes(&["publish"]));
+            state.repos[0].set_push_destinations([("publish".into(), destination)].into());
+        }
         let effects = reduce(
             &mut repos,
             &AtomicU64::new(1),
@@ -1515,8 +1597,17 @@ fn tag_push_auth_retry_preserves_mode_destination_and_upstream_choice() {
                 secret: "test-token".into(),
             },
         );
+        if replaced {
+            assert!(
+                effects.is_empty(),
+                "a retry meant for an old opening must not stage credentials or push"
+            );
+            assert_eq!(state.repos[0].push_in_flight, 0);
+            assert!(state.auth_prompt.is_none());
+            continue;
+        }
         assert!(
-            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { request: retry, .. })] if retry == &request)
+            matches!(effects.as_slice(), [Effect::RepoCommand(RepoCommandEffect::PushWithTags { push, .. })] if push.request == request && push.opening==state.repos[0].lifetime_id())
         );
         assert_eq!(effects[0].git_auth().unwrap().secret, "test-token");
         assert_eq!(state.repos[0].push_in_flight, 1);
@@ -1531,8 +1622,11 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     use gitcomet_core::tag_push::{TagPushMode, TagPushPreview, TagPushRequest};
     let repo_id = RepoId(1);
     let (mut repos, mut state) = setup_open_repo(repo_id, "/tmp/tag-preview");
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
     let id_alloc = AtomicU64::new(1);
+    state.repos[0].set_remotes(tag_remotes(&["origin", "publish"]));
     let mut request = TagPushRequest {
+        expected_destinations: None,
         mode: TagPushMode::All,
         remote: "origin".into(),
         branch: "main".into(),
@@ -1540,6 +1634,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         head: gitcomet_core::domain::CommitId("1234567".into()),
         set_upstream: true,
     };
+    let opening = state.repos[0].lifetime_id();
     let old_token = CancellationToken::new();
     let effects = reduce(
         &mut repos,
@@ -1547,6 +1642,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         &mut state,
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request: request.clone(),
             cancellation: old_token.clone(),
         },
@@ -1568,6 +1664,7 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
         &mut state,
         Msg::PreviewTagPush {
             repo_id,
+            opening,
             request,
             cancellation: CancellationToken::new(),
         },
@@ -1614,6 +1711,58 @@ fn tag_push_preview_discards_stale_results_and_does_not_start_auth_or_mark_push_
     ));
     assert!(state.auth_prompt.is_none());
     assert_eq!(state.repos[0].push_in_flight, 0);
+
+    let previous = state.repos[0].tag_push_previews[1]
+        .as_ref()
+        .unwrap()
+        .clone();
+    state.repos[0].retire_repository_lifetime();
+    assert!(previous.cancellation.is_cancelled());
+    assert!(matches!(
+        state.repos[0].tag_push_previews[1].as_ref().unwrap().result,
+        crate::model::Loadable::NotLoaded
+    ));
+
+    let mut dispatch = |state: &mut AppState, opening| {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            state,
+            Msg::PreviewTagPush {
+                repo_id,
+                opening,
+                request: previous.request.clone(),
+                cancellation: CancellationToken::new(),
+            },
+        )
+    };
+    let next = state.repos[0].lifetime_id();
+    state.repos[0].set_remotes(tag_remotes(&["publish"]));
+    assert!(dispatch(&mut state, next).is_empty(), "still opening");
+    state.repos[0].set_open(crate::model::Loadable::Ready(()));
+    assert!(
+        dispatch(&mut state, opening).is_empty(),
+        "a late timer for the previous opening"
+    );
+    assert!(!dispatch(&mut state, next).is_empty());
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::TagPushPreviewLoaded {
+            repo_id,
+            mode: TagPushMode::All,
+            generation,
+            result: Ok(TagPushPreview::default()),
+        }),
+    );
+    assert!(
+        state.repos[0].tag_push_previews[1]
+            .as_ref()
+            .unwrap()
+            .result
+            .is_loading()
+    );
 }
 
 /// A refspec fetch that needs credentials replays with exactly its remote

@@ -44,9 +44,14 @@ impl DiffStreamView {
             None, section, offset, pitch, cx,
         ));
         let _ = measure_allocations(|| {});
+        let pane = section.renderer().unwrap().read(cx);
+        pane.take_change_builds();
         let (_, costs) = measure_allocations(|| {
-            for _ in 0..1000 {
+            for i in 0..1000 {
                 let live = section.live.as_mut().unwrap();
+                if i % 2 == 0 {
+                    live.edits.clear();
+                }
                 live.edits
                     .measure_source(black_box(live.renderer.read(cx)), black_box(pitch));
                 let at = super::super::geometry::Anchor::at(
@@ -62,6 +67,15 @@ impl DiffStreamView {
         });
         assert_eq!(costs.alloc_ops, 0, "{costs:?}");
         assert_eq!(costs.realloc_ops, 0, "{costs:?}");
+        assert_eq!(pane.take_change_builds(), (0, 0));
+        let stops = pane.diff_nav_entries();
+        assert_eq!(pane.take_change_builds(), (0, 1));
+        assert!(
+            stops.iter().copied().eq(section
+                .edits()
+                .iter()
+                .map(|edit| { pane.diff_visual_ix_for_source_visible_ix(edit.first) }))
+        );
     }
 
     pub(in crate::view) fn assert_minimap_allocations(&self, cx: &App) {

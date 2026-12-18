@@ -159,7 +159,24 @@ pub struct GraphRow {
 
 pub(in crate::view) type FromNodeCols = SmallVec<[u16; 2]>;
 
+/// Only unbranched nodes can join an author run. Neighbouring rows outside
+/// the display window need neither the frontier nor any paint segments.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) struct AuthorLane {
+    pub column: u16,
+    pub color_ix: LaneColorIx,
+}
+
 impl GraphRow {
+    pub(in crate::view) fn author_lane(&self) -> Option<AuthorLane> {
+        (!self.is_merge && self.joins_in.is_empty() && self.edges_out.is_empty()).then_some(
+            AuthorLane {
+                column: self.node_col,
+                color_ix: self.node_color_ix,
+            },
+        )
+    }
+
     /// The node can take its colour from another column, even at a root
     /// where no outgoing edge remains to identify the winning lane.
     pub(in crate::view) fn node_join(&self) -> Option<GraphEdge> {

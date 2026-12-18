@@ -1574,15 +1574,6 @@ impl HistoryView {
         selected_branch_for_history_row(self.selected_branch.as_ref(), repo_id, selected)
     }
 
-    pub(in super::super) fn history_visible_column_preferences(&self) -> (bool, bool, bool, bool) {
-        (
-            self.history_show_graph,
-            self.history_show_author,
-            self.history_show_date,
-            self.history_show_sha,
-        )
-    }
-
     pub(in super::super) fn history_visible_columns(&self) -> (bool, bool, bool, bool) {
         let available = self.history_content_width;
         let layout = HistoryColumnDragLayout {
@@ -1750,13 +1741,6 @@ impl HistoryView {
         cx.notify();
     }
 
-    pub(in super::super) fn history_tag_preferences(&self) -> (bool, bool) {
-        (
-            self.history_show_tags,
-            self.history_auto_fetch_tags_on_repo_activation,
-        )
-    }
-
     pub(in super::super) fn history_graph_width(&self) -> Pixels {
         if !self.shares_canvas {
             return self.history_col_graph;
@@ -1879,15 +1863,11 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ =
-                    root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverAt(kind.into(), anchor),
+            window,
+            cx,
+        );
     }
 
     /// Opens an extension's `items` as a menu at `anchor`, the control
@@ -1917,18 +1897,11 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let kind: PopoverRequest = kind.into();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenPopoverForBounds(kind, anchor_bounds),
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        self.root_view.defer_window_request(
+            RootRequest::OpenPopoverForBounds(kind.into(), anchor_bounds),
+            window,
+            cx,
+        );
     }
 
     /// Say why a tag's reveal found no row: the log shows branches, and no

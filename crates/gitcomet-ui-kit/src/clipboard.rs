@@ -289,7 +289,7 @@ pub fn complete_file_move<T: 'static>(
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test, feature = "test-support"))]
 pub fn snapshot<T: 'static>(cx: &gpui::Context<T>) -> Option<gpui::ClipboardItem> {
     cx.read_from_clipboard()
 }

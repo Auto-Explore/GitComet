@@ -32,7 +32,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
                 let mut input = TextInput::new(
                     TextInputOptions {
                         multiline: true,
-                        chromeless: true,
+                        chrome: TextInputChrome::None,
                         soft_wrap,
                         text_size: Some(16.0),
                         ..Default::default()
@@ -57,6 +57,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
                 wrapped.wrap.row_counts[0],
                 wrapped.layout.bounds.unwrap().size.height,
                 wrapped.layout.line_height,
+                wrapped.wrap.projection().generation(),
             )
         })
     };
@@ -68,6 +69,7 @@ fn deferred_editor_face_reshapes_visible_input_and_rewraps_at_its_actual_width(
     assert!(registered.0 > fallback.0, "{fallback:?} -> {registered:?}");
     assert!(registered.1 > fallback.1, "{fallback:?} -> {registered:?}");
     assert_eq!(registered.2, registered.3 * registered.1 as f32);
+    assert_ne!(registered.4, fallback.4);
     draw_frame(cx);
     assert_eq!(dimensions(cx), registered);
 }
@@ -198,7 +200,9 @@ fn draw_and_assert_end_caret(
             let TextInputLayout::Wrapped { lines, .. } = input.layout.last.as_ref().unwrap() else {
                 panic!("wrapped layout")
             };
-            let rows = lines.iter().map(EditorLine::line_count).sum::<usize>();
+            let rows = (0..lines.len())
+                .map(|ix| lines[ix].line_count())
+                .sum::<usize>();
             let bounds = input.layout.bounds.unwrap();
             let line_height = input.layout.line_height;
             let expected_top = bounds.top() + line_height * (rows - 1) as f32;
@@ -357,6 +361,7 @@ fn shrinking_wrap_estimates_fill_the_viewport_in_the_same_frame(cx: &mut gpui::T
             // Model a pessimistic estimate before these lines have been shaped.
             // Each pass exposes another line as the previous one shrinks.
             input.wrap.row_counts.fill(40);
+            input.wrap.invalidate_geometry();
             input.wrap.row_counts_current.fill(false);
             input.wrap.recompute_requested = false;
             input.wrap.pending_job = None;
@@ -371,17 +376,12 @@ fn shrinking_wrap_estimates_fill_the_viewport_in_the_same_frame(cx: &mut gpui::T
         let input = input.read(app);
         let viewport = view.read(app).scroll.bounds();
         let origin = input.layout.bounds.unwrap().top();
-        let TextInputLayout::Wrapped {
-            lines,
-            y_offsets,
-            row_counts,
-        } = input.layout.last.as_ref().unwrap()
+        let TextInputLayout::Wrapped { lines, y_offsets } = input.layout.last.as_ref().unwrap()
         else {
             panic!("wrapped layout")
         };
         let visible = visible_wrapped_line_range(
             y_offsets,
-            row_counts,
             input.layout.line_height,
             viewport.top() - origin,
             viewport.bottom() - origin,
@@ -467,6 +467,7 @@ fn wrapped_reveals_survive_multiple_destination_layout_corrections(cx: &mut gpui
             input.update(app, |input, _| {
                 // A foreground estimate may stop before reaching the target.
                 input.wrap.row_counts.fill(1);
+                input.wrap.invalidate_geometry();
                 input.wrap.row_counts_current.fill(false);
                 input.wrap.recompute_requested = false;
                 input.wrap.pending_job = None;
@@ -812,6 +813,8 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
                     "an idle frame must retain measured rows"
                 );
                 if let Some(job) = input.wrap.pending_job {
+                    let before = input.wrap_projection(count);
+                    let offsets = input.wrap.offsets(px(18.));
                     input.complete_wrap_recompute_job(
                         job.sequence,
                         job.width_key,
@@ -820,6 +823,12 @@ fn wrap_estimates_do_not_replace_current_rows_on_small_or_large_documents(
                         cx,
                     );
                     assert_eq!(&input.wrap.row_counts[..3], &[7, 9, 3]);
+                    let after = input.wrap_projection(count);
+                    assert_ne!(after.generation(), before.generation());
+                    assert_eq!(&after.line_starts()[..4], &[0, 7, 16, 19]);
+                    let measured = input.wrap.offsets(px(18.));
+                    assert!(!Arc::ptr_eq(&offsets, &measured));
+                    assert_eq!(measured[3], px(19. * 18.));
                 }
             });
         });
@@ -991,11 +1000,15 @@ fn painted_rows_and_height(
 ) -> (usize, Pixels) {
     cx.update(|_window, app| {
         let input = input.read(app);
-        let TextInputLayout::Wrapped { row_counts, .. } = input.layout.last.as_ref().unwrap()
-        else {
-            panic!("wrapped layout")
-        };
-        let rows = total_wrap_rows(row_counts);
+        assert!(matches!(
+            input.layout.last,
+            Some(TextInputLayout::Wrapped { .. })
+        ));
+        let rows = input
+            .wrap
+            .cache
+            .expect("wrap height for the painted layout")
+            .rows;
         let height = input.layout.bounds.unwrap().size.height;
         (rows, height)
     })
@@ -1131,11 +1144,16 @@ fn wrapped_paste_reveals_the_caret_without_another_event(cx: &mut gpui::TestAppC
 struct GutterView {
     input: Entity<TextInput>,
     rendered_rows: Vec<usize>,
+    projection: WrapProjection,
 }
 
 impl Render for GutterView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rendered_rows = self.input.read(cx).wrap_row_counts().to_vec();
+        self.projection = self
+            .input
+            .read(cx)
+            .wrap_projection(self.rendered_rows.len());
         div().w(px(280.0)).child(self.input.clone())
     }
 }
@@ -1177,6 +1195,7 @@ fn mount_cached_gutter(
         let gutter = cx.new(|_| GutterView {
             input,
             rendered_rows: Vec::new(),
+            projection: Default::default(),
         });
         CachedGutterHost { gutter }
     });
@@ -1195,6 +1214,87 @@ fn mount_cached_gutter(
     }
     draw_requested_frames(cx);
     (host, gutter, input, cx)
+}
+
+#[gpui::test]
+fn a_wrap_correction_can_move_line_numbers_without_changing_height(cx: &mut gpui::TestAppContext) {
+    let (_host, gutter, input, cx) = mount_cached_gutter(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.set_text(format!("short\n{}", "several words ".repeat(6)), cx);
+        })
+    });
+    draw_frame(cx);
+    draw_requested_frames(cx);
+    let original = cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            let measured = input.wrap.row_counts.clone();
+            assert_eq!(measured[0], 1);
+            assert!(measured[1] > 1);
+            // Off-screen estimates can be too high and too low by the same amount.
+            input.wrap.row_counts.swap(0, 1);
+            input.wrap.invalidate_geometry();
+            input.wrap.row_counts_current.fill(false);
+            input.wrap.recompute_requested = false;
+            input.wrap.pending_job = None;
+            input.interaction.pending_cursor_autoscroll = false;
+            cx.notify();
+            measured
+        })
+    });
+    cx.run_until_parked();
+    let requested = cx.update(|window, app| window.simulate_next_frame(app));
+    assert!(
+        requested > 0,
+        "a corrected line number must request a frame"
+    );
+    draw_requested_frames(cx);
+    cx.update(|_, app| {
+        assert_eq!(input.read(app).wrap_row_counts(), original);
+        let last = gutter.read(app);
+        assert_eq!(last.rendered_rows, original);
+        assert_eq!(last.projection.line_for_visual_row(1), (1, false));
+    });
+}
+
+#[gpui::test]
+fn typing_within_a_row_reuses_measured_line_starts_and_pixel_offsets(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_host, _gutter, input, cx) = mount_cached_gutter(cx);
+    let before = cx.update(|_, app| {
+        input.update(app, |input, _| {
+            let line_height = input.layout.line_height;
+            (input.wrap_projection(1), input.wrap.offsets(line_height))
+        })
+    });
+    cx.simulate_input("s");
+    draw_requested_frames(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, _| {
+            let after = input.wrap_projection(1);
+            assert_eq!(after.total_rows(), before.0.total_rows());
+            assert_eq!(after.generation(), before.0.generation());
+            assert!(std::ptr::eq(after.line_starts(), before.0.line_starts()));
+            assert!(Arc::ptr_eq(
+                &input.wrap.offsets(input.layout.line_height),
+                &before.1
+            ));
+        })
+    });
+    cx.simulate_input(&" more words".repeat(12));
+    draw_requested_frames(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, _| {
+            let after = input.wrap_projection(1);
+            assert!(after.total_rows() > before.0.total_rows());
+            assert_ne!(after.generation(), before.0.generation());
+            assert!(!Arc::ptr_eq(
+                &input.wrap.offsets(input.layout.line_height),
+                &before.1
+            ));
+        })
+    });
 }
 
 #[gpui::test]
@@ -1311,4 +1411,149 @@ fn wrapped_frames_after_edits_do_not_build_a_line_index(cx: &mut gpui::TestAppCo
             });
         });
     }
+}
+
+#[test]
+fn unchanged_measured_rows_share_gutter_and_pixel_offsets_on_scroll() {
+    let mut wrap = WrapState::new();
+    wrap.row_counts = (0..100_000).map(|row| [3, 1, 2][row % 3]).collect();
+    let projection = wrap.projection().clone();
+    assert_eq!(projection.total_rows(), 200_001);
+    let visual = wrap.offsets(px(17.7));
+    let mut y = px(0.);
+    for (row, &height) in visual.iter().enumerate() {
+        assert_eq!(height, y);
+        y += px(17.7) * wrap.row_counts[row] as f32;
+    }
+    for _ in 0..60 {
+        assert!(std::ptr::eq(
+            projection.line_starts(),
+            wrap.projection().line_starts()
+        ));
+        assert!(Arc::ptr_eq(&visual, &wrap.offsets(px(17.7))));
+    }
+    let resized = wrap.offsets(px(20.0));
+    assert_ne!(visual[1], resized[1]);
+    assert!(std::ptr::eq(
+        projection.line_starts(),
+        wrap.projection().line_starts()
+    ));
+}
+
+#[test]
+fn a_wrapped_line_owns_its_gutter_rows_and_numbers_only_the_first() {
+    let mut wrap = WrapState::new();
+    wrap.row_counts = vec![3, 0, 2];
+    let layout = wrap.projection();
+    assert_eq!(layout.line_starts(), &[0, 3, 4]);
+    assert_eq!(layout.total_rows(), 6);
+    let expected = [
+        (0, false),
+        (0, true),
+        (0, true),
+        (1, false),
+        (2, false),
+        (2, true),
+    ];
+    for (ix, want) in expected.into_iter().enumerate() {
+        assert_eq!(layout.line_for_visual_row(ix), want);
+        assert_eq!(
+            WrapProjection::unwrapped(6).line_for_visual_row(ix),
+            (ix, false)
+        );
+    }
+}
+
+#[gpui::test]
+fn a_wrap_projection_tracks_layout_width_edits_and_missing_counts(cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(cx);
+    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let input = seed_wrapped_input(&view, cx, &("word ".repeat(24) + "\nend"));
+    cx.run_until_parked();
+    draw_frame(cx);
+    let original = cx.update(|_, app| input.read(app).wrap_projection(2));
+    assert!(!original.line_starts().is_empty());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.width += px(150.);
+            cx.notify();
+        })
+    });
+    draw_frame(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            let wider = input.wrap_projection(2);
+            assert_ne!(wider.generation(), original.generation());
+            let stale = input.wrap_projection(3);
+            assert_eq!(stale.total_rows(), 3);
+            assert!(stale.line_starts().is_empty());
+            input.set_text("x\ny", cx);
+            assert_ne!(input.wrap_projection(2).generation(), wider.generation());
+        })
+    });
+    draw_frame(cx);
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            assert_eq!(input.wrap_projection(2).line_starts(), &[0, 1]);
+            input.set_soft_wrap(false, cx);
+            let unwrapped = input.wrap_projection(2);
+            assert_eq!(unwrapped.total_rows(), 2);
+            assert!(unwrapped.line_starts().is_empty());
+        })
+    });
+}
+
+#[gpui::test]
+fn scrolling_a_large_wrapped_document_retains_only_the_shaped_lines(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(WrappedInputView::new);
+    let input = seed_wrapped_input(&view, cx, &"x\n".repeat(100_000));
+    cx.run_until_parked();
+    draw_frame(cx);
+    let (height, projection, offsets) = cx.update(|_, app| {
+        let input = input.read(app);
+        let Some(TextInputLayout::Wrapped { y_offsets, .. }) = input.layout.last.as_ref() else {
+            panic!("wrapped fixture")
+        };
+        (
+            input.layout.line_height,
+            input.wrap_projection(100_001),
+            y_offsets.clone(),
+        )
+    });
+    let mut max_slots = 0;
+    for ix in 0..60 {
+        cx.update(|_, app| {
+            view.read(app)
+                .scroll
+                .set_offset(point(px(0.), -(height * (ix as f32))));
+        });
+        draw_frame(cx);
+        cx.update(|_, app| {
+            let input = input.read(app);
+            let Some(TextInputLayout::Wrapped { lines, y_offsets }) = input.layout.last.as_ref()
+            else {
+                panic!("wrapped fixture")
+            };
+            assert!(Arc::ptr_eq(y_offsets, &offsets));
+            let current = input.wrap_projection(100_001);
+            assert!(std::ptr::eq(
+                projection.line_starts(),
+                current.line_starts()
+            ));
+            assert_eq!(lines.len(), 100_001);
+            max_slots = max_slots.max(lines.capacity());
+            assert_eq!(lines[0].len(), 1, "off-screen caret still shaped");
+            assert!(
+                input
+                    .layout
+                    .painted_line_range
+                    .clone()
+                    .all(|row| lines[row].len() == 1)
+            );
+        });
+    }
+    assert!(
+        max_slots < 100,
+        "allocated slots for {max_slots} wrapped lines per frame"
+    );
 }

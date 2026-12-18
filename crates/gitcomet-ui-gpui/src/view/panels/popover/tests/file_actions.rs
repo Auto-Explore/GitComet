@@ -1,9 +1,9 @@
 use super::*;
 use crate::view::panels::popover::context_menu::context_menu_shortcut_entry_ix;
-use crate::view::panels::tests::wait_for_main_pane_condition;
 use crate::view::panels::tests::{
     app_state_with_repo, opening_repo_state, push_test_state, set_test_file_status,
 };
+use crate::view::panels::tests::{diff_renderer, wait_for_main_pane_condition};
 
 fn context_menu_entry_disabled(model: &ContextMenuModel, label: &str) -> bool {
     model
@@ -2397,6 +2397,7 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = RepoId(994);
+    let renderer = diff_renderer(cx, &view);
     cx.update(|_, app| {
         view.update(app, |this, cx| {
             let mut repo = opening_repo_state(repo_id, &std::env::temp_dir());
@@ -2421,7 +2422,7 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
     });
     cx.update(|_, app| {
         view.update(app, |this, cx| {
-            assert!(this.diff_renderer.read(cx).displays_converted_payload());
+            assert!(renderer.read(cx).displays_converted_payload());
             this.popover_host.update(cx, |host, cx| {
                 let model = host
                     .context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 }, cx)
@@ -2451,6 +2452,7 @@ fn textconv_path_offers_hunk_actions_and_blame_only_for_stored_lines(
         std::fs::write(file.path(), text).unwrap();
         FileDiffTextSource::new(file.path().to_owned()).with_lease(SideLease::file(file))
     };
+    let renderer = diff_renderer(cx, &view);
     let mut show = |diff_file: Loadable<Option<Arc<FileDiffText>>>| {
         cx.update(|_, app| {
             view.update(app, |this, cx| {
@@ -2467,7 +2469,7 @@ fn textconv_path_offers_hunk_actions_and_blame_only_for_stored_lines(
                     ..TextAttributes::default()
                 }));
                 push_test_state(this, app_state_with_repo(repo, repo_id), cx);
-                this.diff_renderer.update(cx, |renderer, cx| {
+                renderer.update(cx, |renderer, cx| {
                     renderer.set_annotate_enabled(false, cx);
                     renderer.set_annotate_enabled(true, cx);
                 });
@@ -2486,8 +2488,7 @@ fn textconv_path_offers_hunk_actions_and_blame_only_for_stored_lines(
                 })
             })
         });
-        let blame_painted =
-            cx.update(|_, app| view.read(app).diff_renderer.read(app).annotation_active());
+        let blame_painted = cx.update(|_, app| renderer.read(app).annotation_active());
         (stage_hunk_offered, blame_requested, blame_painted)
     };
 

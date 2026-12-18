@@ -173,7 +173,7 @@ fn mixed_local_chunks_survive_an_unrelated_store_revision(cx: &mut gpui::TestApp
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let range = &pane.conflict_resolved_output_block_map.ranges()[1];
+            let range = &pane.conflict_output_blocks().ranges()[1];
             let line = output[..range.start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
@@ -274,7 +274,7 @@ fn removing_a_local_chunk_resumes_the_deferred_full_snapshot(cx: &mut gpui::Test
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let line = output[..pane.conflict_resolved_output_block_map.ranges()[1].start]
+            let line = output[..pane.conflict_output_blocks().ranges()[1].start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
                 .count();
@@ -344,7 +344,7 @@ fn manual_edits_in_duplicate_chunks_survive_a_full_rebuild(cx: &mut gpui::TestAp
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let output = pane.current_conflict_resolved_output_text(cx);
-            let line = output[..pane.conflict_resolved_output_block_map.ranges()[1].start]
+            let line = output[..pane.conflict_output_blocks().ranges()[1].start]
                 .bytes()
                 .filter(|byte| *byte == b'\n')
                 .count();
@@ -374,7 +374,7 @@ fn manual_edits_in_duplicate_chunks_survive_a_full_rebuild(cx: &mut gpui::TestAp
                     .all(|block| block.resolved
                         && block.choice == conflict_resolver::ConflictChoice::Theirs)
             );
-            let ranges = pane.conflict_resolved_output_block_map.ranges().to_vec();
+            let ranges = pane.conflict_output_blocks().ranges().to_vec();
             pane.conflict_resolver_input.update(cx, |input, cx| {
                 input.replace_utf8_range(ranges[2].clone(), "manual second chunk\n", cx);
                 input.replace_utf8_range(ranges[1].clone(), "manual first chunk\n", cx);
@@ -405,5 +405,130 @@ fn manual_edits_in_duplicate_chunks_survive_a_full_rebuild(cx: &mut gpui::TestAp
             renderer.read(app).conflict_resolver_input.read(app).text(),
             expected
         );
+    });
+}
+
+#[gpui::test]
+fn collapsed_aligned_rows_keep_their_conflict_and_absent_base(cx: &mut gpui::TestAppContext) {
+    collapsed_chunk(
+        cx,
+        false,
+        "collapsed_two_way_ours_1",
+        "collapsed_two_way_theirs_1",
+        "collapsed_two_way_ours_active_1",
+    );
+}
+
+#[gpui::test]
+fn collapsed_three_way_rows_keep_their_conflict_and_base(cx: &mut gpui::TestAppContext) {
+    collapsed_chunk(
+        cx,
+        true,
+        "collapsed_three_way_base_1",
+        "collapsed_three_way_theirs_1",
+        "collapsed_three_way_ours_active_1",
+    );
+}
+
+fn collapsed_chunk(
+    cx: &mut gpui::TestAppContext,
+    three_way: bool,
+    label_column: &'static str,
+    other_column: &'static str,
+    accent: &'static str,
+) {
+    use crate::view::test_support::{drain_store_worker, popover_kind};
+    use conflict_resolver::{ConflictChoice, ConflictResolverViewMode};
+    let (_store, view, renderer, cx) = open_resolver(cx);
+    cx.simulate_resize(gpui::size(px(1500.0), px(1000.0)));
+    let mode = if three_way {
+        ConflictResolverViewMode::ThreeWay
+    } else {
+        ConflictResolverViewMode::TwoWayDiff
+    };
+    let anchor = cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.conflict_resolver_set_view_mode(mode, cx);
+            pane.conflict_resolver_select_conflict(1, cx);
+            let anchor = pane.conflict_resolver.nav_anchor.expect("second block");
+            pane.conflict_resolver_pick_at(1, ConflictChoice::Theirs, cx);
+            if !pane.conflict_resolver.hide_resolved {
+                pane.conflict_resolver_toggle_hide_resolved(cx);
+            }
+            anchor
+        })
+    });
+    drain_store_worker(&view, cx);
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            let resolver = &mut pane.conflict_resolver;
+            assert!(three_way || resolver.two_way_uses_aligned_rows());
+            // The base flag is a property of the chunk, independent of layout.
+            resolver.conflict_has_base[1] = three_way;
+            pane.conflict_resolver_select_conflict(0, cx);
+            cx.notify();
+        })
+    });
+    focus_diff_panel(cx, &view);
+    draw_and_drain_test_window(cx);
+    let label = cx.debug_bounds(label_column).expect("collapsed summary");
+    let other = cx
+        .debug_bounds(other_column)
+        .expect("collapsed cell in other column");
+    assert_eq!(label.top(), other.top());
+    let first = if three_way {
+        "conflict_header_base"
+    } else {
+        "conflict_header_ours"
+    };
+    for (heading, row) in [(first, label), ("conflict_header_theirs", other)] {
+        let header = cx.debug_bounds(heading).expect("source header");
+        assert!(
+            (header.left() - row.left()).abs() <= px(1.),
+            "{header:?} {row:?}"
+        );
+    }
+    assert!(cx.debug_bounds(accent).is_none());
+    cx.simulate_click(label.center(), gpui::Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds(accent).is_some());
+    cx.update(|window, app| {
+        let pane = renderer.read(app);
+        assert!(pane.diff_panel_focus_handle.is_focused(window));
+        assert_eq!(pane.conflict_resolver.active_conflict, Some(1));
+        assert_eq!(pane.conflict_resolver.nav_anchor.unwrap().id, anchor.id);
+    });
+
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.conflict_resolver_select_conflict(0, cx)
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let point = cx.debug_bounds(other_column).unwrap().center();
+    cx.simulate_mouse_move(point, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(point, gpui::MouseButton::Right, gpui::Modifiers::default());
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        assert_eq!(
+            renderer.read(app).conflict_resolver.active_conflict,
+            Some(1)
+        );
+        let menu = popover_kind(view.read(app), app);
+        let Some(PopoverKind::ConflictResolverChunkMenu {
+            conflict_ix,
+            has_base,
+            is_three_way,
+            selected_choices,
+            ..
+        }) = menu
+        else {
+            panic!("expected the collapsed chunk menu");
+        };
+        assert_eq!(conflict_ix, 1);
+        assert_eq!(has_base, three_way);
+        assert_eq!(is_three_way, three_way);
+        assert_eq!(selected_choices, [ConflictChoice::Theirs]);
     });
 }

@@ -76,12 +76,7 @@ fn bare_context_menus_preserve_supported_actions_and_existing_disabled_reasons(
                     if let ContextMenuItem::Entry {
                         action, disabled, ..
                     } = item
-                        && matches!(
-                            action.as_ref(),
-                            ContextMenuAction::ApplyStash { .. }
-                                | ContextMenuAction::PopStash { .. }
-                                | ContextMenuAction::DropStashConfirm { .. }
-                        )
+                        && matches!(action.as_ref(), ContextMenuAction::Stash { .. })
                     {
                         guarded_entries += 1;
                         assert!(*disabled);

@@ -444,6 +444,16 @@ impl OperationLock {
     }
 
     fn acquire_at(coordination_path: &Path, intent_path: &Path) -> Result<Self> {
+        Self::acquire_with_wait(coordination_path, intent_path, || {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        })
+    }
+
+    fn acquire_with_wait(
+        coordination_path: &Path,
+        intent_path: &Path,
+        mut wait_for_pruner: impl FnMut(),
+    ) -> Result<Self> {
         let file = lock_named(coordination_path, |file| {
             // A conversion holds the file alone, and its intent, while it
             // runs; the stale-lock pruner holds the file alone for a moment.
@@ -453,7 +463,7 @@ impl OperationLock {
                     Err(std::fs::TryLockError::WouldBlock)
                         if check_conversion_intent(intent_path).is_ok() =>
                     {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
+                        wait_for_pruner();
                     }
                     Err(std::fs::TryLockError::WouldBlock) => break,
                     Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
@@ -781,30 +791,27 @@ mod tests {
         let intent = directory.path().join(".repository.bare-conversion.lock");
         let pruner = open_lock(&coordination).unwrap();
         pruner.try_lock().unwrap();
-        let (acquired_tx, acquired) = std::sync::mpsc::channel();
-        let operation = {
-            let (coordination, intent) = (coordination.clone(), intent.clone());
-            std::thread::spawn(move || {
-                let lock = OperationLock::acquire_at(&coordination, &intent);
-                acquired_tx.send(()).unwrap();
-                lock.map(drop)
-            })
-        };
-        // Still waiting while the pruner holds the file.
-        assert!(
-            acquired
-                .recv_timeout(std::time::Duration::from_millis(30))
-                .is_err()
-        );
-        std::fs::remove_file(&coordination).unwrap();
-        drop(HeldFileLock(pruner));
-        operation.join().unwrap().unwrap();
+        let mut pruner = Some(HeldFileLock(pruner));
+        // Finish the prune on the first contended attempt, independent of
+        // when the scheduler would wake a second thread.
+        let operation = OperationLock::acquire_with_wait(&coordination, &intent, || {
+            let held = pruner.take().expect("only the first attempt should wait");
+            std::fs::remove_file(&coordination).unwrap();
+            drop(held);
+        })
+        .unwrap();
+        assert!(pruner.is_none());
+        assert!(names(&coordination, &operation._file.0));
+        drop(operation);
 
         let conversion = open_lock(&coordination).unwrap();
         conversion.try_lock().unwrap();
         let held_intent = open_lock(&intent).unwrap();
         held_intent.try_lock().unwrap();
-        let refused = OperationLock::acquire_at(&coordination, &intent).map(drop);
+        let refused = OperationLock::acquire_with_wait(&coordination, &intent, || {
+            panic!("a conversion must be refused without waiting");
+        })
+        .map(drop);
         assert!(matches!(
             refused.unwrap_err().kind(),
             ErrorKind::RepositoryChanged

@@ -132,7 +132,7 @@ impl MainPaneView {
             cx.notify();
             let _ = self
                 .root_view
-                .update(cx, |root, cx| root.schedule_ui_settings_persist(cx));
+                .update(cx, |root, cx| root.schedule_layout_persist(cx));
         }
     }
 

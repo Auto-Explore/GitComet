@@ -133,7 +133,7 @@ impl EditIndex {
                 ix
             }
         };
-        let mut record = |rows: Range<usize>, sides: DiffChangeSides| {
+        pane.visit_change_markers(|rows: Range<usize>, sides: DiffChangeSides| {
             if sides != DiffChangeSides::default() {
                 let top = pane.diff_list_index(visual(rows.start));
                 let bottom = pane.diff_list_index(visual(rows.end) - 1) + 1;
@@ -147,21 +147,7 @@ impl EditIndex {
                     },
                 });
             }
-        };
-        if pane.diff_visible_is_file_view || pane.is_collapsed_diff_projection_active() {
-            let sides_of = pane.diff_block_sides_lookup();
-            let change = |rows: Range<usize>| {
-                let sides = sides_of(rows.clone());
-                record(rows, sides);
-            };
-            if pane.diff_visible_is_file_view {
-                pane.visit_file_changes(change);
-            } else {
-                pane.visit_collapsed_changes(change);
-            }
-        } else if !pane.is_stream_section() {
-            pane.visit_patch_markers(record);
-        }
+        });
         self.layout = Some(layout);
         true
     }

@@ -136,42 +136,28 @@ pub(super) fn rasterize_svg_preview_png(svg_bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct ParsedHunkHeader {
-    pub(super) old: String,
-    pub(super) new: String,
-    pub(super) heading: Option<String>,
+pub(super) struct ParsedHunkHeader<'a> {
+    pub(super) old: &'a str,
+    pub(super) new: &'a str,
+    pub(super) heading: Option<&'a str>,
     pub(super) old_start_line: u32,
     pub(super) old_line_count: u32,
     pub(super) new_start_line: u32,
     pub(super) new_line_count: u32,
 }
 
-pub(super) fn parse_unified_hunk_header_for_display(text: &str) -> Option<ParsedHunkHeader> {
-    fn parse_range(token: &str, prefix: char) -> Option<(String, u32, u32)> {
-        let body = token.strip_prefix(prefix)?;
-        let (start_text, count_text) = body.split_once(',').unwrap_or((body, "1"));
-        let start_line = start_text.parse::<u32>().ok()?;
-        let line_count = count_text.parse::<u32>().ok()?;
-        Some((token.to_string(), start_line, line_count))
-    }
-
-    let text = text.strip_prefix("@@")?.trim_start();
-    let (ranges, rest) = text.split_once("@@")?;
-    let ranges = ranges.trim();
-    let heading = rest.trim();
-
-    let mut it = ranges.split_whitespace();
-    let (old, old_start_line, old_line_count) = parse_range(it.next()?.trim(), '-')?;
-    let (new, new_start_line, new_line_count) = parse_range(it.next()?.trim(), '+')?;
-
+pub(super) fn parse_unified_hunk_header_for_display(text: &str) -> Option<ParsedHunkHeader<'_>> {
+    let header = gitcomet_core::diff::parse_unified_hunk_header(text.as_bytes())?;
+    let [old, new] = header.two_way()?;
+    let heading = std::str::from_utf8(header.heading).ok()?.trim();
     Some(ParsedHunkHeader {
-        old,
-        new,
-        heading: (!heading.is_empty()).then_some(heading.to_string()),
-        old_start_line,
-        old_line_count,
-        new_start_line,
-        new_line_count,
+        old: old.label,
+        new: new.label,
+        heading: (!heading.is_empty()).then_some(heading),
+        old_start_line: old.start,
+        old_line_count: old.count,
+        new_start_line: new.start,
+        new_line_count: new.count,
     })
 }
 
