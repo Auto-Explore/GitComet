@@ -331,28 +331,28 @@ impl DiffRenderer {
             "icons/arrow_left.svg",
             theme,
             scale,
-            can_back,
+            (!can_back).then_some("There is no previous file version in your navigation history."),
         )
+        .tooltip("Back to previous file version")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavBack { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_back".to_string())
-        .gitcomet_tooltip(theme, "Back to previous file version".into());
+        .debug_selector(|| "viewer_nav_back".to_string());
 
         let forward_btn = components::nav_arrow_button(
             "viewer_nav_forward",
             "icons/arrow_right.svg",
             theme,
             scale,
-            can_forward,
+            (!can_forward).then_some("There is no next file version in your navigation history."),
         )
+        .tooltip("Forward to next file version")
         .on_click(theme, cx, move |this, _e, _w, cx| {
             this.store.dispatch(Msg::ViewerNavForward { repo_id });
             cx.notify();
         })
-        .debug_selector(|| "viewer_nav_forward".to_string())
-        .gitcomet_tooltip(theme, "Forward to next file version".into());
+        .debug_selector(|| "viewer_nav_forward".to_string());
 
         // Keep the revision badge and its history arrows together.
         Some(

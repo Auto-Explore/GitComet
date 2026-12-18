@@ -1472,6 +1472,12 @@ fn the_resolver_saves_and_stages_from_the_bottom_bar(cx: &mut gpui::TestAppConte
         "the file's place shortens instead of running under the saves: {position:?} {slot:?}"
     );
 
+    for button in ["conflict_save", "conflict_save_stage"] {
+        assert_eq!(
+            crate::kit::test_support::hover_tooltip(cx, button).as_deref(),
+            Some("Resolve the remaining conflict before saving.")
+        );
+    }
     let conflicted = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
     let ops_before = store.snapshot().repos[0].ops_rev;
     click(cx, "conflict_save_stage");

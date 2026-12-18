@@ -637,6 +637,7 @@ struct ExternalToolInput {
 }
 
 pub(crate) struct SettingsWindowView {
+    toast_host: Entity<ToastHost>,
     extension_window: Option<extension_host::SettingsExtensions>,
     window_gates: Option<super::window_gates::WindowGates>,
     extension_dialog: Option<extension_host::SettingsDialog>,
@@ -1180,7 +1181,7 @@ impl SettingsWindowView {
         })
     }
 
-    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+    fn observe_environment(window: &mut Window, cx: &mut gpui::Context<Self>) {
         crate::environment::track_window(window, cx);
         cx.observe_global::<crate::environment::Environment>(|this, cx| {
             this.runtime_info.environment =
@@ -1188,6 +1189,10 @@ impl SettingsWindowView {
             cx.notify();
         })
         .detach();
+    }
+
+    pub(in crate::view) fn new(window: &mut Window, cx: &mut gpui::Context<Self>) -> Self {
+        Self::observe_environment(window, cx);
         window.set_window_title(&settings_window_title());
 
         let ui_session = crate::session_writes::load_for_window(cx);
@@ -1536,6 +1541,7 @@ impl SettingsWindowView {
             }
         });
         Self {
+            toast_host: cx.new(|cx| ToastHost::for_window(None, window, cx)),
             extension_window: extension_host::SettingsExtensions::new(window, theme, cx),
             window_gates: super::window_gates::WindowGates::new(cx),
             extension_dialog: None,

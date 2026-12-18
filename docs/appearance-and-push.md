@@ -7,6 +7,12 @@ Spacious continues the same step further again. Density changes spacing only —
 font sizes are a separate setting. Staging actions and the commit composer keep
 their existing positions.
 
+Right-click menus and submenus follow the same density and UI scale. At
+100% scale they are at least 280 px wide when there is room. They shrink
+to fit smaller windows. A rounded highlight marks the active row. Delete
+and remove actions use red icons with regular text. Keyboard hints and
+submenu arrows align on the right.
+
 Font sizes are saved separately and apply immediately across open windows:
 
 | Setting | Default | Range | Applies to |
@@ -79,7 +85,7 @@ branches outside GitComet, an inactive tab can keep its previous label
 until you select it, just like its worktree row in the sidebar.
 
 To name a group in one workspace, right-click the header or press Shift+F10
-and choose **Rename group…**. This opens the name field in **Global Settings
+and choose **Rename group**. This opens the name field in **Global Settings
 → Workspaces → Tab groups**. Enter a name and press Enter or click **Save**.
 Choose **Reset** to follow the [repository name](repository-settings.md) again.
 
@@ -220,6 +226,23 @@ the branch focus or author filter or widen the history view. If the
 commit is already visible, the filters stay in place. Scrolling by hand
 or selecting another row cancels a jump while Git is still loading.
 
+### Adding a worktree
+
+Right-click a branch and choose **Open in new worktree**. **Create new branch**
+starts checked. Enter a new branch name in the first field and choose its
+starting point under **Start from**. **Add** requires a valid new branch name
+even if you have already chosen a folder.
+
+GitComet suggests a folder beside the current checkout. For a checkout at
+`/code/Comet` and a starting branch of `feature/login`, the suggestion is
+`/code/Comet-feature-login`. Typing `fix/session` changes the suggestion to
+`/code/Comet-fix-session`. The branch name keeps its slashes.
+
+To check out an existing branch, uncheck **Create new branch**. The folder
+then follows **Checkout branch**. If that branch is already checked out,
+**Open worktree** takes you there. Editing the folder, clearing it or choosing
+one with **Browse** stops automatic updates until you reopen the dialog.
+
 ### Rows in a narrow sidebar
 
 Items in the Branches tab stay on one line. As you narrow the sidebar,
@@ -295,15 +318,77 @@ The card shows up to four refs at first. Select **+N** to see the rest.
 Long lists scroll inside the card. Select **Show less** to return to the
 first four refs. The arrow on a branch or stash badge opens its actions.
 
+## Repository tab context menu
+
+In both the tab menu and the repository picker, **Open repository location**
+appears just above **Repository Settings** and opens the checkout in your
+file manager.
+
+Right-click a repository tab and open **Move**. Choose **Move to new window**
+or select another workspace. GitComet lists the other workspaces in order of
+most recent use.
+
+## Clipboard notifications
+
+Copy actions show a notification in the window where you used the menu,
+button or keyboard shortcut. The message identifies what you copied,
+such as a branch name, relative path or terminal selection. When you copy
+a commit, stash or recorded submodule SHA, the notification shows the first
+eight characters and the clipboard holds the full ID.
+
+In the Files sidebar, Copy and Cut report how many items you put on the
+clipboard. Pressing Escape to cancel a cut leaves the items available to
+paste as copies.
+
 ## History context menu
 
-Right-click anywhere on a history row, including its branch and tag badges, to
-open the same menu. It includes commit actions and named groups for each local
-branch, remote branch and tag on that commit. Expand a group to act on that ref;
-only one group opens at a time. Sidebar ref menus remain specific to their ref.
+Right-click a history row or its badges to open the commit menu. Local branches,
+remote branches and tags appear in shaded groups above the commit actions.
+Expand a group to see its actions. Only one group opens at a time.
+Sidebar menus show actions for the selected branch or tag.
 
-Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
-activate and Escape to close and return focus.
+An arrow at the right edge opens a submenu. Hover briefly or click to open
+it. The submenu stays alongside its parent when there is room. In a narrow
+window, use the back row to return.
+
+Choose **Compare** on a commit, branch or tag to mark it or compare it
+with the working tree. Once you have a mark you can clear it here, compare
+another revision with it or compare from the merge base.
+
+On a commit, **Rebase** offers regular and interactive rebase when the
+commit is not HEAD. **Merge** offers the default and no-fast-forward
+modes. On another branch, **Merge** also includes **Squash into current**.
+The history action **Squash N commits** stays on the main menu because it
+rewrites the selected commits.
+
+In history or file history, open **Export** to save changes as a patch.
+**Patch** asks for a folder and writes the clicked commit to
+`commit-<short SHA>.patch`. To save a series, select two or more commits
+in history, right-click one of them and choose **Patch multiple commits**.
+Choose a name for the single `.patch` file. The series includes only those
+commits, with ancestors first and each author and message preserved.
+Skipped commits can contain changes the selected commits depend on, so
+check the result when applying the series. Merge commits and empty commits
+cannot be exported. A failed export leaves the destination unchanged.
+
+**Export → Copy changes to clipboard** copies the clicked commit's file
+paths, line ranges and added and removed lines. A merge is compared with
+its first parent. A renamed file, a mode change or a binary change can
+appear without any text lines. GitComet confirms the copy with a
+notification. Empty or truncated results leave your clipboard unchanged.
+If you start another commit copy in any GitComet window, it cancels the
+earlier request. If you copy something else while GitComet reads the
+commit, GitComet keeps the newer clipboard contents.
+
+In the history, file history and reflog menus, choose **Reset** and then
+**Reset soft**, **Reset mixed** or **Reset hard**. The red icons indicate
+that each mode moves HEAD. Hard reset can also discard working tree changes.
+Each opens the reset dialog for the commit you clicked. Check the target
+and mode before confirming.
+
+Use Up and Down to navigate, Right to open and Left to go back. Enter or
+Space activates the selected row. Escape closes one submenu at a time,
+then closes the main menu and returns focus.
 
 ## Folding sidebar sections
 
@@ -395,7 +480,7 @@ compare, copy or drop it. If a refresh changes which stash occupies that
 slot, GitComet closes the menu or drop confirmation. A picker with actionable
 rows also closes if the list changes. Select the stash again to continue.
 
-**Create branch from stash…** follows the selected stash even if a newer
+**Create branch from stash** follows the selected stash even if a newer
 stash changes its number while you name the branch. If GitComet can no
 longer identify the stash, it closes the prompt. GitComet runs
 `git stash branch` to check out a new branch at the stash’s base commit.
@@ -478,8 +563,11 @@ Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
 Right-click the top line or anywhere in the details to open the row’s menu
 at the pointer. The part you clicked stays highlighted while the menu is
-open. For a worktree with a local branch, the menu includes that branch’s
-actions.
+open. A worktree row shows the folder path and keeps **Remove worktree**
+at the bottom. When a branch is checked out, **Local branch** shows its
+name and opens a submenu with actions such as **Compare** and **Rename branch**.
+If the checkout changes, the menu closes. In the worktree picker you can
+right-click the same row again to see the new branch.
 
 When you hover over a row or reach it with the keyboard, a chevron
 replaces its icon. It points right for a closed row and down for an open row.
@@ -491,9 +579,9 @@ counts visible. Hover the arrows to read the full upstream and counts.
 
 | Row | Details |
 | --- | --- |
-| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree…** |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree** |
 | Local branch | Its upstream with ↓ and ↑ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
-| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
+| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout** |
 | Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
 | Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |
 | Tag | Its commit with a copy button, and the full date |
@@ -527,10 +615,10 @@ Both actions become available when GitComet loads the destination remote.
 If the branch has an upstream, that remote must still be configured. You can
 push a new branch before its remote tracking ref exists.
 
-The background preview counts new tags for the selected destination and
-lists conflicting tags separately. Hover for tag names or choose **View tags
-to push…** to search the full list. Multiple push URLs are checked and tag
-names are counted once.
+Both show a background preview of new tags for the selected destination.
+The count excludes up-to-date tags. Hover to see up to 20 new tag names and
+up to 20 conflicting tag names. GitComet checks all push URLs and counts each
+tag name once.
 
 Previews use a cancellable Git dry run without hooks, signing or authentication
 dialogs. If a preview needs credentials or cannot reach the remote, it shows

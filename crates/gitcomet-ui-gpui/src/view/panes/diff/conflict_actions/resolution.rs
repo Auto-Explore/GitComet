@@ -835,7 +835,7 @@ impl DiffRenderer {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(current) = self.conflict_resolver.current.as_deref() else {
+        let Some(current) = self.conflict_resolver.reset_marker_snapshot() else {
             return;
         };
         let mut segments = conflict_resolver::parse_conflict_markers(current);

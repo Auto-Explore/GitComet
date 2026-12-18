@@ -1618,6 +1618,25 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "matches no tests"):
             runner.run_suite("app", "app::smoke", suite, test_filter="misspelled", exact=True)
 
+    def test_only_full_windows_gpui_library_gets_a_longer_timeout(self):
+        suite = {"binary-path": "unused", "cwd": runner.ROOT, "testcases": {"required": {"ignored": False}}}
+        cases = [
+            ("win32", runner.UI, None, 900),
+            ("win32", runner.UI, "required", 180),
+            ("win32", "gitcomet-ui-kit", None, 600),
+            ("darwin", runner.UI, None, 600),
+            ("linux", runner.UI, None, 600),
+        ]
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)), \
+                patch.object(runner, "suite_env", return_value={}), patch.object(runner, "run", return_value=0) as run:
+            for platform_name, binary, selector, timeout in cases:
+                with self.subTest(platform=platform_name, binary=binary, selector=selector), \
+                        patch.object(runner.sys, "platform", platform_name):
+                    log = Path(directory) / f"workspace-{binary}-{selector or 'all'}.log"
+                    log.write_text("test required ... ok\ntest result: ok. 1 passed; 0 failed;\n")
+                    runner.run_suite("workspace", binary, suite, test_filter=selector)
+                    self.assertEqual(run.call_args.kwargs["timeout"], timeout)
+
     def test_libtest_uses_default_or_requested_threads_on_every_platform(self):
         suite = {"binary-path": "unused", "cwd": runner.ROOT, "testcases": {"required": {"ignored": False}}}
         for platform_name, threads in product(("linux", "darwin", "win32"), (None, 3)):

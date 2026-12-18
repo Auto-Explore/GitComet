@@ -6,18 +6,7 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 impl Render for SettingsWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         crate::view::perf::settings_rendered();
-        let metrics = crate::appearance::current(cx);
-        if self.appearance_metrics != metrics {
-            self.appearance_metrics = metrics;
-            for role in FontRole::ALL {
-                self.font_size_inputs[role.index()].update(cx, |input, cx| {
-                    input.set_text(metrics.size(role).to_string(), cx)
-                });
-            }
-        }
-        self.theme = self.theme.with_appearance(metrics);
-        let theme = self.theme;
-        crate::theme::set_window_theme(cx, window.window_handle().window_id(), theme);
+        let theme = self.sync_appearance(window, cx);
         #[cfg(test)]
         let show_overflow_probe =
             self.overflow_probe && matches!(self.current_view, SettingsView::Root);
@@ -53,53 +42,64 @@ impl Render for SettingsWindowView {
             cx,
         );
         let ui_scale = crate::ui_scale::UiScale::from_percent(self.ui_scale_percent);
-        let root = root.when_some(
-            self.extension_notice.clone(),
-            |root, (kind, notice, actions)| {
-                use gitcomet_extension_api::NotificationKind;
-                let kind = match kind {
-                    NotificationKind::Success => components::ToastKind::Success,
-                    NotificationKind::Error => components::ToastKind::Error,
-                    _ => components::ToastKind::Warning,
-                };
-                let buttons = div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(actions.into_iter().enumerate().map(|(ix, action)| {
-                        components::Button::new(
-                            format!("settings_notice_action_{ix}"),
-                            action.label().clone(),
-                        )
-                        .on_click(theme, cx, move |_, _, _, cx| action.invoke(cx))
-                    }))
-                    .child(
-                        components::Button::new("settings_notice_close", "Dismiss").on_click(
-                            theme,
-                            cx,
-                            |view, _, _, cx| {
-                                view.extension_notice = None;
-                                cx.notify();
-                            },
-                        ),
-                    );
-                root.child(
-                    div()
-                        .id("settings_notice")
-                        .debug_selector(|| "settings_notice".to_string())
-                        .absolute()
-                        .bottom_4()
-                        .right_4()
-                        .occlude()
-                        .child(components::toast(
-                            theme,
-                            ui_scale,
-                            kind,
-                            div().flex().flex_col().gap_2().child(notice).child(buttons),
-                        )),
-                )
-            },
-        );
+        let notices = ToastHost::layer(self.ui_scale_percent)
+            .child(self.toast_host.clone())
+            .when_some(
+                self.extension_notice
+                    .clone()
+                    .filter(|_| self.extension_dialog.is_none()),
+                |root, (kind, notice, actions)| {
+                    use gitcomet_extension_api::NotificationKind;
+                    let kind = match kind {
+                        NotificationKind::Success => components::ToastKind::Success,
+                        NotificationKind::Error => components::ToastKind::Error,
+                        _ => components::ToastKind::Warning,
+                    };
+                    let buttons = div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(actions.into_iter().enumerate().map(|(ix, action)| {
+                            components::Button::new(
+                                format!("settings_notice_action_{ix}"),
+                                action.label().clone(),
+                            )
+                            .on_click(theme, cx, move |_, _, _, cx| action.invoke(cx))
+                        }))
+                        .child(
+                            components::Button::new("settings_notice_close", "Dismiss").on_click(
+                                theme,
+                                cx,
+                                |view, _, _, cx| {
+                                    view.extension_notice = None;
+                                    cx.notify();
+                                },
+                            ),
+                        );
+                    root.child(
+                        div()
+                            .id("settings_notice")
+                            .debug_selector(|| "settings_notice".to_string())
+                            .self_end()
+                            .occlude()
+                            .child(components::toast(
+                                theme,
+                                ui_scale,
+                                kind,
+                                div().flex().flex_col().gap_2().child(notice).child(buttons),
+                            )),
+                    )
+                },
+            );
+        let (root, notices) = if self
+            .extension_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.anchor.is_some())
+        {
+            (root.child(notices), None)
+        } else {
+            (root, Some(notices))
+        };
         let dialog = self.extension_dialog.as_ref().map(|dialog| {
             (
                 dialog.title.clone(),
@@ -110,20 +110,16 @@ impl Render for SettingsWindowView {
             )
         });
         root.when_some(dialog, |root, (title, view, anchor, menu, tab_scope)| {
+            let bounds = window.viewport_size();
             if let (true, Some(anchor)) = (menu, anchor) {
-                // A menu is a context menu, as in the main window: its view
-                // draws the kit's menu surface, and a click outside it closes it.
-                // The main window's menu surface: raised, bordered, as wide as
-                // its menus, and scrolled when longer than the window.
-                let height = window.viewport_size().height - ui_scale.px(16.0);
-                let menu = components::popover_surface(theme)
+                let height = bounds.height - ui_scale.px(16.0);
+                let menu = components::context_menu_surface(theme, ui_scale)
                     .id("settings_hosted_dialog")
+                    .role(gpui::Role::Menu)
                     .debug_selector(|| "settings_hosted_dialog".to_string())
                     .tab_scope(&tab_scope)
                     .on_key_down(cx.listener(Self::hosted_dialog_key))
                     .occlude()
-                    .min_w(ui_scale.px(180.0))
-                    .max_w(ui_scale.px(380.0))
                     .p_1()
                     .child(
                         div()
@@ -143,16 +139,15 @@ impl Render for SettingsWindowView {
                             cx.listener(|view, _, window, cx| view.close_hosted_dialog(window, cx)),
                         )
                         .child(
-                            gpui::anchored()
-                                .position(anchor)
-                                .snap_to_window_with_margin(ui_scale.px(8.0))
-                                .child(menu),
+                            components::anchored_context_menu(
+                                menu,
+                                ui_scale,
+                                Some(ui_scale.px(380.0)),
+                            )
+                            .position(anchor),
                         ),
                 );
             }
-            let bounds = window.viewport_size();
-            // The main window's hosted dialogs use the same kit surfaces: a
-            // scrim-backed modal, or a popover at its anchor.
             let surface = match anchor {
                 None => components::modal_surface(theme),
                 Some(_) => components::popover_surface(theme),
@@ -208,6 +203,24 @@ impl Render for SettingsWindowView {
                     .into_any_element(),
             })
         })
+        .children(notices)
+    }
+}
+
+impl SettingsWindowView {
+    fn sync_appearance(&mut self, window: &Window, cx: &mut gpui::Context<Self>) -> AppTheme {
+        let metrics = crate::appearance::current(cx);
+        if self.appearance_metrics != metrics {
+            self.appearance_metrics = metrics;
+            for role in FontRole::ALL {
+                self.font_size_inputs[role.index()].update(cx, |input, cx| {
+                    input.set_text(metrics.size(role).to_string(), cx)
+                });
+            }
+        }
+        self.theme = self.theme.with_appearance(metrics);
+        crate::theme::set_window_theme(cx, window.window_handle().window_id(), self.theme);
+        self.theme
     }
 }
 
@@ -464,7 +477,10 @@ impl SettingsWindowView {
                 .child(div().flex_1().child(role.label()))
                 .child(
                     components::Button::new(format!("font_size_{}_decrease", role.index()), "−")
-                        .disabled(value <= *role.range().start())
+                        .disabled_when(
+                            value <= *role.range().start(),
+                            "This font is already at its minimum size.",
+                        )
                         .on_click(theme, cx, move |this, _, _, cx| {
                             this.set_font_size(role, value.saturating_sub(1), cx)
                         }),
@@ -477,7 +493,10 @@ impl SettingsWindowView {
                 .child("px")
                 .child(
                     components::Button::new(format!("font_size_{}_increase", role.index()), "+")
-                        .disabled(value >= *role.range().end())
+                        .disabled_when(
+                            value >= *role.range().end(),
+                            "This font is already at its maximum size.",
+                        )
                         .on_click(theme, cx, move |this, _, _, cx| {
                             this.set_font_size(role, value + 1, cx)
                         }),

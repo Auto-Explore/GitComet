@@ -21,7 +21,7 @@ pub(super) fn model(
             label: "Open in submodule tab".into(),
             icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenSubmoduleDiffInTab {
                 path: submodule_repo_path.to_path_buf(),
                 target: target.clone(),

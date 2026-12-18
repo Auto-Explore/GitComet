@@ -2,16 +2,32 @@ use super::*;
 
 use crate::kit::components::secondary_shortcut;
 
-pub(super) fn settings_entry(path: &std::path::Path, disabled: bool) -> ContextMenuItem {
-    ContextMenuItem::Entry {
-        label: "Repository Settings…".into(),
-        icon: Some("icons/cog.svg".into()),
-        shortcut: None,
-        disabled,
-        action: Box::new(ContextMenuAction::OpenSettings(
-            SettingsDestination::Repository(path.to_owned()),
-        )),
-    }
+const VALIDATING_REPO: &str = "Wait for the dropped repository to finish loading.";
+
+pub(super) fn location_and_settings(
+    path: &std::path::Path,
+    settings_disabled: bool,
+) -> [ContextMenuItem; 2] {
+    [
+        ContextMenuItem::Entry {
+            label: "Open repository location".into(),
+            icon: Some("icons/folder.svg".into()),
+            shortcut: None,
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::OpenRepositoryLocation {
+                path: path.to_owned(),
+            }),
+        },
+        ContextMenuItem::Entry {
+            label: crate::menu_labels::REPOSITORY_SETTINGS.into(),
+            icon: Some("icons/cog.svg".into()),
+            shortcut: None,
+            disabled_reason: settings_disabled.then_some(VALIDATING_REPO.into()),
+            action: Box::new(ContextMenuAction::OpenSettings(
+                SettingsDestination::Repository(path.to_owned()),
+            )),
+        },
+    ]
 }
 
 pub(super) fn group_model(
@@ -22,10 +38,10 @@ pub(super) fn group_model(
     let mut items = Vec::new();
     if let Some(id) = crate::workspaces::with_workspace_for_window(cx, host.window_id, |ws| ws.id) {
         items.push(ContextMenuItem::Entry {
-            label: "Rename group…".into(),
+            label: "Rename group".into(),
             icon: Some("icons/pencil.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenSettings(
                 SettingsDestination::TabGroup {
                     workspace: id,
@@ -35,17 +51,16 @@ pub(super) fn group_model(
             )),
         });
     }
-    let close_ix = items.len();
     items.push(ContextMenuItem::Entry {
         label: "Close group".into(),
         icon: Some("icons/repo_tab_close.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::CloseRepoGroupConfirm(group.clone()),
         }),
     });
-    ContextMenuModel::new(items).with_entry_tone(close_ix, components::ContextMenuTone::Accent)
+    ContextMenuModel::new(items)
 }
 
 pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
@@ -77,7 +92,7 @@ pub(super) fn model(host: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
                 label: entry.label.clone(),
                 icon: None,
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::RunExtensionCommand {
                     id: entry.id.clone(),
                     repo_id,
@@ -136,22 +151,14 @@ fn model_for_state_with_editor(
         label: "Activate".into(),
         icon: Some("icons/check.svg".into()),
         shortcut: None,
-        disabled: state.active_repo == Some(repo_id),
+        disabled_reason: (state.active_repo == Some(repo_id))
+            .then_some("This repository is already active.".into()),
         action: Box::new(ContextMenuAction::ActivateRepo { repo_id }),
     }];
 
     if let Some(ref workdir) = workdir {
         items.push(ContextMenuItem::Separator);
-        items.push(settings_entry(workdir, move_disabled));
-        items.push(ContextMenuItem::Entry {
-            label: "Open repository location".into(),
-            icon: Some("icons/folder.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenRepositoryLocation {
-                path: workdir.clone(),
-            }),
-        });
+        items.extend(location_and_settings(workdir, move_disabled));
     }
 
     if editor_available && let Some(ref workdir) = workdir {
@@ -159,7 +166,7 @@ fn model_for_state_with_editor(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("Shift+E").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: None,
                 path: workdir.clone(),
@@ -168,19 +175,18 @@ fn model_for_state_with_editor(
     }
 
     if let Some(ref workdir) = workdir {
-        items.push(ContextMenuItem::Separator);
-        items.push(ContextMenuItem::Entry {
-            label: "Move to new window".into(),
+        let move_entry = |label, target_workspace| ContextMenuItem::Entry {
+            label,
             icon: Some("icons/swap.svg".into()),
             shortcut: None,
-            disabled: move_disabled,
+            disabled_reason: move_disabled.then_some(VALIDATING_REPO.into()),
             action: Box::new(ContextMenuAction::MoveRepoToWorkspace {
                 repo_id,
                 path: workdir.clone(),
-                target_workspace: None,
+                target_workspace,
             }),
-        });
-
+        };
+        let mut destinations = vec![move_entry("Move to new window".into(), None)];
         let mut other_workspaces = workspaces
             .iter()
             .filter(|workspace| Some(workspace.id) != current_workspace)
@@ -188,37 +194,35 @@ fn model_for_state_with_editor(
         other_workspaces
             .sort_by_key(|workspace| std::cmp::Reverse(workspace.last_activation_order));
         for workspace in other_workspaces {
-            items.push(ContextMenuItem::Entry {
-                label: format!("Move to {}", workspace.display_name()).into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: move_disabled,
-                action: Box::new(ContextMenuAction::MoveRepoToWorkspace {
-                    repo_id,
-                    path: workdir.clone(),
-                    target_workspace: Some(workspace.id),
-                }),
-            });
+            let name = workspace.display_name().replace(['\r', '\n'], " ");
+            destinations.push(move_entry(
+                format!("Move to {name}").into(),
+                Some(workspace.id),
+            ));
         }
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::submenu(
+            "Move",
+            "icons/swap.svg",
+            ContextMenuModel::new(destinations),
+        ));
     }
 
     items.push(ContextMenuItem::Separator);
-    // Closing a tab is everyday and undone by reopening it: not the red its
-    // icon would give it.
-    let close_ix = items.len();
     items.extend_from_slice(&[
         ContextMenuItem::Entry {
             label: "Close".into(),
             icon: Some("icons/repo_tab_close.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::CloseRepo { repo_id }),
         },
         ContextMenuItem::Entry {
             label: "Close repositories to the right".into(),
             icon: Some("icons/arrow_right.svg".into()),
             shortcut: None,
-            disabled: close_to_right.is_empty(),
+            disabled_reason: (close_to_right.is_empty())
+                .then_some("There are no repository tabs to the right.".into()),
             action: Box::new(ContextMenuAction::CloseRepos {
                 repo_ids: close_to_right,
                 activate_after: activate_after_close_to_right,
@@ -228,7 +232,8 @@ fn model_for_state_with_editor(
             label: "Close other repositories".into(),
             icon: Some("icons/swap.svg".into()),
             shortcut: None,
-            disabled: close_others.is_empty(),
+            disabled_reason: (close_others.is_empty())
+                .then_some("This is the only open repository tab.".into()),
             action: Box::new(ContextMenuAction::CloseRepos {
                 repo_ids: close_others,
                 activate_after: Some(repo_id),
@@ -236,9 +241,7 @@ fn model_for_state_with_editor(
         },
     ]);
 
-    ContextMenuModel::new(items)
-        .with_shortcut_keycaps()
-        .with_entry_tone(close_ix, components::ContextMenuTone::Accent)
+    ContextMenuModel::new(items).with_shortcut_keycaps()
 }
 
 #[cfg(test)]
@@ -282,12 +285,14 @@ mod tests {
         expected: &str,
     ) -> (bool, &'a ContextMenuAction) {
         let ContextMenuItem::Entry {
-            disabled, action, ..
+            disabled_reason,
+            action,
+            ..
         } = entry_with_label(model, expected)
         else {
             panic!("expected {expected} menu item to be an entry");
         };
-        (*disabled, action.as_ref())
+        (disabled_reason.is_some(), action.as_ref())
     }
 
     fn test_model(state: &AppState, repo_id: RepoId, workdir: Option<PathBuf>) -> ContextMenuModel {
@@ -295,19 +300,21 @@ mod tests {
     }
 
     #[test]
-    fn closing_a_tab_is_not_painted_as_destructive() {
+    fn closing_a_tab_has_a_neutral_icon() {
         let state = state_with_repo_tabs(RepoId(1), 3);
         let model = test_model(&state, RepoId(2), None);
-        let close_ix = model
-            .items
-            .iter()
-            .position(|item| matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == "Close"))
-            .expect("Close entry");
-        assert_eq!(
-            model.entry_tones.get(&close_ix),
-            Some(&components::ContextMenuTone::Accent)
-        );
-        assert_eq!(model.entry_tones.len(), 1);
+        let ContextMenuItem::Entry {
+            label,
+            icon,
+            action,
+            ..
+        } = entry_with_label(&model, "Close")
+        else {
+            panic!("expected Close entry");
+        };
+        let (_, tone) =
+            crate::view::menu_presentation::entry_presentation(label, icon.clone(), action, false);
+        assert_eq!(tone, components::ContextMenuTone::Neutral);
     }
 
     #[test]
@@ -345,7 +352,7 @@ mod tests {
 
         let ContextMenuItem::Entry {
             icon,
-            disabled,
+            disabled_reason,
             action,
             ..
         } = entry_with_label(&model, "Close")
@@ -357,7 +364,7 @@ mod tests {
             icon.as_ref().map(|icon| icon.as_ref()),
             Some("icons/repo_tab_close.svg")
         );
-        assert!(!disabled);
+        assert!(disabled_reason.is_none());
         assert!(matches!(
             action.as_ref(),
             ContextMenuAction::CloseRepo { repo_id } if *repo_id == RepoId(2)
@@ -370,6 +377,12 @@ mod tests {
         let workdir = PathBuf::from("/tmp/repo-tab-menu-2");
         let model = test_model(&state, RepoId(2), Some(workdir.clone()));
 
+        assert!(
+            model
+                .entry_labels()
+                .windows(2)
+                .any(|labels| { labels == ["Open repository location", "Repository Settings"] })
+        );
         let (disabled, action) = entry_action(&model, "Open repository location");
 
         assert!(!disabled);
@@ -377,11 +390,55 @@ mod tests {
             action,
             ContextMenuAction::OpenRepositoryLocation { path } if path == &workdir
         ));
-        let (disabled, action) = entry_action(&model, "Repository Settings…");
+        let (disabled, action) = entry_action(&model, "Repository Settings");
         assert!(!disabled);
         assert!(
             matches!(action, ContextMenuAction::OpenSettings(SettingsDestination::Repository(path)) if path == &workdir)
         );
+    }
+
+    #[test]
+    fn move_submenu_lists_other_workspaces_by_recency_and_targets_the_clicked_tab() {
+        let state = state_with_repo_tabs(RepoId(1), 2);
+        let workdir = state.repos[1].spec.workdir.clone();
+        let workspace = |name: &str, order| {
+            let mut workspace = session::Workspace::new(Vec::new());
+            workspace.custom_name = Some(name.to_string());
+            workspace.last_activation_order = order;
+            workspace
+        };
+        let workspaces = [
+            workspace("Client\nWork", 1),
+            workspace("Current", 3),
+            workspace("Recent", 2),
+        ];
+        let model = model_for_state(
+            &state,
+            RepoId(2),
+            Some(workdir.clone()),
+            &workspaces,
+            Some(workspaces[1].id),
+        );
+        let moves = model.submenu("Move");
+        let expected = [
+            ("Move to new window", None),
+            ("Move to Recent", Some(workspaces[2].id)),
+            ("Move to Client Work", Some(workspaces[0].id)),
+        ];
+        assert_eq!(moves.entry_labels(), expected.map(|(label, _)| label));
+        for (label, destination) in expected {
+            assert!(!model.entry_labels().contains(&label));
+            let (disabled, action) = entry_action(moves, label);
+            assert!(!disabled);
+            assert!(matches!(
+                action,
+                ContextMenuAction::MoveRepoToWorkspace {
+                    repo_id: RepoId(2),
+                    path,
+                    target_workspace,
+                } if path == &workdir && *target_workspace == destination
+            ));
+        }
     }
 
     #[test]
@@ -544,9 +601,15 @@ mod tests {
                 std::slice::from_ref(&target),
                 None,
             );
-            assert_eq!(entry_action(&model, "Repository Settings…").0, disabled);
-            assert_eq!(entry_action(&model, "Move to new window").0, disabled);
-            assert_eq!(entry_action(&model, "Move to Target").0, disabled);
+            assert!(!entry_action(&model, "Open repository location").0);
+            assert_eq!(entry_action(&model, "Repository Settings").0, disabled);
+            let moves = model.submenu("Move");
+            assert_eq!(entry_action(moves, "Move to new window").0, disabled);
+            assert_eq!(entry_action(moves, "Move to Target").0, disabled);
+            assert!(model.items.iter().any(|item| {
+                matches!(item, ContextMenuItem::Submenu { label: "Move", .. })
+                    && item.is_selectable() != disabled
+            }));
             assert!(!entry_action(&model, "Close").0);
         };
         check(&provisional, true);

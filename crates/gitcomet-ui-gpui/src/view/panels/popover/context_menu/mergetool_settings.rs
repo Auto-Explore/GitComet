@@ -62,7 +62,7 @@ fn model_for_mergetool_settings(
             label: "Auto-advance to next unresolved after pick".into(),
             icon: auto_advance.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolAutoAdvance {
                 enabled: !auto_advance,
             }),
@@ -71,14 +71,14 @@ fn model_for_mergetool_settings(
             label: "Collapse unchanged context".into(),
             icon: collapse_context.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::ToggleMergetoolCollapseUnchanged),
         },
         ContextMenuItem::Entry {
             label: "Sync resolved output scroll with source".into(),
             icon: output_scroll_sync.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolOutputScrollSync {
                 enabled: !output_scroll_sync,
             }),
@@ -87,7 +87,7 @@ fn model_for_mergetool_settings(
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetMergetoolShowLineNumbers {
                 enabled: !show_line_numbers,
             }),
@@ -96,7 +96,7 @@ fn model_for_mergetool_settings(
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetItalicComments {
                 enabled: !italic_comments,
             }),
@@ -108,7 +108,7 @@ fn model_for_mergetool_settings(
             label: "Show whitespace changes".into(),
             icon: (whitespace_mode == DiffWhitespaceMode::Show).then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffWhitespaceMode {
                 mode: whitespace_mode.toggled(),
             }),
@@ -117,7 +117,7 @@ fn model_for_mergetool_settings(
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
                 enabled: !reveal_whitespace_chars,
             }),

@@ -21,6 +21,7 @@ const POP_OUT_MIN_HEIGHT_PX: f32 = 240.0;
 pub(in crate::view) type OnPopOutClosed = Box<dyn FnOnce(gpui::WindowId, bool, &mut App)>;
 
 pub(crate) struct PopOutView {
+    toast_host: Entity<ToastHost>,
     window: gpui::WindowId,
     pub(super) title: SharedString,
     content: gpui::AnyView,
@@ -102,6 +103,7 @@ impl Render for PopOutView {
             None,
             percent,
         ))
+        .child(ToastHost::layer(percent).child(self.toast_host.clone()))
     }
 }
 
@@ -216,6 +218,7 @@ pub(in crate::view) fn open_window(
         let popped = window.window_handle();
         let content = content(window, cx);
         let view = cx.new(|cx| PopOutView {
+            toast_host: cx.new(|cx| ToastHost::for_window(None, window, cx)),
             window: popped.window_id(),
             title,
             content,

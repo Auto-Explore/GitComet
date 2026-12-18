@@ -70,7 +70,7 @@ impl Fixture {
                 FixtureKind::Button(style) => style,
                 _ => ButtonStyle::Subtle,
             })
-            .disabled(self.state.disabled)
+            .disabled_when(self.state.disabled, "Open a repository first.")
             .selected(self.state.selected.is_some())
             .open(self.state.open)
             .busy(self.state.busy);
@@ -165,7 +165,7 @@ impl Render for Fixture {
                 "subject",
                 crate::components::ContextMenuText::new("Menu action"),
             )
-            .disabled(self.state.disabled)
+            .disabled_reason(self.state.disabled.then_some("Open a repository first."))
             .on_select(theme, 100, cx, |this, _, _, _| this.clicks += 1)
             .debug_selector(|| "subject".to_string())
             .w(px(100.0))

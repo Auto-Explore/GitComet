@@ -13,7 +13,13 @@ impl SettingsWindowView {
             return card;
         };
         let state = session.0.borrow();
-        let disabled = state.overridden || state.saving;
+        let disabled_reason = if state.overridden {
+            Some("GPUI_WINDOWS_RENDERER controls the graphics renderer.")
+        } else {
+            state
+                .saving
+                .then_some("Wait for the renderer preference to finish saving.")
+        };
         card = card.child(self.subsection_heading(
             "settings_window_general_graphics",
             "Graphics",
@@ -52,15 +58,17 @@ impl SettingsWindowView {
             ),
         ] {
             detail = detail.child(
-                self.option_row(
+                components::settings_option_row(
                     id,
                     value.label(),
                     components::SettingsOptionDetail::Description(description.into()),
                     state.saved == value,
+                    disabled_reason.map(Into::into),
                     theme,
+                    self.row_scale(theme),
                 )
                 .on_activate(
-                    disabled,
+                    disabled_reason.is_some(),
                     controls::ControlActivation::Action,
                     cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.set_graphics_renderer(value, window, cx)

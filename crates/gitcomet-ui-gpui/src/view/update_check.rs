@@ -54,31 +54,43 @@ pub(crate) fn update_checks_available() -> bool {
 }
 
 /// What "Check for updates" runs.
-pub(crate) enum ManualUpdateCheck<A> {
+enum ManualUpdateCheck<A> {
     /// The product's own check, supplied by an extension. The host's switches
     /// (`GITCOMET_NO_UPDATE_CHECK`, the update source) are the host check's and
     /// do not reach it.
     Extension(A),
     Host,
-    Unavailable,
+    Unavailable(&'static str),
 }
 
-pub(crate) fn manual_update_check<A>(extension: Option<A>) -> ManualUpdateCheck<A> {
+fn manual_update_check<A>(extension: Option<A>) -> ManualUpdateCheck<A> {
     if let Some(action) = extension {
         return ManualUpdateCheck::Extension(action);
     }
-    if update_checks_disabled_by_environment() || !update_checks_available() {
-        return ManualUpdateCheck::Unavailable;
+    if let Some(reason) = host_update_check_disabled_reason(
+        update_checks_disabled_by_environment(),
+        update_checks_available(),
+    ) {
+        return ManualUpdateCheck::Unavailable(reason);
     }
     ManualUpdateCheck::Host
 }
 
-/// Whether the menus grey "Check for updates" out.
-pub(crate) fn manual_update_check_unavailable(extension_check: bool) -> bool {
-    matches!(
-        manual_update_check(extension_check.then_some(())),
-        ManualUpdateCheck::Unavailable
-    )
+fn host_update_check_disabled_reason(
+    disabled_by_environment: bool,
+    source_available: bool,
+) -> Option<&'static str> {
+    if disabled_by_environment {
+        return Some("GITCOMET_NO_UPDATE_CHECK disables update checks.");
+    }
+    (!source_available).then_some("No update source is configured for this installation.")
+}
+
+pub(crate) fn manual_update_check_disabled_reason(extension_check: bool) -> Option<&'static str> {
+    match manual_update_check(extension_check.then_some(())) {
+        ManualUpdateCheck::Unavailable(reason) => Some(reason),
+        ManualUpdateCheck::Extension(()) | ManualUpdateCheck::Host => None,
+    }
 }
 
 impl GitCometView {
@@ -106,7 +118,7 @@ impl GitCometView {
         match manual_update_check(extension) {
             ManualUpdateCheck::Extension(action) => self.run_extension_window_action(action, cx),
             ManualUpdateCheck::Host => self.start_update_check(true, cx),
-            ManualUpdateCheck::Unavailable => {}
+            ManualUpdateCheck::Unavailable(_) => {}
         }
     }
 
@@ -387,7 +399,22 @@ mod tests {
             manual_update_check(Some("pro")),
             ManualUpdateCheck::Extension("pro")
         ));
-        assert!(!manual_update_check_unavailable(true));
+        assert_eq!(manual_update_check_disabled_reason(true), None);
+    }
+
+    #[test]
+    fn update_check_explains_the_override_or_missing_source() {
+        assert_eq!(host_update_check_disabled_reason(false, true), None);
+        assert_eq!(
+            host_update_check_disabled_reason(false, false),
+            Some("No update source is configured for this installation.")
+        );
+        for source in [false, true] {
+            assert_eq!(
+                host_update_check_disabled_reason(true, source),
+                Some("GITCOMET_NO_UPDATE_CHECK disables update checks.")
+            );
+        }
     }
 
     #[test]

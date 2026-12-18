@@ -6,11 +6,11 @@ use crate::text_truncation::{
 use crate::theme::AppTheme;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, CursorStyle, Div, Element, ElementId, ElementInputHandler, Entity,
+    App, Bounds, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, IsZero, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Rgba, ScrollHandle,
-    SharedString, Style, TextAlign, TextRun, UTF16Selection, Window, actions, anchored, deferred,
-    div, point, px, relative, size,
+    SharedString, Style, TextAlign, TextRun, UTF16Selection, Window, actions, deferred, div, point,
+    px, relative, size,
 };
 use rustc_hash::FxHashMap;
 #[cfg(any(test, feature = "benchmarks"))]

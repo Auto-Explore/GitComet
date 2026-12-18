@@ -2236,7 +2236,16 @@ impl GitRepository for GixRepo {
 
     fn export_patch_with_output(&self, commit_id: &CommitId, dest: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        self.export_patch_with_output_impl(commit_id, dest)
+        self.export_patch_with_output_impl(std::slice::from_ref(commit_id), dest)
+    }
+
+    fn export_patch_series_with_output(
+        &self,
+        commit_ids: &[CommitId],
+        dest: &Path,
+    ) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.export_patch_with_output_impl(commit_ids, dest)
     }
 
     fn apply_patch_with_output(&self, patch: &Path) -> Result<CommandOutput> {

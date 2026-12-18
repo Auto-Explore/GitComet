@@ -14,12 +14,9 @@ pub(super) fn worktree_branch_for_path(
     repo_id: RepoId,
     path: &std::path::Path,
 ) -> Option<String> {
-    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id)?;
-    repo.worktrees
-        .ready()?
-        .iter()
-        .find(|worktree| worktree.path == path)
-        .and_then(|worktree| worktree.branch.clone())
+    crate::view::worktree_checkouts::WorktreeHead::at(&this.state, repo_id, path)?
+        .branch()
+        .map(ToString::to_string)
 }
 
 /// A row for the open picker, which names the branch a worktree has checked out

@@ -188,13 +188,15 @@ impl DiffRenderer {
             "Difftastic · whole source lines".into(),
         )];
         if let Some(copy) = copy {
+            let window_id = window.window_handle().window_id();
             items.push(HostedMenuItem::action(HostedAction::new(
                 "Copy",
                 move |cx| {
-                    gitcomet_ui_kit::clipboard::write_text(
-                        cx,
-                        copy.clone(),
+                    gitcomet_ui_kit::clipboard::copy_selected_text(
+                        window_id,
+                        Some(copy.clone()),
                         gitcomet_ui_kit::clipboard::CopySource::DiffContextMenu,
+                        cx,
                     )
                 },
             )));
@@ -207,7 +209,6 @@ impl DiffRenderer {
             };
             for (label, selection) in scopes {
                 for &operation in operations {
-                    let allowed = self.patch_operation_allowed(operation);
                     let weak = cx.entity().downgrade();
                     let selection = selection.clone();
                     let origin = self.patch_origin(operation);
@@ -225,7 +226,10 @@ impl DiffRenderer {
                             }
                         },
                     ));
-                    items.push(item.disabled(!allowed));
+                    items.push(match self.patch_operation_disabled_reason(operation) {
+                        Some(reason) => item.disabled(true).with_tooltip(reason),
+                        None => item,
+                    });
                 }
             }
         }
@@ -240,10 +244,12 @@ impl DiffRenderer {
         );
     }
 
-    fn patch_operation_allowed(&self, operation: PatchOperation) -> bool {
+    fn patch_operation_disabled_reason(&self, operation: PatchOperation) -> Option<&'static str> {
         match operation {
-            PatchOperation::Stage | PatchOperation::Unstage => self.store.policy.allow_stage,
-            PatchOperation::Discard => self.store.policy.allow_edit,
+            PatchOperation::Stage | PatchOperation::Unstage => {
+                self.store.index_patch_disabled_reason()
+            }
+            PatchOperation::Discard => self.store.worktree_patch_disabled_reason(),
         }
     }
 
@@ -252,7 +258,9 @@ impl DiffRenderer {
             && self.file_diff_cache_seq == origin.cache_seq
             && self.store.binding.map(|binding| binding.view) == origin.view
             && self.patch_generation() == Some(origin.generation)
-            && self.patch_operation_allowed(origin.operation)
+            && self
+                .patch_operation_disabled_reason(origin.operation)
+                .is_none()
             && self.active_repo().is_some_and(|repo| {
                 let diff = self.bound_diff_state(repo);
                 repo.id == origin.repo_id

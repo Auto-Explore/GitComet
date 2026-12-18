@@ -517,6 +517,12 @@ pub(crate) fn append_conflict_row_without_whitespace(
 }
 
 impl ConflictResolverUiState {
+    pub(in crate::view) fn reset_marker_snapshot(&self) -> Option<&str> {
+        self.current
+            .as_deref()
+            .filter(|_| !self.conflict_region_marker_has_base.is_empty())
+    }
+
     pub(crate) fn uses_side_picker(&self) -> bool {
         self.is_binary_conflict
             || self.strategy

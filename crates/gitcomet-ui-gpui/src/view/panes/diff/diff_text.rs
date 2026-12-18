@@ -2508,28 +2508,25 @@ impl DiffRenderer {
     }
 
     pub(in super::super::super) fn copy_selected_diff_text_to_clipboard(
-        &mut self,
-        cx: &mut gpui::Context<Self>,
+        &self,
+        window: gpui::WindowId,
+        cx: &mut gpui::App,
     ) {
-        let Some(text) = self.selected_diff_text_string() else {
-            return;
-        };
-        crate::clipboard::write_text(cx, text, self.diff_copy_source());
+        crate::clipboard::copy_selected_text(
+            window,
+            self.selected_diff_text_string(),
+            self.diff_copy_source(),
+            cx,
+        );
     }
 
-    pub(in super::super::super) fn copy_diff_text_for_context_menu_to_clipboard(
-        &mut self,
+    pub(in super::super::super) fn diff_text_for_context_menu(
+        &self,
         visible_ix: usize,
         region: DiffTextRegion,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(text) = self
-            .selected_diff_text_string()
+    ) -> Option<String> {
+        self.selected_diff_text_string()
             .or_else(|| self.diff_text_string_for_region(visible_ix, region))
-        else {
-            return;
-        };
-        crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::DiffContextMenu);
     }
 
     fn diff_copy_source(&self) -> crate::clipboard::CopySource {

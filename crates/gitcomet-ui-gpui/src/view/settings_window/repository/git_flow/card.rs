@@ -32,7 +32,7 @@ fn reload(
 fn actions(
     form: &super::SettingsForm,
     dirty: bool,
-    can_save: bool,
+    check: &check::Check,
     theme: AppTheme,
     scale: UiScale,
     cx: &mut gpui::Context<RepositoryWindow>,
@@ -45,7 +45,13 @@ fn actions(
     };
     let save = components::Button::new(id, label)
         .style(components::ButtonStyle::Filled)
-        .disabled(!can_save)
+        .disabled_reason((!check.can_save).then(|| {
+            check
+                .errors
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Git Flow settings have not changed.".to_owned())
+        }))
         .on_click(theme, cx, |view, _, window, cx| {
             view.submit_git_flow_settings(window, cx)
         });
@@ -114,7 +120,7 @@ impl RepositoryWindow {
         if let Some(saved) = &data.snapshot.config {
             problems.extend(saved.missing_bases(data.local.iter().map(String::as_str)));
         }
-        let actions = actions(form, dirty, check.can_save, theme, scale, cx);
+        let actions = actions(form, dirty, &check, theme, scale, cx);
         let mut card = components::settings_card_with_action(CARD, TITLE, actions, theme).when(
             form.merge_menu.is_some() || form.presets_open,
             |card| {

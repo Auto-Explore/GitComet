@@ -263,6 +263,21 @@ fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui:
     for part in [label, note, copy, actions] {
         assert!(row.top() <= part.top() && part.bottom() <= row.bottom());
     }
+    cx.simulate_click(copy.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(
+            app.read_from_clipboard().and_then(|item| item.text()),
+            Some(workdir.path().to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            view.read(app).toast_host.read(app).toasts_for_tests(app),
+            [(
+                components::ToastKind::Success,
+                "Repository path copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 /// A host opens URLs and files once the calling update has ended, off the
@@ -933,6 +948,17 @@ fn hosted_dialogs_open_in_the_popover_host_and_close(cx: &mut gpui::TestAppConte
     test_support::redraw(cx);
     assert!(cx.debug_bounds("extension_dialog_content").is_none());
     assert!(!cx.update(|_window, app| test_support::popover_is_open(view.read(app), app)));
+}
+
+#[gpui::test]
+fn an_anchored_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1040.0), px(720.0)));
+    let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
+    test_support::assert_hosted_menu_over_copy_notice(cx, host, "context_menu_copy_path");
 }
 
 #[gpui::test]

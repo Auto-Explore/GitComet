@@ -1115,6 +1115,7 @@ pub struct TextInput {
     pub(super) leading_icon: Option<&'static str>,
     pub(super) multiline: bool,
     pub(super) read_only: bool,
+    pub(super) read_only_reason: Option<&'static str>,
     pub(super) chrome: TextInputChrome,
     /// Draws the border in the danger colour, focused or not.
     pub(super) invalid: bool,

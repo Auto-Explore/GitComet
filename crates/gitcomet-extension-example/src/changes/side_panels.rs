@@ -86,7 +86,14 @@ impl ChangesView {
             ("Left edge", SidePanelPlacement::LeftEdge),
             ("Right edge", SidePanelPlacement::RightEdge),
         ] {
-            items.push(item(label, Some(placement)).disabled(current == Some(placement)));
+            let action = item(label, Some(placement));
+            items.push(if current == Some(placement) {
+                action
+                    .disabled(true)
+                    .with_tooltip("The panel is already in this position.")
+            } else {
+                action
+            });
         }
         let _ = self.context.window.open_menu(at, items, cx);
     }

@@ -644,8 +644,8 @@ pub(super) fn nav_targets(
     query: &str,
     cx: &gpui::Context<PopoverHost>,
 ) -> NavRows {
-    if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
-        NavRows::RowMenu(actions.len())
+    if let Some(nav_len) = picker_row_menu::nav_len(this, cx) {
+        NavRows::RowMenu(nav_len)
     } else if this.repo_picker_sort_menu_open {
         NavRows::Sort
     } else {

@@ -283,8 +283,9 @@ impl SettingsWindowView {
                     .child(
                         components::Button::new("workspace_tab_group_save", "Save")
                             .style(components::ButtonStyle::Filled)
-                            .disabled(
+                            .disabled_when(
                                 editor.input.read(cx).text().trim() == name.unwrap_or_default(),
+                                "The group name has not changed.",
                             )
                             .on_click(theme, cx, |this, _, _, cx| this.save_group_name(cx)),
                     );
@@ -317,7 +318,7 @@ impl SettingsWindowView {
                 row = row.child(
                     components::Button::new(
                         format!("workspace_tab_group_rename_{index}"),
-                        "Rename…",
+                        "Rename",
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _, window, cx| {

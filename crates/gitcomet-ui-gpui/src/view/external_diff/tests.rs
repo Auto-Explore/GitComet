@@ -17,11 +17,13 @@ fn only_kdiff3_can_report_differences_with_exit_one() {
     let run = |program: &str, body: &str| {
         let dir = tempfile::tempdir().unwrap();
         let executable = dir.path().join(program);
+        // A concurrent fork can inherit a freshly written script's writable
+        // descriptor and make exec fail with ETXTBSY. Give the shell the tool's name.
         symlink("/bin/sh", &executable).unwrap();
         let tool = DifftoolCommand::parse(&format!(
-            "{} -c {} fixture $1 $2",
+            "{} -c {} -- $1 $2",
             shlex::try_quote(executable.to_str().unwrap()).unwrap(),
-            shlex::try_quote(body).unwrap()
+            shlex::try_quote(body).unwrap(),
         ))
         .unwrap();
         super::run_diff(

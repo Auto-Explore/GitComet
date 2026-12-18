@@ -214,6 +214,9 @@ impl GixRepo {
                 old_path,
                 ..
             } => {
+                if to_commit_id.is_some() && path.is_none() {
+                    cmd.arg("--ignore-submodules=none");
+                }
                 cmd.arg(from_commit_id.as_ref());
                 // `None` tip: `git diff <from>` compares against the working tree.
                 if let Some(to_commit_id) = to_commit_id {

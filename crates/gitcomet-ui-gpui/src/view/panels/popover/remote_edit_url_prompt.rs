@@ -50,7 +50,7 @@ pub(super) fn panel(
                 .child(
                     components::Button::new("edit_remote_url_go", "Save")
                         .focus_handle(this.remote_edit_focus.submit.clone())
-                        .disabled(!can_submit)
+                        .disabled_when(!can_submit, "Enter the remote URL.")
                         .separated_end_slot(super::hotkey_hint(
                             theme,
                             "edit_remote_url_go_hint",

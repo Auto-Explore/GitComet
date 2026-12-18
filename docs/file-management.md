@@ -3,6 +3,22 @@
 The Files sidebar operates on the working tree. Historical views remain revision
 previews. File operations do not stage changes.
 
+## Deleting files from the changes list
+
+Right-click a file in Staged, Unstaged, or Untracked and choose **Delete file**.
+If the file belongs to a selection, the menu shows the selected count. Review the
+paths and choose **Move to Trash**. Cancel keeps the files and the selection.
+
+This removes the working copy and keeps any staged content in the index. For
+example, deleting a partially staged file leaves the staged edits in place and
+shows an unstaged deletion. Use Undo in the Files sidebar to restore the working
+copy. Folders, submodules, unresolved conflicts, and missing files cannot be
+deleted through this action.
+
+**Discard changes** has a red icon because it can permanently remove local
+edits. The same color marks discard actions for selections, folders, unsaved
+edits, lines, and hunks.
+
 ## Explorer
 
 Click a file to preview it. Click a folder or its chevron to expand or collapse it
@@ -179,15 +195,18 @@ the native transfer after completion; native completion alone does not remove
 the source file.
 
 Rollback storage uses `.gitcomet-operation-*` directories on the affected
-filesystem, preferring the temporary directory, then the repository's Git
-directory, then the affected parent. Before moving retained data, `recovery.log`
-records both native paths with percent-escaped native path bytes. Recovery data
-survives an interrupted process or an unsuccessful rollback. The log is not
-fsynced: renames are not fsynced either, so after a power loss it can name a
-move that did not land -- it over-reports rather than under-reports, which is
-what a log read by hand wants. Recovery after a crash is manual: inspect the
-recorded paths and retain conflicting current files before restoring parked
-items. The session journal is not replayed after restart.
+filesystem. GitComet tries the temporary directory, the app state directory,
+the repository's Git directory and the affected parent in that order. On
+Linux, it checks mount IDs when available so Undo can restore files in a
+bind-mounted worktree even when Trash is on a different mount.
+
+Before moving retained data, `recovery.log` records both native paths with
+percent-escaped native path bytes. Recovery data survives an interrupted
+process or an unsuccessful rollback. Neither the log nor the renames are
+synced to disk. After a power loss the log can include moves that never
+finished. To recover manually, inspect the recorded paths and retain
+conflicting current files before restoring parked items. GitComet does
+not replay the session journal after restart.
 
 ## Verification and native acceptance
 
@@ -207,13 +226,26 @@ cargo fmt --manifest-path crates/gitcomet-filesystem-native/Cargo.toml --check
 cargo clippy --workspace --all-targets --all-features
 ```
 
-The native Trash test is intentionally opt-in because it uses the current user's
+The native Trash tests are opt-in because they use the current user's
 Trash. The cross-filesystem test uses `/dev/shm` on Linux when it is a distinct
 filesystem:
 
 ```sh
 cargo test -p gitcomet-core native_trash_restores_the_exact_entry -- --ignored
+cargo test -p gitcomet-core native_worktree_trash -- --ignored
 cargo test -p gitcomet-core cross_filesystem_move_and_its_undo_redo
+```
+
+To check a Linux bind mount with Bubblewrap, mount a temporary directory
+over itself. The test creates a worktree under `/tmp` and a private Trash
+under `TMPDIR`. The two directories have the same device number and distinct
+mount IDs. The test moves the file to Trash and restores it with Undo.
+
+```sh
+scratch=$(mktemp -d /tmp/gitcomet-undo.XXXXXX)
+bwrap --bind / / --dev /dev --bind "$scratch" "$scratch" --setenv TMPDIR "$scratch" \
+  cargo test --locked --profile ci-test -p gitcomet-core --lib worktree_trash_preserves_undo_across
+rmdir "$scratch"
 ```
 
 Both GPUI dependencies use the same published commit. Platform implementation and

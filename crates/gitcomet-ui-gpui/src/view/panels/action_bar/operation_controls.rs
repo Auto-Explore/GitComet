@@ -13,7 +13,6 @@ use crate::view::components;
 use crate::view::{Msg, PopoverKind, RepoState, active_sequencer_state, merge_in_progress};
 use gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE;
 use gitcomet_core::services::SequencerState;
-use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
 use gpui::prelude::*;
 use gpui::{ClickEvent, FontWeight, Pixels, SharedString, div};
 
@@ -77,8 +76,10 @@ fn git_flow_controls(
     cx: &mut gpui::Context<ActionBarView>,
 ) -> gpui::Div {
     let repo_id = repo.id;
-    let is_bare = repo.is_bare();
-    let busy = repo.local_actions_in_flight > 0;
+    let disabled_reason = repo
+        .is_bare()
+        .then_some(WORKING_TREE_REQUIRED_MESSAGE)
+        .or((repo.local_actions_in_flight > 0).then_some(SEQUENCER_BUSY_TOOLTIP));
     let (label, paused) = match pause {
         GitFlowPause::Paused {
             branch: Some(branch),
@@ -107,11 +108,7 @@ fn git_flow_controls(
         }
         GitFlowPause::Unreadable(_) => ("GIT FLOW RECORD UNREADABLE".to_owned(), None),
     };
-    let abort_label = if paused.is_some() {
-        "Abort"
-    } else {
-        "Discard…"
-    };
+    let abort_label = if paused.is_some() { "Abort" } else { "Discard" };
     let mut row = div()
         .debug_selector(|| "git_flow_pause_controls".to_string())
         .flex()
@@ -122,7 +119,7 @@ fn git_flow_controls(
         .child(
             components::Button::new("git_flow_abort", abort_label)
                 .style(components::ButtonStyle::Danger)
-                .disabled(is_bare || busy)
+                .disabled_reason(disabled_reason)
                 .on_click(theme, cx, move |this, e: &ClickEvent, window, cx| {
                     this.open_popover_at(
                         PopoverKind::git_flow(repo_id, GitFlowPopoverKind::AbortConfirm),
@@ -130,9 +127,6 @@ fn git_flow_controls(
                         window,
                         cx,
                     );
-                })
-                .when(is_bare, |button| {
-                    button.gitcomet_tooltip(theme, WORKING_TREE_REQUIRED_MESSAGE.into())
                 }),
         );
     if let Some((Some(resume), command)) = paused {
@@ -148,26 +142,14 @@ fn git_flow_controls(
                 format!("Continue the paused {}", command.noun()),
             ),
         };
-        let unavailable = continue_unavailable(repo);
         row = row.child(
             components::Button::new(id, text)
                 .style(components::ButtonStyle::Outlined)
-                .disabled(is_bare || busy || unavailable.is_some())
+                .disabled_reason(disabled_reason.or_else(|| continue_unavailable(repo)))
+                .tooltip(tooltip)
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::GitFlow(resume.message(repo_id)));
-                })
-                .gitcomet_tooltip(
-                    theme,
-                    if is_bare {
-                        WORKING_TREE_REQUIRED_MESSAGE.into()
-                    } else if busy {
-                        SEQUENCER_BUSY_TOOLTIP.into()
-                    } else if let Some(reason) = unavailable {
-                        reason.into()
-                    } else {
-                        tooltip.into()
-                    },
-                ),
+                }),
         );
     }
     row
@@ -204,12 +186,13 @@ impl ActionBarView {
         if !is_merging && banner.is_none() {
             return git_flow_paused.then_some(controls);
         }
-        let is_bare = repo.is_bare();
+        let bare_reason = repo.is_bare().then_some(WORKING_TREE_REQUIRED_MESSAGE);
         let rebase_has_unstaged_conflicts = repo.has_unstaged_conflicts;
         // A revert shows REVERT_HEAD while its commit step still runs; the
         // reducer also refuses Continue/Abort until it finishes. A merge tool
         // or submodule clone does not count.
-        let sequencer_step_busy = repo.sequencer_actions_in_flight > 0;
+        let sequencer_reason = bare_reason
+            .or((repo.sequencer_actions_in_flight > 0).then_some(SEQUENCER_BUSY_TOOLTIP));
         // Beside Git Flow's own Abort, the merge's names what it stops.
         let merge_abort_label = if dense && !git_flow_paused {
             "Abort"
@@ -229,7 +212,7 @@ impl ActionBarView {
                         .child(
                             components::Button::new("abort_merge", merge_abort_label)
                                 .style(components::ButtonStyle::Danger)
-                                .disabled(is_bare)
+                                .disabled_reason(bare_reason)
                                 .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
                                     if let Some(repo_id) = this.active_repo_id() {
                                         this.open_popover_at(
@@ -239,12 +222,6 @@ impl ActionBarView {
                                             cx,
                                         );
                                     }
-                                })
-                                .when(is_bare, |button| {
-                                    button.gitcomet_tooltip(
-                                        theme,
-                                        WORKING_TREE_REQUIRED_MESSAGE.into(),
-                                    )
                                 }),
                         ),
                 ),
@@ -262,7 +239,7 @@ impl ActionBarView {
                     .child(
                         components::Button::new(banner.abort_id, "Abort")
                             .style(components::ButtonStyle::Danger)
-                            .disabled(is_bare || sequencer_step_busy)
+                            .disabled_reason(sequencer_reason)
                             .on_click(theme, cx, |this, e: &ClickEvent, window, cx| {
                                 if let Some(repo_id) = this.active_repo_id() {
                                     this.open_popover_at(
@@ -272,41 +249,21 @@ impl ActionBarView {
                                         cx,
                                     );
                                 }
-                            })
-                            .when(is_bare || sequencer_step_busy, |button| {
-                                button.gitcomet_tooltip(
-                                    theme,
-                                    if is_bare {
-                                        WORKING_TREE_REQUIRED_MESSAGE.into()
-                                    } else {
-                                        SEQUENCER_BUSY_TOOLTIP.into()
-                                    },
-                                )
                             }),
                     )
                     .child(
                         components::Button::new(banner.continue_id, "Continue")
                             .style(components::ButtonStyle::Outlined)
-                            .disabled(
-                                is_bare || rebase_has_unstaged_conflicts || sequencer_step_busy,
+                            .disabled_reason(
+                                sequencer_reason.or(rebase_has_unstaged_conflicts
+                                    .then_some("Resolve all conflicts before continuing")),
                             )
+                            .tooltip(banner.continue_tooltip)
                             .on_click(theme, cx, |this, _e, _w, _cx| {
                                 if let Some(repo_id) = this.active_repo_id() {
                                     this.store.dispatch(Msg::RebaseContinue { repo_id });
                                 }
-                            })
-                            .gitcomet_tooltip(
-                                theme,
-                                if is_bare {
-                                    WORKING_TREE_REQUIRED_MESSAGE.into()
-                                } else if sequencer_step_busy {
-                                    SEQUENCER_BUSY_TOOLTIP.into()
-                                } else if rebase_has_unstaged_conflicts {
-                                    "Resolve all conflicts before continuing".into()
-                                } else {
-                                    banner.continue_tooltip.into()
-                                },
-                            ),
+                            }),
                     ),
             ),
         )

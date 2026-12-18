@@ -130,6 +130,11 @@ fn workspace_tab_groups_can_be_renamed_and_reset_without_changing_shared_names(
             .is_none()
     );
     click(&mut settings, "workspace_tab_group_rename_0");
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(&mut settings, "workspace_tab_group_save")
+            .as_deref(),
+        Some("The group name has not changed.")
+    );
     settings.simulate_keystrokes("d e m o enter");
     settings.run_until_parked();
     redraw(&mut settings);
@@ -551,6 +556,14 @@ fn workspaces_page_edits_colour_theme_name_and_deletes(cx: &mut gpui::TestAppCon
     );
 
     // Typing alone does not save; the Save button beside the field does.
+    assert_eq!(
+        crate::kit::test_support::hover_tooltip(
+            &mut settings_cx,
+            "settings_window_workspace_name_save"
+        )
+        .as_deref(),
+        Some("The workspace name has not changed.")
+    );
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
         settings
             .workspace_name_input

@@ -863,7 +863,7 @@ pub(in crate::view::panels::popover) fn panel(
             .focus_handle(form.submit_focus.clone())
             .separated_end_slot(hotkey_hint(theme, "git_flow_finish_submit_hint", "Enter"))
             .style(components::ButtonStyle::Filled)
-            .disabled(!review.enabled())
+            .disabled_reason(review.disabled_reason())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_finish(window, cx);
             }),

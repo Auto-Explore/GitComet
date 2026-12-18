@@ -36,6 +36,7 @@ impl PopoverKind {
             | Self::ApplyFileChangeConfirm { repo_id, .. }
             | Self::MergeCommitConfirm { repo_id, .. }
             | Self::MergeAbortConfirm { repo_id }
+            | Self::TrashFilesConfirm { repo_id, .. }
             | Self::DiscardChangesConfirm { repo_id, .. }
             | Self::AddToGitignorePrompt { repo_id, .. }
             | Self::StageConflictMarkersConfirm { repo_id, .. }
@@ -325,6 +326,7 @@ impl PopoverHost {
             | ContextMenuAction::ForgetRecentRepository { .. }
             | ContextMenuAction::OpenSubmoduleDiffInTab { .. }
             | ContextMenuAction::ExportPatch { .. }
+            | ContextMenuAction::CopyCommitChanges { .. }
             | ContextMenuAction::MarkForComparison { .. }
             | ContextMenuAction::CompareWithMarked { .. }
             | ContextMenuAction::CompareWithMergeBase { .. }
@@ -370,7 +372,6 @@ impl PopoverHost {
             | ContextMenuAction::SetMergetoolShowLineNumbers { .. }
             | ContextMenuAction::SetMergetoolThreeWayView { .. }
             | ContextMenuAction::CopyText { .. }
-            | ContextMenuAction::CopyLinkAddress { .. }
             | ContextMenuAction::CopyCommitSha { .. }
             | ContextMenuAction::LoadRemoteMarkdownImage { .. }
             | ContextMenuAction::OpenWebUrl { .. }
@@ -397,7 +398,15 @@ impl PopoverHost {
     }
 
     pub(super) fn gate_bare_menu(&self, mut model: ContextMenuModel) -> ContextMenuModel {
-        for (ix, item) in model.items.iter_mut().enumerate() {
+        self.gate_bare_entries(&mut model);
+        model
+    }
+
+    fn gate_bare_entries(&self, model: &mut ContextMenuModel) {
+        for item in &mut model.items {
+            if let ContextMenuItem::Submenu { menu, .. } = item {
+                self.gate_bare_entries(Rc::make_mut(menu));
+            }
             if let ContextMenuItem::Entry { label, action, .. } = item
                 && let ContextMenuAction::RunLargeFileCommand { repo_id, command } = action.as_ref()
                 && self.repository_is_bare(*repo_id)
@@ -410,15 +419,15 @@ impl PopoverHost {
                 *label = format!("{label} (all versions)").into();
             }
             if let ContextMenuItem::Entry {
-                disabled, action, ..
+                disabled_reason,
+                action,
+                ..
             } = item
                 && let Some(reason) = self.bare_action_reason(action)
             {
-                *disabled = true;
-                model.entry_tooltips.insert(ix, reason.into());
+                *disabled_reason = Some(reason.into());
             }
         }
-        model
     }
 }
 

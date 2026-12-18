@@ -104,6 +104,8 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
     drag(cx, "settings_window_cpu_value");
     cx.simulate_keystrokes("secondary-c");
     assert_eq!(clipboard_text(cx).as_deref(), Some("Recorded CPU 9000"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_some());
 
     // Rows in the graphics sections carry an index suffix.
     drag(cx, "settings_window_rendering_1_value");
@@ -113,6 +115,9 @@ fn environment_values_select_with_the_mouse_and_copy(cx: &mut gpui::TestAppConte
         !rendering.is_empty() && rendering != "Recorded CPU 9000",
         "{rendering:?}"
     );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("toast_close_1").is_none());
+    assert!(cx.debug_bounds("toast_close_2").is_some());
 }
 
 #[gpui::test]
@@ -148,6 +153,17 @@ fn environment_copy_button_sits_compact_in_the_card_header(cx: &mut gpui::TestAp
     });
     let copied = clipboard_text(cx).expect("environment details copied");
     assert!(copied.starts_with(&format!("{summary}\n\nResponsiveness across open windows")));
+    assert!(cx.debug_bounds("toast_close_1").is_some());
+    assert!(cx.debug_bounds("toast_close_2").is_none());
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app).toast_host.read(app).toasts_for_tests(app),
+            [(
+                components::ToastKind::Success,
+                "Environment details copied to clipboard".to_owned()
+            )]
+        );
+    });
 }
 
 #[test]

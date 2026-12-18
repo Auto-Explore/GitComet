@@ -2561,7 +2561,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (
             Effect::RepoCommand(RepoCommandEffect::ExportPatch {
                 repo_id,
-                commit_id: commit_id.clone(),
+                commit_ids: [commit_id.clone()].into(),
                 dest: PathBuf::from("out.patch"),
             }),
             1,

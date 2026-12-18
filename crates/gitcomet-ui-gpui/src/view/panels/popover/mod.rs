@@ -71,6 +71,7 @@ mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;
 mod stash_prompt;
+mod submenus;
 mod submodule_add_prompt;
 mod submodule_change_pointer_prompt;
 mod submodule_picker;
@@ -78,6 +79,7 @@ mod submodule_remove_confirm;
 mod submodule_trust_confirm;
 mod tag_push;
 mod terminal_shutdown_confirm;
+mod trash_files_confirm;
 mod unsaved_file_edits_confirm;
 mod upstream_picker;
 mod worktree_add_prompt;
@@ -276,7 +278,8 @@ pub(in super::super) struct PopoverHost {
     /// Every picker search field made so far.
     picker_search_inputs: Vec<Entity<components::TextInput>>,
     context_menu_selected_ix: Option<usize>,
-    worktree_menu_location: Option<(std::path::PathBuf, bool)>,
+    submenus: submenus::Submenus,
+    worktree_menu_location: Option<(std::path::PathBuf, Option<bool>)>,
     worktree_menu_location_task: Option<gpui::Task<()>>,
     context_menu_scroll: ScrollHandle,
     /// Where the open context menu sits, measured and resolved each frame by
@@ -454,6 +457,7 @@ pub(in super::super) struct PopoverHost {
     submodule_focus: DialogFocus,
     push_upstream_branch_input: Entity<components::TextInput>,
     worktree_path_input: Entity<components::TextInput>,
+    worktree_suggested_path: Option<crate::kit::text_model::TextModelSnapshot>,
     worktree_ref_input: Entity<components::TextInput>,
     worktree_new_branch_input: Entity<components::TextInput>,
     worktree_add_create_branch: bool,
@@ -803,6 +807,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::TerminalShutdownConfirm(_)
             | PopoverKind::UnsavedFileEditsConfirm(_)
             | PopoverKind::FilesystemConflict(_)
+            | PopoverKind::TrashFilesConfirm { .. }
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
             | PopoverKind::CloseGuardConfirm(_)
@@ -1221,6 +1226,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::MergeAbortConfirm { .. }
         | PopoverKind::BranchExistsPrompt { .. }
         | PopoverKind::FilesystemConflict(_)
+        | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_)
         | PopoverKind::ForceDeleteBranchConfirm(_)
@@ -1353,6 +1359,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::UnsavedFileEditsConfirm(_)
         | PopoverKind::CloseGuardConfirm(_)
         | PopoverKind::CloseRepoGroupConfirm(_)
+        | PopoverKind::TrashFilesConfirm { .. }
         | PopoverKind::DeletePermanentlyConfirm(_)
         | PopoverKind::FilesystemUnsavedEditsConfirm(_) => Some(DIALOG_440_WIDTH),
         PopoverKind::TerminalMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),

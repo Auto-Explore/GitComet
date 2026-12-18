@@ -248,6 +248,39 @@ fn redo_is_noop_when_input_is_read_only(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn locked_field_explains_the_edit_block_until_it_is_released(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    let reason = "Wait for the current save to finish.";
+    input.update(cx, |input, cx| {
+        input.set_text("name", cx);
+        input.set_edit_disabled_reason(Some(reason), cx);
+    });
+    crate::test_support::redraw(cx);
+    cx.simulate_mouse_move(point(px(14.0), px(14.0)), None, gpui::Modifiers::default());
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    crate::test_support::redraw(cx);
+    assert_eq!(
+        crate::tooltip::tooltip_text_for_test().as_deref(),
+        Some(reason)
+    );
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.replace_text_in_range(Some(0..4), "new", window, cx);
+            assert_eq!(input.text(), "name");
+            input.set_read_only(false, cx);
+            input.replace_text_in_range(Some(0..4), "new", window, cx);
+            assert_eq!(input.text(), "new");
+        });
+    });
+    crate::tooltip::clear_visible_tooltip_text_for_test();
+    crate::test_support::redraw(cx);
+    assert_eq!(crate::tooltip::tooltip_text_for_test(), None);
+}
+
+#[gpui::test]
 #[allow(clippy::single_range_in_vec_init)] // One protected range.
 fn rejected_composition_preserves_content_history_and_protected_ranges(
     cx: &mut gpui::TestAppContext,

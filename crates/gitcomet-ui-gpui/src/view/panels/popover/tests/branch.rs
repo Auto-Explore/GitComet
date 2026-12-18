@@ -1297,6 +1297,8 @@ fn worktree_ref_picker_click_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host
@@ -1362,6 +1364,8 @@ fn worktree_ref_picker_enter_selects_and_focuses_add(cx: &mut gpui::TestAppConte
                     window,
                     cx,
                 );
+                host.worktree_new_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/worktree", cx));
                 host.worktree_path_input
                     .update(cx, |input, cx| input.set_text("/tmp/worktree", cx));
                 let search = host
@@ -2925,6 +2929,37 @@ mod checkout_picker {
     }
 
     #[gpui::test]
+    fn enter_in_a_filtered_branch_row_menu_never_acts_on_the_picker_under_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let repo_id = RepoId(1);
+        let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
+        cx.simulate_input("badges");
+        redraw(cx);
+        let host = cx.update(|_, app| view.read(app).popover_host.clone());
+        cx.update(|_, app| {
+            host.update(app, |host, cx| {
+                picker_row_menu::open(
+                    host,
+                    picker_row_menu::PickerRowMenuTarget::Branch {
+                        repo_id,
+                        row: BranchPickerNavTarget::Ref("feat/badges".into()),
+                    },
+                    1,
+                    point(px(120.), px(72.)),
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        simulate_key_press(cx, "enter");
+        redraw(cx);
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
+        assert!(cx.update(|_, app| host.read(app).branch_picker_selected_index.is_none()));
+    }
+
+    #[gpui::test]
     fn enter_reaches_the_create_row_without_arrowing(cx: &mut gpui::TestAppContext) {
         let repo_id = RepoId(1);
         let (view, cx) = open_checkout_picker(cx, repo_with_branches(repo_id), repo_id);
@@ -3116,7 +3151,34 @@ mod checkout_picker {
             "the row menu must offer exactly what the branch's sidebar row offers"
         );
 
-        // Escape backs out of the menu before it closes the picker.
+        let compare = cx.debug_bounds("context_menu_entry_label_Compare").unwrap();
+        cx.simulate_mouse_move(compare.center(), None, gpui::Modifiers::default());
+        redraw(cx);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(350));
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+
+        cx.simulate_keystrokes("up right");
+        redraw(cx);
+        assert!(
+            cx.debug_bounds("context_menu_compare_with_working_tree")
+                .is_some()
+        );
+        cx.simulate_keystrokes("pagedown");
+        redraw(cx);
+        cx.update(|_, app| {
+            let host = host.read(app);
+            let root = host.submenus.root.as_ref().unwrap();
+            let compare = root.submenu("Compare");
+            assert_eq!(host.menu_selection(1, compare), compare.last_selectable());
+        });
+        cx.simulate_keystrokes("escape");
+        redraw(cx);
+        assert!(cx.debug_bounds("context_submenu_1").is_none());
+        assert!(cx.debug_bounds("picker_row_menu").is_some());
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         redraw(cx);
@@ -3172,8 +3234,12 @@ fn branch_group_entry(model: &ContextMenuModel, starts_with: &str) -> (String, b
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.starts_with(starts_with) => Some((label.to_string(), *disabled)),
+                label,
+                disabled_reason,
+                ..
+            } if label.starts_with(starts_with) => {
+                Some((label.to_string(), disabled_reason.is_some()))
+            }
             _ => None,
         })
         .unwrap_or_else(|| {
@@ -3512,13 +3578,13 @@ fn branch_group_menu_offers_tree_create_and_delete(cx: &mut gpui::TestAppContext
     );
     assert_eq!(
         branch_group_entry(&model, "Create branch").0,
-        "Create branch in feat/…"
+        "Create branch in feat/"
     );
     // `features/x` shares a name prefix but is a different folder, so the group
     // holds exactly `feat/a` and `feat/b/c`.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 
@@ -3531,7 +3597,7 @@ fn branch_group_menu_does_not_count_a_sibling_with_the_same_name_prefix(
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "features", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in features/…"
+        "Delete 1 branch in features/"
     );
 }
 
@@ -3546,7 +3612,7 @@ fn branch_group_menu_excludes_the_current_branch_from_the_delete_count(
     });
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in feat/…"
+        "Delete 1 branch in feat/"
     );
 }
 
@@ -3584,7 +3650,7 @@ fn branch_group_menu_for_a_remote_drops_create_and_targets_the_remote(
     // and the label names the group so it cannot read as remote-wide.
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch in origin/feat/…"
+        "Delete 1 branch in origin/feat/"
     );
 }
 
@@ -3618,7 +3684,7 @@ fn branch_group_menu_counts_a_branch_named_exactly_the_group(cx: &mut gpui::Test
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", add_bare);
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 3 branches in feat/…"
+        "Delete 3 branches in feat/"
     );
 
     let names = branch_group_delete_confirm_names_with_head(
@@ -3648,7 +3714,7 @@ fn branch_group_menu_still_excludes_prefix_siblings(cx: &mut gpui::TestAppContex
     let model = branch_group_menu_model(cx, BranchSection::Local, None, "feat", |_repo| {});
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…",
+        "Delete 2 branches in feat/",
         "`features/x` is a sibling group, not a member"
     );
 }
@@ -4057,7 +4123,7 @@ fn branch_group_menu_scopes_to_the_branch_filter(cx: &mut gpui::TestAppContext) 
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 1 branch matching in feat/…",
+        "Delete 1 branch matching in feat/",
         "the label has to say the set is narrowed, not imply the whole group"
     );
 
@@ -4078,7 +4144,7 @@ fn branch_group_menu_treats_a_blank_filter_as_no_filter(cx: &mut gpui::TestAppCo
 
     assert_eq!(
         branch_group_entry(&model, "Delete").0,
-        "Delete 2 branches in feat/…"
+        "Delete 2 branches in feat/"
     );
 }
 

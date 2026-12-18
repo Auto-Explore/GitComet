@@ -413,6 +413,20 @@ fn platform_composition_after_undo_discards_redo(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn cut_removes_only_the_selection_inside_a_composition(cx: &mut gpui::TestAppContext) {
+    let (input, cx) = multiline_input(cx);
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text("aold!", cx);
+            input.replace_and_mark_text_in_range(Some(1..4), "😀猫", Some(2..3), window, cx);
+            input.cut(&Cut, window, cx);
+            assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("猫"));
+            assert_eq!(input.text(), "a😀!");
+        });
+    });
+}
+
+#[gpui::test]
 fn platform_composition_selection_uses_replacement_local_utf16(cx: &mut gpui::TestAppContext) {
     let (input, cx) = multiline_input(cx);
     cx.update(|window, app| {

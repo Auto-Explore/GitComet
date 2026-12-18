@@ -201,14 +201,21 @@ pub(in crate::view) fn hosted_menu_entries(
                 tooltip,
                 ..
             } => {
-                if let Some(tooltip) = tooltip {
-                    tooltips.insert(first + entries.len(), tooltip);
-                }
+                let tooltip =
+                    crate::view::extension_host::menu_action_tooltip(disabled, tooltip.as_ref());
+                let disabled_reason = if disabled {
+                    tooltip
+                } else {
+                    if let Some(tooltip) = tooltip {
+                        tooltips.insert(first + entries.len(), tooltip);
+                    }
+                    None
+                };
                 ContextMenuItem::Entry {
                     label: action.label().clone(),
                     icon,
                     shortcut: None,
-                    disabled,
+                    disabled_reason,
                     action: Box::new(ContextMenuAction::Hosted(action)),
                 }
             }

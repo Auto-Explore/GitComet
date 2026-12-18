@@ -611,21 +611,21 @@ impl SettingsWindowView {
             );
 
         let update_check_locked = crate::view::update_checks_disabled_by_environment();
-        let update_check_effective = self.check_for_updates_on_startup && !update_check_locked;
         let update_check_id = "settings_window_check_for_updates_on_startup";
         let update_check_label = "Automatically check for updates on startup";
         let update_check_row = if update_check_locked {
             self.disabled_toggle_row(
                 update_check_id,
                 update_check_label,
-                update_check_effective,
+                false,
+                "GITCOMET_NO_UPDATE_CHECK disables automatic update checks.",
                 theme,
             )
         } else {
             self.toggle_row(
                 update_check_id,
                 update_check_label,
-                update_check_effective,
+                self.check_for_updates_on_startup,
                 theme,
             )
             .on_activate(
@@ -1167,7 +1167,7 @@ impl SettingsWindowView {
         let input = field.input.clone();
         let reset = components::Button::new(reset_id, "Use Git default")
             .style(components::ButtonStyle::Outlined)
-            .disabled(command.is_none())
+            .disabled_when(command.is_none(), "This tool already uses the Git default.")
             .on_click(theme, cx, move |_, _, _, cx| {
                 input.update(cx, |input, cx| input.set_text("", cx));
             });
@@ -1638,10 +1638,8 @@ impl SettingsWindowView {
             let tooltip = SharedString::from(preset.description);
             let hidden = match settings.preset_visibility(preset, &self.fixed_hidden_refs) {
                 PresetVisibility::Fixed => {
-                    detail = detail.child(
-                        self.disabled_toggle_row(id, label, true, theme)
-                            .gitcomet_tooltip(theme, tooltip),
-                    );
+                    let reason = format!("This build always hides these refs. {tooltip}");
+                    detail = detail.child(self.disabled_toggle_row(id, label, true, reason, theme));
                     continue;
                 }
                 _ if !settings.enabled => continue,

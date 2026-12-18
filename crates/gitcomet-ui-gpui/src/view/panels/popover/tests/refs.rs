@@ -795,7 +795,7 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
                 // The button's gate and the submit's gate have to be the same
@@ -805,13 +805,13 @@ fn create_tag_prompt_enter_creates_and_closes(cx: &mut gpui::TestAppContext) {
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0/", cx));
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected a trailing-slash name to disable Create"
                 );
                 host.create_tag_input
                     .update(cx, |input, cx| input.set_text("v1.0.0", cx));
                 assert!(
-                    host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_none(),
                     "expected non-empty create-tag input to enable Create"
                 );
             });
@@ -877,7 +877,7 @@ fn create_tag_prompt_enter_with_empty_input_does_not_close_or_create(
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 assert!(
-                    !host.can_submit_create_tag(cx),
+                    host.create_tag_disabled_reason(cx).is_some(),
                     "expected empty create-tag input to disable Create"
                 );
             });
@@ -1071,22 +1071,24 @@ fn remote_menu_opens_that_remotes_web_page(cx: &mut gpui::TestAppContext) {
 
     let ix = entry_ix(&model, "Open in web browser");
     let ContextMenuItem::Entry {
-        disabled, action, ..
+        disabled_reason,
+        action,
+        ..
     } = &model.items[ix]
     else {
         unreachable!();
     };
-    assert!(!disabled);
+    assert!(disabled_reason.is_none());
     assert!(matches!(
         action.as_ref(),
         ContextMenuAction::OpenWebUrl { url } if url == "https://gitlab.com/upstream/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://gitlab.com/upstream/repo")
     );
     assert_eq!(
-        entry_ix(&model, "Edit fetch URL…"),
+        entry_ix(&model, "Edit fetch URL"),
         ix + 1,
         "it leads the remote's URL group"
     );
@@ -1112,14 +1114,14 @@ fn remote_menu_disables_open_in_web_browser_without_a_web_page(cx: &mut gpui::Te
         assert!(
             matches!(
                 &model.items[ix],
-                ContextMenuItem::Entry { disabled: true, .. }
+                ContextMenuItem::Entry {
+                    disabled_reason: Some(_),
+                    ..
+                }
             ),
             "{name}"
         );
-        assert_eq!(
-            model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
-            Some(reason)
-        );
+        assert_eq!(model.tooltip(ix).map(|tip| tip.as_ref()), Some(reason));
     }
 }
 
@@ -1190,7 +1192,7 @@ fn open_in_browser_picker_lists_web_remotes_origin_first(cx: &mut gpui::TestAppC
         Some(backup_ix)
     );
     assert_eq!(
-        model.entry_tooltips.get(&origin_ix).map(|tip| tip.as_ref()),
+        model.tooltip(origin_ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1306,7 +1308,7 @@ fn remote_menu_never_puts_credentials_in_the_link(cx: &mut gpui::TestAppContext)
         ContextMenuAction::OpenWebUrl { url } if url == "https://github.com/org/repo"
     ));
     assert_eq!(
-        model.entry_tooltips.get(&ix).map(|tip| tip.as_ref()),
+        model.tooltip(ix).map(|tip| tip.as_ref()),
         Some("https://github.com/org/repo")
     );
 }
@@ -1380,9 +1382,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1403,13 +1405,15 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(merge.entry_labels(), ["Merge into current", "Merge into current (no fast-forward)", "Squash into current"]);
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1428,9 +1432,9 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1442,13 +1446,13 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), disabled_reason.is_some())),
             _ => None,
         });
 
@@ -1672,9 +1676,11 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Pull into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Pull into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1695,13 +1701,24 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             _ => panic!("expected Pull into current entry with PullBranch action"),
         }
 
-        let merge_entry = model.items.iter().find_map(|item| match item {
+        let merge = model.submenu("Merge");
+        assert_eq!(
+            merge.entry_labels(),
+            [
+                "Merge into current",
+                "Merge into current (no fast-forward)",
+                "Squash into current"
+            ]
+        );
+        let merge_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Merge into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Merge into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1720,9 +1737,9 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
-        assert!(model.items.iter().any(|item| matches!(
+        assert!(merge.items.iter().any(|item| matches!(
             item,
-            ContextMenuItem::Entry { label, action, disabled: false, .. }
+            ContextMenuItem::Entry { label, action, disabled_reason: None, .. }
                 if label.as_ref() == "Merge into current (no fast-forward)"
                     && matches!(
                         &**action,
@@ -1734,13 +1751,15 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                     )
         )));
 
-        let squash_entry = model.items.iter().find_map(|item| match item {
+        let squash_entry = merge.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
-            } if label.as_ref() == "Squash into current" => Some(((**action).clone(), *disabled)),
+            } if label.as_ref() == "Squash into current" => {
+                Some(((**action).clone(), disabled_reason.is_some()))
+            }
             _ => None,
         });
 
@@ -1844,14 +1863,18 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
             })
             .expect("remote branch menu");
         let action = |label: &str| {
-            model.items.iter().find_map(|item| match item {
-                ContextMenuItem::Entry {
-                    label: candidate,
-                    action,
-                    ..
-                } if candidate.as_ref() == label => Some((**action).clone()),
-                _ => None,
-            })
+            model
+                .items
+                .iter()
+                .chain(&model.submenu("Merge").items)
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label: candidate,
+                        action,
+                        ..
+                    } if candidate.as_ref() == label => Some((**action).clone()),
+                    _ => None,
+                })
         };
 
         assert!(matches!(
@@ -1866,7 +1889,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 if remote == "team/alice" && branch == "main"
         ));
         assert!(matches!(
-            action("Delete remote branch…"),
+            action("Delete remote branch"),
             Some(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::Repo {
                     kind: RepoPopoverKind::Remote(RemotePopoverKind::DeleteBranchConfirm {
@@ -1978,6 +2001,9 @@ fn remote_branch_menu_renders_squash_entry_without_panic(cx: &mut gpui::TestAppC
         let _ = window.draw(app);
     });
 
+    let merge = cx.debug_bounds("context_menu_merge").unwrap();
+    cx.simulate_click(merge.center(), gpui::Modifiers::default());
+    crate::view::test_support::redraw(cx);
     cx.debug_bounds("context_menu_squash_into_current")
         .expect("expected remote branch squash entry to render");
 }
@@ -2060,10 +2086,10 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2101,10 +2127,10 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Unlink upstream branch" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2195,10 +2221,10 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Set as tracking upstream" => {
-                Some(((**action).clone(), *disabled))
+                Some(((**action).clone(), disabled_reason.is_some()))
             }
             _ => None,
         });
@@ -2223,8 +2249,10 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
 
         let unlink_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == "Unlink upstream branch" => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == "Unlink upstream branch" => Some(disabled_reason.is_some()),
             _ => None,
         });
         assert_eq!(unlink_entry, None);
@@ -2433,11 +2461,13 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
             .enumerate()
             .filter_map(|(ix, item)| match item {
                 ContextMenuItem::Entry {
-                    label, disabled, ..
+                    label,
+                    disabled_reason,
+                    ..
                 } => Some((
                     label.to_string(),
-                    *disabled,
-                    model.entry_tooltips.get(&ix).map(ToString::to_string),
+                    disabled_reason.is_some(),
+                    model.tooltip(ix).map(ToString::to_string),
                 )),
                 _ => None,
             })
@@ -2571,27 +2601,19 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
             })
             .expect("expected branch context menu model");
 
-        let has_merge = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Merge into current",
-            _ => false,
-        });
+        let has_merge = model.entry_labels().contains(&"Merge");
         let has_pull = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, .. } => label.as_ref() == "Pull into current",
             _ => false,
         });
-        let has_squash = model.items.iter().any(|item| match item {
-            ContextMenuItem::Entry { label, .. } => label.as_ref() == "Squash into current",
-            _ => false,
-        });
-
         let delete_disabled = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry {
                 label,
                 action,
-                disabled,
+                disabled_reason,
                 ..
             } if label.as_ref() == "Delete branch" => {
-                *disabled
+                disabled_reason.is_some()
                     && matches!(
                         action.as_ref(),
                         ContextMenuAction::DeleteBranch { repo_id: rid, name }
@@ -2603,7 +2625,7 @@ fn local_branch_menu_excludes_pull_merge_and_squash_for_current_branch(
 
         assert!(!has_pull, "expected pull entry to be excluded");
         assert!(!has_merge, "expected merge entry to be excluded");
-        assert!(!has_squash, "expected squash entry to be excluded");
+        assert!(!model.entry_labels().contains(&"Squash into current"));
         assert!(delete_disabled, "expected delete entry to be disabled");
     });
 }

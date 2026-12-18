@@ -5,13 +5,13 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
     let repo = this.active_repo();
     let actions =
         repo.map(|repo| crate::view::BranchActions::new(repo, &this.state.large_file_settings));
-    let push_unavailable = actions
-        .as_ref()
-        .and_then(|actions| actions.push().unavailable_reason());
-    let push_disabled = repo.is_none() || push_unavailable.is_some();
-    let force_push_disabled = actions
-        .as_ref()
-        .is_none_or(|actions| !actions.has_live_upstream());
+    let push_unavailable = actions.as_ref().map_or(Some(OPEN_REPO_REASON), |actions| {
+        actions.push().unavailable_reason()
+    });
+    let force_push_blocker = actions.as_ref().map_or(Some(OPEN_REPO_REASON), |actions| {
+        (!actions.has_live_upstream())
+            .then_some("Check out a branch with an existing upstream first.")
+    });
     let repo_id = repo_id.unwrap_or(RepoId(0));
     let upstream = actions.as_ref().and_then(|actions| actions.upstream());
     let unavailable = actions
@@ -27,9 +27,9 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
         .and_then(|repo| repo.pending.force_push_lease.as_ref())
         .is_some()
     {
-        "Force push published amend with lease…"
+        "Force push published amend with lease"
     } else {
-        "Force push (with lease)…"
+        "Force push (with lease)"
     };
 
     let mut model = ContextMenuModel::new(vec![
@@ -39,15 +39,10 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: "Push".into(),
             icon: Some("icons/arrow_up.svg".into()),
             shortcut: None,
-            disabled: push_disabled,
+            disabled_reason: push_unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::Push { repo_id }),
         },
     ]);
-    if let Some(reason) = push_unavailable {
-        model
-            .entry_tooltips
-            .insert(model.items.len() - 1, reason.into());
-    }
     for mode in gitcomet_core::tag_push::TagPushMode::ALL {
         let request = actions
             .as_ref()
@@ -69,12 +64,10 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
             label: label.into(),
             icon: Some("icons/tag.svg".into()),
             shortcut: None,
-            disabled: request.is_none() || push_disabled,
+            disabled_reason: unavailable.map(Into::into),
             action: Box::new(ContextMenuAction::PushWithTags { repo_id, mode }),
         });
-        if let Some(reason) = unavailable {
-            model.entry_tooltips.insert(ix, reason.into());
-        } else if let Some(request) = request.as_ref() {
+        if let Some(request) = request.as_ref() {
             model
                 .entry_tooltips
                 .insert(ix, super::super::tag_push::tooltip(request, preview).into());
@@ -95,7 +88,7 @@ pub(super) fn model(this: &PopoverHost) -> ContextMenuModel {
         label: force_push_label.into(),
         icon: Some("icons/warning.svg".into()),
         shortcut: Some("F".into()),
-        disabled: force_push_disabled,
+        disabled_reason: force_push_blocker.map(Into::into),
         action: Box::new(ContextMenuAction::OpenPopover {
             kind: PopoverKind::ForcePushConfirm { repo_id },
         }),

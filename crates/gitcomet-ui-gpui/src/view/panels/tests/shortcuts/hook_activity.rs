@@ -354,6 +354,13 @@ fn hook_activity_live_output_preserves_selection_and_view(cx: &mut gpui::TestApp
         cx.read_from_clipboard().and_then(|item| item.text()),
         Some(repo.feedback.hook_activity[0].combined_output())
     );
+    cx.update(|_, app| {
+        let toasts = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert!(toasts.contains(&(
+            components::ToastKind::Success,
+            "Git output copied to clipboard".into()
+        )));
+    });
 
     cx.update(|window, app| {
         input.update(app, |input, cx| {
@@ -1438,6 +1445,13 @@ fn pull_monitor_opens_exact_command_details_and_can_stop_while_silent(
             .as_deref(),
         Some(command)
     );
+    cx.update(|_, app| {
+        let toasts = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert!(toasts.contains(&(
+            components::ToastKind::Success,
+            "Command copied to clipboard".into()
+        )));
+    });
 
     let close = cx.debug_bounds("hook_activity_close").unwrap();
     cx.simulate_click(close.center(), Modifiers::default());

@@ -269,7 +269,7 @@ pub(in crate::view::panels::popover) fn panel(
                 "Enter",
             ))
             .style(components::ButtonStyle::Filled)
-            .disabled(!review.enabled())
+            .disabled_reason(review.disabled_reason())
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.submit_git_flow_integrate(window, cx);
             }),

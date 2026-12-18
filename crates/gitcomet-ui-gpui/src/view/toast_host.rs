@@ -64,7 +64,7 @@ struct HookProgressToast {
 }
 
 pub(super) struct ToastHost {
-    root_view: WeakEntity<GitCometView>,
+    root_view: Option<WeakEntity<GitCometView>>,
 
     toasts: Vec<ToastState>,
     /// Monotonic, so an id is never reused. Deriving the next id from
@@ -273,7 +273,40 @@ fn submodule_add_progress_url_label(url: &str) -> String {
 const DETAIL_TEXT_SIZE: f32 = 13.0;
 
 impl ToastHost {
-    pub(super) fn new(root_view: WeakEntity<GitCometView>) -> Self {
+    pub(super) fn for_window(
+        root_view: Option<WeakEntity<GitCometView>>,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        crate::clipboard::on_clipboard_notification(
+            window.window_handle().window_id(),
+            cx,
+            |host, kind, message, cx| {
+                if host.root_view.is_none() {
+                    host.toasts.clear();
+                }
+                host.push_toast(kind, message, cx);
+            },
+        );
+        Self::new(root_view)
+    }
+
+    pub(super) fn layer(ui_scale_percent: u32) -> gpui::Stateful<gpui::Div> {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let root = div()
+            .id("toast_layer")
+            .absolute()
+            .inset_0()
+            .p(scaled_px(16.0))
+            .flex()
+            .flex_col()
+            .gap(scaled_px(12.0));
+        match toast_viewport_corner() {
+            ToastViewportCorner::BottomLeft => root.justify_end().items_start(),
+        }
+    }
+
+    fn new(root_view: Option<WeakEntity<GitCometView>>) -> Self {
         Self {
             root_view,
             toasts: Vec::new(),
@@ -298,7 +331,7 @@ impl ToastHost {
         message: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        if kind == components::ToastKind::Error {
+        if kind == components::ToastKind::Error && self.root_view.is_some() {
             self.push_error(ErrorReport::message(None, message), cx);
             return;
         }
@@ -1030,7 +1063,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(aborting);
+        .disabled_when(aborting, "The clone is already being cancelled.");
         if aborting {
             abort_button = abort_button.start_slot(components::ButtonSlot::spinner(
                 "clone_progress_abort_spinner",
@@ -1464,7 +1497,10 @@ impl ToastHost {
             "Details",
         )
         .style(components::ButtonStyle::Outlined)
-        .disabled(progress.command.is_none())
+        .disabled_when(
+            progress.command.is_none(),
+            "This operation has no Git command details.",
+        )
         .on_click(theme, cx, move |this, _e, window, cx| {
             let root_view = this.root_view.clone();
             let window_handle = window.window_handle();
@@ -1494,7 +1530,7 @@ impl ToastHost {
         )
         .style(components::ButtonStyle::Transparent)
         .borderless()
-        .disabled(progress.cancelling)
+        .disabled_when(progress.cancelling, "This operation is already stopping.")
         .on_click(theme, cx, move |_this, _e, _w, cx| {
             let _ = root_view.request(
                 RootRequest::dispatch(Msg::CancelGitOperation {
@@ -1673,6 +1709,7 @@ impl ToastHost {
     fn render_toast_frame(
         theme: AppTheme,
         ui_scale_percent: u32,
+        max_width: Pixels,
         toast: &ToastState,
         message: impl IntoElement,
         close: impl IntoElement,
@@ -1687,12 +1724,7 @@ impl ToastHost {
         };
         div()
             .relative()
-            .child(components::toast(
-                theme,
-                ui_scale_percent,
-                toast.kind,
-                message,
-            ))
+            .child(components::toast(theme, ui_scale_percent, toast.kind, message).max_w(max_width))
             .child(
                 div()
                     .absolute()
@@ -1821,7 +1853,9 @@ impl ToastHost {
                 components::Button::new(format!("toast_error_review_{id}"), "Review local changes")
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, move |this, _e, window, cx| {
-                        let root = this.root_view.clone();
+                        let Some(root) = this.root_view.clone() else {
+                            return;
+                        };
                         let window_handle = window.window_handle();
                         cx.defer(move |cx| {
                             let _ = window_handle.update(cx, |_root, window, cx| {
@@ -1844,7 +1878,7 @@ impl ToastHost {
                 components::Button::new(format!("toast_error_retry_push_{id}"), "Retry push")
                     .style(components::ButtonStyle::Filled)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if let Some(root) = this.root_view.upgrade() {
+                        if let Some(root) = this.root_view.as_ref().and_then(WeakEntity::upgrade) {
                             root.read(cx).store.dispatch(Msg::GitFlow(
                                 super::panels::GitFlowResume::RetryPush.message(repo_id),
                             ));
@@ -2008,6 +2042,7 @@ impl Render for ToastHost {
                 .into_any_element()
         });
 
+        let max_width = (window.viewport_size().width - scaled_px(32.0)).max(px(0.0));
         let mut children = displayed
             .drain(..)
             .map(move |t| {
@@ -2045,34 +2080,28 @@ impl Render for ToastHost {
                         Self::render_error_toast_body(theme, ui_scale_percent, toast_id, notice, cx)
                     }
                 };
-                Self::render_toast_frame(theme, ui_scale_percent, &t, body, close)
+                Self::render_toast_frame(theme, ui_scale_percent, max_width, &t, body, close)
             })
             .collect::<Vec<_>>();
         children.extend(more_errors);
         children.extend(progress_toasts);
 
-        let root = div()
-            .id("toast_layer")
-            .absolute()
-            .inset_0()
-            .p(scaled_px(16.0))
+        let stack = div()
+            .id("toast_stack")
+            .debug_selector(|| "toast_stack".to_owned())
+            .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
+            .occlude()
             .flex()
-            .child(
-                div()
-                    .id("toast_stack")
-                    .debug_selector(|| "toast_stack".to_owned())
-                    .on_any_mouse_down(|_e, _w, cx| cx.stop_propagation())
-                    .occlude()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(scaled_px(12.0))
-                    .children(children),
-            );
-
-        match toast_viewport_corner() {
-            ToastViewportCorner::BottomLeft => root.justify_start().items_end().into_any_element(),
+            .flex_col()
+            .items_start()
+            .gap(scaled_px(12.0))
+            .children(children);
+        if self.root_view.is_none() {
+            return stack.into_any_element();
         }
+        Self::layer(ui_scale_percent)
+            .child(stack)
+            .into_any_element()
     }
 }
 

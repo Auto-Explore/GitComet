@@ -882,7 +882,31 @@ impl SidebarPaneView {
         components::Button::new("collapsed_popover_locator", "")
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .disabled(!available)
+            .disabled_when(
+                !available,
+                match &section {
+                    CollapsedSidebarSection::Files => "Open a file to locate it here.",
+                    CollapsedSidebarSection::Local => {
+                        "There is no current local branch in this list."
+                    }
+                    CollapsedSidebarSection::Remote => {
+                        "The current branch has no visible upstream in this list."
+                    }
+                    CollapsedSidebarSection::Worktrees => {
+                        "There is no active worktree in this list."
+                    }
+                    CollapsedSidebarSection::Submodules => {
+                        "There is no active submodule in this list."
+                    }
+                    CollapsedSidebarSection::Stashes => "There is no current stash in this list.",
+                    CollapsedSidebarSection::Tags
+                    | CollapsedSidebarSection::Annex
+                    | CollapsedSidebarSection::Contributed(_) => {
+                        "This section does not support locating a current item."
+                    }
+                },
+            )
+            .tooltip("Show current item")
             .start_slot(icons::svg_icon(
                 "icons/locate.svg",
                 theme.colors.foreground.secondary,
@@ -893,15 +917,6 @@ impl SidebarPaneView {
             })
             .w(components::control_height(scale))
             .h(components::control_height(scale))
-            .gitcomet_tooltip(
-                theme,
-                if available {
-                    "Show current item"
-                } else {
-                    "No current item to show"
-                }
-                .into(),
-            )
             .debug_selector(|| "collapsed_popover_locator".to_owned())
             .into_any_element()
     }

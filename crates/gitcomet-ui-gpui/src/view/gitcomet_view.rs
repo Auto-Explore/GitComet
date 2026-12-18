@@ -312,10 +312,13 @@ impl GitCometView {
             repo_uses_annex: annex.is_some_and(|annex| annex.in_use()),
             annex_initialized: annex.is_some_and(|annex| annex.initialized()),
             annex_adjusted: repo.is_some_and(|repo| repo.annex_adjusted_branch().is_some()),
-            update_check: wanted(Needs::UpdateCheck)
-                && !super::manual_update_check_unavailable(
+            update_check_unavailable: if wanted(Needs::UpdateCheck) {
+                super::manual_update_check_disabled_reason(
                     super::extension_host::provides_update_check(cx),
-                ),
+                )
+            } else {
+                None
+            },
             has_commits: wanted(Needs::FirstCommit)
                 && repo.is_some_and(git_flow_availability::has_commits),
             uses_git_flow: wanted(Needs::GitFlow)
@@ -473,16 +476,7 @@ impl GitCometView {
 
     /// Copies the full SHA and says so, since nothing on screen changes.
     pub(super) fn copy_commit_sha(&mut self, commit_id: CommitId, cx: &mut gpui::Context<Self>) {
-        let message = format!(
-            "Commit {} copied to clipboard",
-            crate::view::caches::short_commit_sha(commit_id.as_ref())
-        );
-        crate::clipboard::write_text(
-            cx,
-            commit_id.as_ref().to_owned(),
-            crate::clipboard::CopySource::CommitSha,
-        );
-        self.push_toast(components::ToastKind::Success, message, cx);
+        super::panels::ShaKind::Commit.copy(&commit_id, self.window_handle.window_id(), cx);
     }
 
     pub(crate) fn toggle_reveal_commit(
@@ -907,7 +901,7 @@ impl GitCometView {
                 cx,
             )
         });
-        let toast_host = cx.new(|_cx| ToastHost::new(weak_view.clone()));
+        let toast_host = cx.new(|cx| ToastHost::for_window(Some(weak_view.clone()), window, cx));
         let history_refs_hover_host = cx.new(|_cx| HistoryRefsHoverHost::new(weak_view.clone()));
         let commit_message_hover_host =
             cx.new(|_cx| CommitMessageHoverHost::new(Arc::clone(&store), ui_model.clone()));

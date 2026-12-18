@@ -898,16 +898,16 @@ fn additional_routing_messages_emit_effects_and_update_counters() {
         &mut state,
         Msg::ExportPatch {
             repo_id,
-            commit_id: CommitId("cafebabe".into()),
+            commit_ids: [CommitId("cafebabe".into()), CommitId("deadbeef".into())].into(),
             dest: PathBuf::from("out.patch"),
         },
     );
     assert!(matches!(
         effects.as_slice(),
         [Effect::RepoCommand(RepoCommandEffect::ExportPatch {
-            repo_id: RepoId(1),
-            ..
-        })]
+            repo_id: RepoId(1), commit_ids, dest
+        })] if commit_ids.as_ref() == [CommitId("cafebabe".into()), CommitId("deadbeef".into())]
+            && dest == &PathBuf::from("out.patch")
     ));
 
     let effects = reduce(
@@ -1287,7 +1287,7 @@ fn repo_command_finished_error_summaries_cover_additional_labels() {
         ),
         (
             RepoCommandKind::ExportPatch {
-                commit_id: CommitId("deadbeef".into()),
+                commit_ids: [CommitId("deadbeef".into())].into(),
                 dest: PathBuf::from("out.patch"),
             },
             "Patch",
@@ -1408,7 +1408,7 @@ fn repo_command_finished_success_summaries_cover_additional_commands() {
         ),
         (
             RepoCommandKind::ExportPatch {
-                commit_id: CommitId("deadbeef".into()),
+                commit_ids: [CommitId("deadbeef".into())].into(),
                 dest: PathBuf::from("out.patch"),
             },
             "Patch exported → out.patch",

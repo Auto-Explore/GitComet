@@ -2,7 +2,7 @@
 
 Choose **Repository Settings** in the application menu to edit the active repository. The command appears directly below **Global Settings**. With no active repository, the repository command is disabled.
 
-To edit a different checkout, open **Global Settings → Workspaces**, select a workspace, and click the repository row or its cog. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings…**. This works for open, pinned, and recently closed repositories.
+To edit a different checkout, open **Global Settings → Workspaces**, select a workspace, and click the repository row or its cog. The list shows each checkout’s name and path in tab order. You can also right-click a tab or a repository in the picker and choose **Repository Settings**. This works for open, pinned, and recently closed repositories.
 
 Repository Settings opens in a separate window. Its title shows the full path of the checkout you’re editing. You can edit settings for checkouts in saved workspaces without opening them. If a checkout is unavailable, restore access to the folder and return to **Global Settings → Workspaces** to refresh the list.
 

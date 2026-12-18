@@ -33,8 +33,10 @@ fn context_menu_entry_disabled_by_label(model: &ContextMenuModel, expected: &str
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref() == expected => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref() == expected => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected `{expected}` entry to exist"))
@@ -48,8 +50,10 @@ fn context_menu_entry_disabled_by_label_prefix(model: &ContextMenuModel, prefix:
         .iter()
         .find_map(|item| match item {
             ContextMenuItem::Entry {
-                label, disabled, ..
-            } if label.as_ref().starts_with(prefix) => Some(*disabled),
+                label,
+                disabled_reason,
+                ..
+            } if label.as_ref().starts_with(prefix) => Some(disabled_reason.is_some()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected entry starting with `{prefix}` to exist"))
@@ -134,7 +138,7 @@ fn extension_ref_menu_entries_run_with_the_menus_target(cx: &mut gpui::TestAppCo
             RefMenuTarget::Commit {
                 id: commit_id.clone(),
             },
-            "Export patch…",
+            "Export",
         ),
     ];
     for (kind, expected, next) in cases {
@@ -267,6 +271,115 @@ fn branches_only_ref_menu_entries_stay_out_of_commit_menus(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn conflict_cut_only_removes_the_copied_selection_when_editable(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let renderer = diff_renderer(cx, &view);
+    for (current, protected, expected) in [
+        ("chosen", false, ""),
+        ("chosen", true, "chosen"),
+        ("other", false, "other"),
+    ] {
+        cx.update(|window, app| {
+            let input = renderer.read(app).conflict_resolver_input.clone();
+            input.update(app, |input, cx| {
+                input.set_text(current, cx);
+                input.select_all_text(window, cx);
+                if protected {
+                    input.set_protected_ranges(std::iter::once(0..current.len()).collect());
+                }
+            });
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::ConflictResolverOutputCut {
+                        text: "chosen".to_owned(),
+                    },
+                    window,
+                    cx,
+                );
+                assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("chosen"));
+            });
+            assert_eq!(input.read(app).text(), expected);
+        });
+    }
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        let expected = ["cut", "copied", "copied"].map(|verb| {
+            (
+                components::ToastKind::Success,
+                format!("Selected text {verb} to clipboard"),
+            )
+        });
+        assert_eq!(notices, expected);
+    });
+}
+
+#[gpui::test]
+fn diff_copy_preserves_whitespace_selections_and_requires_a_target(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for selection in [Some(" \t "), Some(""), None] {
+        cx.update(|window, app| {
+            let model = context_menu_model_for(
+                &view,
+                app,
+                PopoverKind::DiffEditorMenu {
+                    context_actions: Vec::new(),
+                    repo_id: None,
+                    area: DiffArea::Unstaged,
+                    path: None,
+                    hunk_patch: None,
+                    hunks_count: 0,
+                    lines_patch: None,
+                    discard_lines_patch: None,
+                    lines_count: 0,
+                    copy_text: selection.map(String::from),
+                    copy_target: None,
+                },
+            );
+            let (disabled, action) = model
+                .items
+                .into_iter()
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        disabled_reason,
+                        action,
+                        ..
+                    } if label == "Copy" => Some((disabled_reason.is_some(), action)),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(disabled, selection.is_none());
+            if let Some(text) = selection {
+                view.read(app).popover_host.clone().update(app, |host, cx| {
+                    host.context_menu_activate_action(*action, window, cx);
+                });
+                assert_eq!(
+                    app.read_from_clipboard(),
+                    Some(gpui::ClipboardItem::new_string(text.to_owned()))
+                );
+            }
+        });
+    }
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            vec![
+                (
+                    components::ToastKind::Success,
+                    "Selected text copied to clipboard".to_owned()
+                );
+                2
+            ]
+        );
+    });
+}
+
+#[gpui::test]
 fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{DiffLayout, DiffPaneOptions, DiffSnapshot, Registry};
     cx.update(|app| {
@@ -333,7 +446,7 @@ fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui:
             assert!(matches!(&kind, PopoverKind::DiffEditorMenu { repo_id: None, copy_text: Some(text), .. } if text == "selected"));
             let model = host.context_menu_model(&kind, cx).unwrap();
             let mut entries = model.items.into_iter().filter_map(|item| match item {
-                ContextMenuItem::Entry { label, disabled, action, .. } => Some((label, disabled, action)),
+                ContextMenuItem::Entry { label, disabled_reason, action, .. } => Some((label, disabled_reason.is_some(), action)),
                 _ => None,
             });
             let (label, disabled, action) = entries.next().expect("copy action");
@@ -343,6 +456,16 @@ fn snapshot_diff_selection_copies_without_repository_menu_actions(cx: &mut gpui:
             host.context_menu_activate_action(*action, window, cx);
             assert_eq!(crate::clipboard::read_text(cx).as_deref(), Some("selected"));
         });
+    });
+    cx.update(|_, app| {
+        let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+        assert_eq!(
+            notices,
+            [(
+                components::ToastKind::Success,
+                "Selected text copied to clipboard".to_owned()
+            )]
+        );
     });
 }
 
@@ -1118,10 +1241,21 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(
-        &commit_model,
-        &["C", "T", "D", "P", "R", "B", "I", "M", "N"],
-    );
+    assert_declared_shortcuts(&commit_model, &["C", "T", "D", "P", "R"]);
+    let rebase = commit_model.submenu("Rebase");
+    let merge = commit_model.submenu("Merge");
+    assert_declared_shortcuts(rebase, &["B", "I"]);
+    assert_declared_shortcuts(merge, &["M", "N"]);
+    for (submenu, key) in [(rebase, "b"), (rebase, "i"), (merge, "m"), (merge, "n")] {
+        let (target, ix) =
+            super::super::super::popover::context_menu::context_menu_shortcut_target(
+                &commit_model,
+                key,
+            )
+            .unwrap();
+        assert!(std::ptr::eq(target, submenu));
+        assert_eq!(Some(ix), runtime_entry_ix_for_shortcut(submenu, key));
+    }
     assert_shortcut_action!(
         commit_model,
         "Enter",
@@ -1133,7 +1267,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         commit_model,
         "C",
-        ContextMenuAction::CopyCommitSha { commit_id: copied } if copied == &commit_id
+        ContextMenuAction::CopyCommitSha { kind: crate::view::panels::ShaKind::Commit, commit_id: copied } if copied == &commit_id
     );
     assert_shortcut_action!(
         commit_model,
@@ -1167,14 +1301,14 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         } if *rid == repo_id && cid == &commit_id
     );
     assert_shortcut_action!(
-        commit_model,
+        rebase,
         "B",
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::RebaseOntoConfirm { repo_id: rid, onto }
         } if *rid == repo_id && onto == commit_id.as_ref()
     );
     assert_shortcut_action!(
-        commit_model,
+        rebase,
         "I",
         ContextMenuAction::LoadInteractiveRebaseSetup { repo_id: rid, base }
             if *rid == repo_id && base == commit_id.as_ref()
@@ -1184,7 +1318,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         ("N", MergeFastForward::Never),
     ] {
         assert_shortcut_action!(
-            commit_model,
+            merge,
             shortcut,
             ContextMenuAction::OpenPopover {
                 kind: PopoverKind::MergeCommitConfirm {
@@ -1239,7 +1373,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         commit_file_model,
         "C",
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &commit_file_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &commit_file_path)
     );
 
     let unstaged_status_model = cx.update(|_window, app| {
@@ -1289,7 +1423,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         unstaged_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &unstaged_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &unstaged_path)
     );
 
     let staged_status_model = cx.update(|_window, app| {
@@ -1336,7 +1470,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         staged_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &staged_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &staged_path)
     );
 
     let conflicted_status_model = cx.update(|_window, app| {
@@ -1403,7 +1537,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         conflicted_status_model,
         &sec("Shift+C"),
-        ContextMenuAction::CopyText { text } if copied_path_ends_with(text, &conflicted_path)
+        ContextMenuAction::CopyText { text, .. } if copied_path_ends_with(text, &conflicted_path)
     );
     // Discarding a conflict keeps ours, so the entry is live.
     assert!(!context_menu_entry_disabled_by_label(
@@ -1561,7 +1695,7 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
     assert_shortcut_action!(
         conflict_output_model,
         &sec("C"),
-        ContextMenuAction::CopyText { text } if text == "chosen text"
+        ContextMenuAction::CopyText { subject: "Selected text", text } if text == "chosen text"
     );
     assert_shortcut_action!(
         conflict_output_model,
@@ -1627,7 +1761,7 @@ fn commit_context_menu_disables_history_rewrites_during_active_operations(
         })
     };
     assert!(
-        !context_menu_entry_disabled_by_label(&idle_model, "Revert cafebabe…"),
+        !context_menu_entry_disabled_by_label(&idle_model, "Revert cafebabe"),
         "Revert names the clicked commit and is enabled when idle"
     );
     for (state_name, make_busy) in busy_states {
@@ -1654,11 +1788,14 @@ fn commit_context_menu_disables_history_rewrites_during_active_operations(
             "Revert enabled during {state_name}"
         );
         assert!(
-            context_menu_entry_disabled_by_label_prefix(&model, "Rebase "),
+            context_menu_entry_disabled_by_label_prefix(model.submenu("Rebase"), "Rebase "),
             "Rebase onto enabled during {state_name}"
         );
         assert!(
-            context_menu_entry_disabled_by_label_prefix(&model, "Interactive rebase"),
+            context_menu_entry_disabled_by_label_prefix(
+                model.submenu("Rebase"),
+                "Interactive rebase"
+            ),
             "Interactive rebase enabled during {state_name}"
         );
 

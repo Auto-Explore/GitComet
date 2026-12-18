@@ -452,7 +452,7 @@ pub(crate) fn external_editor_options_from_detected(
 
     options.push(ExternalEditorOption {
         id: "external_editor_custom".to_string(),
-        label: "Custom...".to_string(),
+        label: "Custom".to_string(),
         detail: Some("Use a custom command or executable path".to_string()),
         missing: false,
         kind: ExternalEditorOptionKind::Custom,

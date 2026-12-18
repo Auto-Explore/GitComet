@@ -1,7 +1,7 @@
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, DIALOG_640_WIDTH, PopoverHost, dialog_cancel_button,
 };
-use super::availability::{flow_config, git_flow_paused};
+use super::availability::{COMMAND_PAUSED, NOT_SET_UP, flow_config, git_flow_paused};
 use super::dialog_parts::{fetch_running, note};
 use super::warnings::{Warning, check_warnings, plan_warnings};
 use crate::theme::AppTheme;
@@ -9,30 +9,42 @@ use crate::view::components;
 use crate::view::{PopoverKind, RepoPopoverKind};
 use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan};
 use gitcomet_core::git_flow::preflight::plan_checks;
-use gitcomet_state::model::{FlowFetchState, FlowPreflight, RepoId, RepoState};
+use gitcomet_state::model::{FlowFetchState, FlowPreflight, Loadable, RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::{FocusHandle, ScrollHandle, Window};
 
 pub(super) enum Review {
-    Waiting,
+    Waiting(&'static str),
     Checking,
     Ready(Vec<Warning>),
 }
 
 impl Review {
     pub(super) fn for_plan(host: &PopoverHost, repo: &RepoState, plan: Option<&FlowPlan>) -> Self {
-        let (Some(plan), Some(config), Some(asked)) =
-            (plan, flow_config(repo), &repo.git_flow_facts)
-        else {
-            return Self::Waiting;
+        let Some(config) = flow_config(repo) else {
+            return Self::Waiting(NOT_SET_UP);
         };
-        let Some(facts) = asked.facts.ready() else {
-            return Self::Waiting;
+        let Some(asked) = &repo.git_flow_facts else {
+            return Self::Waiting("Wait for branch information to load.");
+        };
+        let facts = match &asked.facts {
+            Loadable::Ready(facts) => facts,
+            Loadable::Error(_) => return Self::Waiting("Branch information could not be loaded."),
+            Loadable::NotLoaded | Loadable::Loading => {
+                return Self::Waiting("Wait for branch information to load.");
+            }
         };
         if repo.git_flow_facts_rev == host.git_flow.opened_revision || fetch_running(repo) {
-            return Self::Waiting;
+            return Self::Waiting("Wait for branch information to refresh.");
         }
+        let Some(plan) = plan else {
+            return Self::Waiting(if git_flow_paused(repo) {
+                COMMAND_PAUSED
+            } else {
+                "Resolve the issues shown in the Git Flow dialog first."
+            });
+        };
         let checks = plan_checks(plan);
         let mut warnings = Vec::new();
         if matches!(asked.fetch, FlowFetchState::Failed) {
@@ -64,8 +76,12 @@ impl Review {
         Self::Ready(warnings)
     }
 
-    pub(super) fn enabled(&self) -> bool {
-        matches!(self, Self::Ready(_))
+    pub(super) fn disabled_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Waiting(reason) => Some(reason),
+            Self::Checking => Some("Wait for Git Flow to check the steps."),
+            Self::Ready(_) => None,
+        }
     }
 
     pub(super) fn warning(&self) -> Option<&str> {

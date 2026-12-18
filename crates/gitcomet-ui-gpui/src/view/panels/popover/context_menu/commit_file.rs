@@ -12,12 +12,7 @@ pub(super) fn apply_change_entry(
     repo_id: RepoId,
     target: ApplyChangeTarget,
 ) -> ContextMenuItem {
-    let busy = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_none_or(|repo| repo.history_rewrite_busy());
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let label = match target.paths.len() {
         1 => "Apply change".into(),
         count => format!("Apply changes ({count})").into(),
@@ -26,7 +21,8 @@ pub(super) fn apply_change_entry(
         label,
         icon: Some("icons/arrow_up.svg".into()),
         shortcut: Some("A".into()),
-        disabled: busy,
+        disabled_reason: super::super::merge_commit_confirm::history_action_disabled_reason(repo)
+            .map(Into::into),
         action: Box::new(ContextMenuAction::ApplyFileChange { repo_id, target }),
     }
 }
@@ -75,7 +71,7 @@ pub(super) fn model(
             label: "Open submodule summary".into(),
             icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SelectDiff {
                 repo_id,
                 target: target.clone(),
@@ -85,7 +81,7 @@ pub(super) fn model(
             label: "Open submodule".into(),
             icon: Some(crate::view::icons::SUBMODULE_ICON_PATH.into()),
             shortcut: None,
-            disabled: !submodule_state.can_open,
+            disabled_reason: submodule_state.disabled_reason(),
             action: Box::new(ContextMenuAction::OpenRepo {
                 path: submodule_state.open_path.clone().unwrap_or_default(),
             }),
@@ -95,7 +91,7 @@ pub(super) fn model(
                 label: "Open in code editor".into(),
                 icon: Some("icons/open_external.svg".into()),
                 shortcut: Some(secondary_shortcut("E").into()),
-                disabled: !submodule_state.can_open,
+                disabled_reason: submodule_state.disabled_reason(),
                 action: Box::new(ContextMenuAction::OpenInCodeEditor {
                     repo_id: Some(repo_id),
                     path: path.to_path_buf(),
@@ -107,7 +103,7 @@ pub(super) fn model(
                 label: "Load submodule".into(),
                 icon: Some("icons/plus.svg".into()),
                 shortcut: None,
-                disabled: false,
+                disabled_reason: None,
                 action: Box::new(ContextMenuAction::LoadSubmodule {
                     repo_id,
                     path: path.to_path_buf(),
@@ -123,7 +119,7 @@ pub(super) fn model(
         label: "Open file".into(),
         icon: Some("icons/file.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFile {
             repo_id,
             path: path.to_path_buf(),
@@ -133,7 +129,7 @@ pub(super) fn model(
         label: "Edit file".into(),
         icon: Some("icons/pencil.svg".into()),
         shortcut: None,
-        disabled: crate::view::should_bypass_text_file_preview_for_path(path),
+        disabled_reason: super::edit_file_disabled_reason(path),
         action: Box::new(ContextMenuAction::EditFile {
             repo_id,
             path: path.to_path_buf(),
@@ -143,7 +139,7 @@ pub(super) fn model(
         label: "Open file location".into(),
         icon: Some("icons/folder.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileLocation {
             repo_id,
             path: path.to_path_buf(),
@@ -154,7 +150,7 @@ pub(super) fn model(
             label: "Open in code editor".into(),
             icon: Some("icons/open_external.svg".into()),
             shortcut: Some(secondary_shortcut("E").into()),
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::OpenInCodeEditor {
                 repo_id: Some(repo_id),
                 path: path.to_path_buf(),
@@ -166,7 +162,7 @@ pub(super) fn model(
         label: "File history".into(),
         icon: Some("icons/refresh.svg".into()),
         shortcut: Some("H".into()),
-        disabled: false,
+        disabled_reason: None,
         action: Box::new(ContextMenuAction::OpenFileHistory {
             repo_id,
             path: path.to_path_buf(),
@@ -198,8 +194,8 @@ pub(super) fn model(
             label: "Copy file permalink".into(),
             icon: Some("icons/copy.svg".into()),
             shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CopyText { text: permalink }),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::copy_text("File link", permalink)),
         });
     }
     push_copy_path_entries(&mut items, this, repo_id, path, Some("C".into()));

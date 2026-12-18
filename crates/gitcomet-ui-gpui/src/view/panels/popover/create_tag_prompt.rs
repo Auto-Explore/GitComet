@@ -25,7 +25,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_create = this.can_submit_create_tag(cx);
+    let disabled_reason = this.create_tag_disabled_reason(cx);
     let scaled_px = super::popover_scaled_px_fn(cx);
     let message_scroll = this.create_tag_message_scroll.clone();
     let annotated = this.create_tag_annotated;
@@ -112,7 +112,7 @@ pub(super) fn panel(
                             "Enter",
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_create)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, |this, _e, _w, cx| {
                             this.submit_create_tag(cx);
                         }),

@@ -841,19 +841,13 @@ fn status_row(
     let path_for_row = Arc::clone(&path);
     let path_for_menu = Arc::clone(&path);
     let is_conflicted = entry.kind == FileStatusKind::Conflicted;
-    let stage_label = if is_conflicted {
-        "Resolve…"
+    let (stage_label, stage_tooltip) = if is_conflicted {
+        ("Resolve", "Resolve conflict")
     } else {
         match area {
-            DiffArea::Unstaged => "Stage",
-            DiffArea::Staged => "Unstage",
+            DiffArea::Unstaged => ("Stage", "Stage file"),
+            DiffArea::Staged => ("Unstage", "Unstage file"),
         }
-    };
-    let stage_tooltip: SharedString = match stage_label {
-        "Stage" => "Stage file".into(),
-        "Unstage" => "Unstage file".into(),
-        "Resolve…" => "Resolve conflict".into(),
-        _ => format!("{stage_label} file").into(),
     };
     // The invoker string is only needed when a menu is open (to mark its row)
     // or when this row opens one; the handlers build it on demand instead of
@@ -919,7 +913,7 @@ fn status_row(
                 ix
             )
         })
-        .gitcomet_tooltip(theme, stage_tooltip.clone())
+        .gitcomet_tooltip(theme, stage_tooltip.into())
         // Sits in the row rather than filling it, so the row keeps some air.
         .h(components::in_row_control_height(
             crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics),

@@ -56,12 +56,14 @@ fn entry<'a>(
         .find_map(|(ix, item)| match item {
             ContextMenuItem::Entry {
                 label: entry_label,
-                disabled,
+                disabled_reason,
                 action,
                 ..
-            } if entry_label.as_ref() == label => {
-                Some((*disabled, model.entry_tooltips.get(&ix), action.as_ref()))
-            }
+            } if entry_label.as_ref() == label => Some((
+                disabled_reason.is_some(),
+                model.tooltip(ix),
+                action.as_ref(),
+            )),
             _ => None,
         })
         .unwrap_or_else(|| panic!("no entry {label:?} in {:?}", model.entry_labels()))
@@ -97,10 +99,10 @@ fn the_stashes_menu_says_why_its_entries_are_off(cx: &mut gpui::TestAppContext) 
         },
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
-    let (disabled, reason, _) = entry(&model, "Stash changes…");
+    let (disabled, reason, _) = entry(&model, "Stash changes");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("No changes to stash"));
-    for label in ["Apply stash…", "Pop stash…", "Drop stash…"] {
+    for label in ["Apply stash", "Pop stash", "Drop stash"] {
         let (disabled, reason, _) = entry(&model, label);
         assert!(disabled, "{label}");
         assert_eq!(reason.map(AsRef::as_ref), Some("No stashes"), "{label}");
@@ -129,7 +131,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         PopoverKind::StashSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Stash changes…"),
+        entry(&model, "Stash changes"),
         (
             false,
             None,
@@ -139,7 +141,7 @@ fn the_stashes_menu_opens_the_prompt_and_pickers(cx: &mut gpui::TestAppContext) 
         )
     ));
     assert!(matches!(
-        entry(&model, "Pop stash…"),
+        entry(&model, "Pop stash"),
         (
             false,
             None,
@@ -362,7 +364,7 @@ fn the_tags_menu_fetches_tags_from_each_remote(cx: &mut gpui::TestAppContext) {
         PopoverKind::TagSectionMenu { repo_id: REPO },
     );
     assert!(matches!(
-        entry(&model, "Create tag on HEAD…").2,
+        entry(&model, "Create tag on HEAD").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::CreateTagPrompt { repo_id: REPO, target }
         } if target == "HEAD"
@@ -411,19 +413,84 @@ fn a_stash_menu_describes_the_stash_and_branches_from_it(cx: &mut gpui::TestAppC
         [
             "Apply stash",
             "Pop stash",
-            "Create branch from stash…",
+            "Create branch from stash",
             "Compare with working tree",
             "Copy stash SHA",
             "Copy message",
-            "Drop stash…",
+            "Drop stash",
         ]
     );
     assert!(matches!(
-        entry(&model, "Create branch from stash…").2,
+        entry(&model, "Create branch from stash").2,
         ContextMenuAction::OpenPopover {
             kind: PopoverKind::StashBranchPrompt { repo_id: REPO, stash, .. }
         } if stash.key.id.as_ref() == "bbbb"
     ));
+    assert!(matches!(
+        entry(&model, "Copy message").2,
+        ContextMenuAction::CopyText { subject: "Stash message", text } if text == message
+    ));
+    assert!(matches!(
+        entry(&model, "Copy stash SHA").2,
+        ContextMenuAction::CopyCommitSha { kind: ShaKind::Stash, commit_id } if commit_id == &chosen.id
+    ));
+}
+
+#[gpui::test]
+fn copying_a_sha_names_the_object_and_writes_the_full_id(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for (i, (kind, subject, sha)) in [
+        (
+            ShaKind::Commit,
+            "Commit",
+            "0123456789abcdef0123456789abcdef01234567",
+        ),
+        (
+            ShaKind::Stash,
+            "Stash SHA",
+            "89abcdef0123456789abcdef0123456789abcdef",
+        ),
+        (
+            ShaKind::Recorded,
+            "Recorded SHA",
+            "fedcba9876543210fedcba9876543210fedcba98",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.update(|window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::CopyCommitSha {
+                        kind,
+                        commit_id: CommitId(sha.into()),
+                    },
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(sha)
+        );
+        let notices = cx.update(|_, app| view.read(app).toast_host.read(app).toasts_for_tests(app));
+        assert_eq!(notices.len(), i + 1);
+        assert_eq!(
+            notices.last(),
+            Some(&(
+                components::ToastKind::Success,
+                format!("{subject} {} copied to clipboard", &sha[..8])
+            ))
+        );
+    }
 }
 
 pub(super) fn replace_stashes(
@@ -462,7 +529,7 @@ fn open_stash_branch(
                     .unwrap(),
                 };
                 let model = host.context_menu_model(&menu, cx).unwrap();
-                let action = entry(&model, "Create branch from stash…").2.clone();
+                let action = entry(&model, "Create branch from stash").2.clone();
                 host.context_menu_activate_action(action, window, cx);
                 assert!(matches!(
                     host.popover,
@@ -651,7 +718,10 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
                 .update(cx, |input, cx| input.set_text("restored", cx));
             host.submit_stash_branch(window, cx);
             assert!(host.is_open());
-            assert!(!host.can_submit_stash_branch(cx));
+            assert_eq!(
+                host.stash_branch_disabled_reason(cx),
+                Some("Wait for the stash list to load.")
+            );
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });
@@ -659,7 +729,7 @@ fn the_stash_branch_prompt_keeps_the_typed_name_during_a_refresh(cx: &mut gpui::
     replace_stashes(&view, cx, vec![chosen]);
     cx.update(|_, app| {
         view.read(app).popover_host.clone().update(app, |host, cx| {
-            assert!(host.can_submit_stash_branch(cx));
+            assert!(host.stash_branch_disabled_reason(cx).is_none());
             assert_eq!(host.create_branch_input.read(cx).text(), "restored");
         });
     });
@@ -813,18 +883,18 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     ));
     assert!(matches!(
         entry(&mismatch, "Copy URL").2,
-        ContextMenuAction::CopyText { text } if text == "https://example.com/lib.git"
+        ContextMenuAction::CopyText { subject: "Submodule URL", text } if text == "https://example.com/lib.git"
     ));
     assert!(matches!(
         entry(&mismatch, "Copy recorded SHA").2,
-        ContextMenuAction::CopyCommitSha { commit_id } if commit_id.as_ref() == "1111111aaaa"
+        ContextMenuAction::CopyCommitSha { kind: crate::view::panels::ShaKind::Recorded, commit_id } if commit_id.as_ref() == "1111111aaaa"
     ));
     let labels = mismatch
         .clone()
         .entry_labels_with_extension_entry("Extension entry");
     assert_eq!(
         labels[labels.len() - 2..],
-        ["Extension entry", "Remove…"],
+        ["Extension entry", "Remove"],
         "an extension's entries sit above Remove"
     );
 
@@ -901,13 +971,26 @@ fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
 }
 
 #[gpui::test]
+fn section_menu_actions_omit_trailing_ellipses(cx: &mut gpui::TestAppContext) {
+    for (kind, _, title) in section_menus() {
+        let model = menu_model(cx, |_| {}, kind);
+        for label in model.entry_labels() {
+            assert!(
+                !label.ends_with('…') && !label.ends_with("..."),
+                "{title} action {label:?} ends with an ellipsis"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext) {
     for (kind, key, title) in section_menus() {
         let model = menu_model(cx, |_| {}, kind);
         let label = format!("Hide {title}");
         let Some(ContextMenuItem::Entry {
             label: last,
-            disabled,
+            disabled_reason,
             action,
             ..
         }) = model.items.last()
@@ -915,7 +998,7 @@ fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext
             panic!("{title}: the menu ends with an entry");
         };
         assert_eq!(last.as_ref(), label);
-        assert!(!disabled, "{title}");
+        assert!(disabled_reason.is_none(), "{title}");
         assert!(
             **action
                 == ContextMenuAction::HideSidebarSection {

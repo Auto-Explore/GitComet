@@ -6,7 +6,7 @@ pub(super) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let can_commit = this.can_submit_commit_prompt(cx);
+    let disabled_reason = this.commit_prompt_disabled_reason(cx);
     let scaled_px = super::popover_scaled_px_fn(cx);
 
     div()
@@ -42,7 +42,7 @@ pub(super) fn panel(
                             crate::kit::components::secondary_shortcut("Enter"),
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_commit)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, move |this, _e, window, cx| {
                             this.submit_commit_prompt(window, cx);
                         }),

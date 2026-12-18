@@ -120,10 +120,12 @@ impl RenderedPreviewModes {
     }
 }
 
+pub const EDITING_REASON: &str = "Exit editing mode to see the rendered preview.";
+
 pub fn mode_toggle<V: 'static>(
     kind: RenderedPreviewKind,
     mode: RenderedPreviewMode,
-    preview_disabled: bool,
+    preview_disabled_reason: Option<&'static str>,
     theme: AppTheme,
     cx: &mut gpui::Context<V>,
     select: impl Fn(&mut V, RenderedPreviewMode, &mut Window, &mut gpui::Context<V>) + 'static,
@@ -133,7 +135,7 @@ pub fn mode_toggle<V: 'static>(
         .segment(
             components::Segment::new(kind.rendered_button_id(), kind.rendered_label())
                 .selected(mode == RenderedPreviewMode::Rendered)
-                .disabled(preview_disabled)
+                .disabled_reason(preview_disabled_reason)
                 .tooltip("Show rendered preview", Vec::new()),
         )
         .segment(

@@ -1,6 +1,8 @@
+mod changed_lines;
 mod hunk;
 
 use crate::domain::{Diff, DiffLine, DiffLineKind, SharedLineText};
+pub use changed_lines::changed_lines_text;
 pub use hunk::{UnifiedHunkHeader, UnifiedHunkRange, parse_unified_hunk_header};
 
 #[derive(Clone, Debug, Eq, PartialEq)]

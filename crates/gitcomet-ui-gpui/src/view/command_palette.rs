@@ -122,8 +122,7 @@ pub(crate) struct PaletteContext {
     pub(crate) repo_uses_annex: bool,
     pub(crate) annex_initialized: bool,
     pub(crate) annex_adjusted: bool,
-    /// "Check for updates" has a check to run, as the menus decide.
-    pub(crate) update_check: bool,
+    pub(crate) update_check_unavailable: Option<&'static str>,
     pub(crate) has_commits: bool,
     pub(crate) uses_git_flow: bool,
     /// Why Finish Current Branch and Update From Parent, Integrate Into
@@ -179,7 +178,7 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         Needs::Pull => ctx.pull_unavailable,
         Needs::Push => ctx.push_unavailable,
         Needs::RemoteWebPage => ctx.remote_web_page_unavailable,
-        Needs::UpdateCheck => (!ctx.update_check).then_some("Update checks are not available here"),
+        Needs::UpdateCheck => ctx.update_check_unavailable,
         Needs::MacOs => (!cfg!(target_os = "macos")).then_some("Only available on macOS"),
         Needs::Linux => (!cfg!(any(target_os = "linux", target_os = "freebsd")))
             .then_some("Only available on Linux"),
@@ -539,7 +538,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::SwitchRepository.id(),
-        label: "Switch Repository",
+        label: crate::menu_labels::SWITCH_REPOSITORY,
         shortcut: Shortcut::Platform {
             macos: "Option+Cmd+O",
             other: "Ctrl+Shift+O",
@@ -587,7 +586,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::FetchRef.id(),
-        label: "Fetch ref…",
+        label: "Fetch ref",
         shortcut: Shortcut::None,
         category: "Repository",
         keywords: "fetch refspec branch tag change",
@@ -895,7 +894,7 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
     },
     CommandEntry {
         id: Command::OpenWorkspace.id(),
-        label: "Open Workspace",
+        label: crate::menu_labels::OPEN_WORKSPACE,
         shortcut: Shortcut::Secondary("Shift+R"),
         category: "Window",
         keywords: "workspace switch window restore saved",
@@ -1769,7 +1768,7 @@ impl CommandPaletteView {
                                 .debug_selector(move || {
                                     format!("command_palette_disabled_{command_id}")
                                 })
-                                .gitcomet_tooltip(theme, reason.into()),
+                                .gitcomet_disabled_tooltip(theme, reason),
                         };
 
                         let label_color = if unavailable.is_some() {
@@ -2241,8 +2240,13 @@ mod tests {
     fn unavailable_reasons_follow_the_state_they_depend_on() {
         let ctx = PaletteContext {
             has_active_repo: true,
+            update_check_unavailable: Some("GITCOMET_NO_UPDATE_CHECK disables update checks."),
             ..PaletteContext::default()
         };
+        assert_eq!(
+            unavailable_reason(Needs::UpdateCheck, &ctx),
+            ctx.update_check_unavailable
+        );
         assert_eq!(unavailable_reason(Needs::Nothing, &ctx), None);
         for (needs, met) in [
             (
@@ -2269,7 +2273,7 @@ mod tests {
             (
                 Needs::UpdateCheck,
                 PaletteContext {
-                    update_check: true,
+                    update_check_unavailable: None,
                     ..ctx.clone()
                 },
             ),

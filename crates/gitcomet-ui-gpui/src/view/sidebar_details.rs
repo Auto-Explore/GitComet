@@ -4,7 +4,7 @@
 
 use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow, layout_path};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
-use super::panels::ContextMenuAction;
+use super::panels::{ContextMenuAction, ShaKind};
 use super::worktree_checkouts::WorktreeCheckouts;
 use super::{PopoverKind, StashPickerPurpose, WorktreePopoverKind, repo_open};
 use gitcomet_core::domain::CommitId;
@@ -257,15 +257,15 @@ impl DetailLine {
             Self::Folder(path) => DetailAction::CopyPath(path.clone()),
             Self::Stash { id, .. } => DetailAction::CopyCommit {
                 id: id.clone(),
-                label: "Copy stash SHA",
+                kind: ShaKind::Stash,
             },
             Self::Recorded(id) => DetailAction::CopyCommit {
                 id: id.clone(),
-                label: "Copy recorded SHA",
+                kind: ShaKind::Recorded,
             },
             Self::Commit(id) => DetailAction::CopyCommit {
                 id: id.clone(),
-                label: "Copy commit SHA",
+                kind: ShaKind::Commit,
             },
             _ => return None,
         })
@@ -279,7 +279,7 @@ pub(in crate::view) enum DetailAction {
     CopyPath(PathBuf),
     CopyCommit {
         id: CommitId,
-        label: &'static str,
+        kind: ShaKind,
     },
     OpenInNewTab(PathBuf),
     RemoveWorktree {
@@ -307,12 +307,11 @@ impl DetailAction {
     pub(in crate::view) fn label(&self) -> &'static str {
         match self {
             Self::CopyPath(_) => "Copy path",
-            Self::CopyCommit { label, .. } => label,
+            Self::CopyCommit { kind, .. } => kind.label(),
             Self::OpenInNewTab(_) => "Open in new tab",
-            Self::RemoveWorktree { .. } => "Remove worktree…",
-            Self::Checkout(_) => "Checkout",
+            Self::RemoveWorktree { .. } => "Remove worktree",
+            Self::Checkout(_) | Self::CheckoutRemote { .. } => "Checkout",
             Self::OpenWorktree(_) => "Open worktree",
-            Self::CheckoutRemote { .. } => "Checkout…",
             Self::ApplyStash(_) => "Apply",
             Self::PopStash(_) => "Pop",
             Self::OpenSubmodule(_) => "Open",
@@ -325,8 +324,6 @@ impl DetailAction {
     /// the button's tooltip shows.
     pub(in crate::view) fn menu_label(&self) -> &'static str {
         match self {
-            Self::RemoveWorktree { .. } => "Remove worktree",
-            Self::CheckoutRemote { .. } => "Checkout",
             Self::ApplyStash(_) => "Apply stash",
             Self::PopStash(_) => "Pop stash",
             Self::OpenSubmodule(_) => "Open submodule",
@@ -339,10 +336,10 @@ impl DetailAction {
     /// The menu entry's action, so the button and the entry run one command.
     pub(in crate::view) fn menu_action(&self, repo_id: RepoId) -> ContextMenuAction {
         match self.clone() {
-            Self::CopyPath(path) => ContextMenuAction::CopyText {
-                text: path.display().to_string(),
-            },
-            Self::CopyCommit { id, .. } => ContextMenuAction::CopyCommitSha { commit_id: id },
+            Self::CopyPath(path) => {
+                ContextMenuAction::copy_text("Folder path", path.display().to_string())
+            }
+            Self::CopyCommit { id, kind } => kind.action(id),
             Self::OpenInNewTab(path) | Self::OpenWorktree(path) | Self::OpenSubmodule(path) => {
                 ContextMenuAction::OpenRepo { path }
             }

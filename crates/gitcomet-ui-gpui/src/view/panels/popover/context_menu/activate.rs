@@ -639,42 +639,15 @@ impl PopoverHost {
                     pane.open_submodule_inner_diff(path, target, cx);
                 });
             }
-            ContextMenuAction::ExportPatch { repo_id, commit_id } => {
-                cx.stop_propagation();
-                let view = cx.weak_entity();
-                let sha = commit_id.as_ref();
-                let short = sha.get(0..8).unwrap_or(sha).to_string();
-                let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Export patch to folder".into()),
-                    directory: None,
-                });
-                window
-                    .spawn(cx, async move |cx| {
-                        let result = rx.await;
-                        let paths = match result {
-                            Ok(Ok(Some(paths))) => paths,
-                            Ok(Ok(None)) => return,
-                            Ok(Err(_)) | Err(_) => return,
-                        };
-                        let Some(folder) = paths.into_iter().next() else {
-                            return;
-                        };
-                        let dest = folder.join(format!("commit-{short}.patch"));
-                        let _ = view.update(cx, |this, cx| {
-                            this.store.dispatch(Msg::ExportPatch {
-                                repo_id,
-                                commit_id: commit_id.clone(),
-                                dest,
-                            });
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                self.close_popover(cx);
-                return;
+            ContextMenuAction::ExportPatch {
+                repo_id,
+                commit_id,
+                multiple,
+            } => {
+                self.prompt_export_patch(repo_id, commit_id, multiple, window, cx);
+            }
+            ContextMenuAction::CopyCommitChanges { repo_id, commit_id } => {
+                self.copy_commit_changes(repo_id, commit_id, cx);
             }
             ContextMenuAction::CheckoutCommit { repo_id, commit_id } => {
                 self.store
@@ -1345,9 +1318,8 @@ impl PopoverHost {
                 cx.notify();
             }
             ContextMenuAction::ConflictResolverOutputCut { text } => {
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
                 self.diff_renderer.update(cx, |pane, cx| {
-                    pane.conflict_resolver_output_delete_selection(cx);
+                    pane.conflict_resolver_output_cut(text, self.window_id, cx);
                 });
             }
             ContextMenuAction::ConflictResolverOutputPaste => {
@@ -1357,24 +1329,13 @@ impl PopoverHost {
                     });
                 }
             }
-            ContextMenuAction::CopyText { text } => {
+            ContextMenuAction::CopyText { subject, text } => {
                 window.activate();
-                crate::clipboard::write_text(cx, text, crate::clipboard::CopySource::ContextMenu);
+                self.copy_text(text, crate::clipboard::CopySource::ContextMenu, subject, cx);
             }
-            ContextMenuAction::CopyLinkAddress { url } => {
+            ContextMenuAction::CopyCommitSha { kind, commit_id } => {
                 window.activate();
-                crate::clipboard::write_text(cx, url, crate::clipboard::CopySource::ContextMenu);
-                self.push_toast(
-                    components::ToastKind::Success,
-                    "Link copied to clipboard".to_string(),
-                    cx,
-                );
-            }
-            ContextMenuAction::CopyCommitSha { commit_id } => {
-                window.activate();
-                let _ = self
-                    .root_view
-                    .request(RootRequest::CopyCommitSha(commit_id), None, cx);
+                kind.copy(&commit_id, self.window_id, cx);
             }
             ContextMenuAction::LoadRemoteMarkdownImage { url } => {
                 if let Some(view) = self.markdown_image_approval.clone() {
@@ -1402,17 +1363,25 @@ impl PopoverHost {
             }
             ContextMenuAction::CopyDiffSelection { text } => {
                 window.activate();
-                crate::clipboard::write_text(
-                    cx,
-                    text,
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    Some(text),
                     crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
                 );
             }
             ContextMenuAction::CopyDiffText { visible_ix, region } => {
                 window.activate();
-                self.diff_renderer.update(cx, |pane, cx| {
-                    pane.copy_diff_text_for_context_menu_to_clipboard(visible_ix, region, cx);
-                });
+                let selection = self
+                    .diff_renderer
+                    .read(cx)
+                    .diff_text_for_context_menu(visible_ix, region);
+                crate::clipboard::copy_selected_text(
+                    self.window_id,
+                    selection,
+                    crate::clipboard::CopySource::DiffContextMenu,
+                    cx,
+                );
             }
             ContextMenuAction::TerminalCommand {
                 repo_id,
@@ -1579,7 +1548,7 @@ impl PopoverHost {
         self.context_menu_activate_action(action, window, cx);
     }
 
-    pub(super) fn context_menu_activate_model_entry(
+    pub(in crate::view::panels::popover) fn context_menu_activate_model_entry(
         &mut self,
         generation: u64,
         model: &ContextMenuModel,

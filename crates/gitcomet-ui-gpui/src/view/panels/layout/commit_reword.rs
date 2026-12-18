@@ -119,8 +119,19 @@ fn uncommitted_changes_blocker(repo: &RepoState) -> Option<&'static str> {
 /// Whether `draft` would change the commit: not blank, and different from
 /// `original` beyond the surrounding whitespace git strips anyway.
 pub(in crate::view) fn commit_reword_submittable(original: &str, draft: &str) -> bool {
+    reword_message_disabled_reason(original, draft).is_none()
+}
+
+const REWORD_SUBMITTING: &str = "Wait for the commit message update to finish.";
+const REWORD_PAUSED: &str = "Resume or abort the paused Git operation first.";
+
+fn reword_message_disabled_reason(original: &str, draft: &str) -> Option<&'static str> {
     let draft = draft.trim();
-    !draft.is_empty() && draft != original.trim()
+    if draft.is_empty() {
+        Some("Enter a commit message.")
+    } else {
+        (draft == original.trim()).then_some("Change the commit message before updating.")
+    }
 }
 
 impl DetailsPaneView {
@@ -194,7 +205,7 @@ impl DetailsPaneView {
         if request.status.is_pending() {
             draft.submitting = Some(submission);
             self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(true, cx);
+                input.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
             });
             return;
         }
@@ -211,7 +222,7 @@ impl DetailsPaneView {
             draft.retained_request = resumable.then_some(submission.request_id);
             draft.submitting = None;
             self.commit_reword_input.update(cx, |input, cx| {
-                input.set_read_only(resumable, cx);
+                input.set_edit_disabled_reason(resumable.then_some(REWORD_PAUSED), cx);
             });
         }
     }
@@ -346,7 +357,7 @@ impl DetailsPaneView {
         let request_id = gitcomet_state::model::RewordRequestId::new();
         draft.submitting = Some(CommitRewordSubmission { request_id });
         self.commit_reword_input.update(cx, |input, cx| {
-            input.set_read_only(true, cx);
+            input.set_edit_disabled_reason(Some(REWORD_SUBMITTING), cx);
         });
         self.store.dispatch(Msg::RewordCommit {
             repo_id,
@@ -417,8 +428,15 @@ impl DetailsPaneView {
         let text = self.commit_reword_input.read(cx).text();
         let submitting = draft.is_some_and(|draft| draft.submitting.is_some());
         let paused = !submitting && draft.is_some_and(|draft| draft.retained_request.is_some());
-        let submittable =
-            draft.is_some_and(|draft| commit_reword_submittable(&draft.original, text));
+        let disabled_reason = submitting
+            .then_some(REWORD_SUBMITTING)
+            .or(paused.then_some(REWORD_PAUSED))
+            .or(blocker)
+            .or_else(|| {
+                draft.map_or(Some("Select a commit to edit."), |draft| {
+                    reword_message_disabled_reason(&draft.original, text)
+                })
+            });
         let confirming = published_on.is_some()
             && draft.is_some_and(|draft| draft.confirming.as_deref() == Some(text));
         let icon_color = theme.colors.accent.foreground;
@@ -501,16 +519,15 @@ impl DetailsPaneView {
                 svg_icon("icons/check.svg", icon_color, ui_scale.px(14.0)).into()
             })
             .style(style)
-            .disabled(submitting || paused || blocker.is_some() || !submittable)
+            .disabled_reason(disabled_reason)
+            .tooltip_keyed(
+                tooltip,
+                vec![crate::kit::components::secondary_shortcut("Enter").into()],
+            )
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.submit_commit_reword(cx);
             })
-            .debug_selector(|| "commit_reword_update".to_string())
-            .gitcomet_tooltip_keyed(
-                theme,
-                blocker.unwrap_or(tooltip).into(),
-                vec![crate::kit::components::secondary_shortcut("Enter").into()],
-            );
+            .debug_selector(|| "commit_reword_update".to_string());
 
         div()
             .debug_selector(|| "commit_reword_editor".to_string())

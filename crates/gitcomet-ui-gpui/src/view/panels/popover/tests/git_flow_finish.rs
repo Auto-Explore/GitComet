@@ -680,9 +680,7 @@ fn continue_is_off_in_the_bar_menu_and_palette_while_conflicts_are_left(
         .expect("Continue is listed");
     assert!(!menu.is_selectable(continue_ix));
     assert_eq!(
-        menu.entry_tooltips
-            .get(&continue_ix)
-            .map(|text| text.as_ref()),
+        menu.tooltip(continue_ix).map(|text| text.as_ref()),
         Some(reason)
     );
     assert!(cx.debug_bounds("git_flow_continue").is_some());

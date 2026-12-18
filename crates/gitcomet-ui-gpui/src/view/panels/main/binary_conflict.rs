@@ -145,7 +145,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_base)
+                .disabled_when(!has_base, "No base version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(
@@ -172,7 +172,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_ours)
+                .disabled_when(!has_ours, "No local version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(
@@ -200,7 +200,7 @@ impl DiffRenderer {
                     },
                 )
                 .style(components::ButtonStyle::Outlined)
-                .disabled(!has_theirs)
+                .disabled_when(!has_theirs, "No incoming version is available.")
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     if focused_mergetool {
                         this.focused_mergetool_write_side_and_exit(

@@ -17,7 +17,7 @@ pub(super) fn entries(
             label: entry.label.clone(),
             icon: entry.icon.clone(),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::RunRefMenuItem {
                 id: entry.id.clone(),
                 repo_id,

@@ -303,6 +303,12 @@ pub(crate) enum PopoverKind {
     },
     ForceDeleteBranchConfirm(gitcomet_state::model::ForceDeleteBranchPrompt),
     ForceRemoveWorktreeConfirm(gitcomet_state::model::ForceRemoveWorktreePrompt),
+    TrashFilesConfirm {
+        repo_id: RepoId,
+        lifetime: u64,
+        area: DiffArea,
+        paths: gitcomet_state::msg::RepoPathList,
+    },
     DiscardChangesConfirm {
         repo_id: RepoId,
         area: DiffArea,
@@ -487,7 +493,6 @@ pub(crate) enum PopoverKind {
         area: DiffArea,
         path: std::path::PathBuf,
     },
-    /// Opened by a conflicted row's "Resolve…" button: only the resolve actions.
     StatusConflictMenu {
         repo_id: RepoId,
         area: DiffArea,
@@ -744,12 +749,9 @@ pub(crate) enum WorktreeSource {
     Remote(gitcomet_core::domain::Upstream),
 }
 
-/// What the Add-worktree dialog opens with when another surface starts it. The
-/// folder always starts as the current worktree's path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorktreeAddPrefill {
     pub(crate) source: WorktreeSource,
-    pub(crate) create_branch: bool,
     pub(crate) new_branch: String,
     /// Open the worktree in a tab once git has created it.
     pub(crate) open_after: bool,

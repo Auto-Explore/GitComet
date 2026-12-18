@@ -1,6 +1,6 @@
 //! Branches checked out in this repository's worktrees, including switches
 //! already known to an open tab but not yet reflected in Git's listing.
-use gitcomet_state::model::{Loadable, RepoState};
+use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
 use gpui::SharedString;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,21 @@ pub(in crate::view) enum WorktreeHead {
 }
 
 impl WorktreeHead {
+    pub(super) fn at(state: &AppState, repo_id: RepoId, path: &Path) -> Option<Self> {
+        let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
+        let tree = repo
+            .worktrees
+            .ready()?
+            .iter()
+            .find(|tree| tree.path == path)?;
+        let tab = state
+            .repos
+            .iter()
+            .find(|tab| !tab.is_bare() && tab.spec.workdir == path);
+        let branch = tree.branch.as_deref().map(SharedString::new);
+        Some(Self::of(branch.as_ref(), tree.detached, tab))
+    }
+
     pub(in crate::view) fn of(
         branch: Option<&SharedString>,
         detached: bool,

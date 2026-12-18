@@ -207,7 +207,7 @@ fn hosted_markdown_unrelated_disclosure_keeps_visible_selection(cx: &mut gpui::T
             assert_eq!((view.anchor, view.head), selected);
             view.toggle_disclosure(id, cx);
             assert_eq!((view.anchor, view.head), selected);
-            view.copy(cx);
+            view.copy(window, cx);
         })
     });
     let copied = clipboard(&view, cx).unwrap();

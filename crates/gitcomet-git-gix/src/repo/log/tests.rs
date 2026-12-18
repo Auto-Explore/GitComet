@@ -9,6 +9,94 @@ use gitcomet_core::services::GitRepository as _;
 mod follow;
 mod tracking;
 
+#[test]
+fn replay_order_reads_shared_ancestry_once_and_unblocks_every_branch() {
+    use gitcomet_core::history_perf::{Work, capture, count};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init_test_repo(root);
+    commit_file(root, "first", "a", "first");
+    git_success(root, &["branch", "first"]);
+    commit_file(root, "shared", "b", "shared");
+    git_success(root, &["checkout", "-b", "left"]);
+    commit_file(root, "left", "c", "left");
+    git_success(root, &["checkout", "-b", "right", "HEAD~1"]);
+    commit_file(root, "right", "d", "right");
+    let repo = open_repo(root);
+    let ids = ["right", "left", "first"].map(|tip| CommitId(tip.into()));
+    let _capture = capture();
+    let ordered = repo.topologically_order_commits_impl(&ids).unwrap();
+    assert_eq!(ordered, [ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+    assert_eq!(count(Work::LogWalkObjectRead), 1);
+}
+
+#[test]
+fn replay_order_stops_between_ancestor_reads_when_the_operation_is_cancelled() {
+    use gitcomet_core::git_operation::{GitOperationContext, attach};
+
+    struct CancelOnRead<'a> {
+        repo: &'a gix::Repository,
+        operation: &'a GitOperationContext,
+    }
+
+    impl gix::objs::Find for CancelOnRead<'_> {
+        fn try_find<'a>(
+            &self,
+            id: &gix::oid,
+            buffer: &'a mut Vec<u8>,
+        ) -> gix::Result<Option<gix::objs::Data<'a>>> {
+            assert!(
+                !self.operation.is_cancelled(),
+                "read another ancestor after cancellation"
+            );
+            self.operation.cancellation().cancel();
+            self.repo.try_find(id, buffer)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    for name in ["root", "first", "second", "tip"] {
+        commit_file(dir.path(), name, name, name);
+    }
+    let repo = open_repo(dir.path()).repo();
+    let operation = GitOperationContext::new("Export patches", |_, _| {});
+    let _scope = attach(&operation);
+    let shallow = shallow_snapshot(&repo).unwrap();
+    let mut order = ReplayOrder::new(&shallow);
+    for name in ["HEAD", "HEAD~3"] {
+        let id = CommitId(name.into());
+        let commit = find_commit_by_id(&repo, &id).unwrap();
+        order.select(id, &commit).unwrap();
+    }
+    let error = order
+        .finish(&CancelOnRead {
+            repo: &repo,
+            operation: &operation,
+        })
+        .unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+    assert!(operation.is_cancelled());
+}
+
+#[test]
+fn replay_order_honours_the_attached_operation_cancellation() {
+    use gitcomet_core::git_operation::{GitOperationContext, attach};
+
+    let dir = tempfile::tempdir().unwrap();
+    init_test_repo(dir.path());
+    commit_file(dir.path(), "a", "base", "base");
+    commit_file(dir.path(), "b", "next", "next");
+    let repo = open_repo(dir.path());
+    let ids = [CommitId("HEAD".into()), CommitId("HEAD~1".into())];
+    let operation = GitOperationContext::new("Order commits", |_, _| {});
+    let _scope = attach(&operation);
+    operation.cancellation().cancel();
+    let error = repo.topologically_order_commits_impl(&ids).unwrap_err();
+    assert!(matches!(error.kind(), ErrorKind::Cancelled));
+}
+
 /// Runs git in `workdir` with `input` on its stdin; it must succeed.
 pub(super) fn git_with_stdin(workdir: &Path, args: &[&str], input: &[u8]) {
     use std::io::Write as _;

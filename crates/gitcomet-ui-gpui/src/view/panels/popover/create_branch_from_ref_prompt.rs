@@ -115,7 +115,7 @@ pub(super) fn panel(
         .iter()
         .find(|repo| repo.id == repo_id)
         .is_some_and(RepoState::is_bare);
-    let can_create = this.can_submit_create_branch(cx);
+    let disabled_reason = this.create_branch_disabled_reason(cx);
     let ui_scale_percent = super::popover_ui_scale_percent(cx);
     let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
 
@@ -158,9 +158,9 @@ pub(super) fn panel(
             .when(is_bare, |toggle| {
                 toggle
                     .text_color(theme.disabled_color(theme.colors.foreground.primary))
-                    .gitcomet_tooltip(
+                    .gitcomet_disabled_tooltip(
                         theme,
-                        gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.into(),
+                        gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE,
                     )
             }),
         )
@@ -187,7 +187,7 @@ pub(super) fn panel(
                             "Enter",
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_create)
+                        .disabled_reason(disabled_reason)
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.submit_create_branch(window, cx);
                         }),

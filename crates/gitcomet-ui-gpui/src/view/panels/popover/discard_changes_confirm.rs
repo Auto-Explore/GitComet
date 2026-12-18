@@ -66,7 +66,7 @@ pub(super) fn panel(
         ),
         components::Button::new("discard_changes_go", "Discard")
             .style(components::ButtonStyle::Danger)
-            .disabled(!can_discard)
+            .disabled_when(!can_discard, "Select a file to discard its changes.")
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 this.discard_worktree_changes_confirmed(repo_id, area, path.clone(), cx);
                 this.close_popover(cx);

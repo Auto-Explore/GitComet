@@ -41,7 +41,10 @@ pub(super) fn panel(
         ),
         components::Button::new("discard_folder_changes_go", "Discard")
             .style(components::ButtonStyle::Danger)
-            .disabled(count == 0)
+            .disabled_when(
+                count == 0,
+                "There are no changes to discard in this folder.",
+            )
             .on_click(theme, cx, move |this, _e, _w, cx| {
                 let mut paths = this
                     .details_pane

@@ -114,6 +114,104 @@ fn combined_history_ref_groups_keep_exact_targets_and_toggle_with_keyboard(
 }
 
 #[gpui::test]
+fn refreshing_tags_keeps_compare_on_the_commit_below_an_expanded_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::panels::tests::app_state_with_repo;
+    use crate::view::test_support::{push_test_state, redraw};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1200.), px(1800.)));
+    let mut repo = ref_repo();
+    let repo_id = repo.id;
+    let commit_id = repo.branches.ready().unwrap()[0].target.clone();
+    let tags = std::mem::replace(&mut repo.tags, Loadable::Loading);
+    let menu = PopoverKind::CommitMenu {
+        repo_id,
+        commit_id,
+        refs: CommitMenuRefs::All,
+    };
+    let compare_rows = |model: &ContextMenuModel| {
+        model
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, item)| match item {
+                ContextMenuItem::Submenu {
+                    label: "Compare",
+                    menu,
+                    ..
+                } => Some((ix, menu.entry_labels()[0].to_owned())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo.clone(), repo_id), cx);
+        });
+    });
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                host.open_popover_at(menu.clone(), point(px(10.), px(10.)), window, cx);
+                host.expanded_history_ref =
+                    Some(HistoryMenuRef::Branch(BranchMenuTarget::local("release")));
+                let rows = compare_rows(&host.context_menu_model(&menu, cx).unwrap());
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0].1, "Mark release for comparison");
+                assert_eq!(rows[1].1, "Mark 01234567 for comparison");
+                host.context_menu_selected_ix = Some(rows[1].0);
+            });
+        });
+    });
+    redraw(cx);
+    simulate_key_press(cx, "right");
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("context_menu_mark_01234567_for_comparison")
+            .is_some()
+    );
+    let mut tags = tags.ready().unwrap().as_ref().clone();
+    tags.push(Tag {
+        name: "v2".into(),
+        ..tags[0].clone()
+    });
+    repo.tags = Loadable::Ready(Arc::new(tags));
+    repo.tags_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx);
+        });
+    });
+    redraw(cx);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        let rows = compare_rows(host.submenus.root.as_ref().unwrap());
+        assert_eq!(host.context_menu_selected_ix, Some(rows[1].0));
+        assert!(host.submenus.expanded(0, rows[1].0));
+    });
+    assert!(
+        cx.debug_bounds("context_menu_mark_01234567_for_comparison")
+            .is_some()
+    );
+}
+
+fn assert_history_menu_dividers(model: &ContextMenuModel) {
+    let is_divider = |ix: usize| matches!(model.items[ix], ContextMenuItem::Separator);
+    if model.groups.is_empty() {
+        let first = model.first_selectable().expect("commit action");
+        assert!(is_divider(first - 1));
+    }
+    for group in &model.groups {
+        assert!(!is_divider(group.start - 1));
+        assert!(!is_divider(group.end));
+    }
+}
+
+#[gpui::test]
 fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppContext) {
     #[derive(Debug, PartialEq)]
     struct OpenedMenu {
@@ -155,6 +253,7 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
                     let model = host
                         .context_menu_model(host.popover.as_ref().unwrap(), cx)
                         .unwrap();
+                    assert_history_menu_dividers(&model);
                     let groups = model
                         .items
                         .iter()
@@ -184,7 +283,10 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
                                 if label.starts_with("Copy branch name") =>
                             {
                                 match action.as_ref() {
-                                    ContextMenuAction::CopyText { text } => Some(text.clone()),
+                                    ContextMenuAction::CopyText {
+                                        subject: "Branch name",
+                                        text,
+                                    } => Some(text.clone()),
                                     _ => None,
                                 }
                             }
@@ -338,7 +440,12 @@ fn history_ref_submenus_share_the_sidebar_header_surface(cx: &mut gpui::TestAppC
         .unwrap()
         .clone();
     assert!(model.groups.iter().filter(|range| range.len() == 1).count() == 3);
-    assert!(matches!(model.items[open.end], ContextMenuItem::Separator));
+    assert_history_menu_dividers(&model);
+    assert!(
+        model.items[open.clone()]
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Separator))
+    );
     let selector = |ix: usize| -> &'static str {
         match &model.items[ix] {
             ContextMenuItem::Entry { label, .. } => model
@@ -419,18 +526,17 @@ fn the_push_menu_disables_push_without_remotes_and_says_why(cx: &mut gpui::TestA
                         .enumerate()
                         .find_map(|(ix, item)| match item {
                             ContextMenuItem::Entry {
-                                action, disabled, ..
+                                action,
+                                disabled_reason,
+                                ..
                             } if matches!(action.as_ref(), ContextMenuAction::Push { .. }) => {
-                                Some((ix, *disabled))
+                                Some((ix, disabled_reason.is_some()))
                             }
                             _ => None,
                         })
                         .expect("expected a Push entry");
                     assert_eq!(disabled, expected_reason.is_some());
-                    assert_eq!(
-                        model.entry_tooltips.get(&ix).map(|text| text.as_ref()),
-                        expected_reason
-                    );
+                    assert_eq!(model.tooltip(ix).map(|text| text.as_ref()), expected_reason);
                 });
             });
         });
@@ -606,7 +712,7 @@ fn tag_push_menu_keeps_actions_enabled_when_preview_is_unavailable_and_preserves
         this.popover_host.update(cx, |host, cx| {
             host.state = state;
             let model = host.context_menu_model(&PopoverKind::PushPicker, cx).unwrap();
-            assert!(model.items.iter().any(|item| matches!(item, ContextMenuItem::Entry { label, disabled: false, action, .. }
+            assert!(model.items.iter().any(|item| matches!(item, ContextMenuItem::Entry { label, disabled_reason: None, action, .. }
                 if label.contains("Preview unavailable") && matches!(action.as_ref(), ContextMenuAction::PushWithTags { mode: TagPushMode::All, .. }))));
             host.context_menu_activate_action(ContextMenuAction::PushWithTags { repo_id: RepoId(1), mode: TagPushMode::All }, window, cx);
             assert_eq!(host.pending_tag_push.as_ref().unwrap().original.mode, TagPushMode::All);
@@ -713,9 +819,11 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
                             .iter()
                             .filter_map(|item| match item {
                                 ContextMenuItem::Entry {
-                                    disabled, action, ..
+                                    disabled_reason,
+                                    action,
+                                    ..
                                 } if matches!(action.as_ref(), ContextMenuAction::Pull { .. }) => {
-                                    Some(!disabled)
+                                    Some(disabled_reason.is_none())
                                 }
                                 _ => None,
                             })
@@ -752,7 +860,7 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
                 window,
                 cx,
             );
-            assert!(host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             assert_eq!(
                 host.tag_push_requests(cx).unwrap().1[0].local_branch,
                 "main"
@@ -764,7 +872,10 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
             assert!(host.pending_tag_push.is_some());
             host.state = store.snapshot();
             assert!(host.tag_push_requests(cx).is_none());
-            assert!(!host.can_submit_push_set_upstream(cx));
+            assert_eq!(
+                host.push_set_upstream_disabled_reason(cx),
+                Some(super::super::tag_push::CHANGED)
+            );
             host.submit_push_set_upstream(cx);
             assert!(matches!(
                 host.popover,
@@ -775,7 +886,7 @@ fn tag_confirmation_refuses_a_branch_switch_even_at_the_same_commit(cx: &mut gpu
             state.repos[0].head_branch = Loadable::Ready("main".into());
             store.replace_snapshot_for_test(Arc::new(state));
             host.state = store.snapshot();
-            assert!(host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             host.submit_push_set_upstream(cx);
             assert!(host.pending_tag_push.is_none());
             assert!(host.popover.is_none());
@@ -811,7 +922,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             assert!(host.push_with_tags(RepoId(1), TagPushMode::All, None, window, cx));
             host.select_push_upstream_remote("private".into(), cx);
             assert_eq!(host.tag_push_requests(cx).unwrap().1[0].remote, "private");
-            assert!(host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             state.repos[0].remotes = Loadable::Ready(Arc::new(vec![origin.clone()]));
             store.replace_snapshot_for_test(Arc::new(state.clone()));
             host.submit_push_set_upstream(cx);
@@ -819,14 +930,14 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             host.state = store.snapshot();
             assert_eq!(host.selected_push_upstream_remote(), None);
             assert!(host.tag_push_requests(cx).is_none());
-            assert!(!host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_some());
             host.submit_push_set_upstream(cx);
             assert!(host.pending_tag_push.is_some());
             super::super::push_set_upstream_prompt::toggle_remote_menu(host, cx);
             assert!(host.push_upstream_remote_menu_open);
             host.select_push_upstream_remote("origin".into(), cx);
             assert_eq!(host.tag_push_requests(cx).unwrap().1[0].remote, "origin");
-            assert!(host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             let pushed = gitcomet_core::tag_push::PushDestinations::from_urls(["/main", "/second"]);
             state.repos[0].push_destinations = Arc::new([("origin".into(), pushed)].into());
             store.replace_snapshot_for_test(Arc::new(state.clone()));
@@ -838,7 +949,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             host.state = store.snapshot();
             assert!(host.tag_push_requests(cx).is_none());
             host.select_push_upstream_remote("origin".into(), cx);
-            assert!(host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_none());
             assert_eq!(
                 host.tag_push_requests(cx).unwrap().1[0].expected_destinations,
                 Some(pushed)
@@ -852,7 +963,7 @@ fn tag_confirmation_needs_explicit_reselection_if_its_remote_changes(
             host.submit_push_set_upstream(cx);
             assert!(host.pending_tag_push.is_some());
             host.state = store.snapshot();
-            assert!(!host.can_submit_push_set_upstream(cx));
+            assert!(host.push_set_upstream_disabled_reason(cx).is_some());
         });
     });
 }

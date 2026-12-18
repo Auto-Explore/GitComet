@@ -1,3 +1,7 @@
+mod notifications;
+
+pub use notifications::on_clipboard_notification;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CopySource {
@@ -60,20 +64,105 @@ enum ClipboardBackend {
 }
 
 pub fn write_text(cx: &mut gpui::App, text: String, source: CopySource) {
-    FILE_CLIPBOARD.with(|owned| owned.borrow_mut().take());
-    bump_files_revision();
+    write_text_with(cx, None, |cx| write_platform_text(cx, text, source));
+}
+
+pub fn copy_text(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    subject: &str,
+    cx: &mut gpui::App,
+) {
+    if text.is_empty() {
+        return;
+    }
+    confirm_text_write(
+        window,
+        text,
+        source,
+        format!("{subject} copied to clipboard"),
+        cx,
+    );
+}
+
+pub fn copy_selected_text(
+    window: gpui::WindowId,
+    selection: Option<String>,
+    source: CopySource,
+    cx: &mut gpui::App,
+) {
+    if let Some(text) = selection {
+        confirm_text_write(
+            window,
+            text,
+            source,
+            "Selected text copied to clipboard".into(),
+            cx,
+        );
+    }
+}
+
+pub fn cut_text<T: 'static>(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    cx: &mut gpui::Context<T>,
+    remove_selection: impl FnOnce(&mut gpui::Context<T>) -> bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let copied = write_text_with(cx, None, |cx| write_platform_text(cx, text, source));
+    let message = if copied && remove_selection(cx) {
+        "Selected text cut to clipboard"
+    } else {
+        "Selected text copied to clipboard"
+    };
+    notifications::report(window, copied, message.into(), cx);
+}
+
+fn confirm_text_write(
+    window: gpui::WindowId,
+    text: String,
+    source: CopySource,
+    message: String,
+    cx: &mut gpui::App,
+) -> bool {
+    write_text_with(cx, Some((window, message)), |cx| {
+        write_platform_text(cx, text, source)
+    })
+}
+
+fn write_text_with(
+    cx: &mut gpui::App,
+    confirmation: Option<(gpui::WindowId, String)>,
+    write: impl FnOnce(&mut gpui::App) -> bool,
+) -> bool {
+    let copied = write(cx);
+    if copied {
+        FILE_CLIPBOARD.with(|owned| owned.borrow_mut().take());
+        bump_files_revision();
+    }
+    if let Some((window, message)) = confirmation {
+        notifications::report(window, copied, message, cx);
+    }
+    copied
+}
+
+fn write_platform_text(cx: &mut gpui::App, text: String, source: CopySource) -> bool {
     #[cfg(target_os = "linux")]
     {
         let backend = clipboard_backend();
         write_copy_diagnostic(source, text.len(), backend);
         if backend == ClipboardBackend::X11 {
-            write_text_to_x11(&text);
-            return;
+            return write_text_to_x11(&text);
         }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = source;
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    true
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,12 +208,58 @@ pub fn write_files<T: 'static>(
     write_files_owned(cx, paths, intent, gitcomet_base::next_operation_id());
 }
 
+pub fn copy_files<T: 'static>(
+    window: gpui::WindowId,
+    paths: Vec<std::path::PathBuf>,
+    intent: gpui::FileTransferOperation,
+    ownership: Option<u64>,
+    cx: &mut gpui::Context<T>,
+) -> bool {
+    let count = paths.len();
+    if count == 0 {
+        return false;
+    }
+    let id = ownership.unwrap_or_else(gitcomet_base::next_operation_id);
+    let copied = try_write_files_owned(cx, paths, intent, id);
+    let noun = if count == 1 { "item" } else { "items" };
+    let verb = match intent {
+        gpui::FileTransferOperation::Copy => "copied",
+        gpui::FileTransferOperation::Move => "cut",
+    };
+    notifications::report(
+        window,
+        copied,
+        format!("{count} {noun} {verb} to clipboard"),
+        cx,
+    );
+    copied
+}
+
 pub fn write_files_owned<T: 'static>(
     cx: &mut gpui::Context<T>,
     paths: Vec<std::path::PathBuf>,
     intent: gpui::FileTransferOperation,
     ownership: u64,
 ) {
+    try_write_files_owned(cx, paths, intent, ownership);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn matches_native_transfer(item: Option<gpui::ClipboardItem>, sent: &gpui::FileTransfer) -> bool {
+    item.and_then(|item| item.file_transfer())
+        .is_some_and(|current| {
+            current.ownership == sent.ownership
+                && current.operation == sent.operation
+                && current.paths.paths().len() == sent.paths.paths().len()
+        })
+}
+
+fn try_write_files_owned<T: 'static>(
+    cx: &mut gpui::Context<T>,
+    paths: Vec<std::path::PathBuf>,
+    intent: gpui::FileTransferOperation,
+    ownership: u64,
+) -> bool {
     let files = gpui::FileTransfer {
         paths: gpui::ExternalPaths(paths.iter().cloned().collect()),
         operation: intent,
@@ -137,13 +272,17 @@ pub fn write_files_owned<T: 'static>(
     if clipboard_backend() == ClipboardBackend::X11 {
         if let Err(error) = gpui_platform::write_files_to_x11_clipboard(&files) {
             eprintln!("Could not copy files: {error}");
-            return;
+            return false;
         }
     } else {
         cx.write_to_clipboard(item.clone());
     }
     #[cfg(not(target_os = "linux"))]
     cx.write_to_clipboard(item.clone());
+    #[cfg(target_os = "windows")]
+    if !matches_native_transfer(cx.read_from_clipboard(), &files) {
+        return false;
+    }
     FILE_CLIPBOARD.with(|owned| {
         *owned.borrow_mut() = Some((
             FilePayload {
@@ -156,6 +295,7 @@ pub fn write_files_owned<T: 'static>(
     });
     bump_files_revision();
     cx.refresh_windows();
+    true
 }
 
 pub fn read_files<T: 'static>(cx: &gpui::Context<T>) -> Option<FilePayload> {
@@ -289,9 +429,43 @@ pub fn complete_file_move<T: 'static>(
     }
 }
 
-#[cfg(any(target_os = "windows", test, feature = "test-support"))]
-pub fn snapshot<T: 'static>(cx: &gpui::Context<T>) -> Option<gpui::ClipboardItem> {
-    cx.read_from_clipboard()
+pub struct ClipboardSnapshot {
+    revision: u64,
+    item: Option<gpui::ClipboardItem>,
+    requires_focus: bool,
+}
+
+pub fn snapshot(cx: &gpui::App) -> ClipboardSnapshot {
+    ClipboardSnapshot {
+        revision: files_revision(),
+        item: cx.read_from_clipboard(),
+        #[cfg(target_os = "linux")]
+        requires_focus: cx.compositor_name() == "Wayland"
+            && clipboard_backend() == ClipboardBackend::Gpui,
+        #[cfg(not(target_os = "linux"))]
+        requires_focus: false,
+    }
+}
+
+impl ClipboardSnapshot {
+    pub fn is_current(&self, cx: &gpui::App) -> bool {
+        self.revision == files_revision() && self.item == cx.read_from_clipboard()
+    }
+
+    pub fn copy_text_if_unchanged(
+        self,
+        window: gpui::WindowId,
+        text: String,
+        source: CopySource,
+        subject: &str,
+        cx: &mut gpui::App,
+    ) {
+        if self.requires_focus && cx.active_window().is_none() {
+            notifications::report(window, false, String::new(), cx);
+        } else if self.is_current(cx) {
+            copy_text(window, text, source, subject, cx);
+        }
+    }
 }
 
 pub fn read_text<T: 'static>(cx: &gpui::Context<T>) -> Option<String> {
@@ -393,7 +567,7 @@ fn env_value(name: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn write_text_to_x11(text: &str) {
+fn write_text_to_x11(text: &str) -> bool {
     thread_local! {
         static X11_CLIPBOARD: std::cell::RefCell<Option<x11_clipboard::Clipboard>> =
             const { std::cell::RefCell::new(None) };
@@ -416,7 +590,9 @@ fn write_text_to_x11(text: &str) {
         // Calling the Wayland setter as a fallback here would reintroduce the
         // process-terminating WSLg failure this path exists to avoid.
         eprintln!("Failed to copy text through the X11 clipboard bridge: {err}");
+        return false;
     }
+    true
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -472,6 +648,31 @@ mod tests {
             ],
         });
         assert_eq!(read(cx), Some(b"\x89PNG\r\n\x1a\n".to_vec()));
+    }
+
+    #[test]
+    fn native_file_confirmation_requires_the_matching_transfer() {
+        use gpui::FileTransferOperation::{Copy, Move};
+        let sent = gpui::FileTransfer {
+            paths: gpui::ExternalPaths(["a".into()].into_iter().collect()),
+            ownership: 11,
+            operation: Move,
+        };
+        let matches = |ownership, operation, paths: &[&str]| {
+            let files = gpui::FileTransfer {
+                paths: gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect()),
+                ownership,
+                operation,
+            };
+            let mut item = gpui::ClipboardItem::new_string("a".to_owned());
+            item.entries.push(gpui::ClipboardEntry::Files(files));
+            super::matches_native_transfer(Some(item), &sent)
+        };
+        assert!(matches(11, Move, &["A"]));
+        assert!(!matches(10, Move, &["a"]));
+        assert!(!matches(11, Copy, &["a"]));
+        assert!(!matches(11, Move, &["a", "b"]));
+        assert!(!super::matches_native_transfer(None, &sent));
     }
 
     #[test]

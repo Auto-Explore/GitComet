@@ -10,9 +10,61 @@ fn action_label(singular: &'static str, count: usize) -> SharedString {
     }
 }
 
+fn discard_patch_disabled_reason(
+    pane: &crate::view::DiffRenderer,
+    has_patch: bool,
+) -> Option<SharedString> {
+    let blocked = pane.store.worktree_patch_disabled_reason().or_else(|| {
+        (!has_patch && !pane.store.policy.allow_stage)
+            .then_some("This editor requires staging access to prepare line or hunk changes.")
+    });
+    super::patch_disabled_reason(pane, blocked, has_patch)
+}
+
+fn push_file_entries(
+    items: &mut Vec<ContextMenuItem>,
+    repo_id: RepoId,
+    path: &std::path::Path,
+    editor_available: bool,
+) {
+    items.push(ContextMenuItem::Entry {
+        label: "Open file".into(),
+        icon: Some("icons/file.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFile {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
+    });
+    items.push(ContextMenuItem::Entry {
+        label: "Open file location".into(),
+        icon: Some("icons/folder.svg".into()),
+        shortcut: None,
+        disabled_reason: None,
+        action: Box::new(ContextMenuAction::OpenFileLocation {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
+    });
+    if editor_available {
+        items.push(ContextMenuItem::Entry {
+            label: "Open in code editor".into(),
+            icon: Some("icons/open_external.svg".into()),
+            shortcut: Some(secondary_shortcut("E").into()),
+            disabled_reason: None,
+            action: Box::new(ContextMenuAction::OpenInCodeEditor {
+                repo_id: Some(repo_id),
+                path: path.to_path_buf(),
+            }),
+        });
+    }
+    items.push(ContextMenuItem::Separator);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn model(
-    policy: gitcomet_extension_api::DiffPanePolicy,
+    pane: &crate::view::DiffRenderer,
     context_actions: &[gitcomet_extension_api::HostedAction],
     repo_id: Option<RepoId>,
     area: DiffArea,
@@ -54,7 +106,7 @@ pub(super) fn model(
             label: action_label(line_label, lines_count),
             icon: Some(line_icon.into()),
             shortcut: line_shortcut.map(Into::into),
-            disabled: !policy.allow_stage || lines_patch.is_none(),
+            disabled_reason: super::index_patch_disabled_reason(pane, lines_patch.is_some()),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: lines_patch.clone().unwrap_or_default(),
@@ -69,7 +121,7 @@ pub(super) fn model(
                 // U, not D: discard must not sit beside S on the keyboard.
                 // Unstage is U too, but only in a staged diff.
                 shortcut: Some("U".into()),
-                disabled: !policy.allow_edit || discard_lines_patch.is_none(),
+                disabled_reason: discard_patch_disabled_reason(pane, discard_lines_patch.is_some()),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: discard_lines_patch.clone().unwrap_or_default(),
@@ -88,7 +140,7 @@ pub(super) fn model(
             label: action_label(hunk_label, hunks_count),
             icon: Some(hunk_icon.into()),
             shortcut: None,
-            disabled: !policy.allow_stage || hunk_patch.is_none(),
+            disabled_reason: super::index_patch_disabled_reason(pane, hunk_patch.is_some()),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: hunk_patch.clone().unwrap_or_default(),
@@ -101,7 +153,7 @@ pub(super) fn model(
                 label: action_label("Discard hunk", hunks_count),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: !policy.allow_edit || hunk_patch.is_none(),
+                disabled_reason: discard_patch_disabled_reason(pane, hunk_patch.is_some()),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: hunk_patch.clone().unwrap_or_default(),
@@ -112,49 +164,15 @@ pub(super) fn model(
 
         items.push(ContextMenuItem::Separator);
         if let Some(path) = path {
-            items.push(ContextMenuItem::Entry {
-                label: "Open file".into(),
-                icon: Some("icons/file.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::OpenFile {
-                    repo_id,
-                    path: path.clone(),
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Open file location".into(),
-                icon: Some("icons/folder.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::OpenFileLocation {
-                    repo_id,
-                    path: path.clone(),
-                }),
-            });
-            if editor_available {
-                items.push(ContextMenuItem::Entry {
-                    label: "Open in code editor".into(),
-                    icon: Some("icons/open_external.svg".into()),
-                    shortcut: Some(secondary_shortcut("E").into()),
-                    disabled: false,
-                    action: Box::new(ContextMenuAction::OpenInCodeEditor {
-                        repo_id: Some(repo_id),
-                        path: path.clone(),
-                    }),
-                });
-            }
-            items.push(ContextMenuItem::Separator);
+            push_file_entries(&mut items, repo_id, path, editor_available);
         }
     }
     items.push(ContextMenuItem::Entry {
         label: "Copy".into(),
         icon: Some("icons/copy.svg".into()),
         shortcut: Some("C".into()),
-        disabled: copy_text
-            .as_ref()
-            .map(|text| text.trim().is_empty())
-            .unwrap_or(copy_target.is_none()),
+        disabled_reason: (copy_text.is_none() && copy_target.is_none())
+            .then_some("Select text in the diff to copy.".into()),
         action: Box::new(match copy_text {
             Some(text) => ContextMenuAction::CopyDiffSelection { text: text.clone() },
             None => {
@@ -170,7 +188,7 @@ pub(super) fn model(
             label: action.label().clone(),
             icon: None,
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::Hosted(action.clone())),
         }));
     }

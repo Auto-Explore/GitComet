@@ -50,7 +50,7 @@ pub(super) fn panel(
                             "Enter",
                         ))
                         .style(components::ButtonStyle::Filled)
-                        .disabled(!can_submit)
+                        .disabled_when(!can_submit, "Enter a revision for the submodule.")
                         .on_click(theme, cx, |this, _e, window, cx| {
                             this.submit_submodule_change_pointer(window, cx);
                         }),

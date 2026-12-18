@@ -325,7 +325,7 @@ impl Render for DocumentsView {
                         "Open any file to view or edit it here.",
                     )
                     .child(
-                        components::Button::new("documents_empty_open_file", "Open File…")
+                        components::Button::new("documents_empty_open_file", "Open File")
                             .style(components::ButtonStyle::Outlined)
                             .on_click(theme, cx, |this, _, _, cx| {
                                 let _ = this
@@ -663,12 +663,18 @@ impl StandaloneBuffer {
                         this.image_animation = Default::default();
                         this.image_timer = Default::default();
                         // Text that cannot be written back as it was read is view-only.
-                        let read_only =
-                            !this.editing || format.is_some_and(|format| !format.is_writable());
+                        let read_only_format = format.is_some_and(|format| !format.is_writable());
                         this.input.update(cx, |input, cx| {
                             input.set_line_ending(TextInput::detect_line_ending(&text));
                             input.set_text(text, cx);
-                            input.set_read_only(read_only, cx);
+                            if this.editing {
+                                input.set_edit_disabled_reason(
+                                    read_only_format.then_some(ENCODING_READ_ONLY),
+                                    cx,
+                                );
+                            } else {
+                                input.set_read_only(true, cx);
+                            }
                         });
                         let fingerprint =
                             file_editor_text_fingerprint(&this.input.read(cx).text_snapshot());
@@ -681,7 +687,19 @@ impl StandaloneBuffer {
                         );
                         this.document.seat_text(fingerprint, None, cx);
                     }
-                    Err(error) => this.document.fail_read(generation, error.into(), cx),
+                    Err(error) => {
+                        this.document.fail_read(generation, error.into(), cx);
+                        if this.editing && this.has_text() {
+                            this.input.update(cx, |input, cx| {
+                                input.set_edit_disabled_reason(
+                                    Some(
+                                        "Editing is locked because the file could not be reloaded.",
+                                    ),
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                 }
                 // A restyle asked for while loading waited for this; unchanged
                 // text emits no change event, and a failed read keeps the text.
@@ -692,18 +710,34 @@ impl StandaloneBuffer {
         cx.notify();
     }
 
+    fn save_content_blocker(&self) -> Option<&'static str> {
+        if self.loading() {
+            return Some("Wait for the file to load.");
+        }
+        if self.image {
+            return Some("Image previews cannot be saved from the text editor.");
+        }
+        None
+    }
+
+    fn save_disabled_reason(&self, copy: bool) -> Option<&'static str> {
+        if !self.document.read().pauses().is_empty() {
+            return Some("Wait for the current file operation to finish.");
+        }
+        if self.saving().is_some() {
+            return Some("Wait for the current save to finish.");
+        }
+        self.save_content_blocker()
+            .or_else(|| (!copy && !self.dirty()).then_some("There are no edits to save."))
+    }
+
     fn save(
         &mut self,
         destination: Option<PathBuf>,
         overwrite: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.document.read().pauses().is_empty()
-            || self.loading()
-            || self.image
-            || self.saving().is_some()
-            || (!self.dirty() && destination.is_none())
-        {
+        if self.save_disabled_reason(destination.is_some()).is_some() {
             return;
         }
         let text = SharedString::from(self.input.read(cx).text().to_string());
@@ -751,21 +785,39 @@ impl StandaloneBuffer {
         self.reload(cx);
     }
 
-    fn can_edit(&self) -> bool {
-        let editable_image = self
-            .identity()
-            .0
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
-        !((self.image && !editable_image)
-            || self.loading()
-            || (self.error().is_some() && self.version().is_none() && !self.dirty())
-            || self
-                .text_format()
-                .is_some_and(|format| !format.is_writable()))
+    fn edit_disabled_reason(&self) -> Option<&'static str> {
+        if self.image
+            && !self
+                .identity()
+                .0
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+        {
+            return Some("The text editor cannot edit this image format.");
+        }
+        if self.loading() {
+            return Some("Wait for the file to load.");
+        }
+        if self.error().is_some() && self.version().is_none() && !self.dirty() {
+            return Some("The file could not be loaded for editing.");
+        }
+        self.text_format()
+            .is_some_and(|format| !format.is_writable())
+            .then_some(ENCODING_READ_ONLY)
     }
 
-    /// Enters edit mode, or leaves it once nothing is left to save.
+    fn edit_toggle_disabled_reason(&self, save_shortcut: &str) -> Option<SharedString> {
+        if !self.editing {
+            return self.edit_disabled_reason().map(Into::into);
+        }
+        if self.saving().is_some() {
+            return Some("Wait for the current save to finish.".into());
+        }
+        self.dirty().then(|| {
+            format!("Save ({save_shortcut}) or discard the changes to stop editing").into()
+        })
+    }
+
     fn toggle_editing(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if self.editing {
             if self.dirty() || self.saving().is_some() || self.has_edits(cx) {
@@ -777,7 +829,7 @@ impl StandaloneBuffer {
             cx.notify();
             return;
         }
-        if !self.can_edit() {
+        if self.edit_disabled_reason().is_some() {
             return;
         }
         self.editing = true;
@@ -977,24 +1029,10 @@ impl StandaloneBuffer {
                     .child(self.path_input.clone()),
             );
 
-        let can_edit = self.can_edit();
-        let edit_locked = self.editing && unsaved;
-        let edit_tooltip: SharedString = if edit_locked {
-            format!("Save ({save_shortcut}) or discard the changes to stop editing").into()
-        } else if self.editing {
-            "Stop editing".into()
-        } else if !can_edit {
-            if self
-                .text_format()
-                .is_some_and(|format| !format.is_writable())
-            {
-                "This file's encoding cannot be written back; it opens read-only".into()
-            } else {
-                "This file cannot be edited".into()
-            }
-        } else {
-            "Edit this file".into()
-        };
+        let save_copy_blocker = self.save_content_blocker().or_else(|| {
+            (self.version().is_none() && !self.dirty())
+                .then_some("The file has no loaded content to copy.")
+        });
         let mut controls = div()
             .flex_none()
             .flex()
@@ -1025,11 +1063,15 @@ impl StandaloneBuffer {
                     .style(components::ButtonStyle::Subtle)
                     .borderless()
                     .selected(self.editing)
-                    .disabled(if self.editing { edit_locked } else { !can_edit })
+                    .disabled_reason(self.edit_toggle_disabled_reason(&save_shortcut))
+                    .tooltip(if self.editing {
+                        "Stop editing"
+                    } else {
+                        "Edit this file"
+                    })
                     .on_click(theme, cx, |this, _, window, cx| {
                         this.toggle_editing(window, cx)
-                    })
-                    .gitcomet_tooltip(theme, edit_tooltip),
+                    }),
             );
         if !self.loading()
             && let Some(kind @ RenderedPreviewKind::Diagram) =
@@ -1042,7 +1084,7 @@ impl StandaloneBuffer {
                 } else {
                     self.preview_mode
                 },
-                self.editing,
+                self.editing.then_some(rendered_preview::EDITING_REASON),
                 theme,
                 cx,
                 |this, mode, _, cx| {
@@ -1057,30 +1099,32 @@ impl StandaloneBuffer {
                     components::Button::new("document_discard", "Discard")
                         .style(components::ButtonStyle::Subtle)
                         .borderless()
-                        .disabled(!self.dirty() || self.saving().is_some())
-                        .on_click(theme, cx, |this, _, _, cx| this.discard(cx))
-                        .gitcomet_tooltip(theme, "Throw away the unsaved changes".into()),
+                        .disabled_reason(if self.saving().is_some() {
+                            Some("Wait for the current save to finish.")
+                        } else {
+                            (!self.dirty()).then_some("There are no edits to discard.")
+                        })
+                        .tooltip("Throw away the unsaved changes")
+                        .on_click(theme, cx, |this, _, _, cx| this.discard(cx)),
                 )
                 .child(
                     components::Button::new("document_save", "Save")
                         .style(components::ButtonStyle::Outlined)
-                        .disabled(!self.dirty() || self.saving().is_some())
-                        .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx))
-                        .gitcomet_tooltip(theme, format!("Save ({save_shortcut})").into()),
+                        .disabled_reason(self.save_disabled_reason(false))
+                        .tooltip(format!("Save ({save_shortcut})"))
+                        .on_click(theme, cx, |this, _, _, cx| this.save(None, false, cx)),
                 );
         }
         controls = controls
             .child(
-                components::Button::new("document_save_as", "Save As…")
+                components::Button::new("document_save_as", "Save As")
                     .style(components::ButtonStyle::Subtle)
                     .borderless()
-                    .disabled(
-                        self.image || self.loading() || (self.version().is_none() && !self.dirty()),
-                    )
+                    .disabled_reason(save_copy_blocker)
+                    .tooltip("Save a copy under another name")
                     .on_click(theme, cx, |this, _, window, cx| {
                         this.prompt_save_as(window, cx)
-                    })
-                    .gitcomet_tooltip(theme, "Save a copy under another name".into()),
+                    }),
             )
             .child(
                 components::Button::new("document_close", "")
@@ -1155,7 +1199,7 @@ impl StandaloneBuffer {
             )
             .when(self.dirty() || self.failed_destination().is_some(), |d| {
                 d.child(
-                    components::Button::new("document_replace_disk", "Replace disk contents…")
+                    components::Button::new("document_replace_disk", "Replace disk contents")
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, |_this, _, window, cx| {
                             let answer = window.prompt(

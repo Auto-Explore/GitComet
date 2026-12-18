@@ -9,7 +9,7 @@ use super::{
     WeakEntity, Window, components,
 };
 use gitcomet_core::domain::{CommitId, LogScope};
-use gitcomet_core::filesystem::ConflictChoice;
+use gitcomet_core::filesystem::{ConflictChoice, Operation, Request};
 use gitcomet_core::git_operation::GitOperationId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -104,6 +104,10 @@ pub(in crate::view) enum RootRequest {
         repo_id: RepoId,
         path: PathBuf,
     },
+    TrashWorktreeFiles {
+        worktree: PathBuf,
+        sources: Vec<PathBuf>,
+    },
     ResolveDeletePermanently {
         prompt_id: u64,
         confirmed: bool,
@@ -179,6 +183,24 @@ pub(in crate::view) trait RootRequests {
         window: Option<&mut Window>,
         cx: &mut gpui::App,
     ) -> bool;
+}
+
+impl RootRequests for Option<WeakEntity<GitCometView>> {
+    fn defer_window_request(&self, request: RootRequest, window: &Window, cx: &mut gpui::App) {
+        if let Some(root) = self {
+            root.defer_window_request(request, window, cx);
+        }
+    }
+
+    fn request(
+        &self,
+        request: RootRequest,
+        window: Option<&mut Window>,
+        cx: &mut gpui::App,
+    ) -> bool {
+        self.as_ref()
+            .is_some_and(|root| root.request(request, window, cx))
+    }
 }
 
 impl RootRequests for WeakEntity<GitCometView> {
@@ -439,6 +461,10 @@ impl GitCometView {
             }
             RootRequest::OpenFileHistory { repo_id, path } => {
                 self.open_file_history(repo_id, path, window, cx)
+            }
+            RootRequest::TrashWorktreeFiles { worktree, sources } => {
+                let request = Request::new(Operation::TrashWorktreeFiles { worktree, sources });
+                self.submit_filesystem_operation(request, None, window, cx);
             }
             RootRequest::ResolveDeletePermanently {
                 prompt_id,

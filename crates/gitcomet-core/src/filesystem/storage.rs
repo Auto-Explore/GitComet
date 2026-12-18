@@ -71,7 +71,28 @@ fn create_area(storage: &Path) -> io::Result<tempfile::TempDir> {
         .tempdir_in(storage)
 }
 
+#[cfg(target_os = "linux")]
+fn linux_mount(path: &Path) -> Option<(u32, u32, u64)> {
+    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+    let info = statx(
+        CWD,
+        path,
+        AtFlags::empty(),
+        StatxFlags::BASIC_STATS | StatxFlags::MNT_ID,
+    )
+    .ok()?;
+    (info.stx_mask & StatxFlags::MNT_ID.bits() != 0).then_some((
+        info.stx_dev_major,
+        info.stx_dev_minor,
+        info.stx_mnt_id,
+    ))
+}
+
 fn same_volume(candidate: &Path, parent: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some((a, b)) = linux_mount(candidate).zip(linux_mount(parent)) {
+        return a == b;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

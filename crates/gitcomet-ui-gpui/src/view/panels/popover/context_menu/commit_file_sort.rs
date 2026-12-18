@@ -32,7 +32,7 @@ pub(in super::super) fn model_for_sort(
             label: sort.label().into(),
             icon: check(sort == current),
             shortcut: None,
-            disabled: false,
+            disabled_reason: None,
             action: Box::new(ContextMenuAction::SetCommitFileSort { list, sort }),
         });
     }

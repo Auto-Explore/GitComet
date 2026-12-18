@@ -823,6 +823,55 @@ fn linked_worktree_file_selection_repaints_without_mouse_movement(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn hosted_file_menu_names_each_kind_of_linked_worktree_path(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitFileChange, FileStatusKind};
+    let (dir, _store, view, cx) = open_repository(cx);
+    let (_linked_dir, linked) = add_linked_worktree(dir.path());
+    for (selector, subject, expected) in [
+        (
+            "context_menu_copy_relative_path",
+            "Relative path",
+            PathBuf::from("a.rs"),
+        ),
+        (
+            "context_menu_copy_absolute_path",
+            "Absolute path",
+            linked.join("a.rs"),
+        ),
+    ] {
+        cx.update(|_, app| {
+            let host = view.read(app).extension_window.as_ref().unwrap().host();
+            let repository = host.active_repository(app).unwrap().unwrap();
+            host.open_file_context_menu(
+                &repository,
+                ChangeSource::linked_worktree(linked.clone(), DiffArea::Staged, false),
+                CommitFileChange::new("a.rs".into(), FileStatusKind::Modified),
+                gpui::point(px(100.0), px(100.0)),
+                app,
+            )
+            .unwrap();
+        });
+        cx.run_until_parked();
+        crate::view::test_support::redraw(cx);
+        click_debug_selector(cx, selector);
+        cx.update(|_, app| {
+            assert_eq!(
+                app.read_from_clipboard().and_then(|item| item.text()),
+                Some(expected.to_string_lossy().into_owned())
+            );
+            let notices = view.read(app).toast_host.read(app).toasts_for_tests(app);
+            assert_eq!(
+                notices.last(),
+                Some(&(
+                    components::ToastKind::Success,
+                    format!("{subject} copied to clipboard")
+                ))
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn linked_worktree_file_context_menu_opens_diff_and_uses_checkout_paths(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -163,13 +163,13 @@ fn superprojects_follow_the_index_of_the_exact_worktree() {
         let child = checkout.join(relative);
         assert_eq!(
             GixBackend.repository_superprojects(&child).unwrap(),
-            [checkout.clone()]
+            std::slice::from_ref(checkout)
         );
         if checkout == &linked {
             run_git(&parent, &["config", "core.bare", "true"]);
             assert_eq!(
                 GixBackend.repository_superprojects(&child).unwrap(),
-                [linked.clone()]
+                std::slice::from_ref(&linked)
             );
         }
         run_git_with_path(

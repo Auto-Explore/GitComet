@@ -3867,6 +3867,37 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
         pop_cx.debug_bounds(row).is_some(),
         "the pane draws in its window"
     );
+    pop_cx.update(|window, app| {
+        crate::clipboard::copy_text(
+            window.window_handle().window_id(),
+            "notes".to_owned(),
+            crate::clipboard::CopySource::Extension,
+            "Review notes",
+            app,
+        );
+    });
+    pop_cx.run_until_parked();
+    assert!(pop_cx.debug_bounds("toast_close_1").is_some());
+    pop_cx.simulate_resize(gpui::size(px(360.0), px(240.0)));
+    pop_cx.run_until_parked();
+    let close = pop_cx.debug_bounds("toast_close_1").unwrap();
+    assert!(
+        close.right() <= px(360.0) && close.top() >= px(0.0),
+        "{close:?}"
+    );
+    pop_cx.simulate_click(close.center(), gpui::Modifiers::default());
+    pop_cx.run_until_parked();
+    assert!(pop_cx.debug_bounds("toast_close_1").is_none());
+    cx.update(|_, app| {
+        assert!(
+            view.read(app)
+                .toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .iter()
+                .all(|(_, message)| message != "Review notes copied to clipboard")
+        );
+    });
 
     // Closing it from its handle returns the pane.
     cx.update(|_window, app| {

@@ -59,7 +59,7 @@ pub(super) fn section(
         actions = actions.child(
             components::Button::new("git_flow_use_shared", "Use the team's settings")
                 .style(components::ButtonStyle::Outlined)
-                .disabled(dirty)
+                .disabled_when(dirty, summary)
                 .on_click(theme, cx, move |this, _e, window, cx| {
                     this.save_git_flow(GitFlowSettingsChange::UseShared { trust }, window, cx);
                 }),
@@ -68,7 +68,7 @@ pub(super) fn section(
     actions = actions.child(
         components::Button::new("git_flow_save_shared", "Save to .gitflow")
             .style(components::ButtonStyle::Outlined)
-            .disabled(dirty)
+            .disabled_when(dirty, summary)
             .on_click(theme, cx, |this, _e, window, cx| {
                 this.save_git_flow(GitFlowSettingsChange::Export, window, cx);
             }),
