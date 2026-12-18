@@ -40,10 +40,10 @@ default. Each window groups its open worktrees by repository. A single
 checkout keeps its usual tab, even if it is a linked worktree. Separate
 clones stay separate.
 
-Submodule tabs use a cube with the submodule’s initials. The same badge
+Submodule tabs use a hexagon with the submodule’s initials. The same badge
 appears in Home, the repository picker and Workspaces, even if the
 parent checkout is closed. Smaller icons in the sidebar, file lists,
-diffs and menus use the cube without letters. GitComet checks Git’s index
+diffs and menus use the hexagon without letters. GitComet checks Git’s index
 to tell a submodule from an unrelated repository inside another folder.
 
 On Home, long submodule paths show the parent folders at the end so
@@ -57,10 +57,10 @@ Git confirms the link, even when you open the child first or restore a
 workspace. A nested submodule follows its nearest open parent. A single
 worktree with submodules still has no group header.
 
-The active cube matches the checked-out commit in the submodule’s Git log.
-If that commit is outside the loaded log, the cube uses the submodule’s
+The active hexagon matches the checked-out commit in the submodule’s Git log.
+If that commit is outside the loaded log, the hexagon uses the submodule’s
 worktree color. The initials switch to a contrasting color when needed.
-Other cubes in the selected group use a softer shade of their parent
+Other hexagons in the selected group use a softer shade of their parent
 worktree’s color. On restore, GitComet uses the known open branches
 until a worktree loads the full list of checkouts.
 
@@ -111,8 +111,8 @@ submodules open in the original window. Reopening their parent in that
 window brings them back together.
 
 Turn the switch off to return to a flat strip in every window. Submodules
-keep their cubes and you can drag any tab freely. Grouping
-leaves the saved tab order intact. If you drag tabs to rearrange them, the
+keep their hexagons and you can drag any tab freely. Grouping leaves
+the saved tab order intact. If you drag tabs to rearrange them, the
 new order becomes the saved order.
 
 ## Font fallbacks
@@ -369,13 +369,13 @@ its age. Hover the row to see its base commit.
 A submodule shows any state label immediately after its name, followed by
 its parent folder and branch. An amber **· head mismatch** means the checked-out
 commit differs from the recorded commit. A red warning marks a conflict or a
-missing entry in `.gitmodules`. An unloaded submodule keeps its cube icon and
+missing entry in `.gitmodules`. An unloaded submodule keeps its hexagon and
 has a dimmed name. The short SHA at the right shows the checked-out commit
 when available, otherwise the recorded commit. Hover for the recorded commit
 and URL.
 
 The **Open submodule** and **Remove submodule** pickers put the folder’s
-initials on the cube. Look for the plain cube in the Files tree, changed
+initials inside the hexagon. Look for the plain hexagon in the Files tree, changed
 files, diff headings and the commands that open a submodule. Files inside
 a submodule keep their usual file icons.
 

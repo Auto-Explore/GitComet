@@ -88,7 +88,7 @@ impl GitBackend for LocationBackend {
 }
 
 #[gpui::test]
-fn a_flat_restored_submodule_gets_its_cube_without_opening_its_parent(
+fn a_flat_restored_submodule_gets_its_badge_without_opening_its_parent(
     cx: &mut gpui::TestAppContext,
 ) {
     let child = "/work/feature/syntax_test";
@@ -112,12 +112,12 @@ fn a_flat_restored_submodule_gets_its_cube_without_opening_its_parent(
         ..AppState::test_default()
     }));
     sync_view_snapshot(cx, &view);
-    pump_until(cx, "submodule cube", |cx| {
+    pump_until(cx, "submodule badge", |cx| {
         sync_view_snapshot(cx, &view);
-        cx.debug_bounds("submodule_cube_ST").is_some()
+        cx.debug_bounds("submodule_badge_ST").is_some()
     });
     assert_eq!(
-        cx.debug_bounds("submodule_cube_ST"),
+        cx.debug_bounds("submodule_badge_ST"),
         cx.debug_bounds("repo_tab_initials_4")
     );
     assert_eq!(store.snapshot().repos[0].open, Loadable::NotLoaded);
@@ -126,7 +126,7 @@ fn a_flat_restored_submodule_gets_its_cube_without_opening_its_parent(
 }
 
 #[gpui::test]
-fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
+fn home_refreshes_recent_and_pinned_submodule_badges_without_custom_names(
     cx: &mut gpui::TestAppContext,
 ) {
     let root = Path::new("/work/developer/repositories/a-repo-with-a-long-common-path/trees");
@@ -154,12 +154,12 @@ fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
     };
     refresh(cx);
     pump_until(cx, "both closed submodules", |cx| {
-        cx.debug_bounds("submodule_cube_ST").is_some()
-            && cx.debug_bounds("submodule_cube_UK").is_some()
+        cx.debug_bounds("submodule_badge_ST").is_some()
+            && cx.debug_bounds("submodule_badge_UK").is_some()
     });
-    for (selector, path) in [("submodule_cube_UK", &pin), ("submodule_cube_ST", &child)] {
-        let cube = cx.debug_bounds(selector).unwrap().center();
-        let detail = cube + gpui::point(px(100.), px(8.));
+    for (selector, path) in [("submodule_badge_UK", &pin), ("submodule_badge_ST", &child)] {
+        let badge = cx.debug_bounds(selector).unwrap().center();
+        let detail = badge + gpui::point(px(100.), px(8.));
         cx.simulate_mouse_move(detail, None, gpui::Modifiers::default());
         test_support::wait_for_native_tooltip(cx);
         assert_eq!(
@@ -170,9 +170,9 @@ fn home_refreshes_recent_and_pinned_submodule_cubes_without_custom_names(
     backend.gitlinks.lock().unwrap().pop();
     refresh(cx);
     pump_until(cx, "the former submodule returns to a square", |cx| {
-        cx.debug_bounds("submodule_cube_UK").is_none()
+        cx.debug_bounds("submodule_badge_UK").is_none()
     });
-    assert!(cx.debug_bounds("submodule_cube_ST").is_some());
+    assert!(cx.debug_bounds("submodule_badge_ST").is_some());
     assert!(backend.requests.lock().unwrap().is_empty());
 }
 
@@ -252,7 +252,7 @@ fn submodule_badges_refresh_when_the_parent_gitlink_changes(cx: &mut gpui::TestA
                 && store.snapshot().repos[3].is_submodule() == listed
         });
         sync_view_snapshot(cx, &view);
-        assert_eq!(cx.debug_bounds("submodule_cube_ST").is_some(), listed);
+        assert_eq!(cx.debug_bounds("submodule_badge_ST").is_some(), listed);
         assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
     };
     check(true, |_| {});

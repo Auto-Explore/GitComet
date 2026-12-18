@@ -703,7 +703,7 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
 }
 
 #[gpui::test]
-fn submodule_pickers_show_the_folder_initials_in_a_cube(cx: &mut gpui::TestAppContext) {
+fn submodule_pickers_show_the_folder_initials_in_a_badge(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -738,14 +738,14 @@ fn submodule_pickers_show_the_folder_initials_in_a_cube(cx: &mut gpui::TestAppCo
             });
         });
         crate::view::test_support::redraw(cx);
-        let cube = cx
-            .debug_bounds("submodule_cube_ST")
+        let badge = cx
+            .debug_bounds("submodule_badge_ST")
             .expect("folder initials");
         let slot = cx
             .debug_bounds("picker_prompt_repository_badge_0")
             .expect("repository badge");
-        assert_eq!(cube, slot);
-        assert_eq!(cube.size, gpui::size(px(18.), px(18.)));
+        assert_eq!(badge, slot);
+        assert_eq!(badge.size, gpui::size(px(18.), px(18.)));
     }
 }
 

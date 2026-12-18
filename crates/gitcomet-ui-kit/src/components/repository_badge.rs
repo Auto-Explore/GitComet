@@ -7,10 +7,8 @@ use palette::IntoColor;
 pub const REPOSITORY_BADGE_SIZE_PX: f32 = 18.0;
 const REPOSITORY_BADGE_FONT_SIZE_PX: f32 = 8.5;
 const REPOSITORY_BADGE_RADIUS_PX: f32 = 4.0;
-const CUBE_FACE_LEFT: f32 = 1.0;
-const CUBE_FACE_TOP: f32 = 4.5;
-const CUBE_FACE_SIZE: f32 = 12.5;
-const CUBE_TEXT_SIZE: f32 = 11.0;
+const SUBMODULE_FILL_DIAMETER_PX: f32 = 14.0;
+const SUBMODULE_TEXT_SIZE_PX: f32 = 11.0;
 const REPOSITORY_BEHIND_PADDING_X_PX: f32 = 3.0;
 
 /// Prefer word/camel-case boundaries (`GitComet`, `git-comet` -> `GC`), then
@@ -154,7 +152,7 @@ impl RepositoryBadge {
         let scale = scale.into();
         let colors = self.colors(theme, active, color);
         match self {
-            Self::Submodule(initials) => submodule_cube(scale, initials, colors),
+            Self::Submodule(initials) => submodule_hexagon(scale, initials, colors),
             Self::Repository(initials) => repository_mark_box(
                 scale,
                 initials,
@@ -166,40 +164,39 @@ impl RepositoryBadge {
     }
 }
 
-fn submodule_cube(scale: UiScale, initials: SharedString, colors: BadgeColors) -> Div {
+fn submodule_hexagon(scale: UiScale, initials: SharedString, colors: BadgeColors) -> Div {
     let size = scale.px(REPOSITORY_BADGE_SIZE_PX);
     let label = initials.clone();
     div()
         .relative()
         .flex_none()
         .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
-            div()
-                .absolute()
-                .left(scale.px(CUBE_FACE_LEFT))
-                .top(scale.px(CUBE_FACE_TOP))
-                .size(scale.px(CUBE_FACE_SIZE))
-                .bg(colors.fill)
-                .child(
-                    gpui::canvas(
-                        |_, _, _| {},
-                        move |bounds, (), window, _| {
-                            super::avatar::paint_fitted_initials(
-                                &initials,
-                                bounds,
-                                scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
-                                scale.size(CUBE_TEXT_SIZE, CUBE_TEXT_SIZE),
-                                colors.initials.into_color(),
-                                window,
-                            )
-                        },
+            gpui::canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    super::avatar::paint_fitted_initials(
+                        &initials,
+                        bounds,
+                        scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
+                        scale.size(SUBMODULE_TEXT_SIZE_PX, SUBMODULE_TEXT_SIZE_PX),
+                        colors.initials.into_color(),
+                        window,
                     )
-                    .size_full(),
-                ),
+                },
+            )
+            .size(scale.px(SUBMODULE_FILL_DIAMETER_PX))
+            .rounded_full()
+            .bg(colors.fill),
         )
         .child(
             crate::icons::svg_icon(crate::icons::SUBMODULE_ICON_PATH, colors.outline, size)
-                .debug_selector(move || format!("submodule_cube_{label}")),
+                .absolute()
+                .inset_0()
+                .debug_selector(move || format!("submodule_badge_{label}")),
         )
 }
 
@@ -323,17 +320,17 @@ mod tests {
     use crate::theme::contrast_ratio;
 
     #[test]
-    fn active_cube_initials_stay_readable_without_recoloring_the_lane() {
-        let cube = RepositoryBadge::for_name("Wide-Widgets", true);
+    fn active_submodule_initials_stay_readable_without_recoloring_the_lane() {
+        let badge = RepositoryBadge::for_name("Wide-Widgets", true);
         let square = RepositoryBadge::for_name("Wide-Widgets", false);
         for (key, _) in crate::theme::bundled_theme_keys() {
             let theme = AppTheme::from_key(&key).expect("bundled theme");
             assert_eq!(
-                cube.colors(theme, true, None).initials,
+                badge.colors(theme, true, None).initials,
                 theme.colors.accent.foreground
             );
             for &lane in theme.graph_lane_palette.as_slice() {
-                let colors = cube.colors(theme, true, Some(lane));
+                let colors = badge.colors(theme, true, Some(lane));
                 let face = composite_over(theme.colors.surface.chrome, colors.fill);
                 let ink = composite_over(face, colors.initials);
                 assert_eq!(colors.outline, lane);
@@ -349,7 +346,7 @@ mod tests {
                 if contrast_ratio(lane_ink, face) >= 4.5 {
                     assert_eq!(ink, lane_ink);
                 }
-                assert_eq!(cube.colors(theme, false, Some(lane)).initials, lane);
+                assert_eq!(badge.colors(theme, false, Some(lane)).initials, lane);
                 assert_eq!(square.colors(theme, true, Some(lane)).initials, lane);
             }
         }

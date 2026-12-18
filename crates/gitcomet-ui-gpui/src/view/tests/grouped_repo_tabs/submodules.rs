@@ -85,7 +85,7 @@ fn workspace_group_count_includes_attached_submodules_without_creating_extra_gro
     settings.simulate_resize(gpui::size(px(960.), px(1640.)));
     settings.run_until_parked();
     test_support::redraw(&mut settings);
-    assert!(settings.debug_bounds("submodule_cube_WW").is_some());
+    assert!(settings.debug_bounds("submodule_badge_WW").is_some());
     assert!(
         settings
             .debug_bounds("workspace_tab_group_0_count_5")
@@ -136,7 +136,7 @@ fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     publish_tabs(&view, state.clone(), cx);
     visible(cx, &[1, 4, 3, 5, 6, 7, 2]);
     assert_eq!(
-        cx.debug_bounds("submodule_cube_WW"),
+        cx.debug_bounds("submodule_badge_WW"),
         cx.debug_bounds("repo_tab_initials_7")
     );
     click_debug_selector(cx, "repo_tab_group_1");
@@ -157,7 +157,7 @@ fn collapse_preserves_the_path_to_the_active_submodule_and_hides_siblings(
     publish_tabs(&view, state, cx);
     visible(cx, &[1, 2, 3, 4, 5, 6, 7]);
     assert!(cx.debug_bounds("repo_tab_group_1").is_none());
-    assert!(cx.debug_bounds("submodule_cube_UK").is_some());
+    assert!(cx.debug_bounds("submodule_badge_UK").is_some());
 }
 
 fn listed_checkout(path: &str, branch: &str) -> Worktree {
@@ -331,7 +331,7 @@ fn attached_submodule_colors_follow_the_parent_worktree_until_selected(
             let fills = painted_fills_inside(cx, "repo_tab_initials_5");
             assert!(
                 fills.iter().any(|fill| color_close(*fill, expected)),
-                "active cube expected {expected:?}, got {fills:?}"
+                "active badge expected {expected:?}, got {fills:?}"
             );
         }
         state.active_repo = Some(RepoId(2));
@@ -418,7 +418,7 @@ fn close_group_lists_hidden_submodules_and_checks_each_checkout(cx: &mut gpui::T
     ] {
         assert!(cx.debug_bounds(id).is_some(), "missing {id}");
     }
-    assert!(cx.debug_bounds("submodule_cube_UK").is_some());
+    assert!(cx.debug_bounds("submodule_badge_UK").is_some());
     state.repos[6].push_in_flight = 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     click_debug_selector(cx, "repo_group_close_confirm");
