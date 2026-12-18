@@ -339,7 +339,7 @@ fn stacked_row(
     let debug = id.to_string();
     let mut fields = Vec::new();
     let mut action = None;
-    for (column, cell) in columns.iter().zip(cells) {
+    for (index, (column, cell)) in columns.iter().zip(cells).enumerate() {
         match column.kind {
             ColumnKind::Field | ColumnKind::Control => fields.push(
                 div()
@@ -348,7 +348,13 @@ fn stacked_row(
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(label(column.label.clone(), theme))
+                    .child(
+                        label_inset(column.kind, div().min_w(px(0.0)), scale).child({
+                            let selector = format!("{id}_label_{index}");
+                            label(column.label.clone(), theme)
+                                .debug_selector(move || selector.clone())
+                        }),
+                    )
                     .child(cell),
             ),
             ColumnKind::Action => action = Some(cell),
@@ -505,6 +511,12 @@ mod tests {
         assert!(
             name.top() > row.top() + px(ROW_INSET_PX),
             "a label sits above the field"
+        );
+        let label = cx.debug_bounds("narrow_row_label_0").unwrap();
+        assert_eq!(
+            label.left() - name.left(),
+            px(TEXT_INPUT_FIELD_TEXT_INSET_PX),
+            "a field's label starts where its text does"
         );
         for cell in [name, tag, remove] {
             assert!(cell.left() >= row.left() && cell.right() <= row.right());
