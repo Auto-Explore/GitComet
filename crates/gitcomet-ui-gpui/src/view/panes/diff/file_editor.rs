@@ -20,8 +20,7 @@ use crate::kit::text_model::TextModelSnapshot;
 use crate::kit::{HighlightProvider, HighlightProviderResult};
 use crate::view::documents::buffers::{DocumentBuffer, StashedFileEdit, save_outcome};
 use crate::view::documents::disk::DiskIdentity;
-use crate::view::documents::editor::EditorViewport;
-use crate::view::documents::gutter;
+use crate::view::documents::editor::{EditorViewport, gutter_width};
 use crate::view::documents::text::{
     SaveEncodeError, encode_for_save, file_editor_text_fingerprint,
 };
@@ -2069,7 +2068,7 @@ impl DiffRenderer {
         };
         self.file_editor_blame = blame_ctx;
         self.file_editor_blame_width = blame_width;
-        let gutter_width = gutter::width(
+        let gutter_width = gutter_width(
             line_count,
             show_line_numbers,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),

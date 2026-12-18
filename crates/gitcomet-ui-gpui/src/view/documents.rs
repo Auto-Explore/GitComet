@@ -22,7 +22,6 @@ pub(crate) mod buffers;
 mod diagram_tests;
 pub(in crate::view) mod disk;
 pub(in crate::view) mod editor;
-pub(in crate::view) mod gutter;
 mod image_preview;
 mod picker;
 mod presenters;
@@ -1275,7 +1274,7 @@ impl StandaloneBuffer {
             WrapProjection::unwrapped(line_count)
         };
         let gutter_rows = self.wrap_projection.total_rows();
-        let gutter_width = gutter::width(
+        let gutter_width = editor::gutter_width(
             line_count,
             true,
             ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
