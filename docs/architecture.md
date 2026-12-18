@@ -140,6 +140,8 @@ The reusable [`TextInput`](../crates/gitcomet-ui-kit/src/text_input.rs) owns tex
 
 For an action that can be unavailable, pass the reason to `disabled_reason` or use [`Button::disabled_when`](../crates/gitcomet-ui-kit/src/components/button.rs). An absent reason enables the action. Give the user the specific prerequisite, such as selecting a file or waiting for a save. Put ordinary hover help on the button builder so the disabled reason can replace it until the action becomes available. A submenu with no available actions shows the first blocked item's reason.
 
+When updating an existing button, replace `.disabled(saving)` with `.disabled_when(saving, "A save is already in progress.")`. For [extension buttons](../crates/gitcomet-ui-kit/src/components/action_button.rs), pair `enabled_when` with `with_disabled_tooltip`. For [hosted menu actions](../crates/gitcomet-extension-api/src/presentation.rs), supply a reason with `with_tooltip` when calling `disabled(true)`. If an extension omits the reason or supplies blank text, the host displays “The extension disabled this action.”
+
 Custom controls use [`gitcomet_control_tooltip`](../crates/gitcomet-ui-kit/src/tooltip.rs) with the same condition that guards activation. Disabled controls expose that reason to accessibility tools and on hover, including inside the active dialog. A control behind a dialog cannot show its tooltip over the dialog.
 
 Use `TextInput::set_edit_disabled_reason` for temporary editing locks. The field and its editing commands share the reason. Selection and copying remain available where the field permits them. Use `set_read_only` for selectable display text that has no editing mode.
