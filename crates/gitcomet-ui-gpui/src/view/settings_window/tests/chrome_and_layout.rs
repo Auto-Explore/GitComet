@@ -815,6 +815,14 @@ fn settings_window_rows_clamp_under_lilex_at_minimum_width(cx: &mut gpui::TestAp
         assert_debug_bounds_within(&mut settings_cx, row_selector, value_selector);
     }
 
+    let value = settings_cx
+        .debug_bounds("settings_window_overflow_link_value")
+        .unwrap();
+    let icon = settings_cx
+        .debug_bounds("settings_window_overflow_link_icon")
+        .unwrap();
+    assert!((value.center().y - icon.center().y).abs() <= px(1.));
+
     // Executables stack the version under the program name, so a long version
     // never competes with the name and status for one line on narrow windows.
     for (row_selector, label_selector, status_selector, version_selector) in [

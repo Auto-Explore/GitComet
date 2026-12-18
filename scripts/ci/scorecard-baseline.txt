@@ -209,7 +209,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::diff_card 22
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::general_integration_rows 168 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_executable_card 195 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_log_card 346 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::security_privacy_card 152 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::terminal_card 252 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 513 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source_licenses_page 158 -

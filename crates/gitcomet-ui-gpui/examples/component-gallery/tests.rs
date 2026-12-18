@@ -104,6 +104,45 @@ fn zoom_at_minimum_size_keeps_navigation_and_appearance_reachable(cx: &mut TestA
 }
 
 #[gpui::test]
+fn settings_rows_center_their_contents_at_each_density(cx: &mut TestAppContext) {
+    let cx = setup(cx);
+    click(cx, "Settings");
+    click(cx, "tree");
+    for density in ["compact", "comfortable", "spacious"] {
+        click(cx, density);
+        for (row, label, value) in [
+            ("wrap", "wrap_label", "wrap_track"),
+            ("sync", "sync_label", "sync_track"),
+            ("layout", "layout_label", "layout_value"),
+            ("density-info", "density-info_label", "density-info_value"),
+        ] {
+            let center = cx.debug_bounds(row).unwrap().center().y;
+            for part in [label, value] {
+                let part_center = cx.debug_bounds(part).unwrap().center().y;
+                assert!(
+                    (center - part_center).abs() <= px(1.),
+                    "{density} {part} at {part_center:?}, row at {center:?}"
+                );
+            }
+        }
+        let link = cx.debug_bounds("help").unwrap();
+        let label = cx.debug_bounds("help_label").unwrap();
+        let value = cx.debug_bounds("help_value").unwrap();
+        let icon = cx.debug_bounds("help_icon").unwrap();
+        let top = label.top() - link.top();
+        let bottom = link.bottom() - value.bottom();
+        assert!(
+            (top - bottom).abs() <= px(1.),
+            "{density} link insets {top:?} and {bottom:?}"
+        );
+        assert!(
+            (value.center().y - icon.center().y).abs() <= px(1.),
+            "{density} link icon"
+        );
+    }
+}
+
+#[gpui::test]
 fn selecting_a_layout_collapses_the_options_and_reset_restores_them(cx: &mut TestAppContext) {
     let cx = setup(cx);
     click(cx, "Settings");
