@@ -238,10 +238,10 @@ most recent use.
 
 ## History context menu
 
-Right-click anywhere on a history row, including its branch and tag badges, to
-open the same menu. It includes commit actions and named groups for each local
-branch, remote branch and tag on that commit. Expand a group to act on that ref;
-only one group opens at a time. Sidebar ref menus remain specific to their ref.
+Right-click a history row or its badges to open the commit menu. Local branches,
+remote branches and tags appear in shaded groups above the commit actions.
+Expand a group to see its actions. Only one group opens at a time.
+Sidebar menus show actions for the selected branch or tag.
 
 An arrow at the right edge opens a submenu. Hover briefly or click to open
 it. The submenu stays alongside its parent when there is room. In a narrow

@@ -199,6 +199,18 @@ fn refreshing_tags_keeps_compare_on_the_commit_below_an_expanded_branch(
     );
 }
 
+fn assert_history_menu_dividers(model: &ContextMenuModel) {
+    let is_divider = |ix: usize| matches!(model.items[ix], ContextMenuItem::Separator);
+    if model.groups.is_empty() {
+        let first = model.first_selectable().expect("commit action");
+        assert!(is_divider(first - 1));
+    }
+    for group in &model.groups {
+        assert!(!is_divider(group.start - 1));
+        assert!(!is_divider(group.end));
+    }
+}
+
 #[gpui::test]
 fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppContext) {
     #[derive(Debug, PartialEq)]
@@ -241,6 +253,7 @@ fn commit_menu_for_one_picked_ref_lists_only_that_ref(cx: &mut gpui::TestAppCont
                     let model = host
                         .context_menu_model(host.popover.as_ref().unwrap(), cx)
                         .unwrap();
+                    assert_history_menu_dividers(&model);
                     let groups = model
                         .items
                         .iter()
@@ -424,7 +437,12 @@ fn history_ref_submenus_share_the_sidebar_header_surface(cx: &mut gpui::TestAppC
         .unwrap()
         .clone();
     assert!(model.groups.iter().filter(|range| range.len() == 1).count() == 3);
-    assert!(matches!(model.items[open.end], ContextMenuItem::Separator));
+    assert_history_menu_dividers(&model);
+    assert!(
+        model.items[open.clone()]
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Separator))
+    );
     let selector = |ix: usize| -> &'static str {
         match &model.items[ix] {
             ContextMenuItem::Entry { label, .. } => model

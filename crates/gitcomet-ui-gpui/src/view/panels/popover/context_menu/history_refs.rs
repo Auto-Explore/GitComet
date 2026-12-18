@@ -37,7 +37,6 @@ pub(super) fn model(
     if let Some(ContextMenuItem::Label(summary)) = commit.items.get(1) {
         model.items.push(ContextMenuItem::Label(summary.clone()));
     }
-    model.items.push(ContextMenuItem::Separator);
 
     let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
         return model;
@@ -108,9 +107,9 @@ pub(super) fn model(
             append_actions(&mut model, actions, true);
         }
         model.groups.push(index..model.items.len());
-        if expanded {
-            model.items.push(ContextMenuItem::Separator);
-        }
+    }
+    if model.groups.is_empty() {
+        model.items.push(ContextMenuItem::Separator);
     }
     // Until tags load, a picked tag has no group yet; say why.
     let tags_wanted = matches!(
@@ -122,8 +121,6 @@ pub(super) fn model(
             Loadable::Error(error) => format!("Tags unavailable: {error}").into(),
             _ => "Loading tags…".into(),
         }));
-    }
-    if model.items.len() > 3 {
         model.items.push(ContextMenuItem::Separator);
     }
     append_actions(&mut model, commit, false);
