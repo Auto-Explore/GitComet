@@ -1797,6 +1797,7 @@ impl DiffRenderer {
 
     fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
+        self.finish_marker_frame();
         self.prune_diff_text_layout_cache();
         // Last chance to read the geometry the previous frame painted: a search
         // jump can only be measured sideways once its row has been laid out at

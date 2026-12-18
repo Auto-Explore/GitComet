@@ -386,7 +386,7 @@ impl DiffRenderer {
             self.worktree_preview_style_cache_epoch.wrapping_add(1);
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
-        self.diff_scrollbar_markers_cache.clear();
+        self.clear_marker_map();
         self.diff_search_inline_patch_trigram_index = None;
         if self.diff_search_active && !self.diff_search_query.is_empty() {
             self.diff_search_recompute_matches_preserving_current();

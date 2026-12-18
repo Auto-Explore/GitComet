@@ -564,7 +564,17 @@ impl DiffRenderer {
                 DiffColumns {
                     split,
                     widths: [left, right],
-                    gutters: if synced { [px(0.0); 2] } else { [gutter; 2] },
+                    gutters: if synced {
+                        [px(0.0); 2]
+                    } else {
+                        [
+                            gutter,
+                            self.diff_vertical_scrollbar_gutter_for_column(
+                                DiffHorizontalScrollColumn::SplitRight,
+                                self.diff_split_right_scroll.clone(),
+                            ),
+                        ]
+                    },
                     shared_gutter,
                 }
             }

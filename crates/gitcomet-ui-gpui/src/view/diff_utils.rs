@@ -74,37 +74,6 @@ pub(super) fn scrollbar_markers_from_flags(
     scrollbar_markers_from_bucket_flags(buckets.as_slice())
 }
 
-pub(super) fn scrollbar_markers_from_visible_ranges(
-    len: usize,
-    ranges: impl IntoIterator<Item = (usize, usize, u8)>,
-) -> Vec<components::ScrollbarMarker> {
-    if len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = SCROLLBAR_MARKER_BUCKETS.min(len);
-    let mut buckets = vec![0u8; bucket_count];
-    for (start, end, flag) in ranges {
-        if flag == 0 || start >= end || start >= len {
-            continue;
-        }
-        let clamped_end = end.min(len);
-        if clamped_end <= start {
-            continue;
-        }
-
-        let bucket_start = start.saturating_mul(bucket_count) / len;
-        let bucket_end = clamped_end.saturating_sub(1).saturating_mul(bucket_count) / len;
-        for bucket_ix in bucket_start..=bucket_end.min(bucket_count.saturating_sub(1)) {
-            if let Some(cell) = buckets.get_mut(bucket_ix) {
-                *cell |= flag;
-            }
-        }
-    }
-
-    scrollbar_markers_from_bucket_flags(buckets.as_slice())
-}
-
 // A context record can also be a Git notice, such as a missing newline.
 // Remove a patch prefix only when the corresponding sign is present.
 fn diff_content_start(kind: gitcomet_core::domain::DiffLineKind, text: &str) -> usize {

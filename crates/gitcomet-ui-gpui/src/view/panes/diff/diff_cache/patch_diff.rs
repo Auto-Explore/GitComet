@@ -781,17 +781,6 @@ pub(super) fn build_patch_split_visible_meta_from_src(
     meta
 }
 
-pub(super) fn scrollbar_markers_from_visible_flags(
-    visible_flags: &[u8],
-) -> Vec<components::ScrollbarMarker> {
-    scrollbar_markers_from_flags(visible_flags.len(), |visible_ix| {
-        match visible_flags[visible_ix] {
-            WHOLE_FILE_CHANGE => 0,
-            flag => flag,
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1244,11 +1233,13 @@ index 1111111..2222222 100644\n\
         let meta = split_visible_meta_for_diff(&diff);
         assert_eq!(meta.visible_flags, expected_visible_flags);
 
-        let markers = scrollbar_markers_from_visible_flags(meta.visible_flags.as_slice());
-        assert!(!markers.is_empty());
+        let changes = meta.change_blocks();
+        assert!(!changes.is_empty());
         assert_eq!(
-            markers,
-            scrollbar_markers_from_visible_flags(expected_visible_flags.as_slice())
+            changes,
+            crate::view::diff_navigation::change_block_ranges(expected_visible_flags.len(), |ix| {
+                expected_visible_flags[ix] != 0
+            })
         );
     }
 }

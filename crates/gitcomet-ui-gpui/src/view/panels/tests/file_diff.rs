@@ -1112,6 +1112,7 @@ mod engine;
 mod folding;
 mod ignore_case;
 mod layout;
+mod marker_map;
 mod navigation;
 mod rebuild_retry;
 mod selection;

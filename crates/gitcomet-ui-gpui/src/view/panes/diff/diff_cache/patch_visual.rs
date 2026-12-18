@@ -204,6 +204,7 @@ impl DiffRenderer {
         diff: &gitcomet_core::domain::Diff,
     ) {
         self.patch_line_kinds.changes.take();
+        self.patch_line_kinds.split_visible_flags.clear();
         (
             self.patch_line_kinds.visual,
             self.patch_line_kinds.case_only,
@@ -216,6 +217,7 @@ impl DiffRenderer {
             self.rebuild_patch_visual_line_kinds_from_ready_diff(&diff);
         } else {
             self.patch_line_kinds.changes.take();
+            self.patch_line_kinds.split_visible_flags.clear();
             self.patch_line_kinds.visual = self.patch_line_kinds.original.clone();
             self.patch_line_kinds.case_only.clear();
         }

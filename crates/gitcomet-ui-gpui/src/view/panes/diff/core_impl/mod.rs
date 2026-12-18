@@ -592,9 +592,10 @@ impl DiffRenderer {
     pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
         &self,
         _column: DiffHorizontalScrollColumn,
-        _handle: UniformListScrollHandle,
+        handle: UniformListScrollHandle,
     ) -> Pixels {
         components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
+            + self.text_map_width(&handle)
     }
 
     pub(in crate::view) fn diff_horizontal_scrollbar_gutter(
@@ -1260,7 +1261,7 @@ impl DiffRenderer {
         self.reset_collapsed_diff_projection(true);
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
-        self.diff_scrollbar_markers_cache.clear();
+        self.clear_marker_map();
         if self.needs_file_diff_rows() {
             self.reset_file_diff_cache_data();
             self.ensure_file_diff_cache(cx);
@@ -1303,9 +1304,6 @@ impl DiffRenderer {
         self.diff_word_wrap = next;
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
-        if !next {
-            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
-        }
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();

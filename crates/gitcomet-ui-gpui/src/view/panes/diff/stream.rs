@@ -124,7 +124,7 @@ struct StreamSection {
 struct LiveSection {
     view: DiffViewId,
     renderer: Entity<DiffRenderer>,
-    edits: edits::EditIndex,
+    edits: super::marker_map::EditIndex,
     _observer: gpui::Subscription,
 }
 
@@ -1420,7 +1420,7 @@ impl DiffStreamView {
             section.live = Some(Box::new(LiveSection {
                 view,
                 renderer,
-                edits: edits::EditIndex::default(),
+                edits: super::marker_map::EditIndex::default(),
                 _observer,
             }));
             let position = self.live.partition_point(|&other| other < ix);

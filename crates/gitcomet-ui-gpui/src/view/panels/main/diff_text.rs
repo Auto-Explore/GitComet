@@ -203,14 +203,6 @@ impl DiffRenderer {
         self.with_patch_controls(list, region, cx)
     }
 
-    fn visible_scrollbar_markers(&self, cx: &gpui::App) -> Vec<components::ScrollbarMarker> {
-        if crate::session_ui::show_marker_map(cx) {
-            self.diff_scrollbar_markers_cache.clone()
-        } else {
-            Vec::new()
-        }
-    }
-
     pub(super) fn render_text_diff(
         &mut self,
         theme: AppTheme,
@@ -220,6 +212,7 @@ impl DiffRenderer {
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         let ui_scale_percent = crate::ui_scale::UiScale::current(cx).percent();
         self.ensure_diff_visible_indices();
+        self.prepare_text_map(cx);
         self.ensure_diff_wrap_visible_rows(window, cx);
         self.maybe_autoscroll_diff_to_first_change();
         self.maybe_advance_after_stage();
@@ -229,9 +222,9 @@ impl DiffRenderer {
         } else if self.diff_visible_len() == 0 {
             components::empty_state(theme, "Diff", "Nothing to render.").into_any_element()
         } else {
-            let markers = self.visible_scrollbar_markers(cx);
             let rows = self.diff_list_len();
             self.note_diff_list_built(rows, window, cx);
+            self.measure_text_map(window, cx);
             // Before the split sync, which carries it to the other side.
             self.apply_held_list_place(FileList::DiffRows, rows);
             match self.diff_view {
@@ -298,10 +291,11 @@ impl DiffRenderer {
                             d.child(self.annotate_resize_handle(ui_scale_percent, theme, cx))
                         })
                         .child(
-                            components::Scrollbar::new("diff_scrollbar", self.diff_scroll.clone())
-                                .markers(markers)
-                                .always_visible()
-                                .render(theme),
+                            self.text_scrollbar(
+                                "diff_scrollbar",
+                                DiffHorizontalScrollColumn::Primary,
+                            )
+                            .render(theme),
                         )
                         .when(!self.diff_word_wrap, |d| {
                             d.child(Self::render_diff_horizontal_scrollbar(
@@ -453,12 +447,10 @@ impl DiffRenderer {
                                                 .children(left_over)
                                                 .when(!vertical_sync_enabled, |d| {
                                                     d.child(
-                                                        components::Scrollbar::new(
+                                                        self.text_scrollbar(
                                                             "diff_split_left_scrollbar",
-                                                            self.diff_scroll.clone(),
+                                                            DiffHorizontalScrollColumn::Primary,
                                                         )
-                                                        .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -496,12 +488,10 @@ impl DiffRenderer {
                                                 .children(right_over)
                                                 .when(!vertical_sync_enabled, |d| {
                                                     d.child(
-                                                        components::Scrollbar::new(
+                                                        self.text_scrollbar(
                                                             "diff_split_right_scrollbar",
-                                                            self.diff_split_right_scroll.clone(),
+                                                            DiffHorizontalScrollColumn::SplitRight,
                                                         )
-                                                        .markers(markers.clone())
-                                                        .always_visible()
                                                         .render(theme),
                                                     )
                                                 })
@@ -518,12 +508,10 @@ impl DiffRenderer {
                                 )
                                 .when(vertical_sync_enabled, |d| {
                                     d.child(
-                                        components::Scrollbar::new(
+                                        self.text_scrollbar(
                                             "diff_scrollbar",
-                                            self.diff_scroll.clone(),
+                                            DiffHorizontalScrollColumn::Primary,
                                         )
-                                        .markers(markers)
-                                        .always_visible()
                                         .render(theme),
                                     )
                                 }),

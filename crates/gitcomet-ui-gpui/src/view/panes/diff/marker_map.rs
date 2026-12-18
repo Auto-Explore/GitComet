@@ -1,5 +1,9 @@
 mod geometry;
+mod index;
 mod paint;
+mod pane;
+pub(super) use index::{EditIndex, Layout};
+pub(super) use pane::PaneMaps;
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +17,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct EditSpan {
+pub(in crate::view) struct EditSpan {
     pub top: Pixels,
     pub bottom: Pixels,
     pub first: usize,

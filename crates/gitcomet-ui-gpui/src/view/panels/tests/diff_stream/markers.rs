@@ -6,28 +6,10 @@ mod drag;
 
 pub(super) fn painted_markers(cx: &mut VisualTestContext) -> Vec<f32> {
     let bar = cx.debug_bounds("diff_stream_scrollbar").unwrap();
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-        let scale = window.scale_factor();
-        let mut positions = window
-            .painted_quads()
-            .into_iter()
-            .filter(|quad| {
-                let x = quad.bounds.left().0 / scale;
-                x >= f32::from(bar.left())
-                    && x < f32::from(bar.right()) - 16.
-                    && quad.bounds.size.width.0 == 6. * scale
-                    && quad.bounds.size.height.0 == 2. * scale
-            })
-            .map(|quad| {
-                (quad.bounds.top().0 / scale - f32::from(bar.top()) - 11.)
-                    / (f32::from(bar.size.height) - 24.)
-            })
-            .collect::<Vec<_>>();
-        positions.sort_by(f32::total_cmp);
-        positions.dedup();
-        positions
-    })
+    crate::view::test_support::marker_tick_centers(cx, "diff_stream_scrollbar")
+        .into_iter()
+        .map(|tick| (tick.y - bar.top() - px(12.)) / (bar.size.height - px(24.)))
+        .collect()
 }
 
 #[gpui::test]
@@ -346,7 +328,7 @@ fn local_map_tracks_both_content_modes_and_same_height_edits(cx: &mut TestAppCon
     assert_eq!(bar.size.width, px(36.));
     cx.update(|_, app| {
         for pane in renderers_of(&view, app) {
-            assert!(pane.read(app).diff_scrollbar_markers_cache.is_empty());
+            assert!(pane.read(app).marker_spans().is_none());
         }
     });
     let heading = cx

@@ -29,7 +29,7 @@ pub(in crate::view) use self::image_cache::{
 pub(in crate::view::panes::diff) use self::patch_diff::PatchEdit;
 use self::patch_diff::{
     PATCH_DIFF_PAGE_SIZE, PatchSplitVisibleMeta, build_patch_split_visible_meta_from_src,
-    scrollbar_markers_from_visible_flags, should_hide_unified_diff_header_raw,
+    should_hide_unified_diff_header_raw,
 };
 pub(in crate::view) use self::patch_diff::{
     PagedPatchDiffRows, PagedPatchSplitRows, PatchInlineVisibleMap,
@@ -969,7 +969,7 @@ impl DiffRenderer {
         self.diff_visible_inline_map = None;
         self.diff_visible_cache_len = 0;
         self.diff_visible_is_file_view = false;
-        self.diff_scrollbar_markers_cache.clear();
+        self.clear_marker_map();
         self.diff_word_highlights.clear();
         self.diff_word_highlights_inflight = None;
         self.diff_file_stats.clear();
@@ -1142,8 +1142,8 @@ use markdown_preview_docs::*;
 use patch_visual::*;
 mod markdown_preview_docs;
 mod patch_visual;
-mod scrollbar_markers;
 mod syntax_documents;
+mod visible_rows;
 
 #[cfg(test)]
 mod tests;

@@ -109,9 +109,9 @@ impl MapView for DiffStreamView {
         self.focus_step = self.active.clone();
         self.selection = super::Selection::FollowViewport;
         renderer.update(cx, |pane, cx| {
-            pane.clear_diff_text_selection();
-            pane.diff_selection_range = None;
             if pane.is_markdown_preview_active() {
+                pane.clear_diff_text_selection();
+                pane.diff_selection_range = None;
                 pane.diff_focused_change_block = None;
                 pane.diff_selection_anchor = Some(edit.first);
                 if let Some((_, heading, _)) = self.dimensions {
@@ -122,15 +122,7 @@ impl MapView for DiffStreamView {
                     );
                 }
             } else {
-                let target = pane.diff_visual_ix_for_source_visible_ix(edit.first);
-                pane.diff_selection_anchor = Some(target);
-                pane.diff_focused_change_block =
-                    Some(super::super::helpers::state::DiffFocusedChangeBlock {
-                        anchor: target,
-                        rows: edit.first..edit.end,
-                        sides: edit.sides,
-                        layout: pane.diff_visible_layout_key(),
-                    });
+                pane.focus_map_edit(edit);
             }
             cx.notify();
         });

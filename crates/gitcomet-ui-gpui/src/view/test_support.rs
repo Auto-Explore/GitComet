@@ -23,6 +23,37 @@ pub(in crate::view) fn diff_renderer(
     cx.update(|_, app| view.read(app).diff_renderer.clone())
 }
 
+pub(in crate::view) fn marker_tick_centers(
+    cx: &mut gpui::VisualTestContext,
+    id: &'static str,
+) -> Vec<gpui::Point<gpui::Pixels>> {
+    let bar = cx.debug_bounds(id).unwrap();
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let scale = window.scale_factor();
+        let mut points = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                let x = quad.bounds.left().0 / scale;
+                x >= f32::from(bar.left())
+                    && x < f32::from(bar.right()) - 16.
+                    && quad.bounds.size.width.0 == 6. * scale
+                    && quad.bounds.size.height.0 == 2. * scale
+            })
+            .map(|quad| {
+                gpui::point(
+                    bar.left() + gpui::px(10.),
+                    gpui::px(quad.bounds.top().0 / scale + 1.),
+                )
+            })
+            .collect::<Vec<_>>();
+        points.sort_by(|a, b| f32::from(a.y).total_cmp(&f32::from(b.y)));
+        points.dedup();
+        points
+    })
+}
+
 /// Hides `remotes` from the history graph, as the repository's shared
 /// preferences would after the menu toggle.
 pub(crate) fn hide_remotes_in_history(repo: &mut RepoState, remotes: &[&str]) {

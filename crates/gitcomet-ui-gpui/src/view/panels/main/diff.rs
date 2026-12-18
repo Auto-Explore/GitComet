@@ -618,7 +618,8 @@ impl DiffRenderer {
 
     fn markdown_change_extents(&self, cx: &gpui::App) -> Option<&rows::MarkdownChangeExtents> {
         (!self.is_stream_section()
-            && self.shows_diff_scrollbar_markers()
+            && !self.one_sided_layout()
+            && self.effective_diff_content_mode() != DiffContentMode::Collapsed
             && crate::session_ui::show_marker_map(cx))
         .then_some(&self.diff_markdown.change_extents)
     }

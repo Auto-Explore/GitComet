@@ -1,7 +1,6 @@
 #![allow(clippy::disallowed_methods, reason = "indexes file-backed diff sides")]
 
 use super::*;
-use crate::view::diff_utils::scrollbar_markers_from_visible_ranges;
 use gitcomet_core::file_diff::LineToRowMap;
 use std::io::Read;
 
@@ -507,15 +506,6 @@ pub(in crate::view) struct InlineFileDiffRowRenderData {
     pub(in crate::view) old_line: Option<u32>,
     pub(in crate::view) new_line: Option<u32>,
     pub(in crate::view) text: gitcomet_core::file_diff::FileDiffLineText,
-}
-
-fn file_diff_row_flag(kind: gitcomet_core::file_diff::FileDiffRowKind) -> u8 {
-    match kind {
-        gitcomet_core::file_diff::FileDiffRowKind::Context => 0,
-        gitcomet_core::file_diff::FileDiffRowKind::Add => 1,
-        gitcomet_core::file_diff::FileDiffRowKind::Remove => 2,
-        gitcomet_core::file_diff::FileDiffRowKind::Modify => 3,
-    }
 }
 
 #[derive(Debug)]
@@ -1251,30 +1241,6 @@ impl StreamedFileDiffSource {
         }
     }
 
-    fn split_scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        let mut ranges = Vec::new();
-        let mut start = 0usize;
-        while start < self.plan.row_count {
-            let flag = self
-                .split_visual_kind(start)
-                .map(file_diff_row_flag)
-                .unwrap_or(0);
-            let mut end = start.saturating_add(1);
-            while end < self.plan.row_count
-                && self
-                    .split_visual_kind(end)
-                    .map(file_diff_row_flag)
-                    .unwrap_or(0)
-                    == flag
-            {
-                end = end.saturating_add(1);
-            }
-            ranges.push((start, end, flag));
-            start = end;
-        }
-        scrollbar_markers_from_visible_ranges(self.plan.row_count, ranges)
-    }
-
     #[cfg(test)]
     fn build_inline_text(&self) -> SharedString {
         let mut text = String::with_capacity(self.plan.inline_row_count.saturating_mul(2));
@@ -1475,10 +1441,6 @@ impl PagedFileDiffRows {
         self.source.visit_change_blocks(DiffViewMode::Split, emit);
     }
 
-    pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        self.source.split_scrollbar_markers()
-    }
-
     pub(in crate::view) fn visual_kind(
         &self,
         row_ix: usize,
@@ -1625,24 +1587,6 @@ impl PagedFileDiffInlineRows {
 
     pub(in crate::view::panes::diff) fn visit_change_blocks(&self, emit: impl FnMut(Range<usize>)) {
         self.source.visit_change_blocks(DiffViewMode::Inline, emit);
-    }
-
-    fn marker_flag(&self, ix: usize) -> u8 {
-        use gitcomet_core::domain::DiffLineKind;
-        match self.visual_kind(ix) {
-            Some(DiffLineKind::Add) => 1,
-            Some(DiffLineKind::Remove) => 2,
-            _ => 0,
-        }
-    }
-
-    pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        let ranges = self
-            .full_visible_map
-            .visible_source_indices()
-            .enumerate()
-            .map(|(ix, src_ix)| (ix, ix + 1, self.marker_flag(src_ix)));
-        scrollbar_markers_from_visible_ranges(self.full_visible_map.visible_len(), ranges)
     }
 
     pub(in crate::view) fn visual_kind(

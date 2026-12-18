@@ -681,6 +681,7 @@ impl DiffRenderer {
         );
         decor.line_rows = anchors;
         decor.key = Some(key);
+        self.invalidate_marker_rows();
     }
 
     /// The column a hosted pane's rows start past.

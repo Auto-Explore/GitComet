@@ -75,23 +75,19 @@ fn show(
     }
 }
 
-/// Where the markers say changes are, as marker start fractions.
 fn marker_starts(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
-) -> (Vec<f32>, Vec<f32>) {
+) -> (Vec<usize>, Vec<usize>) {
     cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        let starts = |markers: Vec<components::ScrollbarMarker>| {
-            markers
-                .into_iter()
-                .map(|marker| marker.start)
-                .collect::<Vec<_>>()
-        };
-        (
-            starts(pane.diff_scrollbar_markers_cache.clone()),
-            starts(pane.compute_diff_scrollbar_markers()),
-        )
+        let starts = pane
+            .marker_spans()
+            .expect("map")
+            .iter()
+            .map(|marker| pane.diff_visual_ix_for_source_visible_ix(marker.first))
+            .collect();
+        (starts, pane.diff_nav_entries())
     })
 }
 
@@ -151,15 +147,7 @@ fn markers_follow_an_in_place_external_edit(
     set_diff_content_mode_for_test(cx, &view, content_mode);
     let (cached, fresh) = marker_starts(cx, &view);
     assert_eq!(cached, fresh);
-    if content_mode == DiffContentMode::Collapsed {
-        assert!(
-            cached.is_empty(),
-            "{view_mode:?}/{content_mode:?}: collapsed mode hides scrollbar markers"
-        );
-    } else {
-        assert!(!cached.is_empty(), "the change near the end is marked");
-    }
-    let markers_before = cached.len();
+    assert_eq!(cached.len(), 1, "{view_mode:?}/{content_mode:?}");
 
     // Another program fills the blank line 6: same line count, so the split
     // view gains a modified row but no new row.
@@ -186,21 +174,8 @@ fn markers_follow_an_in_place_external_edit(
     show(cx, &view, snapshot);
 
     let (cached, fresh) = marker_starts(cx, &view);
-    if content_mode == DiffContentMode::Collapsed {
-        assert!(
-            cached.is_empty() && fresh.is_empty(),
-            "{view_mode:?}/{content_mode:?}: collapsed mode keeps scrollbar markers hidden"
-        );
-    } else {
-        assert!(
-            fresh.len() > markers_before,
-            "the diff on screen has a second change: {fresh:?}"
-        );
-        assert_eq!(
-            cached, fresh,
-            "{view_mode:?}/{content_mode:?}: the scrollbar must mark the new change at the top, not only the old one"
-        );
-    }
+    assert_eq!(fresh.len(), 2, "{view_mode:?}/{content_mode:?}");
+    assert_eq!(cached, fresh, "{view_mode:?}/{content_mode:?}");
 }
 
 #[gpui::test]
