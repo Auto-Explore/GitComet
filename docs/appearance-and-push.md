@@ -42,8 +42,9 @@ clones stay separate.
 
 Submodule tabs use a cube with the submodule’s initials. The same badge
 appears in Home, the repository picker and Workspaces, even if the
-parent checkout is closed. GitComet checks Git’s index to tell a submodule
-from an unrelated repository inside another folder.
+parent checkout is closed. Smaller icons in the sidebar, file lists,
+diffs and menus use the cube without letters. GitComet checks Git’s index
+to tell a submodule from an unrelated repository inside another folder.
 
 On Home, long submodule paths show the parent folders at the end so
 you can tell checkouts with the same name apart. Hover over the path to
@@ -57,12 +58,14 @@ workspace. A nested submodule follows its nearest open parent. A single
 worktree with submodules still has no group header.
 
 The active cube matches the checked-out commit in the submodule’s Git log.
-While the commit is outside the log, the cube uses the submodule’s
-worktree color. Other cubes in the selected group use a softer shade of
-their parent worktree’s color. On restore, GitComet uses the known open
-branches until a worktree loads the full list of checkouts.
-Hover over a cube to see its checkout path and any known branch or detached
-HEAD details.
+If that commit is outside the loaded log, the cube uses the submodule’s
+worktree color. The initials switch to a contrasting color when needed.
+Other cubes in the selected group use a softer shade of their parent
+worktree’s color. On restore, GitComet uses the known open branches
+until a worktree loads the full list of checkouts.
+
+Hover over a submodule tab to see its checkout path and any known branch
+or detached HEAD details.
 
 The group header uses the repository name by default. Each worktree tab shows its
 current branch, or the folder name when HEAD is detached or the branch
@@ -82,8 +85,8 @@ you open two or more worktrees together with grouping enabled.
 Click the header to collapse the group. The header and **Workspaces → Tab
 groups** count all tabs in the group, including attached submodules.
 If a submodule is active, its worktree and any open parents stay visible
-beside it. Switching to another
-worktree in the group brings that tab into view. Click the header again
+beside it. Switching to another worktree in the group brings that tab
+into view. Click the header again
 to show all the tabs. With the header focused, Enter or Space also toggles
 the group. Each window remembers its collapsed groups until the group
 breaks up or the window closes.

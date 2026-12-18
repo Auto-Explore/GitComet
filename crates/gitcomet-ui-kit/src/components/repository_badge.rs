@@ -1,4 +1,4 @@
-use crate::theme::{AppTheme, with_alpha};
+use crate::theme::{AppTheme, composite_over, readable_chip_foreground, with_alpha};
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Pixels, SharedString, TextRun, Window, div, point, px};
@@ -97,6 +97,12 @@ pub enum RepositoryBadge {
     Submodule(SharedString),
 }
 
+struct BadgeColors {
+    outline: gpui::Rgba,
+    fill: gpui::Rgba,
+    initials: gpui::Rgba,
+}
+
 impl RepositoryBadge {
     pub fn for_name(name: &str, submodule: bool) -> Self {
         let initials = repository_initials(name).into();
@@ -107,14 +113,7 @@ impl RepositoryBadge {
         }
     }
 
-    pub fn render(
-        self,
-        theme: AppTheme,
-        scale: impl Into<UiScale>,
-        active: bool,
-        color: Option<gpui::Rgba>,
-    ) -> Div {
-        let scale = scale.into();
+    fn colors(&self, theme: AppTheme, active: bool, color: Option<gpui::Rgba>) -> BadgeColors {
         let foreground = color.unwrap_or_else(|| {
             if active {
                 theme.colors.accent.foreground
@@ -131,26 +130,43 @@ impl RepositoryBadge {
             (false, true) => 0.16,
             (false, false) => 0.11,
         };
-        let background = with_alpha(foreground, opacity);
+        let fill = with_alpha(foreground, opacity);
+        let initials = if active && color.is_some() && matches!(self, Self::Submodule(_)) {
+            let face = composite_over(theme.colors.surface.chrome, fill);
+            readable_chip_foreground(theme, face, composite_over(face, foreground))
+        } else {
+            foreground
+        };
+        BadgeColors {
+            outline: foreground,
+            fill,
+            initials,
+        }
+    }
+
+    pub fn render(
+        self,
+        theme: AppTheme,
+        scale: impl Into<UiScale>,
+        active: bool,
+        color: Option<gpui::Rgba>,
+    ) -> Div {
+        let scale = scale.into();
+        let colors = self.colors(theme, active, color);
         match self {
-            Self::Submodule(initials) => submodule_cube(scale, initials, foreground, background),
+            Self::Submodule(initials) => submodule_cube(scale, initials, colors),
             Self::Repository(initials) => repository_mark_box(
                 scale,
                 initials,
-                foreground,
-                background,
+                colors.initials,
+                colors.fill,
                 scale.px(REPOSITORY_BADGE_SIZE_PX),
             ),
         }
     }
 }
 
-fn submodule_cube(
-    scale: UiScale,
-    initials: SharedString,
-    foreground: gpui::Rgba,
-    background: gpui::Rgba,
-) -> Div {
+fn submodule_cube(scale: UiScale, initials: SharedString, colors: BadgeColors) -> Div {
     let size = scale.px(REPOSITORY_BADGE_SIZE_PX);
     let label = initials.clone();
     div()
@@ -163,7 +179,7 @@ fn submodule_cube(
                 .left(scale.px(CUBE_FACE_LEFT))
                 .top(scale.px(CUBE_FACE_TOP))
                 .size(scale.px(CUBE_FACE_SIZE))
-                .bg(background)
+                .bg(colors.fill)
                 .child(
                     gpui::canvas(
                         |_, _, _| {},
@@ -173,7 +189,7 @@ fn submodule_cube(
                                 bounds,
                                 scale.px(REPOSITORY_BADGE_FONT_SIZE_PX),
                                 scale.size(CUBE_TEXT_SIZE, CUBE_TEXT_SIZE),
-                                foreground.into_color(),
+                                colors.initials.into_color(),
                                 window,
                             )
                         },
@@ -182,7 +198,7 @@ fn submodule_cube(
                 ),
         )
         .child(
-            crate::icons::svg_icon(crate::icons::SUBMODULE_ICON_PATH, foreground, size)
+            crate::icons::svg_icon(crate::icons::SUBMODULE_ICON_PATH, colors.outline, size)
                 .debug_selector(move || format!("submodule_cube_{label}")),
         )
 }
@@ -304,6 +320,40 @@ fn repository_mark_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::contrast_ratio;
+
+    #[test]
+    fn active_cube_initials_stay_readable_without_recoloring_the_lane() {
+        let cube = RepositoryBadge::for_name("Wide-Widgets", true);
+        let square = RepositoryBadge::for_name("Wide-Widgets", false);
+        for (key, _) in crate::theme::bundled_theme_keys() {
+            let theme = AppTheme::from_key(&key).expect("bundled theme");
+            assert_eq!(
+                cube.colors(theme, true, None).initials,
+                theme.colors.accent.foreground
+            );
+            for &lane in theme.graph_lane_palette.as_slice() {
+                let colors = cube.colors(theme, true, Some(lane));
+                let face = composite_over(theme.colors.surface.chrome, colors.fill);
+                let ink = composite_over(face, colors.initials);
+                assert_eq!(colors.outline, lane);
+                assert_eq!(
+                    colors.fill,
+                    with_alpha(lane, if theme.is_dark { 0.28 } else { 0.18 })
+                );
+                assert!(
+                    contrast_ratio(ink, face) >= 4.5,
+                    "{key}: ink {ink:?}, face {face:?}"
+                );
+                let lane_ink = composite_over(face, lane);
+                if contrast_ratio(lane_ink, face) >= 4.5 {
+                    assert_eq!(ink, lane_ink);
+                }
+                assert_eq!(cube.colors(theme, false, Some(lane)).initials, lane);
+                assert_eq!(square.colors(theme, true, Some(lane)).initials, lane);
+            }
+        }
+    }
 
     #[test]
     fn repository_initials_use_name_boundaries_then_fill_from_the_name() {
