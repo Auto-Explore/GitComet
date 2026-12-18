@@ -24,11 +24,10 @@ pub(super) fn conflict_file_loaded(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
         && repo_state.conflict_state.accepts_load(request, &path)
     {
-        let discarding = matches!(
-            repo_state.conflict_state.resolution_reload,
-            Some(ResolutionReload::Pending(_))
-        );
-        let result = if discarding
+        let reload = &repo_state.conflict_state.resolution_reload;
+        let discarding = matches!(reload, Some(ResolutionReload::Pending(_)));
+        let require_readable = discarding || matches!(reload, Some(ResolutionReload::Failed(_)));
+        let result = if require_readable
             && let Ok(Some(file)) = &result
             && let Err(error) = &file.disk_version
         {
@@ -44,7 +43,7 @@ pub(super) fn conflict_file_loaded(
         // Ordinary loads can still use the independently provided stages
         // after a read error. A failed discard must keep the original picks.
         let conflict_session =
-            conflict_session.filter(|_| !discarding || matches!(result, Ok(Some(_))));
+            conflict_session.filter(|_| !require_readable || matches!(result, Ok(Some(_))));
         // A same-path reload stashes the previous session (see
         // `RepoState::begin_conflict_load`); it counts as the existing
         // session for resolution restore. Ordinary reloads suppress on-open

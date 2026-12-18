@@ -4661,7 +4661,13 @@ fn watcher_refreshes_keep_a_pending_or_matching_confirmed_reload_only() {
     use gitcomet_core::domain::{DiffArea, DiffTarget};
     use gitcomet_core::filesystem::{DiskVersion, OperationId};
 
-    for order in ["during", "after", "other version", "after failure"] {
+    for order in [
+        "during",
+        "after",
+        "other version",
+        "after failure",
+        "still unreadable",
+    ] {
         let mut repos = RepositoryRuntimes::default();
         let ids = AtomicU64::new(1);
         let mut state = AppState::test_default();
@@ -4690,7 +4696,7 @@ fn watcher_refreshes_keep_a_pending_or_matching_confirmed_reload_only() {
         );
         if order != "during" {
             let mut first = file.clone();
-            if order == "after failure" {
+            if matches!(order, "after failure" | "still unreadable") {
                 first.disk_version = Err("failed read".into());
             }
             complete_conflict_load(&mut repos, &ids, &mut state, &explicit, Ok(Some(first)));
@@ -4728,6 +4734,9 @@ fn watcher_refreshes_keep_a_pending_or_matching_confirmed_reload_only() {
             let path = tempfile::NamedTempFile::new().unwrap();
             file.disk_version = Ok(Some(DiskVersion::read_file(path.path(), 128).unwrap()));
         }
+        if order == "still unreadable" {
+            file.disk_version = Err("failed read".into());
+        }
         reduce(
             &mut repos,
             &ids,
@@ -4741,8 +4750,12 @@ fn watcher_refreshes_keep_a_pending_or_matching_confirmed_reload_only() {
             }),
         );
         let conflict = &state.repos[0].conflict_state;
-        let expected = matches!(order, "during" | "after").then_some(id);
+        let expected = matches!(order, "during" | "after" | "still unreadable").then_some(id);
         assert_eq!(conflict.confirmed_reload(), expected, "{order}");
+        if order == "still unreadable" {
+            assert!(matches!(conflict.conflict_file, Loadable::Error(_)));
+            assert!(conflict.session_pending_restore.is_some());
+        }
         if order == "after" {
             assert_eq!(
                 conflict.conflict_session.as_ref().unwrap().regions[1].resolution,

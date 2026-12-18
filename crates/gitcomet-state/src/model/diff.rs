@@ -490,6 +490,9 @@ impl ConflictState {
             Some(ResolutionReload::Loaded(_, previous)) if Some(previous) != version => {
                 self.resolution_reload = None;
             }
+            Some(ResolutionReload::Failed(_)) if version.is_some() => {
+                self.resolution_reload = None;
+            }
             _ => {}
         }
     }
@@ -686,13 +689,7 @@ impl RepoState {
     ) -> ConflictLoadRequestId {
         self.conflict_state.load_request =
             ConflictLoadRequestId(self.conflict_state.load_request.0.wrapping_add(1));
-        if !same_path
-            || mode != ConflictFileLoadMode::Full
-            || matches!(
-                self.conflict_state.resolution_reload,
-                Some(ResolutionReload::Failed(_))
-            )
-        {
+        if !same_path || mode != ConflictFileLoadMode::Full {
             self.conflict_state.resolution_reload = None;
         }
         self.set_conflict_file_load_mode(mode);
