@@ -4,6 +4,7 @@ use crate::model::{AppState, ConflictFileLoadMode, Loadable, RepoId, RepoState, 
 use crate::msg::{ConflictAutosolveMode, Effect};
 use gitcomet_core::conflict_session::{
     ConflictPayload, ConflictRegionResolution, ConflictResolverStrategy, ConflictSession,
+    text_has_conflict_markers,
 };
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::Error;
@@ -164,6 +165,13 @@ fn auto_resolve_session_on_open(inputs: &ReducerInputs, repo_state: &mut RepoSta
 
 fn restore_conflict_session_resolutions(existing: &ConflictSession, next: &mut ConflictSession) {
     if existing.path != next.path {
+        return;
+    }
+    if let (Some(previous), Some(current)) = (existing.current_text(), next.current_text())
+        && previous != current
+        && text_has_conflict_markers(current)
+        && !text_has_conflict_markers(previous)
+    {
         return;
     }
 

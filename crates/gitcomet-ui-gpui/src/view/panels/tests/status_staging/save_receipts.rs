@@ -433,7 +433,18 @@ fn the_resolver_accepts_markers_restored_after_a_save_is_confirmed(cx: &mut gpui
                 .as_deref(),
             Some(markers.as_str())
         );
+        assert!(
+            pane.conflict_resolver_input
+                .read(app)
+                .text()
+                .contains("<Merge Conflict>")
+        );
+        assert!(!pane.conflict_resolved_output_is_modified());
     });
+    pick_ours(cx, &renderer, &view, &store);
+    click(cx, "conflict_save");
+    wait_for_conflict_save(cx, &view);
+    assert_eq!(fs::read(&path).unwrap(), b"ours\n");
     finish(cx, &view, &store);
 }
 
