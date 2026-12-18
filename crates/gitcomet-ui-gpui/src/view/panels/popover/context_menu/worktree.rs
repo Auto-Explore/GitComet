@@ -17,12 +17,10 @@ pub(super) fn row_model(
         .as_ref()
         .is_some_and(|(cached_path, available)| cached_path == path && *available);
     let branch = branch.map(|name| {
-        let mut actions = super::branch::items(this, repo_id, &BranchMenuTarget::local(name));
-        actions.retain(|entry| !matches!(entry,
-            ContextMenuItem::Entry { action, .. }
-                if matches!(action.as_ref(), ContextMenuAction::OpenRepo { path: target } if target == path)
-        ));
-        (name, ContextMenuModel::new(actions))
+        (
+            name,
+            super::branch::worktree_submenu(this, repo_id, name, path),
+        )
     });
     model(
         repo_id,

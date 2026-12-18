@@ -7,7 +7,16 @@ pub(super) fn model(
     repo_id: RepoId,
     target: &BranchMenuTarget,
 ) -> ContextMenuModel {
-    ContextMenuModel::new(items(this, repo_id, target))
+    build_menu(this, repo_id, target, None)
+}
+
+pub(super) fn worktree_submenu(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    name: &str,
+    path: &std::path::Path,
+) -> ContextMenuModel {
+    build_menu(this, repo_id, &BranchMenuTarget::local(name), Some(path))
 }
 
 fn branch_entry(
@@ -25,11 +34,12 @@ fn branch_entry(
     }
 }
 
-pub(super) fn items(
+fn build_menu(
     this: &PopoverHost,
     repo_id: RepoId,
     target: &BranchMenuTarget,
-) -> Vec<ContextMenuItem> {
+    parent_worktree: Option<&std::path::Path>,
+) -> ContextMenuModel {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let name = target.display_name();
     let tip = repo.and_then(|repo| crate::view::rows::sidebar::branch_commit_id(repo, target));
@@ -59,12 +69,21 @@ pub(super) fn items(
             },
         ),
     };
-    let mut items = vec![
-        ContextMenuItem::Header(header.into()),
-        ContextMenuItem::Label(target.label().into()),
-        ContextMenuItem::Separator,
-        branch_entry("Checkout", "icons/git_branch.svg", false, checkout),
-    ];
+    let mut items = if parent_worktree.is_some() {
+        vec![ContextMenuItem::Header(target.label().into())]
+    } else {
+        vec![
+            ContextMenuItem::Header(header.into()),
+            ContextMenuItem::Label(target.label().into()),
+        ]
+    };
+    items.push(ContextMenuItem::Separator);
+    items.push(branch_entry(
+        "Checkout",
+        "icons/git_branch.svg",
+        false,
+        checkout,
+    ));
     // A click can outlive a prune. Never resolve a missing remote by
     // display name, which may now identify an unrelated local branch.
     if let Some(reference) = reference.as_deref() {
@@ -82,7 +101,12 @@ pub(super) fn items(
             },
         ));
         if let Some(repo) = repo {
-            items.extend(worktree_entries(repo, &this.state.repos, target));
+            items.extend(worktree_entries(
+                repo,
+                &this.state.repos,
+                target,
+                parent_worktree,
+            ));
         }
     }
     if let BranchMenuTarget::Local { name } = target {
@@ -128,7 +152,7 @@ pub(super) fn items(
             push_remote_entries(&mut items, repo_id, repo, remote, branch, tip.is_some());
         }
     }
-    items
+    ContextMenuModel::new(items)
 }
 
 fn push_view_entries(
@@ -333,6 +357,7 @@ fn worktree_entries(
     repo: &RepoState,
     open_repos: &[RepoState],
     target: &BranchMenuTarget,
+    parent_worktree: Option<&std::path::Path>,
 ) -> Vec<ContextMenuItem> {
     let repo_id = repo.id;
     let checkouts = crate::view::worktree_checkouts::WorktreeCheckouts::new(repo, open_repos);
@@ -360,13 +385,15 @@ fn worktree_entries(
         WorktreeSource::Remote(upstream) => (None, upstream.branch.clone()),
     };
     let mut items = Vec::new();
-    if let Some(path) = local.and_then(|local| checkouts.elsewhere.get(local).cloned()) {
+    if let Some(path) = local.and_then(|local| checkouts.elsewhere.get(local))
+        && Some(path.as_path()) != parent_worktree
+    {
         items.push(ContextMenuItem::Entry {
             label: "Open worktree".into(),
             icon: Some("icons/git_worktree.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::OpenRepo { path }),
+            action: Box::new(ContextMenuAction::OpenRepo { path: path.clone() }),
         });
     }
     let prefill = WorktreeAddPrefill {
@@ -452,7 +479,7 @@ mod tests {
         repo: &RepoState,
         target: BranchMenuTarget,
     ) -> Vec<(String, bool, ContextMenuAction)> {
-        worktree_entries(repo, std::slice::from_ref(repo), &target)
+        worktree_entries(repo, std::slice::from_ref(repo), &target, None)
             .into_iter()
             .map(|item| match item {
                 ContextMenuItem::Entry {

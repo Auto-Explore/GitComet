@@ -170,12 +170,14 @@ fn worktree_menu_groups_the_attached_branch_actions_under_its_name(cx: &mut gpui
                             cx,
                         )
                         .unwrap();
-                    let expected = local.items.iter().filter(|item| {
-                        !matches!(
+                    assert!(matches!(actions.items.first(), Some(ContextMenuItem::Header(title))
+                        if title == &components::ContextMenuText::new(name.to_owned())));
+                    let expected = local.items.iter()
+                        .skip_while(|item| matches!(item, ContextMenuItem::Header(_) | ContextMenuItem::Label(_)))
+                        .filter(|item| !matches!(
                             item, ContextMenuItem::Entry { label, .. } if label == "Open worktree"
-                        )
-                    });
-                    assert!(actions.items.iter().eq(expected), "{name}");
+                        ));
+                    assert!(actions.items[1..].iter().eq(expected), "{name}");
                 }
             });
         })
