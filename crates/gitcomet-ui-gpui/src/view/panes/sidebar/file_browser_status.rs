@@ -117,6 +117,8 @@ mod tests {
             status: gitcomet_core::domain::SubmoduleStatus::NotInitialized,
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         }]));
         repo.submodules_rev += 1;
         let badges = cache.get(&repo).unwrap();

@@ -177,6 +177,8 @@ fn submodule(path: &str) -> gitcomet_core::domain::Submodule {
         status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }
 }
 

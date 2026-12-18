@@ -254,6 +254,8 @@ fn submodule_status_lookup_maps_ready_submodules_by_path() {
             status: SubmoduleStatus::HeadMismatch,
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         },
         gitcomet_core::domain::Submodule {
             path: pb("vendor/missing"),
@@ -262,6 +264,8 @@ fn submodule_status_lookup_maps_ready_submodules_by_path() {
             status: SubmoduleStatus::NotInitialized,
             branch: None,
             url: None,
+            nested: false,
+            sync: None,
         },
     ]));
 

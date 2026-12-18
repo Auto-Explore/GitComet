@@ -229,8 +229,13 @@ impl GitRepository for ReadyOpenRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         Ok(CommandOutput::empty_success("git push"))
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 }
 
@@ -541,8 +546,13 @@ impl GitRepository for BlockingDiffRepo {
     fn push_with_output(&self) -> Result<CommandOutput> {
         Ok(CommandOutput::empty_success("git push"))
     }
-    fn discard_worktree_changes(&self, _paths: &[&Path]) -> Result<()> {
-        Ok(())
+    fn discard_worktree_changes_with_submodules(
+        &self,
+        _paths: &[&Path],
+        _policy: gitcomet_core::submodule_checkout::SubmoduleCheckoutPolicy,
+        _remote_url_policy: gitcomet_core::remote_url::RemoteUrlPolicy,
+    ) -> Result<gitcomet_core::submodule_checkout::SubmoduleCheckoutReport> {
+        Ok(Default::default())
     }
 }
 

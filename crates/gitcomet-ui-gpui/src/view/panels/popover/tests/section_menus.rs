@@ -809,6 +809,8 @@ fn submodule(status: SubmoduleStatus) -> Submodule {
         status,
         branch: Some("main".into()),
         url: Some("https://example.com/lib.git".into()),
+        nested: false,
+        sync: None,
     }
 }
 

@@ -59,6 +59,8 @@ fn publish(
                 status: SubmoduleStatus::HeadMismatch,
                 branch: None,
                 url: None,
+                nested: false,
+                sync: None,
             }]));
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(
                 summary.path.clone(),

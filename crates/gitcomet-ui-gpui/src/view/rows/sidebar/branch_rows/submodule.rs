@@ -431,6 +431,8 @@ mod tests {
             status,
             branch: Some("main".into()),
             url: Some("https://example.com/lib.git".into()),
+            nested: false,
+            sync: None,
         }
     }
 

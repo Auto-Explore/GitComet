@@ -977,6 +977,15 @@ pub(super) fn repo_paths_action_finished(
     paths: RepoPathList,
     result: Result<(), Error>,
 ) -> Vec<Effect> {
+    if super::submodule_checkout::open_prompt_if_blocked(state, repo_id, action, &paths, &result) {
+        return finish_repo_action(
+            inputs,
+            state,
+            repo_id,
+            action,
+            RepoActionCompletion::ExpectedNoop,
+        );
+    }
     if result.is_ok() {
         if matches!(
             action,

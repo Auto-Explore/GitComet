@@ -1310,6 +1310,8 @@ pub(super) fn details_with_submodule() -> Arc<AppState> {
         status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
         branch: None,
         url: None,
+        nested: false,
+        sync: None,
     }]));
     repo.submodules_rev += 1;
     state
