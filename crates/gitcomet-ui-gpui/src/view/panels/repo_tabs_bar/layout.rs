@@ -1,7 +1,9 @@
 use super::repository_names::{self, RepositoryNames};
+use crate::view::history_graph::LaneColorIx;
+use crate::view::lane_colors::BranchLaneColors;
 use crate::view::worktree_checkouts::WorktreeHead;
 use crate::view::{RepoGroupClose, RepoGroupCloseTab, path_display};
-use gitcomet_core::domain::HeadTracking;
+use gitcomet_core::domain::{HeadTracking, Worktree};
 use gitcomet_state::model::{AppState, RepoId, RepoIncomingState, RepoState, RepoTabGroup};
 use gitcomet_state::msg::RepoTabSource;
 use gitcomet_state::session::Workspace;
@@ -39,9 +41,15 @@ pub(super) struct Header {
     pub collapsed: bool,
 }
 
+pub(super) struct Checkout<'a> {
+    pub repo: &'a RepoState,
+    pub parts: (SharedString, Option<SharedString>),
+    pub sibling_lane: Option<LaneColorIx>,
+}
+
 pub(super) enum Content<'a> {
     Header(Header),
-    Checkout(&'a RepoState, (SharedString, Option<SharedString>)),
+    Checkout(Checkout<'a>),
 }
 
 pub(super) struct Entry<'a> {
@@ -66,10 +74,10 @@ fn group_title(
     label.automatic_name(key)
 }
 
-fn branch_or_folder(
-    repo: &RepoState,
-    listed: Option<&gitcomet_core::domain::Worktree>,
-) -> SharedString {
+fn checkout_branch(repo: &RepoState, listed: Option<&Worktree>) -> Option<SharedString> {
+    if repo.is_bare() {
+        return None;
+    }
     let branch = listed
         .and_then(|tree| tree.branch.as_deref())
         .map(SharedString::new);
@@ -78,34 +86,52 @@ fn branch_or_folder(
         listed.is_some_and(|tree| tree.detached),
         Some(repo),
     );
-    if !repo.is_bare() {
-        if let Some(branch) = head.branch() {
-            return branch.clone();
-        }
-        if head == WorktreeHead::Unknown && !repo.is_backend_parked() {
-            if !repo.incoming_is_stale()
-                && let RepoIncomingState::Current(snapshot) = &repo.incoming
-            {
-                match &snapshot.tracking {
-                    HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } => {
-                        return SharedString::new(branch.as_str());
-                    }
-                    HeadTracking::Detached => {
-                        return path_display::repo_path_name(&repo.spec.workdir);
-                    }
-                }
-            }
-            if let Some(branch) = &repo.restored_tab_branch {
-                return SharedString::new(branch.as_ref());
-            }
-        }
+    match head {
+        WorktreeHead::Branch(branch) => return Some(branch),
+        WorktreeHead::Detached => return None,
+        WorktreeHead::Unknown if repo.is_backend_parked() => return None,
+        WorktreeHead::Unknown => {}
     }
-    path_display::repo_path_name(&repo.spec.workdir)
+    if !repo.incoming_is_stale()
+        && let RepoIncomingState::Current(snapshot) = &repo.incoming
+    {
+        return match &snapshot.tracking {
+            HeadTracking::Tracking { branch, .. } | HeadTracking::Untracked { branch } => {
+                Some(SharedString::new(branch.as_str()))
+            }
+            HeadTracking::Detached => None,
+        };
+    }
+    repo.restored_tab_branch.as_deref().map(SharedString::new)
+}
+
+fn grouped_checkout<'a>(
+    repo: &'a RepoState,
+    tree: Option<&Worktree>,
+    sibling_colors: Option<&BranchLaneColors>,
+) -> Checkout<'a> {
+    let branch = checkout_branch(repo, tree);
+    let sibling_lane = sibling_colors
+        .filter(|_| !repo.is_bare())
+        .and_then(|colors| {
+            if let Some(branch) = &branch {
+                return Some(colors.branch(branch));
+            }
+            let open = (!repo.is_backend_parked()).then_some(repo);
+            let detached = tree.filter(|tree| tree.detached || tree.branch.is_none());
+            colors.listed_worktree(detached, open)
+        });
+    let name = branch.unwrap_or_else(|| path_display::repo_path_name(&repo.spec.workdir));
+    Checkout {
+        repo,
+        parts: (name, None),
+        sibling_lane,
+    }
 }
 
 fn worktrees_by_path<'a>(
     group: &RepoTabGroup<'a>,
-) -> FxHashMap<&'a std::path::PathBuf, &'a gitcomet_core::domain::Worktree> {
+) -> FxHashMap<&'a std::path::PathBuf, &'a Worktree> {
     group
         .latest_worktrees()
         .map_or(&[][..], |(_, list)| list)
@@ -130,7 +156,8 @@ pub(super) fn group_close(
         .members
         .into_iter()
         .map(|repo| {
-            let label = branch_or_folder(repo, listed.get(&repo.spec.workdir).copied());
+            let label = checkout_branch(repo, listed.get(&repo.spec.workdir).copied())
+                .unwrap_or_else(|| path_display::repo_path_name(&repo.spec.workdir));
             RepoGroupCloseTab {
                 id: repo.id,
                 lifetime: repo.lifetime_id(),
@@ -151,6 +178,7 @@ pub(super) fn project<'a>(
     names: &RepositoryNames,
     workspace: Option<&Workspace>,
     collapsed: &mut FxHashSet<Arc<Path>>,
+    palette: Option<&BranchLaneColors>,
 ) -> Vec<Entry<'a>> {
     let groups = state.repo_tab_groups();
     if !collapsed.is_empty() {
@@ -166,7 +194,11 @@ pub(super) fn project<'a>(
                     source: RepoTabSource::Standalone(first.id),
                     group: None,
                 },
-                content: Content::Checkout(first, repository_names::tab_parts(first, names)),
+                content: Content::Checkout(Checkout {
+                    repo: first,
+                    parts: repository_names::tab_parts(first, names),
+                    sibling_lane: None,
+                }),
             });
             continue;
         };
@@ -197,14 +229,21 @@ pub(super) fn project<'a>(
             }),
         });
         let listed = worktrees_by_path(&group);
+        let group_colors = palette.filter(|_| {
+            group
+                .members
+                .iter()
+                .any(|repo| Some(repo.id) == state.active_repo)
+        });
         for repo in group.members.into_iter().filter(visible) {
-            let name = branch_or_folder(repo, listed.get(&repo.spec.workdir).copied());
+            let tree = listed.get(&repo.spec.workdir).copied();
+            let sibling_colors = group_colors.filter(|_| Some(repo.id) != state.active_repo);
             entries.push(Entry {
                 slot: Slot {
                     source: RepoTabSource::Worktree(repo.id),
                     group: span,
                 },
-                content: Content::Checkout(repo, (name, None)),
+                content: Content::Checkout(grouped_checkout(repo, tree, sibling_colors)),
             });
         }
     }
@@ -214,7 +253,7 @@ pub(super) fn project<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gitcomet_core::domain::{RepoSpec, Worktree};
+    use gitcomet_core::domain::RepoSpec;
     use gitcomet_state::model::{
         Loadable, RepoTabMode, RepositoryKey, RepositoryPreferencesSnapshot,
     };
@@ -235,12 +274,19 @@ mod tests {
             &RepositoryNames::default(),
             None,
             &mut FxHashSet::default(),
+            None,
         )
         .into_iter()
         .map(|entry| match entry.content {
             Content::Header(header) => format!("[{}]", header.name),
-            Content::Checkout(_, (name, Some(folder))) => format!("{name}/{folder}"),
-            Content::Checkout(_, (name, None)) => name.to_string(),
+            Content::Checkout(Checkout {
+                parts: (name, Some(folder)),
+                ..
+            }) => format!("{name}/{folder}"),
+            Content::Checkout(Checkout {
+                parts: (name, None),
+                ..
+            }) => name.to_string(),
         })
         .collect()
     }
@@ -322,16 +368,16 @@ mod tests {
         state.repos = vec![repo, checkout(2, "topic", Some("feature"))];
         let names = RepositoryNames::default();
         let mut collapsed = FxHashSet::default();
-        let entries = project(&state, &names, Some(&workspace), &mut collapsed);
+        let entries = project(&state, &names, Some(&workspace), &mut collapsed, None);
         assert!(matches!(&entries[0].content, Content::Header(header) if header.name == "Client"));
         let close = group_close(&Arc::from(key), &state, &names, Some(&workspace)).unwrap();
         assert_eq!(close.name, "Client");
         assert_eq!(close.tabs[1].label, "feature");
         assert_eq!(titles(&state), ["[Shared]", "main", "feature"]);
         state.repos.pop();
-        let entries = project(&state, &names, Some(&workspace), &mut collapsed);
+        let entries = project(&state, &names, Some(&workspace), &mut collapsed, None);
         assert!(
-            matches!(&entries[0].content, Content::Checkout(_, (name, None)) if name == "Shared")
+            matches!(&entries[0].content, Content::Checkout(Checkout { parts: (name, None), .. }) if name == "Shared")
         );
     }
 

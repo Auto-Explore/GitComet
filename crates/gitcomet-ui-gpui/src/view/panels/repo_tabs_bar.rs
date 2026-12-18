@@ -4,7 +4,7 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::lane_colors::{
-    BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
+    BranchLaneColors, BranchLaneColorsCache, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
 };
 use crate::view::repository_names;
 use gitcomet_core::domain::HeadTracking;
@@ -427,6 +427,7 @@ struct RepoTabSpinnerDelayState {
 
 struct RepoTabLabel {
     name: SharedString,
+    initials_color: Option<gpui::Rgba>,
     checkout: Option<SharedString>,
     incoming: Option<SharedString>,
     status_width: Pixels,
@@ -439,6 +440,7 @@ impl RepoTabsBarView {
         &self,
         repo: &RepoState,
         (name, checkout): (SharedString, Option<SharedString>),
+        initials_color: Option<gpui::Rgba>,
         grouped: bool,
         window: &mut Window,
     ) -> RepoTabLabel {
@@ -472,6 +474,7 @@ impl RepoTabsBarView {
         };
         RepoTabLabel {
             name,
+            initials_color,
             checkout,
             incoming,
             status_width,
@@ -537,34 +540,25 @@ impl RepoTabsBarView {
         hasher.finish()
     }
 
-    fn tab_initials(
-        cache: &BranchLaneColorsCache,
-        repo: &RepoState,
-        label: &str,
-        selected: Option<&SelectedLaneColors>,
+    fn tab_palette(
+        &self,
+        theme: AppTheme,
         cx: &App,
-    ) -> gpui::Div {
-        let theme = AppTheme::current(cx);
-        let lane = selected.map(|colors| colors.for_repo(repo.id));
-        let colors = lane
-            .as_ref()
-            .map_or_else(|| cache.get(repo), |lane| lane.colors(cache, repo));
-        let color = colors.current_worktree(repo).map(|index| {
-            if let Some(lane) = lane {
-                lane.worktree_color(theme, index)
-            } else {
-                lane_rgba(theme, index, LaneTone::Washed)
-            }
-        });
-        let repo_id = repo.id;
-        components::repository_initials_box_with_color(
-            theme,
-            crate::view::chrome::chrome_scale(),
-            components::repository_initials(label).into(),
-            selected.is_some(),
-            color,
-        )
-        .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0))
+    ) -> (Option<Arc<BranchLaneColors>>, Option<gpui::Rgba>) {
+        let Some(repo) = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| Some(repo.id) == self.state.active_repo)
+        else {
+            return (None, None);
+        };
+        let selection = self.selected_lanes.read(cx).for_repo(repo.id);
+        let colors = selection.colors(&self.tab_colors, repo);
+        let active = colors
+            .current_worktree(repo)
+            .map(|index| selection.worktree_color(theme, index));
+        (Some(colors), active)
     }
 
     fn shows_spinner(&self, repo: &RepoState) -> bool {
@@ -1195,13 +1189,16 @@ impl RepoTabsBarView {
                 )
             })
             .when(show_initials, |d| {
-                d.child(Self::tab_initials(
-                    &self.tab_colors,
-                    repo,
-                    &measured.name,
-                    is_active.then(|| self.selected_lanes.read(cx)),
-                    cx,
-                ))
+                d.child(
+                    components::repository_initials_box_with_color(
+                        theme,
+                        crate::view::chrome::chrome_scale(),
+                        components::repository_initials(&measured.name).into(),
+                        is_active,
+                        measured.initials_color,
+                    )
+                    .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
+                )
             })
     }
 
@@ -1291,13 +1288,14 @@ impl RepoTabsBarView {
     fn render_checkout(
         &self,
         ix: usize,
-        repo: &RepoState,
-        parts: (SharedString, Option<SharedString>),
+        tab: layout::Checkout<'_>,
+        active_color: Option<gpui::Rgba>,
         strip_bg: gpui::Rgba,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = AppTheme::current(cx);
+        let repo = tab.repo;
         let repo_id = repo.id;
         let active = self.active_repo_id();
         let next_repo_id = self
@@ -1339,7 +1337,13 @@ impl RepoTabsBarView {
         );
 
         let grouped = self.slots[ix].group.is_some();
-        let measured = self.measure_tab_label(repo, parts, grouped, window);
+        let initials_color = if is_active {
+            active_color
+        } else {
+            tab.sibling_lane
+                .map(|index| lane_rgba(theme, index, LaneTone::Washed))
+        };
+        let measured = self.measure_tab_label(repo, tab.parts, initials_color, grouped, window);
         let mut tab = components::Tab::new(("repo_tab", repo_id.0))
             .selected(is_active || context_menu_active)
             .horizontal_padding(measured.padding)
@@ -1786,13 +1790,19 @@ impl Render for RepoTabsBarView {
         let theme = AppTheme::current(cx);
         let names = repository_names::RepositoryNames::snapshot(cx);
         let state = self.state.clone();
+        let (palette, active_color) = self.tab_palette(theme, cx);
         let (workspace_color, entries) = {
             let workspace = crate::workspaces::borrow_workspace_for_window(
                 cx,
                 window.window_handle().window_id(),
             );
-            let entries =
-                layout::project(&state, &names, workspace.as_deref(), &mut self.collapsed);
+            let entries = layout::project(
+                &state,
+                &names,
+                workspace.as_deref(),
+                &mut self.collapsed,
+                palette.as_deref(),
+            );
             (workspace.and_then(|ws| ws.color), entries)
         };
         let strip_bg = crate::view::chrome::title_bar_background(
@@ -1814,8 +1824,8 @@ impl Render for RepoTabsBarView {
             };
             let tab = match entry.content {
                 Content::Header(header) => self.render_header(ix, header, cx),
-                Content::Checkout(repo, parts) => {
-                    self.render_checkout(ix, repo, parts, bg, window, cx)
+                Content::Checkout(tab) => {
+                    self.render_checkout(ix, tab, active_color, bg, window, cx)
                 }
             };
             bar = bar.tab(self.slide(ix, tab, band, window));

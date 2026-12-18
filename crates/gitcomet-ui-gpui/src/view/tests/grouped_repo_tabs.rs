@@ -137,6 +137,117 @@ fn publish_tabs(view: &Entity<GitCometView>, state: AppState, cx: &mut gpui::Vis
     test_support::redraw(cx);
 }
 
+fn assert_inactive_mark(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    lane: Option<crate::view::history_graph::LaneColorIx>,
+) {
+    use crate::view::lane_colors::{LaneTone, lane_rgba};
+    use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let ink = lane.map_or(theme.colors.foreground.primary, |index| {
+        lane_rgba(theme, index, LaneTone::Washed)
+    });
+    let expected = crate::theme::with_alpha(ink, if theme.is_dark { 0.16 } else { 0.11 });
+    let fills = painted_fills_inside(cx, selector);
+    assert!(
+        fills.iter().any(|fill| color_close(*fill, expected)),
+        "{selector} expected {expected:?}, got {fills:?}"
+    );
+}
+
+#[gpui::test]
+fn restored_repo_tab_marks_use_the_active_log_palette_before_activation(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::BranchLaneColors;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = interleaved();
+    state
+        .repos
+        .push(checkout(4, "/work/detached", "HEAD", "/work/project"));
+    for repo in &mut state.repos[2..] {
+        repo.open = Loadable::NotLoaded;
+        repo.head_branch = Loadable::NotLoaded;
+    }
+    state.repos[2].restored_tab_branch = Some("feat/header".into());
+    publish_tabs(&view, state.clone(), cx);
+    let colors = BranchLaneColors::for_repo(&state.repos[0]);
+    assert_inactive_mark(
+        cx,
+        "repo_tab_initials_3",
+        Some(colors.branch("feat/header")),
+    );
+    assert_inactive_mark(cx, "repo_tab_initials_4", None);
+
+    let head = CommitId("shared-tip".into());
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(
+        [(0, Some("dev")), (2, Some("feat/header")), (3, None)]
+            .into_iter()
+            .map(|(index, branch)| Worktree {
+                path: state.repos[index].spec.workdir.clone(),
+                branch: branch.map(str::to_owned),
+                head: Some(head.clone()),
+                bare: false,
+                detached: branch.is_none(),
+                last_activity: None,
+                missing: false,
+            })
+            .collect(),
+    ));
+    state.repos[0].worktrees_rev += 1;
+    let colors = BranchLaneColors::for_repo(&state.repos[0]);
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(
+        cx,
+        "repo_tab_initials_3",
+        Some(colors.branch("feat/header")),
+    );
+    assert_inactive_mark(cx, "repo_tab_initials_4", Some(colors.detached(&head)));
+
+    state.repos[2].open = Loadable::Ready(());
+    state.repos[2].head_branch = Loadable::Ready("new-branch".into());
+    state.repos[2].head_branch_rev += 1;
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(cx, "repo_tab_initials_3", Some(colors.branch("new-branch")));
+
+    state.repos[2].head_branch = Loadable::Ready("HEAD".into());
+    state.repos[2].head_branch_rev += 1;
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(cx, "repo_tab_initials_3", None);
+    state.repos[2].detached_head_commit = Some(head.clone());
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(cx, "repo_tab_initials_3", Some(colors.detached(&head)));
+
+    state.repos[2].set_backend_parked_for_test(true);
+    publish_tabs(&view, state, cx);
+    assert_inactive_mark(
+        cx,
+        "repo_tab_initials_3",
+        Some(colors.branch("feat/header")),
+    );
+}
+
+#[gpui::test]
+fn inactive_repo_tab_marks_outside_the_selected_group_stay_grey(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = interleaved();
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(cx, "repo_tab_initials_2", None);
+    state.active_repo = Some(RepoId(2));
+    publish_tabs(&view, state.clone(), cx);
+    assert_inactive_mark(cx, "repo_tab_initials_1", None);
+    assert_inactive_mark(cx, "repo_tab_initials_3", None);
+    state.active_repo = Some(RepoId(1));
+    state.repo_tab_mode = gitcomet_state::model::RepoTabMode::Flat;
+    publish_tabs(&view, state, cx);
+    assert_inactive_mark(cx, "repo_tab_initials_3", None);
+}
+
 #[gpui::test]
 fn repo_tab_groups_match_the_inactive_sidebar_tabs(cx: &mut gpui::TestAppContext) {
     use gitcomet_ui_kit::test_support::{color_close, painted_fills_inside};

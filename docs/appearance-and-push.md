@@ -210,7 +210,9 @@ the active tab has an outline. The selected row and its open details
 share the Git log's selection background.
 
 The active repository tab’s initials match the current worktree icon.
-Inactive tabs show a faded version of their own worktree colour.
+The other tabs in its group show a faded version of each worktree’s
+lane colour, even before you visit those tabs. Inactive tabs outside
+the group stay grey. In flat mode, all inactive tabs stay grey.
 
 Commits on no remote branch have dashed lanes and hollow dots. Commits on a
 remote branch have solid dots.
