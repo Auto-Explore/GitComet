@@ -85,52 +85,34 @@ fn conflict_side_text(
 }
 
 impl DiffRenderer {
-    /// Render the keep/delete conflict resolver panel for modify/delete conflicts.
-    ///
-    /// Used for `DeletedByUs`, `DeletedByThem`, `AddedByUs`, `AddedByThem`.
-    /// Shows the surviving side's content as a preview and offers explicit
-    /// "Keep File" / "Accept Deletion" actions, plus mergetool fallback.
-    pub(super) fn render_keep_delete_conflict_resolver(
-        &mut self,
-        frame: ConflictFrame,
+    fn keep_delete_actions(
+        &self,
+        theme: AppTheme,
         repo_id: RepoId,
         path: std::path::PathBuf,
-        file: &gitcomet_state::model::ConflictFile,
-        conflict_kind: FileConflictKind,
+        spec: KeepDeleteConflictSpec,
+        keep_available: bool,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let theme = frame.theme;
-        let ui_scale_percent = crate::ui_scale::current(cx).percent;
-        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let spec = keep_delete_conflict_spec(conflict_kind);
-        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
-
-        let keep_available = conflict_side_has_payload(file, spec.keep_side);
-        let surviving_text: Option<&str> = conflict_side_text(file, spec.keep_side);
-
-        let surviving_lines: Vec<SharedString> = match surviving_text {
-            Some(text) if !text.is_empty() => text
-                .lines()
-                .map(|l| SharedString::from(l.to_string()))
-                .collect(),
-            _ if keep_available => vec!["(empty file)".into()],
-            _ => vec!["(not present in conflict stages)".into()],
-        };
-        let surviving_line_count = surviving_lines.len();
-        let surviving_text: SharedString = surviving_lines.join("\n").into();
-
+    ) -> gpui::Div {
+        let scale = crate::ui_scale::UiScale::current(cx);
         let keep_path = path.clone();
         let delete_path = path.clone();
-        let mergetool_path = path.clone();
+        let mergetool_path = path;
         let focused_mergetool = self.view_mode == GitCometViewMode::FocusedMergetool;
         let keep_column = match spec.keep_side {
             ConflictSide::Ours => ThreeWayColumn::Ours,
             ConflictSide::Theirs => ThreeWayColumn::Theirs,
         };
 
-        let action_section = div()
+        div()
+            .border_t_1()
+            .border_color(theme.colors.stroke.default)
+            .px_3()
+            .py_2()
             .flex()
             .items_center()
+            .justify_end()
+            .flex_wrap()
             .gap_2()
             .child(
                 components::Button::new(
@@ -185,7 +167,7 @@ impl DiffRenderer {
                 d.child(
                     div()
                         .w(px(1.0))
-                        .h(scaled_px(16.0))
+                        .h(scale.px(16.0))
                         .bg(theme.colors.stroke.default),
                 )
                 .child(
@@ -195,14 +177,43 @@ impl DiffRenderer {
                             this.launch_external_merge(repo_id, mergetool_path.clone(), cx);
                         }),
                 )
-            });
+            })
+    }
 
-        let action_section = div()
-            .border_t_1()
-            .border_color(theme.colors.stroke.default)
-            .px_3()
-            .py_2()
-            .child(action_section);
+    /// Render the keep/delete conflict resolver panel for modify/delete conflicts.
+    ///
+    /// Used for `DeletedByUs`, `DeletedByThem`, `AddedByUs`, `AddedByThem`.
+    /// Shows the surviving side's content as a preview and offers explicit
+    /// "Keep File" / "Accept Deletion" actions, plus mergetool fallback.
+    pub(super) fn render_keep_delete_conflict_resolver(
+        &mut self,
+        frame: ConflictFrame,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        file: &gitcomet_state::model::ConflictFile,
+        conflict_kind: FileConflictKind,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = frame.theme;
+        let spec = keep_delete_conflict_spec(conflict_kind);
+        let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
+
+        let keep_available = conflict_side_has_payload(file, spec.keep_side);
+        let surviving_text: Option<&str> = conflict_side_text(file, spec.keep_side);
+
+        let surviving_lines: Vec<SharedString> = match surviving_text {
+            Some(text) if !text.is_empty() => text
+                .lines()
+                .map(|l| SharedString::from(l.to_string()))
+                .collect(),
+            _ if keep_available => vec!["(empty file)".into()],
+            _ => vec!["(not present in conflict stages)".into()],
+        };
+        let surviving_line_count = surviving_lines.len();
+        let surviving_text: SharedString = surviving_lines.join("\n").into();
+
+        let action_section =
+            self.keep_delete_actions(theme, repo_id, path, spec, keep_available, cx);
         frame.render("keep_delete_conflict_resolver_panel", action_section, |panel| {
             panel
                 // Conflict description

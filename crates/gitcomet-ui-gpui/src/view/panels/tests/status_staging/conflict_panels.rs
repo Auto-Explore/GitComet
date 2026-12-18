@@ -39,6 +39,14 @@ fn stages(dir: &Path, sides: [Option<&[u8]>; 3]) {
     fs::write(dir.join("a.txt"), b"unresolved\n").unwrap();
 }
 
+fn sides_loaded(repo: &super::RepoState) -> bool {
+    repo.conflict_state.conflict_file_load_mode == gitcomet_state::model::ConflictFileLoadMode::Full
+        && matches!(
+            repo.conflict_state.conflict_file,
+            gitcomet_state::model::Loadable::Ready(Some(_))
+        )
+}
+
 fn choose(
     cx: &mut gpui::TestAppContext,
     sides: [Option<&[u8]>; 3],
@@ -48,18 +56,8 @@ fn choose(
 ) {
     let (dir, store, view, _, cx) = open_resolver_on(cx, |dir| stages(dir, sides));
     cx.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(1000.0)));
-    let state = wait_for(cx, &view, &store, "full sides", |repo| {
-        repo.conflict_state.conflict_file_load_mode
-            == gitcomet_state::model::ConflictFileLoadMode::Full
-            && matches!(
-                repo.conflict_state.conflict_file,
-                gitcomet_state::model::Loadable::Ready(Some(_))
-            )
-    });
+    let state = wait_for(cx, &view, &store, "full sides", sides_loaded);
     let before = state.repos[0].ops_rev;
-    // The test backend reports unsupported optional queries in the same
-    // bottom-left corner as the keep/delete controls.
-    cx.update(|_, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     super::draw_and_drain_test_window(cx);
     let frame = cx.debug_bounds(panel).expect("named resolver panel");
     let action = cx.debug_bounds(button).expect("visible resolver action");
@@ -80,6 +78,58 @@ fn choose(
         assert!(!path.try_exists().unwrap());
         assert!(git_output(dir.path(), &["ls-files", "--unmerged", "--", "a.txt"]).is_empty());
     }
+    store.dispatch(gitcomet_state::msg::Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}
+
+#[gpui::test]
+fn the_opening_summary_leaves_both_focused_file_choices_clickable(cx: &mut gpui::TestAppContext) {
+    use crate::view::{GitCometViewMode, components};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    let (dir, store, view, renderer, cx) =
+        open_resolver_on(cx, |dir| stages(dir, [Some(BASE), Some(OURS), None]));
+    wait_for(cx, &view, &store, "full sides", sides_loaded);
+    let exit = Arc::new(AtomicI32::new(-1));
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.view_mode = GitCometViewMode::FocusedMergetool;
+            pane.focused_mergetool_exit_code = Some(exit.clone());
+            cx.notify();
+        });
+        view.update(app, |root, cx| {
+            root.view_mode = GitCometViewMode::FocusedMergetool;
+            root.push_toast(
+                components::ToastKind::Success,
+                "Total 1 / auto-solved 0 / unsolved 1".into(),
+                cx,
+            );
+            cx.notify();
+        });
+    });
+    for (width, height) in [
+        (1400.0, 900.0),
+        (
+            crate::app::WINDOW_MIN_WIDTH_PX,
+            crate::app::WINDOW_MIN_HEIGHT_PX,
+        ),
+    ] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        super::draw_and_drain_test_window(cx);
+        let messages = cx.debug_bounds("toast_stack").expect("visible summary");
+        for button in ["keep_delete_keep", "keep_delete_delete"] {
+            let action = cx.debug_bounds(button).expect("a focused file choice");
+            assert!(
+                !action.intersects(&messages),
+                "{button} covered at {width}x{height}: {action:?} {messages:?}"
+            );
+        }
+    }
+    click(cx, "keep_delete_delete");
+    super::wait_for_conflict_save(cx, &view);
+    assert_eq!(exit.load(Ordering::SeqCst), 0);
+    assert!(!dir.path().join("a.txt").try_exists().unwrap());
     store.dispatch(gitcomet_state::msg::Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(&view, cx);
 }

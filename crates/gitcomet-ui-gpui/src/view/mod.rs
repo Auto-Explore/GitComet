@@ -661,12 +661,10 @@ fn stable_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
 /// panes and their focused input, and replaying such a paint range panicked in
 /// gpui's `reuse_paint` until it stopped popping the frame's input handler
 /// (zed #50665, in gpui-ce since June 2026).
-fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> impl IntoElement {
+fn stable_cached_overlay_view<V: Render>(view: Entity<V>) -> gpui::Div {
     div()
         .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+        .inset_0()
         .child(stable_cached_fill_view(view))
 }
 

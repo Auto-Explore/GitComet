@@ -729,19 +729,7 @@ impl Render for GitCometView {
 
         let framed_content = div().relative().size_full().child(body);
 
-        let frame_overlay = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
-            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
-            .child(self.command_palette.clone())
-            .child(self.document_picker.clone())
-            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
-            .child(stable_overlay_view(self.popover_host.clone()))
-            .child(stable_cached_overlay_view(self.toast_host.clone()))
-            .child(stable_overlay_view(self.tooltip_host.clone()));
+        let frame_overlay = self.frame_overlay();
 
         root = root.child(crate::kit::window_chrome::window_frame(
             theme,
@@ -781,6 +769,30 @@ enum PaneDivider {
 }
 
 impl GitCometView {
+    fn frame_overlay(&self) -> gpui::Div {
+        let toasts = stable_cached_overlay_view(self.toast_host.clone()).when(
+            self.view_mode == GitCometViewMode::FocusedMergetool,
+            |layer| {
+                // Keep the summary and any errors above the choices and status bar
+                // even at the minimum window width.
+                layer.bottom(ui_scale::scaler(self.ui_scale_percent)(80.0))
+            },
+        );
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .child(stable_overlay_view(self.history_refs_hover_host.clone()))
+            .child(stable_overlay_view(self.commit_message_hover_host.clone()))
+            .child(self.command_palette.clone())
+            .child(self.document_picker.clone())
+            .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
+            .child(stable_overlay_view(self.popover_host.clone()))
+            .child(toasts)
+            .child(stable_overlay_view(self.tooltip_host.clone()))
+    }
+
     pub(super) fn with_mouse_navigation<E: gpui::InteractiveElement>(
         element: E,
         root: WeakEntity<Self>,

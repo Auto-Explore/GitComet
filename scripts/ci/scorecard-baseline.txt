@@ -71,7 +71,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 157 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 786 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 761 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 749 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 177 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 178 -
 fn-lines crates/gitcomet-ui-gpui/src/view/home.rs::home_screen 188 -
@@ -94,7 +94,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 166 
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 322 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1034 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 649 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 206 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 187 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 203 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/context_menu.rs::context_menu_model 324 -
@@ -213,7 +212,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 205 -
 fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 215 -
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 230 -
-fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
+fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 230 -
 fn-lines crates/gitcomet-ui-gpui/src/view/window_bootstrap.rs::from_session 213 -
 fn-lines crates/gitcomet-ui-kit/src/components/button.rs::render 169 -
 fn-lines crates/gitcomet-ui-kit/src/components/picker_prompt.rs::render_with_remove 270 -
