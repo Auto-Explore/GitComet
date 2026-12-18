@@ -10,6 +10,18 @@ use crate::kit::window_chrome::{cursor_style_for_resize_edge, resize_edge};
 #[cfg(test)]
 use tooltip::clear_visible_tooltip_text_for_test;
 
+impl GitCometView {
+    fn popover_and_toast_layers(&self, cx: &gpui::App) -> [AnyElement; 2] {
+        let popover = stable_overlay_view(self.popover_host.clone()).into_any_element();
+        let toasts = stable_cached_overlay_view(self.toast_host.clone()).into_any_element();
+        if self.popover_host.read(cx).has_anchored_overlay() {
+            [toasts, popover]
+        } else {
+            [popover, toasts]
+        }
+    }
+}
+
 impl Render for GitCometView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         self.process_native_transfers(window, cx);
@@ -742,8 +754,7 @@ impl Render for GitCometView {
             .child(self.command_palette.clone())
             .child(self.document_picker.clone())
             .child(stable_overlay_view(self.reveal_commit_dialog.clone()))
-            .child(stable_overlay_view(self.popover_host.clone()))
-            .child(stable_cached_overlay_view(self.toast_host.clone()))
+            .children(self.popover_and_toast_layers(cx))
             .child(stable_overlay_view(self.tooltip_host.clone()));
 
         root = root.child(crate::kit::window_chrome::window_frame(

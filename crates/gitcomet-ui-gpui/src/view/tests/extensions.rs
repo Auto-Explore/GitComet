@@ -951,6 +951,17 @@ fn hosted_dialogs_open_in_the_popover_host_and_close(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn an_anchored_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.simulate_resize(gpui::size(px(1040.0), px(720.0)));
+    let host = cx.update(|_, app| view.read(app).extension_window.as_ref().unwrap().host());
+    test_support::assert_hosted_menu_over_copy_notice(cx, host, "context_menu_copy_path");
+}
+
+#[gpui::test]
 fn hosted_menu_entries_show_their_tooltips_on_hover(cx: &mut gpui::TestAppContext) {
     use gitcomet_extension_api::{HostedAction, HostedMenuItem};
     cx.update(install_example);

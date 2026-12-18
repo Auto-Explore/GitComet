@@ -91,6 +91,15 @@ impl Render for SettingsWindowView {
                     )
                 },
             );
+        let (root, notices) = if self
+            .extension_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.anchor.is_some())
+        {
+            (root.child(notices), None)
+        } else {
+            (root, Some(notices))
+        };
         let dialog = self.extension_dialog.as_ref().map(|dialog| {
             (
                 dialog.title.clone(),
@@ -194,7 +203,7 @@ impl Render for SettingsWindowView {
                     .into_any_element(),
             })
         })
-        .child(notices)
+        .children(notices)
     }
 }
 

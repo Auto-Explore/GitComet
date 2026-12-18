@@ -1670,6 +1670,12 @@ impl PopoverHost {
         self.popover.is_some()
     }
 
+    pub(in crate::view) fn has_anchored_overlay(&self) -> bool {
+        self.is_open()
+            && (self.picker_row_menu.is_some()
+                || !matches!(self.popover_anchor, Some(PopoverAnchor::Centered)))
+    }
+
     /// A form the user fills in. Escape dismisses it through
     /// `dismiss_prompt_popover`, and a picker's search field inside it is one
     /// of its fields rather than the list's navigator.

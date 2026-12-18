@@ -37,6 +37,26 @@ fn choose(
 }
 
 #[gpui::test]
+fn stash_menu_gets_the_click_over_a_recent_copy_notice(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    let preview =
+        cx.update(|window, app| view.read(app).diff_shortcut_target(window, app).unwrap());
+    crate::view::test_support::assert_diff_menu_over_copy_notice(
+        cx,
+        &preview,
+        "picker_row_action_4",
+    );
+    cx.update(|_, app| {
+        assert_eq!(preview.read(app).diff_content_mode, DiffContentMode::Full);
+    });
+}
+
+#[gpui::test]
 fn stash_diff_actions_are_local_to_the_draft_and_follow_the_file_selection(
     cx: &mut gpui::TestAppContext,
 ) {
