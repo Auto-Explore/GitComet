@@ -1,5 +1,5 @@
 use gitcomet_state::session::{self, UiSettings, Workspace};
-use gitcomet_state::store::AppStore;
+use gitcomet_state::store::{AppStore, UiSettingsWrites};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,22 @@ fn when_live(write: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     if live() { write() } else { Ok(()) }
 }
 
-pub(crate) fn enqueue_ui_settings(settings: UiSettings) {
-    if live() {
-        AppStore::enqueue_ui_settings(settings);
+#[derive(Default)]
+pub(crate) struct WindowSettings(UiSettingsWrites);
+
+impl gpui::Global for WindowSettings {}
+
+impl WindowSettings {
+    pub(crate) fn enqueue(&mut self, settings: UiSettings) {
+        if live() {
+            self.0.enqueue(settings);
+        }
     }
+}
+
+pub(crate) fn load_for_window(cx: &gpui::App) -> session::UiSession {
+    cx.try_global::<WindowSettings>()
+        .map_or_else(session::load, |writes| writes.0.load())
 }
 
 pub(crate) fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
@@ -77,6 +89,10 @@ mod tests {
     const PINNED_REPO: &str = "/tmp/gitcomet-pinned-repo";
 
     fn write_everything(store: &AppStore) {
+        WindowSettings::default().enqueue(UiSettings {
+            diff_word_wrap: Some(true),
+            ..UiSettings::default()
+        });
         persist_ui_settings(UiSettings {
             italic_comments: Some(true),
             ..UiSettings::default()
@@ -216,6 +232,7 @@ mod tests {
         with_override(UiRuntime::live(), || write_everything(&store));
         AppStore::flush_session_updates();
         let loaded = session::load_from_path(&session_file);
+        assert_eq!(loaded.diff_word_wrap, Some(true));
         assert_eq!(loaded.italic_comments, Some(true));
         assert_eq!(loaded.font_fallback_families, vec!["Fallback Sans"]);
         assert_eq!(loaded.mergetool_window_width, Some(900));

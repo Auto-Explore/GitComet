@@ -306,10 +306,11 @@ fn forget_follows_a_pending_close_and_preserves_another_windows_tabs() {
 
 #[test]
 fn preference_changes_keep_their_order_and_destination_until_exit() {
-    use crate::store::{AppStore, StoreExecutorPool};
+    use crate::store::{StoreExecutorPool, UiSettingsWrites};
     use session::UiSettings;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");
+    let mut writes = UiSettingsWrites::default();
     {
         let _guard = session::push_test_session_file_path_override(path.clone());
         for patch in [
@@ -327,7 +328,7 @@ fn preference_changes_keep_their_order_and_destination_until_exit() {
                 ..Default::default()
             },
         ] {
-            AppStore::enqueue_ui_settings(patch);
+            writes.enqueue(patch);
         }
     }
     let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
@@ -336,4 +337,47 @@ fn preference_changes_keep_their_order_and_destination_until_exit() {
     assert_eq!(read.diff_engine.as_deref(), Some("line_by_line"));
     assert_eq!(read.diff_word_wrap, Some(true));
     assert_eq!(read.sidebar_width, Some(480));
+}
+
+#[test]
+fn a_new_window_reads_pending_preferences_for_its_session_before_the_writer_catches_up() {
+    use crate::model::AutoFetchInterval;
+    use crate::store::{StoreExecutorPool, UiSettingsWrites};
+    use session::UiSettings;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let mut writes = UiSettingsWrites::default();
+    let _guard = session::push_test_session_file_path_override(path.clone());
+    let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
+    let (release, paused) = mpsc::channel();
+    writer.spawn(move || {
+        let _ = paused.recv();
+    });
+    let interval = AutoFetchInterval::new(7);
+    for minutes in [AutoFetchInterval::new(15), interval] {
+        writes.enqueue(UiSettings {
+            auto_fetch_interval_minutes: minutes,
+            ..Default::default()
+        });
+    }
+    assert!(!path.exists());
+    {
+        let other = dir.path().join("other.json");
+        let _guard = session::push_test_session_file_path_override(other);
+        assert!(writes.load().auto_fetch_interval_minutes.is_none());
+    }
+    let reopened = writes.load();
+    writes.enqueue(UiSettings {
+        auto_fetch_enabled: Some(true),
+        auto_fetch_interval_minutes: reopened
+            .auto_fetch_interval_minutes
+            .or(AutoFetchInterval::new(30)),
+        ..Default::default()
+    });
+    release.send(()).unwrap();
+    crate::store::flush_session_updates(std::iter::empty(), &writer);
+    assert_eq!(reopened.auto_fetch_interval_minutes, interval);
+    let saved = session::load_from_path(&path);
+    assert_eq!(saved.auto_fetch_enabled, Some(true));
+    assert_eq!(saved.auto_fetch_interval_minutes, interval);
 }

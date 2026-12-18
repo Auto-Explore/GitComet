@@ -482,6 +482,14 @@ fn load_from_path_if_changed(
 }
 
 impl UiSessionFile {
+    fn take_workspaces(&mut self) -> Vec<Workspace> {
+        let stored = self
+            .workspaces
+            .take()
+            .or_else(|| legacy_workspace_from_projection(self).map(|workspace| vec![workspace]));
+        parse_workspaces(stored.unwrap_or_default())
+    }
+
     fn mergetool_window_size(&self) -> Option<(u32, u32)> {
         // Until the mergetool saves its own size it keeps the shared legacy one.
         self.mergetool_window_width
@@ -491,16 +499,23 @@ impl UiSessionFile {
 }
 
 pub fn load_from_path(path: &Path) -> UiSession {
-    let Some(mut file) = load_file(path) else {
-        return UiSession::default();
-    };
+    load_with_settings(path, std::iter::empty())
+}
 
+pub(crate) fn load_with_settings(
+    path: &Path,
+    pending: impl Iterator<Item = UiSettings>,
+) -> UiSession {
+    let mut file = load_file(path);
+    for patch in pending {
+        settings::apply_ui_settings(file.get_or_insert_with(UiSessionFile::default), patch);
+    }
+    file.map(ui_session_from_file).unwrap_or_default()
+}
+
+fn ui_session_from_file(mut file: UiSessionFile) -> UiSession {
     let mergetool_window_size = file.mergetool_window_size();
-    let stored_workspaces = file
-        .workspaces
-        .take()
-        .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
-    let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
+    let workspaces = file.take_workspaces();
     let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
     let (open_repos, active_repo) = if let Some(workspace) = restored_workspace {
         (

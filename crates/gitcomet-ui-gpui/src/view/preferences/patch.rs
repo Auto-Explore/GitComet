@@ -4,15 +4,16 @@ use crate::view::preference_change::PreferenceChange;
 use gitcomet_state::session::UiSettings;
 use gpui::App;
 
-pub(in crate::view) fn enqueue(settings: UiSettings, _cx: &mut App) {
+pub(in crate::view) fn enqueue(settings: UiSettings, cx: &mut App) {
     if settings == UiSettings::default() {
         return;
     }
     #[cfg(test)]
-    _cx.default_global::<QueuedPatches>()
+    cx.default_global::<QueuedPatches>()
         .0
         .push(settings.clone());
-    crate::session_writes::enqueue_ui_settings(settings);
+    cx.default_global::<crate::session_writes::WindowSettings>()
+        .enqueue(settings);
 }
 
 #[cfg(test)]

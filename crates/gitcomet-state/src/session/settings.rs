@@ -168,153 +168,155 @@ impl SessionUpdate {
 /// Compare the stored representation, including explicit clears and values
 /// normalized while applying the patch. An empty patch never encodes a file.
 pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Result<()> {
-    update_session_file(path, |file| {
-        let mut outcome = SessionUpdate::Unchanged;
-        macro_rules! apply_setting {
-            ($field:ident) => {
-                if let Some(value) = settings.$field {
-                    outcome.set(&mut file.$field, Some(value));
-                }
-            };
-        }
+    update_session_file(path, |file| apply_ui_settings(file, settings))
+}
 
-        if settings.window_width.is_some() && settings.window_height.is_some() {
-            outcome.set(&mut file.window_width, settings.window_width);
-            outcome.set(&mut file.window_height, settings.window_height);
-        }
-        apply_setting!(sidebar_width);
-        apply_setting!(details_width);
-        apply_setting!(sidebar_collapsed);
-        if let Some(items) = settings.repo_sidebar_collapsed_items {
-            let items = path_keyed_string_sets_to_storage(items);
-            outcome.set(
-                &mut file.repo_sidebar_collapsed_items,
-                (!items.is_empty()).then_some(items),
-            );
-        }
-        if let Some(items) = settings.repo_sidebar_pinned_branches {
-            let items = path_keyed_string_sets_to_storage(items);
-            outcome.set(
-                &mut file.repo_sidebar_pinned_branches,
-                (!items.is_empty()).then_some(items),
-            );
-        }
-        apply_setting!(theme_mode);
-        apply_setting!(ui_scale_percent);
-        apply_setting!(image_sampling_mode);
-        apply_setting!(image_smooth_filter);
-        apply_setting!(window_controls_mode);
-        apply_setting!(windows_renderer);
-        apply_setting!(browser_open_target);
-        apply_setting!(ui_density);
-        apply_setting!(ui_font_size_px);
-        apply_setting!(editor_font_size_px);
-        apply_setting!(markdown_preview_font_size_px);
-        apply_setting!(ui_font_family);
-        apply_setting!(editor_font_family);
-        apply_setting!(use_font_ligatures);
-        apply_setting!(italic_comments);
-        apply_setting!(date_time_format);
-        apply_setting!(timezone);
-        apply_setting!(show_timezone);
-        apply_setting!(show_repo_tab_close_button);
-        apply_setting!(change_tracking_view);
-        apply_setting!(file_list_layout);
-        apply_setting!(file_list_sort);
-        apply_setting!(repo_picker_sort);
-        // Owned by the repository picker (`repo_picker::persist_collapsed_sections`).
-        apply_setting!(repo_picker_collapsed_sections);
-        apply_setting!(sidebar_hidden_sections);
-        apply_setting!(diff_scroll_sync);
-        apply_setting!(diff_content_mode);
-        apply_setting!(diff_stream);
-        apply_setting!(diff_whitespace_mode);
-        apply_setting!(diff_case_mode);
-        apply_setting!(diff_engine);
-        apply_setting!(diff_view_mode);
-        apply_setting!(annotate_enabled);
-        apply_setting!(diff_reveal_whitespace_chars);
-        apply_setting!(mergetool_auto_advance);
-        apply_setting!(mergetool_collapse_unchanged);
-        apply_setting!(mergetool_output_scroll_sync);
-        apply_setting!(mergetool_show_line_numbers);
-        apply_setting!(mergetool_view_three_way);
-        apply_setting!(diff_word_wrap);
-        apply_setting!(diff_tab_size);
-        apply_setting!(remote_markdown_image_policy);
-        apply_setting!(allowed_remote_protocols);
-        apply_setting!(check_for_updates_on_startup);
-        apply_setting!(auto_save_file_edits);
-        apply_setting!(open_next_file_after_last_change);
-        apply_setting!(diff_show_line_numbers);
-        apply_setting!(change_tracking_height);
-        apply_setting!(untracked_height);
-        apply_setting!(history_branch_names);
-        apply_setting!(history_show_graph);
-        apply_setting!(history_show_graph_gradient);
-        apply_setting!(history_show_author);
-        apply_setting!(history_show_date);
-        apply_setting!(history_show_sha);
-        apply_setting!(terminal_external_mode);
-        apply_setting!(terminal_external_program);
-        if let Some(value) = settings.terminal_external_args {
-            let values = value
-                .into_iter()
-                .map(|arg| arg.trim().to_string())
-                .filter(|arg| !arg.is_empty())
-                .collect::<Vec<_>>();
-            outcome.set(&mut file.terminal_external_args, Some(values));
-        }
-        apply_setting!(terminal_action_bar_target);
-        apply_setting!(history_show_tags);
-        apply_setting!(history_verify_commit_signatures);
-        if let Some(enabled) = settings.history_verify_commit_signatures {
-            outcome.set(
-                &mut file.history_verify_commit_signatures_opt_in,
-                Some(enabled),
-            );
-        }
-        apply_setting!(history_highlight_commit_chain);
-        apply_setting!(file_browser_follow_selected_commit);
-        apply_setting!(annex_hide_bookkeeping_refs);
-        apply_setting!(annex_pull_push_on_adjusted);
-        apply_setting!(annex_sync_content);
-        apply_setting!(history_relative_dates);
-        apply_setting!(history_tag_fetch_mode);
-        apply_setting!(history_hidden_refs_enabled);
-        apply_setting!(history_hidden_ref_presets);
-        apply_setting!(history_hidden_ref_prefixes);
-        if let Some(value) = settings.default_history_mode {
-            outcome.set(&mut file.default_history_mode, Some(value.into()));
-        }
-        apply_setting!(default_tag_type);
-        apply_setting!(git_activity_auto_open);
-        apply_setting!(fetch_prune_deleted_remote_branches);
-        apply_setting!(pull_fetch_all_branches);
-        apply_setting!(auto_fetch_enabled);
-        apply_setting!(auto_fetch_interval_minutes);
-        apply_setting!(recommend_repo_maintenance);
-        if let Some(path) = settings.git_executable_path {
-            outcome.set(
-                &mut file.git_executable_path,
-                path.map(|path| path_storage_key(&path)),
-            );
-        }
-        if let Some(editor) = settings.external_code_editor {
-            outcome.set(
-                &mut file.external_code_editor,
-                editor.map(external_code_editor_to_file),
-            );
-        }
-        if let Some(command) = settings.external_diff_command {
-            outcome.set(&mut file.external_diff_command, command);
-        }
-        if let Some(command) = settings.external_merge_command {
-            outcome.set(&mut file.external_merge_command, command);
-        }
+pub(super) fn apply_ui_settings(file: &mut UiSessionFile, settings: UiSettings) -> SessionUpdate {
+    let mut outcome = SessionUpdate::Unchanged;
+    macro_rules! apply_setting {
+        ($field:ident) => {
+            if let Some(value) = settings.$field {
+                outcome.set(&mut file.$field, Some(value));
+            }
+        };
+    }
 
-        outcome
-    })
+    if settings.window_width.is_some() && settings.window_height.is_some() {
+        outcome.set(&mut file.window_width, settings.window_width);
+        outcome.set(&mut file.window_height, settings.window_height);
+    }
+    apply_setting!(sidebar_width);
+    apply_setting!(details_width);
+    apply_setting!(sidebar_collapsed);
+    if let Some(items) = settings.repo_sidebar_collapsed_items {
+        let items = path_keyed_string_sets_to_storage(items);
+        outcome.set(
+            &mut file.repo_sidebar_collapsed_items,
+            (!items.is_empty()).then_some(items),
+        );
+    }
+    if let Some(items) = settings.repo_sidebar_pinned_branches {
+        let items = path_keyed_string_sets_to_storage(items);
+        outcome.set(
+            &mut file.repo_sidebar_pinned_branches,
+            (!items.is_empty()).then_some(items),
+        );
+    }
+    apply_setting!(theme_mode);
+    apply_setting!(ui_scale_percent);
+    apply_setting!(image_sampling_mode);
+    apply_setting!(image_smooth_filter);
+    apply_setting!(window_controls_mode);
+    apply_setting!(windows_renderer);
+    apply_setting!(browser_open_target);
+    apply_setting!(ui_density);
+    apply_setting!(ui_font_size_px);
+    apply_setting!(editor_font_size_px);
+    apply_setting!(markdown_preview_font_size_px);
+    apply_setting!(ui_font_family);
+    apply_setting!(editor_font_family);
+    apply_setting!(use_font_ligatures);
+    apply_setting!(italic_comments);
+    apply_setting!(date_time_format);
+    apply_setting!(timezone);
+    apply_setting!(show_timezone);
+    apply_setting!(show_repo_tab_close_button);
+    apply_setting!(change_tracking_view);
+    apply_setting!(file_list_layout);
+    apply_setting!(file_list_sort);
+    apply_setting!(repo_picker_sort);
+    // Owned by the repository picker (`repo_picker::persist_collapsed_sections`).
+    apply_setting!(repo_picker_collapsed_sections);
+    apply_setting!(sidebar_hidden_sections);
+    apply_setting!(diff_scroll_sync);
+    apply_setting!(diff_content_mode);
+    apply_setting!(diff_stream);
+    apply_setting!(diff_whitespace_mode);
+    apply_setting!(diff_case_mode);
+    apply_setting!(diff_engine);
+    apply_setting!(diff_view_mode);
+    apply_setting!(annotate_enabled);
+    apply_setting!(diff_reveal_whitespace_chars);
+    apply_setting!(mergetool_auto_advance);
+    apply_setting!(mergetool_collapse_unchanged);
+    apply_setting!(mergetool_output_scroll_sync);
+    apply_setting!(mergetool_show_line_numbers);
+    apply_setting!(mergetool_view_three_way);
+    apply_setting!(diff_word_wrap);
+    apply_setting!(diff_tab_size);
+    apply_setting!(remote_markdown_image_policy);
+    apply_setting!(allowed_remote_protocols);
+    apply_setting!(check_for_updates_on_startup);
+    apply_setting!(auto_save_file_edits);
+    apply_setting!(open_next_file_after_last_change);
+    apply_setting!(diff_show_line_numbers);
+    apply_setting!(change_tracking_height);
+    apply_setting!(untracked_height);
+    apply_setting!(history_branch_names);
+    apply_setting!(history_show_graph);
+    apply_setting!(history_show_graph_gradient);
+    apply_setting!(history_show_author);
+    apply_setting!(history_show_date);
+    apply_setting!(history_show_sha);
+    apply_setting!(terminal_external_mode);
+    apply_setting!(terminal_external_program);
+    if let Some(value) = settings.terminal_external_args {
+        let values = value
+            .into_iter()
+            .map(|arg| arg.trim().to_string())
+            .filter(|arg| !arg.is_empty())
+            .collect::<Vec<_>>();
+        outcome.set(&mut file.terminal_external_args, Some(values));
+    }
+    apply_setting!(terminal_action_bar_target);
+    apply_setting!(history_show_tags);
+    apply_setting!(history_verify_commit_signatures);
+    if let Some(enabled) = settings.history_verify_commit_signatures {
+        outcome.set(
+            &mut file.history_verify_commit_signatures_opt_in,
+            Some(enabled),
+        );
+    }
+    apply_setting!(history_highlight_commit_chain);
+    apply_setting!(file_browser_follow_selected_commit);
+    apply_setting!(annex_hide_bookkeeping_refs);
+    apply_setting!(annex_pull_push_on_adjusted);
+    apply_setting!(annex_sync_content);
+    apply_setting!(history_relative_dates);
+    apply_setting!(history_tag_fetch_mode);
+    apply_setting!(history_hidden_refs_enabled);
+    apply_setting!(history_hidden_ref_presets);
+    apply_setting!(history_hidden_ref_prefixes);
+    if let Some(value) = settings.default_history_mode {
+        outcome.set(&mut file.default_history_mode, Some(value.into()));
+    }
+    apply_setting!(default_tag_type);
+    apply_setting!(git_activity_auto_open);
+    apply_setting!(fetch_prune_deleted_remote_branches);
+    apply_setting!(pull_fetch_all_branches);
+    apply_setting!(auto_fetch_enabled);
+    apply_setting!(auto_fetch_interval_minutes);
+    apply_setting!(recommend_repo_maintenance);
+    if let Some(path) = settings.git_executable_path {
+        outcome.set(
+            &mut file.git_executable_path,
+            path.map(|path| path_storage_key(&path)),
+        );
+    }
+    if let Some(editor) = settings.external_code_editor {
+        outcome.set(
+            &mut file.external_code_editor,
+            editor.map(external_code_editor_to_file),
+        );
+    }
+    if let Some(command) = settings.external_diff_command {
+        outcome.set(&mut file.external_diff_command, command);
+    }
+    if let Some(command) = settings.external_merge_command {
+        outcome.set(&mut file.external_merge_command, command);
+    }
+
+    outcome
 }
 
 /// The focused mergetool's window size, kept apart from the legacy

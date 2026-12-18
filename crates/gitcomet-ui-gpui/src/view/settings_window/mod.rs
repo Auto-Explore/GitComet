@@ -802,7 +802,7 @@ pub(crate) fn open_settings_window(cx: &mut App) {
         return;
     }
 
-    let ui_session = session::load();
+    let ui_session = crate::session_writes::load_for_window(cx);
     let ui_scale_percent = crate::session_ui::ui_scale(&ui_session, cx).percent;
     cx.open_window(
         settings_window_options(settings_window_title(), ui_scale_percent, cx),
@@ -1123,7 +1123,7 @@ impl SettingsWindowView {
         .detach();
         window.set_window_title(&settings_window_title());
 
-        let ui_session = session::load();
+        let ui_session = crate::session_writes::load_for_window(cx);
         let ui_preferences = UiPreferences::for_window(&ui_session, cx);
         crate::session_ui::initialize_appearance(&ui_session, cx);
         let ui_scale = crate::session_ui::ui_scale(&ui_session, cx);

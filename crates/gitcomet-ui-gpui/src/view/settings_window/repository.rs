@@ -6,7 +6,6 @@ use crate::theme::AppTheme;
 use crate::ui_scale;
 use crate::view::{GitCometTooltipExt, UiPreferences, components, path_display, repository_names};
 use gitcomet_state::model::RepoState;
-use gitcomet_state::session;
 use gitcomet_state::store::repository_settings::{RepositorySettings, RepositorySettingsTarget};
 use gpui::prelude::*;
 use gpui::{
@@ -134,7 +133,7 @@ impl RepositoryWindow {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
-        let theme_mode = UiPreferences::for_window(&session::load(), cx)
+        let theme_mode = UiPreferences::for_window(&crate::session_writes::load_for_window(cx), cx)
             .appearance
             .theme_mode;
         let theme = theme_mode.resolve_theme(window.appearance());

@@ -31,6 +31,7 @@ pub mod repository_settings;
 mod send_diagnostics;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
+mod ui_settings;
 mod worker_channel;
 mod worker_queue;
 use worker_queue::DeferredCommands;
@@ -55,6 +56,7 @@ use send_diagnostics::try_send_state_changed_or_log;
 use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender};
 
 pub use reducer_diagnostics::StoreReducerDiagnostics;
+pub use ui_settings::UiSettingsWrites;
 
 /// Which filesystem engine and submission queue a store's file operations use.
 #[derive(Clone, Copy)]
@@ -887,20 +889,6 @@ fn flush_session_updates(
 }
 
 impl AppStore {
-    /// Order changes from every window on the shared session writer. Resolve
-    /// the target before handing off so queued work keeps its original path.
-    pub fn enqueue_ui_settings(settings: crate::session::UiSettings) {
-        let Some(path) = crate::session::default_session_file_path() else {
-            return;
-        };
-        let writer = TaskExecutor::shared_for_store(StoreExecutorPool::SessionPersist, 1);
-        writer.spawn(move || {
-            if let Err(error) = crate::session::persist_ui_settings_to_path(settings, &path) {
-                eprintln!("Could not save UI settings: {error}");
-            }
-        });
-    }
-
     /// On exit, let live and retiring stores schedule their accepted tab changes,
     /// then drain the shared session writer, including work from closed windows.
     pub fn flush_session_updates() {

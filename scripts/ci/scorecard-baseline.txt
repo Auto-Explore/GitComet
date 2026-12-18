@@ -32,7 +32,6 @@ fn-lines crates/gitcomet-state/src/msg/class.rs::msg_class 252 one row per messa
 fn-lines crates/gitcomet-state/src/msg/message_debug.rs::fmt 718 -
 fn-lines crates/gitcomet-state/src/msg/repo_command.rs::failed 463 -
 fn-lines crates/gitcomet-state/src/msg/repository_requirement.rs::repository_requirement 291 -
-fn-lines crates/gitcomet-state/src/session/mod.rs::load_from_path 154 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch.rs::sync 200 -
 fn-lines crates/gitcomet-state/src/store/auto_fetch/worker.rs::finish 151 -
 fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 900 -
