@@ -1140,6 +1140,10 @@ impl DiffRenderer {
         let search_anchor = self.diff_search_layout_anchor();
         self.diff_word_wrap = next;
         self.invalidate_diff_wrap_visible_cache();
+        if !next {
+            // The unwrapped layout may still have the same source rows.
+            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
+        }
         self.remap_focused_change_after_wrap();
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);

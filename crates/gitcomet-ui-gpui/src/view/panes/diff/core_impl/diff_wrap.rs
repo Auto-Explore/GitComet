@@ -387,6 +387,7 @@ impl DiffRenderer {
             file_diff_cache_seq: self.file_diff_cache_seq,
             inline_columns,
             split_columns,
+            tab_width: self.display_tab_width,
             reveal_whitespace_chars: self.reveal_whitespace_chars,
         };
         if self.diff_wrap_visible_cache_key == Some(key) {

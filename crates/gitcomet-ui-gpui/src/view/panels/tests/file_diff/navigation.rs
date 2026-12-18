@@ -409,7 +409,7 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     let (patch, old, new) = build_full_diff_multi_block_fixture_texts();
-    let long = "alpha ".repeat(120);
+    let long = "\tA".repeat(180);
     let plain = activate_full_diff_nav_fixture(
         cx,
         &view,
@@ -426,15 +426,36 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
     let pane = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|window, app| {
         pane.update(app, |pane, cx| {
+            let marker_starts = |markers: &[crate::view::components::ScrollbarMarker]| {
+                markers
+                    .iter()
+                    .map(|marker| marker.start)
+                    .collect::<Vec<_>>()
+            };
+            let starts = marker_starts(&pane.diff_scrollbar_markers_cache);
+            assert!(!starts.is_empty());
             pane.diff_jump_next();
             let first = pane.live_focused_change_block().unwrap().rows.clone();
             assert_eq!(pane.diff_selection_anchor, Some(plain[0]));
+            pane.set_default_tab_size(2, cx);
+            pane.sync_display_tab_width(cx);
+            assert_eq!(pane.display_tab_width, 2);
             pane.set_diff_word_wrap(true, cx);
             pane.ensure_diff_wrap_visible_rows(window, cx);
             let wrapped = pane.diff_nav_entries();
             assert!(wrapped[0] > plain[0]);
+            assert_ne!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
             assert_eq!(pane.diff_selection_anchor, Some(wrapped[0]));
             assert_eq!(pane.live_focused_change_block().unwrap().rows, first);
+            pane.set_default_tab_size(8, cx);
+            pane.sync_display_tab_width(cx);
+            assert_eq!(pane.display_tab_width, 8);
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            let wider = pane.diff_visual_ix_for_source_visible_ix(plain[0]);
+            assert!(wider > wrapped[0]);
+            let wrapped = pane.diff_nav_entries();
+            assert_eq!(wrapped[0], wider);
+            assert_eq!(pane.diff_selection_anchor, Some(wider));
             pane.diff_jump_next();
             assert_eq!(pane.diff_selection_anchor, Some(wrapped[1]));
             pane.set_diff_word_wrap(false, cx);
@@ -442,6 +463,13 @@ fn next_after_a_wrap_change_advances_from_the_same_source_block(cx: &mut gpui::T
             assert_eq!(pane.diff_selection_anchor, Some(plain[1]));
             pane.diff_jump_prev();
             assert_eq!(pane.diff_selection_anchor, Some(plain[0]));
+            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
+
+            pane.set_default_tab_size(4, cx);
+            pane.sync_display_tab_width(cx);
+            pane.ensure_diff_visible_indices();
+            pane.ensure_diff_wrap_visible_rows(window, cx);
+            assert_eq!(marker_starts(&pane.diff_scrollbar_markers_cache), starts);
         })
     });
 }

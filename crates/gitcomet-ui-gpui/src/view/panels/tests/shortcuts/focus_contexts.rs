@@ -350,6 +350,7 @@ fn reveal_whitespace_toggle_invalidates_wrapped_diff_rows(cx: &mut gpui::TestApp
                     file_diff_cache_seq: 0,
                     inline_columns: 8,
                     split_columns: 8,
+                    tab_width: pane.display_tab_width,
                     preview_columns: 8,
                     preview_content_rev: 0,
                     reveal_whitespace_chars: false,

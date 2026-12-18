@@ -442,6 +442,7 @@ pub(in crate::view) struct DiffWrapVisibleCacheKey {
     pub(in crate::view) file_diff_cache_seq: u64,
     pub(in crate::view) inline_columns: usize,
     pub(in crate::view) split_columns: usize,
+    pub(in crate::view) tab_width: usize,
     /// Columns a file preview row wraps at. The preview is a single column
     /// with its own gutter, so neither of the diff's two widths describes it.
     pub(in crate::view) preview_columns: usize,
