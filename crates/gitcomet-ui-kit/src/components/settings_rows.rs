@@ -371,6 +371,33 @@ pub fn settings_subsection_heading(
         }))
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettingsNoteTone {
+    Secondary,
+    Primary,
+    Warning,
+    Danger,
+}
+
+/// A line of explanation among a page's rows: a status, a hint, a problem.
+pub fn settings_note(
+    text: impl Into<SharedString>,
+    tone: SettingsNoteTone,
+    theme: AppTheme,
+) -> Div {
+    let color = match tone {
+        SettingsNoteTone::Secondary => theme.colors.foreground.secondary,
+        SettingsNoteTone::Primary => theme.colors.foreground.primary,
+        SettingsNoteTone::Warning => theme.colors.status.warning.foreground,
+        SettingsNoteTone::Danger => theme.colors.status.danger.foreground,
+    };
+    div()
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(13.0))
+        .text_color(color)
+        .child(text.into())
+}
+
 /// A bordered container for option lists and details below a row.
 pub fn settings_detail_container(id: impl Into<SharedString>, theme: AppTheme) -> Stateful<Div> {
     let id = id.into();

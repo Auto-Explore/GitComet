@@ -3,25 +3,17 @@ use super::form::SettingsForm;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
-use crate::view::components::{self, ControlInteractionExt as _};
+use crate::view::components::{self, ControlInteractionExt as _, SettingsNoteTone};
 use gitcomet_core::git_flow::shared::{SharedDifference, Sharing};
 use gitcomet_core::git_flow::snapshot::SharedSettings;
 use gitcomet_state::store::repository_settings::GitFlowSettingsChange;
 use gpui::prelude::*;
-use gpui::{ClickEvent, SharedString, div};
+use gpui::{ClickEvent, div};
 
 /// The section lists this many differences, the last line counting the rest.
 const SHOWN_DIFFERENCES: usize = 4;
-const TEXT_SIZE: f32 = 13.0;
 const TRUST_WARNING: &str = "Hooks are scripts from the repository, and the other paths can \
      read or write files on this computer.";
-
-fn line(theme: AppTheme, color: gpui::Rgba, text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .text_size(theme.ui_text(TEXT_SIZE))
-        .text_color(color)
-        .child(text.into())
-}
 
 fn value(value: Option<&str>) -> &str {
     value.unwrap_or("not set")
@@ -54,7 +46,6 @@ pub(super) fn section(
     cx: &mut gpui::Context<RepositoryWindow>,
 ) -> gpui::Div {
     let shared = form.data.snapshot.shared.as_ref();
-    let secondary = theme.colors.foreground.secondary;
     let summary = match shared {
         _ if dirty => "Save or revert before using .gitflow.",
         None => "Save a .gitflow file to share these settings with your team.",
@@ -82,12 +73,8 @@ pub(super) fn section(
                 this.save_git_flow(GitFlowSettingsChange::Export, window, cx);
             }),
     );
-    let mut section = div()
-        .debug_selector(|| "git_flow_shared".to_string())
-        .px_2()
-        .py_1()
-        .flex()
-        .flex_col()
+    let mut section = components::settings_detail_container("git_flow_shared", theme)
+        .p_2()
         .gap_1()
         .child(
             div()
@@ -97,21 +84,26 @@ pub(super) fn section(
                 .justify_between()
                 .gap_2()
                 .child(
-                    line(theme, secondary, summary)
+                    components::settings_note(summary, SettingsNoteTone::Secondary, theme)
                         .max_w_full()
                         .debug_selector(|| "git_flow_shared_summary".into()),
                 )
                 .child(actions),
         );
+    let framed = |section: gpui::Stateful<gpui::Div>| {
+        div()
+            .px(scale.px(super::table::SECTION_INSET_PX))
+            .child(section)
+    };
     let Some(shared) = shared.filter(|_| differs) else {
-        return section;
+        return framed(section);
     };
     section = section.child(differences(&shared.differences, theme));
     let paths = trusted_paths(shared);
     if !paths.is_empty() {
         section = section.child(trust_box(form, &paths, theme, scale, cx));
     }
-    section
+    framed(section)
 }
 
 fn differences(differences: &[SharedDifference], theme: AppTheme) -> gpui::Div {
@@ -137,7 +129,7 @@ fn differences(differences: &[SharedDifference], theme: AppTheme) -> gpui::Div {
         .children(
             lines
                 .into_iter()
-                .map(|text| line(theme, theme.colors.foreground.primary, text)),
+                .map(|text| components::settings_note(text, SettingsNoteTone::Primary, theme)),
         )
 }
 
@@ -179,16 +171,16 @@ fn trust_box(
                 .flex()
                 .flex_col()
                 .children(paths.iter().map(|path| {
-                    line(
-                        theme,
-                        theme.colors.foreground.secondary,
+                    components::settings_note(
                         format!("{} = {}", path.key, value(path.file.as_deref())),
+                        SettingsNoteTone::Secondary,
+                        theme,
                     )
                 }))
-                .child(line(
-                    theme,
-                    theme.colors.status.warning.foreground,
+                .child(components::settings_note(
                     TRUST_WARNING,
+                    SettingsNoteTone::Warning,
+                    theme,
                 )),
         )
 }

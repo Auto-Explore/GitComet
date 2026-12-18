@@ -57,11 +57,10 @@ pub(super) fn preset_picker(
         .flex_wrap()
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .text_size(theme.ui_text(13.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child("Start from"),
-        )
+        .child(components::settings_note(
+            "Start from",
+            components::SettingsNoteTone::Secondary,
+            theme,
+        ))
         .children(presets)
 }

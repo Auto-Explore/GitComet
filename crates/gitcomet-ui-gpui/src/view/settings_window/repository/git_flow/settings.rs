@@ -66,10 +66,11 @@ pub(super) fn problems(
         .flex_col()
         .gap_1()
         .children(problems.iter().map(|problem| {
-            div()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.status.warning.foreground)
-                .child(problem_text(problem))
+            components::settings_note(
+                problem_text(problem),
+                components::SettingsNoteTone::Warning,
+                theme,
+            )
         }))
         .when(disagree, |section| {
             section.child(

@@ -2,19 +2,19 @@ use super::super::RepositoryWindow;
 use super::{GitFlowPage, SaveStatus, check, settings, setup, shared, shared_config, table};
 use crate::theme::AppTheme;
 use crate::ui_scale::UiScale;
-use crate::view::components;
+use crate::view::components::{self, SettingsNoteTone};
 use gpui::prelude::*;
 use gpui::{Stateful, Window, div};
 
 const CARD: &str = "repository_git_flow";
 const TITLE: &str = "Git Flow";
 
-fn notice(theme: AppTheme, text: impl Into<gpui::SharedString>) -> gpui::Div {
-    div()
-        .px_2()
-        .text_size(theme.ui_text(13.0))
-        .text_color(theme.colors.foreground.secondary)
-        .child(text.into())
+fn notice(
+    theme: AppTheme,
+    tone: SettingsNoteTone,
+    text: impl Into<gpui::SharedString>,
+) -> gpui::Div {
+    components::settings_note(text, tone, theme).px_2()
 }
 
 fn reload(
@@ -84,28 +84,37 @@ impl RepositoryWindow {
         let empty = || components::settings_card(CARD, TITLE, theme);
         let form = match &self.git_flow {
             GitFlowPage::Loading | GitFlowPage::Unloaded => {
-                return empty().child(notice(theme, "Loading Git Flow settings…"));
+                return empty().child(notice(
+                    theme,
+                    SettingsNoteTone::Secondary,
+                    "Loading Git Flow settings…",
+                ));
             }
             GitFlowPage::Failed(reason) => {
                 return empty()
-                    .child(
-                        notice(theme, reason.clone())
-                            .text_color(theme.colors.status.danger.foreground),
-                    )
+                    .child(notice(theme, SettingsNoteTone::Danger, reason.clone()))
                     .child(div().px_2().flex().child(reload(theme, cx, "Retry")));
             }
             GitFlowPage::NoCommits => {
                 return empty()
                     .child(
-                        notice(theme, "Make the first commit, then set up Git Flow.")
-                            .debug_selector(|| "git_flow_no_commits".into()),
+                        notice(
+                            theme,
+                            SettingsNoteTone::Secondary,
+                            "Make the first commit, then set up Git Flow.",
+                        )
+                        .debug_selector(|| "git_flow_no_commits".into()),
                     )
                     .child(div().px_2().flex().child(reload(theme, cx, "Reload")));
             }
             GitFlowPage::Ready(form) => form,
         };
         if self.git_flow.saving() {
-            return empty().child(notice(theme, "Saving Git Flow settings…"));
+            return empty().child(notice(
+                theme,
+                SettingsNoteTone::Secondary,
+                "Saving Git Flow settings…",
+            ));
         }
         let data = &form.data;
         let config = form.config(cx);
@@ -133,14 +142,15 @@ impl RepositoryWindow {
         );
         match &form.status {
             SaveStatus::Saved(message) if !dirty => {
-                card =
-                    card.child(notice(theme, *message).debug_selector(|| "git_flow_saved".into()))
+                card = card.child(
+                    notice(theme, SettingsNoteTone::Secondary, *message)
+                        .debug_selector(|| "git_flow_saved".into()),
+                )
             }
             SaveStatus::Failed(error) => {
                 card = card.child(
-                    notice(theme, error.clone())
-                        .debug_selector(|| "git_flow_save_failed".into())
-                        .text_color(theme.colors.status.danger.foreground),
+                    notice(theme, SettingsNoteTone::Danger, error.clone())
+                        .debug_selector(|| "git_flow_save_failed".into()),
                 )
             }
             _ => {}
@@ -155,6 +165,7 @@ impl RepositoryWindow {
             card = card
                 .child(notice(
                     theme,
+                    SettingsNoteTone::Secondary,
                     if setup {
                         "Choose a preset and adjust the branches for this repository."
                     } else {
@@ -170,15 +181,18 @@ impl RepositoryWindow {
         }
         if !check.errors.is_empty() {
             card = card.child(
-                notice(theme, check.errors.join("\n"))
-                    .text_color(theme.colors.status.danger.foreground)
+                notice(theme, SettingsNoteTone::Danger, check.errors.join("\n"))
                     .debug_selector(|| "git_flow_errors".into()),
             );
         }
         if !check.creations.is_empty() {
             card = card.child(
-                notice(theme, check.creations.join("\n"))
-                    .debug_selector(|| "git_flow_creations".into()),
+                notice(
+                    theme,
+                    SettingsNoteTone::Secondary,
+                    check.creations.join("\n"),
+                )
+                .debug_selector(|| "git_flow_creations".into()),
             );
         }
         let width = crate::view::settings_window::layout::card_width(window, percent);

@@ -58,7 +58,7 @@ const TAG_COLUMN_PX: f32 = 150.0;
 const WORKTREE_COLUMN_PX: f32 = 84.0;
 const REMOVE_COLUMN_PX: f32 = 24.0;
 /// Each section's inset from the card's edges, matching the card title's.
-const SECTION_INSET_PX: f32 = 8.0;
+pub(super) const SECTION_INSET_PX: f32 = 8.0;
 
 const SYNC_HELP: &str = "Before a branch starts or finishes, bring new commits from the parent \
      into this branch.";
