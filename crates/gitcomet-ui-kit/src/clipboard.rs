@@ -208,12 +208,58 @@ pub fn write_files<T: 'static>(
     write_files_owned(cx, paths, intent, gitcomet_base::next_operation_id());
 }
 
+pub fn copy_files<T: 'static>(
+    window: gpui::WindowId,
+    paths: Vec<std::path::PathBuf>,
+    intent: gpui::FileTransferOperation,
+    ownership: Option<u64>,
+    cx: &mut gpui::Context<T>,
+) -> bool {
+    let count = paths.len();
+    if count == 0 {
+        return false;
+    }
+    let id = ownership.unwrap_or_else(gitcomet_base::next_operation_id);
+    let copied = try_write_files_owned(cx, paths, intent, id);
+    let noun = if count == 1 { "item" } else { "items" };
+    let verb = match intent {
+        gpui::FileTransferOperation::Copy => "copied",
+        gpui::FileTransferOperation::Move => "cut",
+    };
+    notifications::report(
+        window,
+        copied,
+        format!("{count} {noun} {verb} to clipboard"),
+        cx,
+    );
+    copied
+}
+
 pub fn write_files_owned<T: 'static>(
     cx: &mut gpui::Context<T>,
     paths: Vec<std::path::PathBuf>,
     intent: gpui::FileTransferOperation,
     ownership: u64,
 ) {
+    try_write_files_owned(cx, paths, intent, ownership);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn matches_native_transfer(item: Option<gpui::ClipboardItem>, sent: &gpui::FileTransfer) -> bool {
+    item.and_then(|item| item.file_transfer())
+        .is_some_and(|current| {
+            current.ownership == sent.ownership
+                && current.operation == sent.operation
+                && current.paths.paths().len() == sent.paths.paths().len()
+        })
+}
+
+fn try_write_files_owned<T: 'static>(
+    cx: &mut gpui::Context<T>,
+    paths: Vec<std::path::PathBuf>,
+    intent: gpui::FileTransferOperation,
+    ownership: u64,
+) -> bool {
     let files = gpui::FileTransfer {
         paths: gpui::ExternalPaths(paths.iter().cloned().collect()),
         operation: intent,
@@ -226,13 +272,17 @@ pub fn write_files_owned<T: 'static>(
     if clipboard_backend() == ClipboardBackend::X11 {
         if let Err(error) = gpui_platform::write_files_to_x11_clipboard(&files) {
             eprintln!("Could not copy files: {error}");
-            return;
+            return false;
         }
     } else {
         cx.write_to_clipboard(item.clone());
     }
     #[cfg(not(target_os = "linux"))]
     cx.write_to_clipboard(item.clone());
+    #[cfg(target_os = "windows")]
+    if !matches_native_transfer(cx.read_from_clipboard(), &files) {
+        return false;
+    }
     FILE_CLIPBOARD.with(|owned| {
         *owned.borrow_mut() = Some((
             FilePayload {
@@ -245,6 +295,7 @@ pub fn write_files_owned<T: 'static>(
     });
     bump_files_revision();
     cx.refresh_windows();
+    true
 }
 
 pub fn read_files<T: 'static>(cx: &gpui::Context<T>) -> Option<FilePayload> {
@@ -563,6 +614,31 @@ mod tests {
             ],
         });
         assert_eq!(read(cx), Some(b"\x89PNG\r\n\x1a\n".to_vec()));
+    }
+
+    #[test]
+    fn native_file_confirmation_requires_the_matching_transfer() {
+        use gpui::FileTransferOperation::{Copy, Move};
+        let sent = gpui::FileTransfer {
+            paths: gpui::ExternalPaths(["a".into()].into_iter().collect()),
+            ownership: 11,
+            operation: Move,
+        };
+        let matches = |ownership, operation, paths: &[&str]| {
+            let files = gpui::FileTransfer {
+                paths: gpui::ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect()),
+                ownership,
+                operation,
+            };
+            let mut item = gpui::ClipboardItem::new_string("a".to_owned());
+            item.entries.push(gpui::ClipboardEntry::Files(files));
+            super::matches_native_transfer(Some(item), &sent)
+        };
+        assert!(matches(11, Move, &["A"]));
+        assert!(!matches(10, Move, &["a"]));
+        assert!(!matches(11, Copy, &["a"]));
+        assert!(!matches(11, Move, &["a", "b"]));
+        assert!(!super::matches_native_transfer(None, &sent));
     }
 
     #[test]

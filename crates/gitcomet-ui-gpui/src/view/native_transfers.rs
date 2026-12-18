@@ -86,12 +86,15 @@ impl GitCometView {
                 }
                 match result {
                     Ok(receipt) => {
-                        crate::clipboard::write_files_owned(
-                            cx,
+                        if !crate::clipboard::copy_files(
+                            this.window_handle.window_id(),
                             receipt.paths.clone(),
                             gpui::FileTransferOperation::Move,
-                            id.0,
-                        );
+                            Some(id.0),
+                            cx,
+                        ) {
+                            return;
+                        }
                         cx.update_default_global::<NativeTransfers, _>(|transfers, _| {
                             transfers.clipboard.insert(id.0);
                             transfers.ready.insert(id.0, (receipt, false));

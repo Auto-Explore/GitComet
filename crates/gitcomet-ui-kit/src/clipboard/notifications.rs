@@ -149,6 +149,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn file_transfers_confirm_the_user_action_once_and_preserve_ownership(cx: &mut TestAppContext) {
+        use crate::clipboard::{complete_file_move, copy_files, read_files};
+        use gpui::FileTransferOperation::{Copy, Move};
+
+        let (receiver, cx) = cx.add_window_view(Receiver::new);
+        cx.update(|window, app| {
+            let id = window.window_handle().window_id();
+            receiver.update(app, |_, cx| {
+                let revision = files_revision();
+                assert!(!copy_files(id, Vec::new(), Copy, None, cx));
+                assert_eq!(files_revision(), revision);
+                let paths = vec!["a".into(), "b".into()];
+                assert!(copy_files(id, paths.clone(), Move, Some(41), cx));
+                assert_eq!(read_files(cx).unwrap().ownership, 41);
+                complete_file_move(cx, 41, &paths[..1]);
+                let remaining = read_files(cx).unwrap();
+                assert_eq!(remaining.ownership, 41);
+                assert_eq!(remaining.paths, paths[1..]);
+                complete_file_move(cx, 41, &paths[1..]);
+                assert!(read_files(cx).is_none());
+            });
+        });
+        cx.update(|_, app| {
+            assert_eq!(
+                receiver.read(app).0,
+                [(ToastKind::Success, "2 items cut to clipboard".to_owned())]
+            );
+        });
+    }
+
+    #[gpui::test]
     fn a_rejected_copy_reports_the_error_and_keeps_the_file_clipboard(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(Receiver::new);
         cx.update(|window, app| {
