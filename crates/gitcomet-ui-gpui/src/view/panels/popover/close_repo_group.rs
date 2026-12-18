@@ -33,6 +33,14 @@ pub(super) fn scroll_list(
     cx.notify();
 }
 
+fn path_focus(path: &str, is_submodule: bool) -> Option<std::ops::Range<usize>> {
+    if !is_submodule {
+        return None;
+    }
+    let (end, _) = path.char_indices().next_back()?;
+    Some(end..path.len())
+}
+
 pub(super) fn panel(
     this: &PopoverHost,
     prompt: Arc<RepoGroupClose>,
@@ -43,6 +51,7 @@ pub(super) fn panel(
     let count = prompt.tabs.len();
     let rows = prompt.tabs.iter().map(|tab| {
         let path = path_display::home_relative_display(&tab.workdir);
+        let focus = path_focus(&path, tab.is_submodule);
         let id = tab.id.0;
         let label = div()
             .flex()
@@ -63,6 +72,7 @@ pub(super) fn panel(
                 div().flex().min_w_0().child(
                     components::TruncatedText::path(path, theme.ui_text(12.0))
                         .id(("repo_group_tab_path", id))
+                        .focus_range(focus)
                         .text_color(theme.colors.foreground.secondary)
                         .full_text_tooltip(this.tooltip_host.clone())
                         .render(cx),
@@ -133,4 +143,50 @@ pub(super) fn panel(
                 }),
             cx,
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::text_truncation::{TextTruncationProfile, shape_truncated_line_cached};
+
+    #[gpui::test]
+    fn submodule_paths_keep_the_worktree_visible_when_the_leaf_names_match(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, app| {
+            let mut style = window.text_style();
+            style.font_size = gpui::px(12.).into();
+            for (root, suffix) in [
+                (
+                    "/home/developer/sources/working-trees/client/repositories/",
+                    "project/fixtures/syntax_test",
+                ),
+                (
+                    r"C:\Users\developer\sources\working-trees\client\repositories\",
+                    r"project-feature\fixtures\syntax_test",
+                ),
+                (
+                    "/work/feature/a-folder-name-longer-than-the-dialog-with-a-distinct-ending-",
+                    "moduuli-Ω",
+                ),
+            ] {
+                let path = gpui::SharedString::from(format!("{root}{suffix}"));
+                let line = shape_truncated_line_cached(
+                    window,
+                    app,
+                    &style,
+                    &path,
+                    Some(gpui::px(300.)),
+                    TextTruncationProfile::Path,
+                    &[],
+                    path_focus(&path, true),
+                );
+                assert!(line.truncated);
+                assert!(line.display_text.ends_with(suffix), "{}", line.display_text);
+                assert_eq!(path_focus(&path, false), None);
+            }
+        });
+    }
 }

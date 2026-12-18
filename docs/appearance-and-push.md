@@ -90,6 +90,8 @@ move between groups.
 To close a group, open the header menu with a right-click or Shift+F10
 and choose **Close group**. Middle-clicking the header opens the same
 confirmation. Check the names and paths, including hidden submodules.
+Long submodule paths show the end of the path so you can compare their
+parent folders. Hover over a shortened path to see it in full.
 Scroll through a long list with the scrollbar, the mouse wheel or Page Up
 and Page Down. Cancel or press Escape to keep the tabs open.
 
