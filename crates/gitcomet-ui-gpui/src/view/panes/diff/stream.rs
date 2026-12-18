@@ -56,6 +56,8 @@ const PLACEHOLDER_ROWS: usize = 4;
 /// Sections kept loaded beyond the viewport on each side, so a file's real
 /// height is known before it scrolls into view.
 const LOADED_MARGIN: usize = 2;
+const SEARCH_WINDOW: usize = 8;
+type ScanWindow = smallvec::SmallVec<[usize; SEARCH_WINDOW]>;
 
 /// The stream a repository's selection is shown in: its scope, and the list
 /// within it that the sections follow.
@@ -110,6 +112,10 @@ impl StreamSection {
 
     fn view(&self) -> Option<DiffViewId> {
         self.live.as_ref().map(|live| live.view)
+    }
+
+    fn forget_detected_picture(&mut self) -> bool {
+        self.entry.key.extension().is_none() && std::mem::take(&mut self.display.picture)
     }
 
     fn measure_markdown(&mut self, wants_markers: bool, cx: &mut App) -> bool {
@@ -184,6 +190,7 @@ pub(crate) struct DiffStreamView {
     /// Each section's top as last drawn, and the end of the last one.
     tops: Rc<[Pixels]>,
     scrollbar_markers: Option<Vec<components::ScrollbarMarker>>,
+    marker_next: usize,
     /// The repository's selection request the stream last scrolled for.
     seen_request: Option<u64>,
     /// A file to bring to the top once the list has a size.
@@ -250,6 +257,7 @@ impl DiffStreamView {
             dimensions: None,
             tops: Rc::from([px(0.0)]),
             scrollbar_markers: None,
+            marker_next: 0,
             seen_request: None,
             reveal: None,
             anchor: None,
@@ -535,7 +543,7 @@ impl DiffStreamView {
                 _ => search.forget_counts(),
             }
         }
-        for section in &mut self.sections {
+        for (ix, section) in self.sections.iter_mut().enumerate() {
             if changed.may_have_changed(&section.entry.key)
                 || section
                     .entry
@@ -544,6 +552,10 @@ impl DiffStreamView {
                     .is_some_and(|path| changed.may_have_changed(path))
             {
                 section.markers = None;
+                if section.forget_detected_picture() {
+                    self.dimensions = None;
+                }
+                self.marker_next = self.marker_next.min(ix);
                 self.scrollbar_markers = None;
             }
         }
@@ -621,6 +633,7 @@ impl DiffStreamView {
         // Where the active file sits, for the file that takes its place.
         let active_ix = self.active.as_ref().and_then(|key| self.section_ix(key));
         self.dimensions = None;
+        self.marker_next = 0;
         self.live.clear();
         self.positions.clear();
         self.positions.reserve(entries.len());
@@ -656,6 +669,7 @@ impl DiffStreamView {
                         || (section.entry.stats.is_some() && section.entry.stats != entry.stats)
                     {
                         section.forget_measurement();
+                        section.forget_detected_picture();
                         if let Some(search) = &mut self.search {
                             search.forget(&entry.key);
                         }
@@ -1179,6 +1193,7 @@ impl DiffStreamView {
         &self,
         view: DiffViewId,
         display: SectionDisplay,
+        marker_scan: bool,
         preferences: &UiPreferences,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1223,6 +1238,7 @@ impl DiffStreamView {
             if let Some(decor) = pane.hosted_decor.as_mut() {
                 decor.stream_scroll = Some(self.scroll.handle());
             }
+            pane.stream.marker_scan = marker_scan;
             pane.rendered_preview_modes = display.preview;
             if let Some(width) = display.annotation_width {
                 pane.annotate_column_width = width;
@@ -1247,6 +1263,21 @@ impl DiffStreamView {
         }
     }
 
+    fn scan_batch(&self, files: impl Iterator<Item = usize>) -> ScanWindow {
+        let mut batch = ScanWindow::new();
+        let mut lines = 0u32;
+        for ix in files {
+            lines = lines.saturating_add(targets::changed_lines(
+                self.sections[ix].entry.stats.as_ref(),
+            ));
+            if !batch.is_empty() && lines > targets::STREAM_DEFERRED_CHANGED_LINES {
+                break;
+            }
+            batch.push(ix);
+        }
+        batch
+    }
+
     /// Loads the sections around the viewport and drops the rest.
     fn plan_loaded_sections(
         &mut self,
@@ -1255,7 +1286,8 @@ impl DiffStreamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search.is_none() && self.scroll.skipping_viewports(cx) {
+        let skipping = self.scroll.skipping_viewports(cx);
+        if self.search.is_none() && skipping {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
             return;
         }
@@ -1263,7 +1295,11 @@ impl DiffStreamView {
             ..(visible.end + LOADED_MARGIN).min(self.sections.len());
         let mut open = Vec::new();
         let mut close = Vec::new();
-        let scan = self.search_window();
+        let mut scan = self.scan_batch(self.pending_search_files().take(SEARCH_WINDOW));
+        let scanning_markers = scan.is_empty() && !skipping;
+        if scanning_markers {
+            scan = self.marker_window(&wanted, &preferences.diff, cx);
+        }
         for position in (0..self.live.len()).rev() {
             let ix = self.live[position];
             if !scan.contains(&ix)
@@ -1283,14 +1319,19 @@ impl DiffStreamView {
             .chain(scan.iter().copied())
         {
             let section = &self.sections[ix];
-            if section.live.is_some()
-                || (self.placeholder(section).is_some() && !scan.contains(&ix))
-            {
+            let marker_scan = scanning_markers && !wanted.contains(&ix);
+            if let Some(renderer) = section.renderer() {
+                if renderer.read(cx).stream.marker_scan != marker_scan {
+                    renderer.update(cx, |pane, cx| pane.set_stream_marker_scan(marker_scan, cx));
+                }
+                continue;
+            }
+            if self.placeholder(section).is_some() && !scan.contains(&ix) {
                 continue;
             }
             let view = DiffViewId::next();
             let Some(renderer) =
-                self.section_renderer(view, section.display, preferences, window, cx)
+                self.section_renderer(view, section.display, marker_scan, preferences, window, cx)
             else {
                 continue;
             };
@@ -1333,6 +1374,11 @@ impl DiffStreamView {
             }
             let pane = renderer.read(cx);
             if !pane.stream_file_loaded()
+                || (section.entry.key.extension().is_none()
+                    && section
+                        .view()
+                        .and_then(|view| pane.input.repository()?.diff_sessions.get(&view))
+                        .is_some_and(|session| session.is_loading()))
                 || pane
                     .input
                     .diff()
@@ -1825,6 +1871,7 @@ impl DiffStreamView {
                                 Rc::new(move |cx: &mut App| {
                                     let _ = this.update(cx, |this, cx| {
                                         this.shown.insert(file.clone());
+                                        this.marker_next = this.marker_next.min(ix);
                                         this.dimensions = None;
                                         cx.notify();
                                     });
@@ -2051,6 +2098,14 @@ impl Render for DiffStreamView {
 
 #[cfg(test)]
 impl DiffStreamView {
+    pub(in crate::view) fn marker_sections(&self) -> Vec<usize> {
+        self.sections
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, section)| section.markers.as_ref().map(|_| ix))
+            .collect()
+    }
+
     /// Each section's file, in stream order.
     pub(in crate::view) fn section_keys(&self) -> Vec<PathBuf> {
         self.sections

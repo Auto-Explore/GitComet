@@ -539,6 +539,7 @@ pub(in crate::view) struct DiffQueryOverlay {
 
 #[derive(Default)]
 pub(in crate::view) struct RendererStream {
+    pub(in crate::view) marker_scan: bool,
     /// A search step (forward?) the pane owes its stream: asked for where no
     /// context is at hand, carried out when the pane next draws.
     pub(in crate::view) search_step: Option<bool>,

@@ -1,7 +1,7 @@
 use super::*;
 use gitcomet_core::domain::{Diff, DiffPreviewTextSide, FileDiffImage, FileDiffText};
 
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
     let mut bytes = std::io::Cursor::new(Vec::new());
     image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();

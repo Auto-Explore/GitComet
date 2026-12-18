@@ -1149,7 +1149,7 @@ impl DiffRenderer {
         _cx: &mut gpui::Context<Self>,
     ) {
         // The stream's files load their own blame; the pane shows none.
-        if self.stream_body().is_some() {
+        if self.stream_body().is_some() || self.stream.marker_scan {
             return;
         }
         let Some(repo_id) = self.active_repo_id() else {
@@ -1303,6 +1303,9 @@ impl DiffRenderer {
         self.diff_word_wrap = next;
         self.diff_wrap_visible_cache_key = None;
         self.diff_wrap_visible_rows = Arc::from([]);
+        if !next {
+            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
+        }
         self.reset_diff_horizontal_scroll_state();
         self.diff_search_after_layout_change(search_anchor, cx);
         cx.notify();

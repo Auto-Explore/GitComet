@@ -44,7 +44,7 @@ impl DiffStreamView {
             || previous.show_line_numbers != diff.show_line_numbers
             || previous.reveal_whitespace_chars != diff.reveal_whitespace_chars
             || previous.tab_size != diff.tab_size;
-        for section in &mut self.sections {
+        for (ix, section) in self.sections.iter_mut().enumerate() {
             let layout = section.display.layout;
             let comparison_changed = text_changed
                 || (layout.is_none() && previous.view_mode != diff.view_mode)
@@ -59,6 +59,7 @@ impl DiffStreamView {
                 || (flows && (reflow || split_resized))
             {
                 section.forget_measurement();
+                self.marker_next = self.marker_next.min(ix);
                 self.dimensions = None;
             }
         }

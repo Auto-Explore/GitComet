@@ -336,6 +336,16 @@ impl DiffRenderer {
         self.ensure_file_diff_cache_attempt(0, cx);
     }
 
+    pub(super) fn set_stream_marker_scan(&mut self, scanning: bool, cx: &mut gpui::Context<Self>) {
+        self.stream.marker_scan = scanning;
+        if !scanning
+            && self.file_diff_cache_inflight.is_none()
+            && self.rendered_file_diff_cache_is_current()
+        {
+            self.refresh_file_diff_syntax_documents(cx, None, None, None, None);
+        }
+    }
+
     fn retry_file_diff_cache(&mut self, seq: u64, retry: usize, cx: &mut gpui::Context<Self>) {
         if !matches!(
             self.file_diff_cache_error,
@@ -561,6 +571,13 @@ impl DiffRenderer {
                 comparison,
             )
         });
+        let priority = if self.stream.marker_scan {
+            gpui::Priority::Low
+        } else if keep_rows_while_rebuilding {
+            gpui::Priority::default()
+        } else {
+            gpui::Priority::High
+        };
 
         cx.spawn(
             async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| {
@@ -576,11 +593,6 @@ impl DiffRenderer {
                         engine,
                         gitcomet_difftastic::Request::Visible(&cancellation),
                     )
-                };
-                let priority = if keep_rows_while_rebuilding {
-                    gpui::Priority::default()
-                } else {
-                    gpui::Priority::High
                 };
                 let rebuild_result = crate::ui_runtime::background_compute_with_priority(
                     cx.background_executor(),

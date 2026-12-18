@@ -1438,6 +1438,9 @@ impl DiffRenderer {
         split_left_edit_hint: Option<rows::DiffSyntaxEdit>,
         split_right_edit_hint: Option<rows::DiffSyntaxEdit>,
     ) {
+        if self.stream.marker_scan {
+            return;
+        }
         let Some(language) = self.file_diff_cache_language else {
             return;
         };
