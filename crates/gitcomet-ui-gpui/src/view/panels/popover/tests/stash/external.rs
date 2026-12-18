@@ -277,3 +277,47 @@ fn reverting_an_external_edit_restores_the_original_draft(cx: &mut gpui::TestApp
         assert!(host.can_submit_stash(app));
     });
 }
+
+#[gpui::test]
+fn refresh_during_a_preview_load_resumes_the_queue_on_the_new_snapshot(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{DiffArea, DiffTarget};
+    let (dir, store, events, repo_id) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    fs::write(dir.path().join("a.txt"), "base\nstaged\nupdated\n").unwrap();
+    report_change(&view, cx, repo_id, RepoExternalChange::worktree());
+    wait_for_stash_control(cx, "stash_refresh");
+    let host = cx.update(|_, app| view.read(app).popover_host.clone());
+    cx.update(|window, app| {
+        host.update(app, |host, cx| {
+            super::while_worker_is_paused(&store, || {
+                host.open_stash_file("a.txt".into(), DiffArea::Unstaged, window, cx);
+                host.refresh_stash(window, cx);
+            });
+        })
+    });
+    let wait = |cx: &mut VisualTestContext, path: &str| {
+        let expected = DiffTarget::working_tree(path.into(), DiffArea::Unstaged);
+        wait_until("preview after refreshing the draft", || {
+            cx.run_until_parked();
+            refresh_and_draw(cx);
+            cx.update(|_, app| {
+                host.read(app)
+                    .stash_preview_renderer()
+                    .is_some_and(|renderer| {
+                        renderer.read(app).rendered_diff_target() == Some(&expected)
+                    })
+            })
+        });
+    };
+    wait(cx, "a.txt");
+    cx.update(|window, app| {
+        host.update(app, |host, cx| {
+            host.open_stash_file("new.txt".into(), DiffArea::Unstaged, window, cx);
+        })
+    });
+    wait(cx, "new.txt");
+}

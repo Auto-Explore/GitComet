@@ -209,7 +209,7 @@ pub(super) struct Preview {
 /// replaces that request before it can reach the store worker.
 #[derive(Default)]
 pub(super) struct PreviewQueue {
-    running: bool,
+    running: Option<CancellationToken>,
     next: Option<PreviewRequest>,
 }
 
@@ -314,16 +314,15 @@ impl PopoverHost {
         let Loadable::Ready(draft) = &mut state.draft else {
             return;
         };
-        if draft.preview_queue.running {
+        if draft.preview_queue.running.is_some() {
             return;
         }
         let Some(PreviewRequest { path, area, cached }) = draft.preview_queue.next.take() else {
             return;
         };
-        draft.preview_queue.running = true;
         let file = draft.snapshot.files[&path].clone();
         let cancellation = draft.preview_cancel.clone();
-        let prompt = state.cancellation.clone();
+        draft.preview_queue.running = Some(cancellation.clone());
         let request = self.store.repository_read(state.repo_id, state.lifetime);
         cx.spawn_in(window, async move |host, cx| {
             let result = request
@@ -333,16 +332,24 @@ impl PopoverHost {
                 })
                 .await;
             let _ = host.update_in(cx, |host, window, cx| {
-                if prompt.is_cancelled() {
-                    return;
-                }
                 let Some(state) = host.stash_prompt.as_mut() else {
                     return;
                 };
                 let Loadable::Ready(draft) = &mut state.draft else {
                     return;
                 };
-                draft.preview_queue.running = false;
+                // Refresh replaces the prompt token, but the same draft's
+                // queue still owns this read. Release its slot even when
+                // cancelled. A reopened prompt owns a different queue.
+                if !draft
+                    .preview_queue
+                    .running
+                    .as_ref()
+                    .is_some_and(|active| active.same_request(&cancellation))
+                {
+                    return;
+                }
+                draft.preview_queue.running = None;
                 if cancellation.is_cancelled() {
                     host.load_stash_preview(window, cx);
                     return;

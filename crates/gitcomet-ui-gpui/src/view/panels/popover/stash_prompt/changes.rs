@@ -129,7 +129,11 @@ impl PopoverHost {
         .detach();
     }
 
-    fn refresh_stash(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+    pub(in super::super) fn refresh_stash(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(state) = self.stash_prompt.as_mut() else {
             return;
         };
